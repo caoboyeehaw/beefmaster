@@ -1,0 +1,293 @@
+//! Beefmaster shared domain types. Every crate and the UI speak these.
+//!
+//! Conventions: times are Unix seconds (`i64`) unless the field says `_ms`.
+//! Money is `f64` dollars. Option quantities are contracts (x100 multiplier).
+//! Types shared with the UI derive `ts_rs::TS`; `cargo test` regenerates
+//! `apps/desktop/src/lib/bindings`.
+
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+/// Contract multiplier for US equity options.
+pub const OPTION_MULTIPLIER: f64 = 100.0;
+
+/// Paper account ids: one per agent plus the shared ensemble account.
+pub const ACCOUNT_IDS: [&str; 6] = [
+    "agent-1", "agent-2", "agent-3", "agent-4", "agent-5", "ensemble",
+];
+
+/// Starting paper cash for every account.
+pub const STARTING_CASH: f64 = 100_000.0;
+
+// ---------------------------------------------------------------- market data
+
+/// One OHLCV bar. `adj_close` is split- and dividend-adjusted.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Bar {
+    pub t: i64,
+    pub open: f64,
+    pub high: f64,
+    pub low: f64,
+    pub close: f64,
+    pub adj_close: f64,
+    pub volume: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Quote {
+    pub symbol: String,
+    pub name: String,
+    pub price: f64,
+    pub bid: Option<f64>,
+    pub ask: Option<f64>,
+    pub prev_close: f64,
+    pub change_pct: f64,
+    pub volume: f64,
+    /// Market time of `price`.
+    pub t: i64,
+    /// Yahoo market state, e.g. "REGULAR", "PRE", "POST", "CLOSED".
+    pub market_state: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export)]
+pub enum OptionRight {
+    Call,
+    Put,
+}
+
+/// One listed option contract as quoted.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct OptionQuote {
+    /// OCC symbol, e.g. "AAPL261218C00200000".
+    pub symbol: String,
+    pub underlying: String,
+    pub right: OptionRight,
+    pub strike: f64,
+    pub expiry: i64,
+    pub bid: f64,
+    pub ask: f64,
+    pub last: f64,
+    /// Yahoo's implied volatility (decimal), may be 0 when missing.
+    pub iv: f64,
+    pub open_interest: f64,
+    pub volume: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct OptionChain {
+    pub underlying: String,
+    pub spot: f64,
+    pub t: i64,
+    /// All listed expiries.
+    pub expiries: Vec<i64>,
+    /// Expiry the calls/puts below belong to.
+    pub expiry: i64,
+    pub calls: Vec<OptionQuote>,
+    pub puts: Vec<OptionQuote>,
+}
+
+// ---------------------------------------------------------------- trading
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export)]
+pub enum Side {
+    Buy,
+    Sell,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+#[ts(export)]
+pub enum Instrument {
+    Stock {
+        symbol: String,
+    },
+    Option {
+        /// OCC symbol.
+        symbol: String,
+        underlying: String,
+        right: OptionRight,
+        strike: f64,
+        expiry: i64,
+    },
+}
+
+impl Instrument {
+    /// The tradable symbol (ticker or OCC symbol).
+    pub fn symbol(&self) -> &str {
+        match self {
+            Instrument::Stock { symbol } | Instrument::Option { symbol, .. } => symbol,
+        }
+    }
+    pub fn underlying(&self) -> &str {
+        match self {
+            Instrument::Stock { symbol } => symbol,
+            Instrument::Option { underlying, .. } => underlying,
+        }
+    }
+    pub fn multiplier(&self) -> f64 {
+        match self {
+            Instrument::Stock { .. } => 1.0,
+            Instrument::Option { .. } => OPTION_MULTIPLIER,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct OrderLeg {
+    pub instrument: Instrument,
+    pub side: Side,
+    /// Shares or contracts, always positive; `side` gives direction.
+    pub qty: f64,
+}
+
+/// A request to trade. Multi-leg = one atomic order (spreads).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct OrderRequest {
+    pub account: String,
+    pub legs: Vec<OrderLeg>,
+    /// Who sent it: "user", "agent-3", "ensemble".
+    pub source: String,
+    /// Why. Required for agent orders; shown in the journal.
+    pub rationale: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export)]
+pub enum OrderStatus {
+    Filled,
+    Rejected,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Order {
+    pub id: String,
+    pub at_ms: i64,
+    pub request: OrderRequest,
+    pub status: OrderStatus,
+    /// Risk-engine or broker reasons when rejected.
+    pub reject_reasons: Vec<String>,
+    /// Per-leg fill price (per share / per contract premium), empty if rejected.
+    pub fill_prices: Vec<f64>,
+    /// Cash change to the account incl. commissions (negative = paid).
+    pub net_cash: f64,
+    pub commission: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Position {
+    pub instrument: Instrument,
+    /// Signed: negative only for short option legs of a defined-risk spread.
+    pub qty: f64,
+    pub avg_price: f64,
+    pub mark: f64,
+    pub market_value: f64,
+    pub unrealized: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Account {
+    pub id: String,
+    pub label: String,
+    pub cash: f64,
+    pub equity: f64,
+    pub starting_cash: f64,
+    /// Equity at the start of the current trading day (daily-loss limit).
+    pub day_start_equity: f64,
+    pub realized: f64,
+    pub positions: Vec<Position>,
+    /// True after a daily-loss halt or the kill switch.
+    pub halted: bool,
+}
+
+// ---------------------------------------------------------------- journal
+
+/// Append-only journal row. Everything that happens is one of these.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct JournalEntry {
+    pub id: i64,
+    pub at_ms: i64,
+    /// "order", "reject", "kill_switch", "agent", "backtest", "blackboard", "system".
+    pub kind: String,
+    pub account: Option<String>,
+    pub summary: String,
+    pub data: serde_json::Value,
+}
+
+// ---------------------------------------------------------------- agents
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export)]
+pub enum AgentStatus {
+    Idle,
+    Thinking,
+    Paused,
+    Error,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AgentInfo {
+    /// "agent-1".."agent-5"; equals its paper account id.
+    pub id: String,
+    pub name: String,
+    /// Role in the crew, e.g. "momentum researcher", "options strategist".
+    pub role: String,
+    pub model: String,
+    pub status: AgentStatus,
+    /// Tokens in the current context window (cap 50_000, then rotate).
+    pub context_tokens: u64,
+    /// Tokens spent today across rotations (daily budget).
+    pub tokens_today: u64,
+    pub rotations: u32,
+    pub last_message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct BlackboardPost {
+    pub id: i64,
+    pub at_ms: i64,
+    pub author: String,
+    /// "idea", "backtest", "proposal", "vote", "verdict", "note".
+    pub kind: String,
+    pub text: String,
+    pub data: serde_json::Value,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn instrument_roundtrip_and_multiplier() {
+        let i = Instrument::Option {
+            symbol: "SPY261218C00600000".into(),
+            underlying: "SPY".into(),
+            right: OptionRight::Call,
+            strike: 600.0,
+            expiry: 1_797_552_000,
+        };
+        let s = serde_json::to_string(&i).unwrap();
+        assert!(s.contains("\"kind\":\"option\""));
+        let back: Instrument = serde_json::from_str(&s).unwrap();
+        assert_eq!(back, i);
+        assert_eq!(back.multiplier(), 100.0);
+        assert_eq!(back.underlying(), "SPY");
+    }
+}

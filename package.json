@@ -1,0 +1,20 @@
+{
+  "name": "beefmaster",
+  "private": true,
+  "license": "MIT",
+  "packageManager": "pnpm@10.28.0",
+  "scripts": {
+    "dev": "pnpm --filter desktop dev",
+    "build": "pnpm --filter desktop build",
+    "typecheck": "pnpm -r typecheck",
+    "tauri": "pnpm --filter desktop tauri",
+    "bindings": "cargo test --workspace --quiet",
+    "server": "cargo run -p bm-app --bin bm-server",
+    "preview": "pnpm --filter desktop preview",
+    "screenshots": "node scripts/screenshots.mjs",
+    "check:ui": "node scripts/check-ui.mjs"
+  },
+  "devDependencies": {
+    "playwright": "1.63.0"
+  }
+}

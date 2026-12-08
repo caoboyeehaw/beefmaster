@@ -1,0 +1,31 @@
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/caoboyeehaw/beefmaster"
+rust-version = "1.80"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+rusqlite = { version = "0.32", features = ["bundled"] }
+ts-rs = { version = "10", features = ["serde-compat", "serde-json-impl"] }
+ureq = { version = "2", features = ["json"] }
+bm-core = { path = "crates/bm-core" }
+bm-data = { path = "crates/bm-data" }
+bm-options = { path = "crates/bm-options" }
+bm-risk = { path = "crates/bm-risk" }
+bm-broker = { path = "crates/bm-broker" }
+bm-backtest = { path = "crates/bm-backtest" }
+bm-agents = { path = "crates/bm-agents" }
+bm-app = { path = "crates/bm-app" }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

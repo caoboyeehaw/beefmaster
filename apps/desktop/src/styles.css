@@ -1,0 +1,129 @@
+/* Anthro² UI. Flat and practical: square corners, 1px hairlines, no shadows, no gradients,
+   no colored accent stripes. Color is reserved for state (status, focus, the brand mark).
+   The Hive's art is 8-bit; all text uses VS Code's font stacks. */
+:root {
+  /* Surfaces and text match the Claude desktop app's dark theme (sampled by eye from
+     a screenshot; adjust here if an exact eyedropper value differs). */
+  --ink: #1f1e1d;      /* main background */
+  --panel: #1a1918;    /* sidebar / bars / dais */
+  --panel-2: #2a2927;  /* raised: hover, selected rows, inputs */
+  --panel-3: #33322f;  /* pressed / active tab */
+  --line: #3b3a37;     /* hairlines */
+  --cream: #f0eee6;    /* primary text */
+  --dim: #9c9a92;      /* secondary text */
+  --faint: #6f6d66;    /* tertiary text, disabled */
+  --coral: #d97757;    /* Claude orange: brand + primary action */
+  --coral-hi: #e8957a;
+  --clawd: #d77757;    /* every bot's body */
+  --teal: #3fa7a0;     /* verification only */
+  --teal-hi: #76d3c6;
+  --gold: #f7d154;     /* Omega's crown, "needs you" */
+  --green: #7cc46a;
+  --red: #e0645a;
+  --link: #6d9de8;
+  --focus: #d97757;
+
+  /* VS Code's workbench (UI) and default editor font stacks. */
+  --font-ui: -apple-system, BlinkMacSystemFont, "Segoe WPC", "Segoe UI", system-ui, "Ubuntu", "Droid Sans", sans-serif;
+  --font-mono: Consolas, "Courier New", Menlo, Monaco, "Droid Sans Mono", monospace;
+  --fs: 13px;
+  --fs-sm: 12px;
+  --fs-xs: 11px;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body, #root { height: 100%; margin: 0; }
+body { background: var(--ink); color: var(--cream); font: var(--fs)/1.45 var(--font-ui); -webkit-font-smoothing: antialiased; }
+button, input, select { font: inherit; color: inherit; }
+button { background: none; border: 0; cursor: pointer; padding: 0; }
+:focus-visible { outline: 1px solid var(--focus); outline-offset: -1px; }
+
+.app { display: grid; grid-template-rows: 40px 1fr 24px; height: 100%; }
+
+/* Top bar */
+.topbar { display: flex; align-items: stretch; gap: 16px; padding: 0 12px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.logo { display: flex; align-items: center; gap: 2px; font-weight: 600; font-size: 14px; letter-spacing: 0.2px; }
+.logo sup { color: var(--coral); font-size: 10px; }
+.tabs { display: flex; align-items: center; gap: 2px; }
+.tab { height: 28px; padding: 0 10px; color: var(--dim); }
+.tab:hover:not(:disabled) { color: var(--cream); background: var(--panel-2); }
+.tab.active { color: var(--cream); background: var(--panel-3); }
+.tab.soon { color: var(--faint); cursor: default; }
+.project { margin-left: auto; display: flex; gap: 8px; align-items: center; color: var(--dim); font-size: var(--fs-sm); }
+.project select { height: 26px; background: var(--ink); border: 1px solid var(--line); border-radius: 0; padding: 0 6px; }
+.project select:hover { border-color: var(--faint); }
+
+/* Main area */
+.main { display: flex; overflow: hidden; min-height: 0; }
+.stage { position: relative; flex: 1; min-width: 0; }
+.hive { position: absolute; inset: 0; display: grid; place-items: center; background: var(--ink); }
+.hive canvas { image-rendering: pixelated; display: block; }
+
+/* Chat panel */
+.chat {
+  flex: none; width: min(420px, 40%);
+  display: flex; flex-direction: column;
+  background: var(--panel); border-left: 1px solid var(--line);
+}
+.chat-head { display: flex; gap: 8px; align-items: center; height: 40px; padding: 0 8px 0 14px; border-bottom: 1px solid var(--line); }
+.chat-head .who { font-weight: 600; }
+.chat-head .meta { color: var(--dim); font-size: var(--fs-sm); }
+.icon-btn { display: grid; place-items: center; width: 26px; height: 26px; color: var(--dim); }
+.icon-btn:hover { color: var(--cream); background: var(--panel-2); }
+.chat-head .icon-btn { margin-left: auto; }
+.chat-task { display: flex; gap: 8px; align-items: center; padding: 8px 14px; color: var(--dim); font-size: var(--fs-sm); border-bottom: 1px solid var(--line); }
+.chat-task .title { color: var(--cream); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-log { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; font: var(--fs)/1.5 var(--font-mono); }
+.line { display: grid; grid-template-columns: 16px 1fr; white-space: pre-wrap; word-break: break-word; }
+.line .pfx { color: var(--faint); }
+.from-user { color: var(--cream); }
+.from-agent .pfx { color: var(--coral); }
+.from-tool { color: var(--dim); padding-left: 12px; }
+.from-system { color: var(--dim); font-style: italic; }
+.approval { display: flex; gap: 8px; align-items: center; padding: 8px 14px; border-top: 1px solid var(--line); background: var(--panel-2); }
+.approval .msg { flex: 1; color: var(--gold); font-size: var(--fs-sm); }
+.btn { height: 26px; padding: 0 12px; border: 1px solid var(--line); background: var(--ink); }
+.btn:hover { background: var(--panel-3); }
+.btn.primary { background: var(--coral); border-color: var(--coral); color: #1a1918; font-weight: 600; }
+.btn.primary:hover { background: var(--coral-hi); border-color: var(--coral-hi); }
+.chat-input { display: flex; gap: 8px; align-items: center; margin: 10px; padding: 0 10px; height: 36px; background: var(--ink); border: 1px solid var(--line); font-family: var(--font-mono); }
+.chat-input:focus-within { border-color: var(--faint); }
+.chat-input .pfx { color: var(--faint); }
+.chat-input input { flex: 1; background: none; border: 0; outline: none; }
+.chat-input input::placeholder { color: var(--faint); }
+
+/* Tree */
+.tree { position: absolute; inset: 0; display: grid; grid-template-columns: minmax(360px, 1fr) 1fr; }
+.tree-pane { overflow: auto; padding: 8px 0; border-right: 1px solid var(--line); background: var(--panel); }
+.tree-detail { overflow: auto; padding: 16px 20px; }
+.tree-detail h3 { font-size: 15px; font-weight: 600; margin: 0 0 2px; }
+.tree-detail h4 { font-size: var(--fs-xs); font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; color: var(--dim); margin: 18px 0 4px; }
+.tree-detail p, .tree-detail ul { margin: 0; }
+.tree-detail ul { padding-left: 18px; }
+.tree-detail code { font: var(--fs-sm) var(--font-mono); }
+.node { display: flex; align-items: center; gap: 6px; height: 24px; padding-right: 12px; padding-left: calc(12px + var(--depth, 0) * 16px); white-space: nowrap; cursor: default; }
+.node.agent { cursor: pointer; }
+.node.agent:hover { background: var(--panel-2); }
+.node.sel { background: var(--panel-3); }
+.node.root { font-weight: 600; }
+.node.folder { color: var(--dim); }
+.node .chev { width: 12px; color: var(--faint); font-size: 10px; text-align: center; }
+.node .count { color: var(--faint); font-size: var(--fs-xs); }
+.node .task { color: var(--dim); overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; }
+.dim { color: var(--dim); }
+.dot { width: 8px; height: 8px; flex: none; background: var(--faint); }
+.dot.a-working { background: var(--coral); }
+.dot.a-verifying { background: var(--teal); }
+.dot.a-awaiting_approval { background: var(--gold); }
+.dot.a-archived { background: var(--teal-hi); }
+.dot.a-trashed { background: var(--red); }
+.badge { flex: none; font-size: var(--fs-xs); line-height: 18px; padding: 0 6px; background: var(--panel-2); color: var(--dim); }
+.s-running, .s-assigned { color: var(--coral-hi); }
+.s-verifying, .s-awaiting_verify { color: var(--teal-hi); }
+.s-passed, .s-merged, .s-archived { color: var(--green); }
+.s-failed, .s-trashed { color: var(--red); }
+
+/* Status bar */
+.statusbar { display: flex; align-items: center; gap: 16px; padding: 0 12px; background: var(--panel); border-top: 1px solid var(--line); color: var(--dim); font-size: var(--fs-xs); }
+.statusbar .warn { color: var(--gold); }
+.statusbar .grow { flex: 1; }

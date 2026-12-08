@@ -1,0 +1,135 @@
+# Beefmaster architecture
+
+Paper-trading and backtesting desktop app. Five Claude Haiku agents research and propose
+trades; a deterministic Rust risk engine decides. **Paper only: no real-money order path exists
+or will be built.** Stack and UI rules follow [anthro-bit](https://github.com/caoboyeehaw/anthro-bit)
+(Tauri 2, Rust crates, SolidJS, flat square UI, `pnpm check:ui`).
+
+## Crates (one owner each; a crate's public API below is the contract)
+
+```
+crates/bm-core      shared types (ts-rs → apps/desktop/src/lib/bindings). Done.
+crates/bm-data      Yahoo Finance keyless client + SQLite/file cache
+crates/bm-options   BSM + American pricing, Greeks, IV solver, multi-leg payoff/risk profile
+crates/bm-risk      deterministic risk engine: pure functions, no I/O
+crates/bm-broker    paper broker: accounts, fills, positions, marks, SQLite journal
+crates/bm-backtest  event-driven backtester, metrics, strategy catalog
+crates/bm-agents    `claude` CLI adapter, 5-agent crew, 50K context rotation, blackboard
+crates/bm-app       AppService: wires crates; JSON command dispatch; bin `bm-server` (HTTP)
+apps/desktop        Tauri shell (one `call` command → AppService::dispatch) + SolidJS UI
+```
+
+Dependency direction: `bm-core` ← everything. `bm-options` ← `bm-backtest`. `bm-risk` ←
+`bm-broker`. `bm-app` depends on all. `bm-agents` does **not** depend on broker or data: the app
+hands it a JSON market context and executes the proposals it returns.
+
+## Crate APIs
+
+### bm-data
+```rust
+pub struct Yahoo { /* ureq agent, cookie+crumb, cache dir */ }
+impl Yahoo {
+    pub fn new(cache_dir: PathBuf) -> Self;
+    pub fn history(&self, symbol: &str, start: i64, end: i64, interval: &str) -> Result<Vec<Bar>>; // "1d","1h","5m"
+    pub fn quotes(&self, symbols: &[&str]) -> Result<Vec<Quote>>;
+    pub fn option_chain(&self, symbol: &str, expiry: Option<i64>) -> Result<OptionChain>;
+}
+```
+Daily history is cached on disk and only the missing tail is refetched. Quotes cached ~15 s.
+
+### bm-options
+```rust
+pub enum Style { European, American }
+pub struct PricingInput { pub spot: f64, pub strike: f64, pub t_years: f64, pub rate: f64, pub div_yield: f64, pub vol: f64, pub right: OptionRight, pub style: Style }
+pub struct Greeks { pub price: f64, pub delta: f64, pub gamma: f64, pub theta: f64 /* per day */, pub vega: f64 /* per 1 vol pt */, pub rho: f64 /* per 1% */ }
+pub fn price(i: &PricingInput) -> Greeks;
+pub fn implied_vol(target_price: f64, i: &PricingInput) -> Option<f64>;
+pub struct Leg { pub right: Option<OptionRight> /* None = stock */, pub strike: f64, pub expiry_days: f64, pub qty: f64 /* signed */, pub premium: f64, pub vol: f64 }
+pub struct RiskProfile { pub spots: Vec<f64>, pub pl_expiry: Vec<f64>, pub pl_today: Vec<f64>, pub max_profit: Option<f64>, pub max_loss: Option<f64>, pub breakevens: Vec<f64>, pub pop: f64, pub net_greeks: Greeks }
+pub fn risk_profile(legs: &[Leg], spot: f64, rate: f64, div: f64, days_forward: f64) -> RiskProfile;
+```
+(`None` = unbounded for max profit/loss.) Types exported to TS.
+
+### bm-risk
+```rust
+pub struct RiskLimits { max_position_pct: 0.05 (of equity), max_open_positions: 10, max_daily_loss_pct: 0.02, max_order_notional_pct: 0.10, allowed_symbols: Option<Vec<String>> }
+pub struct RiskContext<'a> { account: &'a Account, marks: &HashMap<String,f64> /* symbol→price */, kill_switch: bool, now: i64 }
+pub fn check(req: &OrderRequest, ctx: &RiskContext, limits: &RiskLimits) -> Vec<String>; // empty = approved
+```
+Rules (README, non-negotiable): no margin (cash after order ≥ 0 and ≥ spread max-loss
+collateral), no short stock, no naked short options (every short option leg covered by a long
+leg of the same right/underlying/expiry-or-later and qty, or by 100 shares per short call),
+position and daily-loss limits, kill switch rejects everything, halted accounts reject opens.
+
+### bm-broker
+```rust
+pub struct PaperBroker { /* rusqlite Connection */ }
+impl PaperBroker {
+    pub fn open(db_path: &Path) -> Result<Self>;          // creates 6 accounts with STARTING_CASH if new
+    pub fn accounts(&self) -> Vec<Account>;
+    pub fn account(&self, id: &str) -> Option<Account>;
+    pub fn submit(&mut self, req: OrderRequest, quotes: &MarkSource, limits: &RiskLimits) -> Order; // risk check then fill
+    pub fn mark(&mut self, quotes: &MarkSource);        // revalue positions, update equity, daily-loss halt
+    pub fn roll_day(&mut self, now: i64);               // reset day_start_equity, clear daily halts
+    pub fn set_kill_switch(&mut self, on: bool);
+    pub fn kill_switch(&self) -> bool;
+    pub fn orders(&self, account: Option<&str>, limit: usize) -> Vec<Order>;
+    pub fn journal(&self, limit: usize) -> Vec<JournalEntry>;
+    pub fn log(&mut self, kind: &str, account: Option<&str>, summary: &str, data: Value); // append journal
+    pub fn reset(&mut self);                            // fresh accounts, keeps journal
+}
+pub struct MarkSource { pub stock: HashMap<String, Quote>, pub options: HashMap<String, OptionQuote> }
+```
+Fills: buy at ask, sell at bid (stock falls back to price ± 0.01% if no bid/ask; options at
+mid if one side is 0). Commission: $0 stock, $0.65/contract. Expired options settle at intrinsic.
+
+### bm-backtest
+```rust
+pub trait Strategy { fn info(&self) -> StrategyInfo; fn on_bar(&mut self, ctx: &mut BarContext); }
+pub fn catalog() -> Vec<StrategyInfo>;
+pub fn run(req: &BacktestRequest, data: &HashMap<String, Vec<Bar>>) -> Result<BacktestResult>;
+```
+Event-driven over daily bars; signals at close of day *t* fill at open of *t+1*; uses
+`adj_close`-adjusted OHLC; commission + slippage bps; options strategies price legs with
+`bm-options` using trailing realized vol (or ^VIX when the underlying is SPY) and label results
+"synthetic option prices". Metrics: total return, CAGR, vol, Sharpe, Sortino, max DD, Calmar,
+win rate, profit factor, exposure, trades. Always returns a buy-and-hold benchmark curve.
+Catalog: every strategy in `docs/RESEARCH.md` that is backtestable on daily bars.
+
+### bm-agents
+```rust
+pub struct Crew { /* 5 agents, blackboard, token accounting */ }
+impl Crew {
+    pub fn new(state_dir: PathBuf, claude_bin: String) -> Self; // model "haiku", 50_000 ctx cap, daily budget
+    pub fn agents(&self) -> Vec<AgentInfo>;
+    pub fn blackboard(&self, limit: usize) -> Vec<BlackboardPost>;
+    pub fn run_cycle(&mut self, market_context: &Value, tools: &dyn CrewTools) -> CycleReport;
+}
+pub trait CrewTools { fn backtest(&self, req: Value) -> Value; fn catalog(&self) -> Value; }
+pub struct CycleReport { pub proposals: Vec<OrderRequest>, pub posts: Vec<BlackboardPost>, pub errors: Vec<String> }
+```
+Each agent is one `claude -p --model haiku --output-format stream-json --verbose
+[--resume <session>]` turn per step (never `--bare`, never touches login). Context tokens are
+tracked from `usage` in the stream; at ≥ 50 000 the agent writes a summary and starts a fresh
+session seeded with it. Output contract: agents reply with a fenced JSON block
+(`{"posts":[...],"backtests":[...],"orders":[...]}`); malformed output becomes an error post,
+never a panic. Cycle: researchers post ideas → requested backtests run via `CrewTools` →
+each agent proposes for its own account → agent-5 (risk-minded chair) proposes the ensemble
+order from votes.
+
+### bm-app
+`AppService::dispatch(cmd: &str, args: Value) -> Result<Value, String>` is the only API the UI
+uses. Commands: `accounts`, `orders`, `journal`, `submit_order`, `kill_switch`, `reset`,
+`quotes`, `history`, `option_chain`, `price_option`, `risk_profile`, `catalog`, `backtest`,
+`agents`, `blackboard`, `run_cycle`, `scheduler` (on/off, status). A scheduler thread runs a
+crew cycle every 15 min during US regular hours (09:30–16:00 America/New_York, Mon–Fri) and
+marks accounts every minute. `bm-server` serves `POST /api/<cmd>` on 127.0.0.1:1421 so the UI
+runs in a plain browser (dev, Playwright screenshots) against the real backend. State lives in
+`.beefmaster/` (db, cache, agent sessions).
+
+## UI (apps/desktop)
+Thinkorswim-style tabs: **Monitor** (accounts, positions, orders, journal, kill switch),
+**Trade** (quote, order ticket incl. verticals/iron condors), **Analyze** (option chain +
+calculator + risk-profile chart), **Charts** (candles + indicators), **Backtest** (run catalog
+strategies, equity vs benchmark, metrics), **Research** (strategy catalog), **Agents** (crew
+status, blackboard, small Hive panel). Flat, square, VS Code fonts, anthro-bit palette.
