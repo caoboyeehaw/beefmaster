@@ -1,0 +1,22 @@
+[package]
+name = "beefmaster-desktop"
+description = "Beefmaster desktop shell (Tauri 2)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "beefmaster_desktop"
+crate-type = ["rlib"]
+
+[[bin]]
+name = "beefmaster-desktop"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde_json.workspace = true
+bm-app.workspace = true

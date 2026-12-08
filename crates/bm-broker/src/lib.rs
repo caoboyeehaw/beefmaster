@@ -234,13 +234,28 @@ impl PaperBroker {
         }
     }
 
-    fn try_submit(
-        &mut self,
+    /// Dry run: the reasons `submit` would reject this order with (empty = it would fill).
+    /// Writes nothing.
+    pub fn check(
+        &self,
         req: &OrderRequest,
         quotes: &MarkSource,
         limits: &RiskLimits,
-    ) -> Result<Order> {
-        let at_ms = self.now_ms();
+    ) -> Vec<String> {
+        match self.evaluate(req, quotes, limits, self.now_ms()) {
+            Ok((_, _, reasons)) => reasons,
+            Err(e) => vec![format!("broker error: {e}")],
+        }
+    }
+
+    /// Account, per-leg fill prices and risk-engine reasons for an order.
+    fn evaluate(
+        &self,
+        req: &OrderRequest,
+        quotes: &MarkSource,
+        limits: &RiskLimits,
+        at_ms: i64,
+    ) -> Result<(Option<Account>, Vec<f64>, Vec<String>)> {
         let kill = self.kill_switch();
         let acct = self.load_account(&req.account)?;
 
@@ -271,6 +286,17 @@ impl PaperBroker {
             }
             Some(_) => fill_errs,
         };
+        Ok((acct, fills, reasons))
+    }
+
+    fn try_submit(
+        &mut self,
+        req: &OrderRequest,
+        quotes: &MarkSource,
+        limits: &RiskLimits,
+    ) -> Result<Order> {
+        let at_ms = self.now_ms();
+        let (acct, fills, reasons) = self.evaluate(req, quotes, limits, at_ms)?;
 
         let mut order = Order {
             id: String::new(),
@@ -960,6 +986,21 @@ mod tests {
         assert!(a.positions.is_empty());
         assert_eq!(b.journal(1)[0].kind, "reject");
         assert_eq!(b.orders(None, 1)[0].status, OrderStatus::Rejected);
+    }
+
+    #[test]
+    fn check_is_a_dry_run() {
+        let db = TmpDb::new();
+        let b = db.open();
+        let naked = order("agent-1", vec![(call(110.0), Side::Sell, 1.0)]);
+        assert!(b
+            .check(&naked, &quotes(105.0), &limits())
+            .iter()
+            .any(|r| r.contains("naked")));
+        let ok = order("agent-1", vec![(stock_inst("SPY"), Side::Buy, 1.0)]);
+        assert!(b.check(&ok, &quotes(105.0), &limits()).is_empty());
+        assert!(b.orders(None, 10).is_empty());
+        assert_eq!(b.account("agent-1").unwrap().cash, STARTING_CASH);
     }
 
     #[test]

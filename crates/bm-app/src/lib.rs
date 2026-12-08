@@ -157,9 +157,17 @@ impl AppService {
                 to_value(self.submit(req))
             }
             "kill_switch" => {
-                let on: bool = arg(a, "on")?;
-                self.set_kill_switch(on);
-                Ok(json!({ "kill_switch": on }))
+                // No `on` = read the current state.
+                if let Some(on) = opt_arg::<bool>(a, "on")? {
+                    self.set_kill_switch(on);
+                }
+                Ok(json!({ "on": self.broker().kill_switch() }))
+            }
+            "check_order" => {
+                let req: OrderRequest = arg(a, "request")?;
+                let marks =
+                    market::mark_source(&self.yahoo, req.legs.iter().map(|l| &l.instrument));
+                to_value(self.broker().check(&req, &marks, &self.limits))
             }
             "reset" => {
                 self.broker().reset();
@@ -173,11 +181,14 @@ impl AppService {
             "history" => {
                 let symbol: String = arg(a, "symbol")?;
                 let interval: String = opt_arg(a, "interval")?.unwrap_or_else(|| "1d".into());
-                let days: i64 = opt_arg(a, "days")?.unwrap_or(365);
-                let end = now();
+                let end: i64 = opt_arg(a, "end")?.unwrap_or_else(now);
+                let start: i64 = match opt_arg(a, "start")? {
+                    Some(s) => s,
+                    None => end - opt_arg::<i64>(a, "days")?.unwrap_or(365) * 86_400,
+                };
                 let bars = self
                     .yahoo
-                    .history(&symbol, end - days * 86_400, end, &interval)
+                    .history(&symbol, start, end, &interval)
                     .map_err(|e| e.to_string())?;
                 to_value(bars)
             }
@@ -191,11 +202,15 @@ impl AppService {
                 )
             }
             "price_option" => {
-                let input: bm_options::PricingInput = arg(a, "input")?;
-                let g = bm_options::price(&input);
+                // Args are the PricingInput itself, or `{ input, target_price? }`.
+                let input: bm_options::PricingInput = match a.get("input") {
+                    Some(_) => arg(a, "input")?,
+                    None => serde_json::from_value(a.clone()).map_err(|e| e.to_string())?,
+                };
                 let target: Option<f64> = opt_arg(a, "target_price")?;
-                let iv = target.and_then(|p| bm_options::implied_vol(p, &input));
-                Ok(json!({ "greeks": g, "implied_vol": iv }))
+                let mut out = to_value(bm_options::price(&input))?;
+                out["implied_vol"] = json!(target.and_then(|p| bm_options::implied_vol(p, &input)));
+                Ok(out)
             }
             "risk_profile" => {
                 let legs: Vec<bm_options::Leg> = arg(a, "legs")?;
@@ -225,7 +240,11 @@ impl AppService {
                 self.run_solo(&agent, task.as_deref())
             }
             "scheduler" => {
-                if let Some(on) = opt_arg::<bool>(a, "on")? {
+                let on = match opt_arg::<bool>(a, "on")? {
+                    Some(v) => Some(v),
+                    None => opt_arg::<bool>(a, "enabled")?,
+                };
+                if let Some(on) = on {
                     self.sched().on = on;
                     self.broker().log(
                         "system",
@@ -234,7 +253,7 @@ impl AppService {
                         Value::Null,
                     );
                 }
-                Ok(self.status())
+                Ok(self.scheduler_status())
             }
             other => Err(format!("unknown command `{other}`")),
         }
@@ -256,6 +275,20 @@ impl AppService {
             "last_report": s.last_report,
             "mirror": if self.mirror.enabled() { "alpaca-paper" } else { "off (no APCA keys)" },
             "data": "Yahoo Finance (keyless, may be delayed)",
+        })
+    }
+
+    /// Shape the UI's scheduler badge reads.
+    fn scheduler_status(&self) -> Value {
+        let t = now();
+        let s = self.sched();
+        json!({
+            "enabled": s.on,
+            "running": s.running,
+            "market_open": clock::market_open(t),
+            "last_run_ms": s.last_cycle.map(|c| c * 1000),
+            "next_run_ms": s.last_cycle.map_or(t, |c| c + CYCLE_MINUTES * 60) * 1000,
+            "cycle_minutes": CYCLE_MINUTES,
         })
     }
 
@@ -414,9 +447,9 @@ impl AppService {
             Ok(v) => {
                 s.last_report = Some(json!({
                     "at": now(),
-                    "proposals": v["report"]["proposals"].as_array().map_or(0, Vec::len),
+                    "proposals": v["proposals"].as_array().map_or(0, Vec::len),
                     "filled": v["orders"].as_array().map_or(0, |o| o.iter().filter(|x| x["status"] == "filled").count()),
-                    "errors": v["report"]["errors"],
+                    "errors": v["errors"],
                 }));
                 s.last_error = None;
             }
@@ -435,7 +468,7 @@ impl AppService {
             self.sched().agents = crew.agents();
             drop(crew);
             self.log_cycle("crew cycle", &report, &orders);
-            Ok(json!({ "report": report, "orders": orders }))
+            Ok(cycle_json(&report, &orders))
         })();
         self.finish(&out);
         out
@@ -457,7 +490,7 @@ impl AppService {
             self.sched().agents = crew.agents();
             drop(crew);
             self.log_cycle(&format!("solo turn ({agent})"), &report, &orders);
-            Ok(json!({ "report": report, "orders": orders }))
+            Ok(cycle_json(&report, &orders))
         })();
         self.finish(&out);
         out
@@ -516,6 +549,13 @@ impl AppService {
             std::thread::sleep(Duration::from_secs(20));
         });
     }
+}
+
+/// A `CycleReport` plus the orders its proposals became.
+fn cycle_json(report: &CycleReport, orders: &[Order]) -> Value {
+    let mut v = serde_json::to_value(report).unwrap_or_else(|_| json!({}));
+    v["orders"] = serde_json::to_value(orders).unwrap_or(Value::Null);
+    v
 }
 
 fn legs_text(r: &OrderRequest) -> String {

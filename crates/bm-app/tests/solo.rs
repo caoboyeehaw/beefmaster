@@ -93,9 +93,9 @@ fn real_haiku_makes_one_stock_trade() {
     let out = app.run_solo("agent-1", None).expect("solo turn");
     eprintln!("{}", serde_json::to_string_pretty(&out).unwrap());
     assert!(
-        out["report"]["errors"].as_array().is_none_or(Vec::is_empty),
+        out["errors"].as_array().is_none_or(Vec::is_empty),
         "agent errors: {}",
-        out["report"]["errors"]
+        out["errors"]
     );
     check_trade(&app, &out, "agent-1");
 }

@@ -1,0 +1,63 @@
+import { createSignal } from "solid-js";
+import { call, online } from "./backend";
+import type { Account, Quote, SchedulerStatus, TicketLeg } from "./types";
+
+export const TABS = ["Monitor", "Trade", "Analyze", "Charts", "Backtest", "Research", "Agents"] as const;
+export type Tab = (typeof TABS)[number];
+
+export const [tab, setTab] = createSignal<Tab>("Monitor");
+export const [accounts, setAccounts] = createSignal<Account[]>([]);
+export const [accountId, setAccountId] = createSignal("ensemble");
+export const [killOn, setKillOn] = createSignal(false);
+export const [scheduler, setScheduler] = createSignal<SchedulerStatus | null>(null);
+export const [marketQuote, setMarketQuote] = createSignal<Quote | null>(null);
+
+/** Symbol shared by Trade, Analyze and Charts. */
+export const [symbol, setSymbol] = createSignal("SPY");
+/** The multi-leg strategy being built (Analyze chain clicks, Trade templates). */
+export const [legs, setLegs] = createSignal<TicketLeg[]>([]);
+/** "Backtest this" hand-off from Research. */
+export const [backtestSeed, setBacktestSeed] = createSignal<string | null>(null);
+
+export const account = () => accounts().find((a) => a.id === accountId());
+
+export async function refresh() {
+  const [acc, kill, sch, q] = await Promise.allSettled([
+    call<Account[]>("accounts"),
+    call<{ on: boolean }>("kill_switch", {}),
+    call<SchedulerStatus>("scheduler", {}),
+    call<Quote[]>("quotes", { symbols: ["SPY"] }),
+  ]);
+  if (acc.status === "fulfilled") setAccounts(acc.value);
+  if (kill.status === "fulfilled") setKillOn(kill.value.on);
+  if (sch.status === "fulfilled") setScheduler(sch.value);
+  if (q.status === "fulfilled") setMarketQuote(q.value[0] ?? null);
+}
+
+export async function toggleKill() {
+  const next = !killOn();
+  if (next && !window.confirm("Engage KILL SWITCH? Every order is rejected until it is released.")) return;
+  const r = await call<{ on: boolean }>("kill_switch", { on: next });
+  setKillOn(r.on);
+  void refresh();
+}
+
+let timer: number | undefined;
+export function startPolling(ms = 5000) {
+  void refresh();
+  timer = window.setInterval(() => void refresh(), ms);
+  return () => window.clearInterval(timer);
+}
+export { online };
+
+export const [catalog, setCatalog] = createSignal<import("./types").StrategyInfo[]>([]);
+export const [catalogError, setCatalogError] = createSignal("");
+let catalogLoading = false;
+/** Load the strategy catalog once (retries on the next call after a failure). */
+export async function loadCatalog() {
+  if (catalog().length || catalogLoading) return;
+  catalogLoading = true;
+  try { setCatalog(await call<import("./types").StrategyInfo[]>("catalog")); setCatalogError(""); }
+  catch (e) { setCatalogError(e instanceof Error ? e.message : String(e)); }
+  catalogLoading = false;
+}
