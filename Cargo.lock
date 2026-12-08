@@ -60,6 +60,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "bm-alpaca"
+version = "0.1.0"
+dependencies = [
+ "bm-core",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "ureq",
+]
+
+[[package]]
 name = "bm-app"
 version = "0.1.0"
 dependencies = [
