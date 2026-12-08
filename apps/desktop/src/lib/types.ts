@@ -78,23 +78,26 @@ export interface RiskProfile {
   max_profit: number | null; max_loss: number | null; breakevens: number[]; pop: number; net_greeks: Greeks;
 }
 
-// bm-backtest (shapes proposed by the UI; see hand-over note)
-export interface ParamSpec { key: string; label: string; default: number; min?: number; max?: number; step?: number }
+// bm-backtest (mirrors ./bindings, with i64 timestamps as number)
+export interface ParamSpec { key: string; label: string; default: number; min: number; max: number }
 export interface StrategyInfo {
-  id: string; name: string; category: string; citation: string; description: string;
-  rules: string[]; params: ParamSpec[]; default_symbols?: string[]; synthetic_options?: boolean;
+  id: string; name: string; category: "equity" | "options"; citation: string; description: string;
+  params: ParamSpec[]; required_symbols: string[]; optional_symbols: string[];
+  min_symbols: number; max_symbols: number; synthetic_options: boolean;
 }
 export interface BacktestRequest {
   strategy: string; params: Record<string, number>; symbols: string[];
-  start: number; end: number; starting_cash: number;
+  start: number | null; end: number | null; initial_cash: number;
 }
-export interface EquityPoint { t: number; equity: number; benchmark: number }
-export interface BacktestTrade {
-  t: number; symbol: string; side: string; qty: number; price: number; pnl: number | null; note?: string;
+export interface Metrics {
+  total_return: number; cagr: number; vol: number; sharpe: number; sortino: number; max_drawdown: number;
+  calmar: number; win_rate: number | null; profit_factor: number | null; exposure: number; trades: number;
 }
+export interface TradeRecord { symbol: string; label: string; entry_t: number; exit_t: number; pnl: number; ret: number; open: boolean }
 export interface BacktestResult {
-  strategy: string; symbols: string[];
-  equity: EquityPoint[]; metrics: Record<string, number>; trades: BacktestTrade[]; notes?: string[];
+  strategy: string; name: string; symbols: string[]; benchmark_symbol: string; synthetic_option_prices: boolean;
+  t: number[]; equity: number[]; benchmark: number[]; drawdown: number[];
+  metrics: Metrics; benchmark_metrics: Metrics; trades: TradeRecord[]; notes: string[];
 }
 
 export interface SchedulerStatus {

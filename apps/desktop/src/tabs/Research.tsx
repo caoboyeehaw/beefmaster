@@ -14,7 +14,7 @@ export function Research() {
               <div class="card-h"><b>{s.name}</b><span class="badge">{s.category}</span></div>
               <div class="cite">{s.citation}</div>
               <p>{s.description}</p>
-              <ul><For each={s.rules}>{(r) => <li>{r}</li>}</For></ul>
+              <div class="dim">symbols: {s.required_symbols.join(", ")}{s.params.length ? ` · params: ${s.params.map((p) => `${p.label} ${p.default}`).join(", ")}` : ""}</div>
               <Show when={s.synthetic_options}><div class="note">uses synthetic option prices</div></Show>
               <button class="btn" data-testid={`backtest-this-${s.id}`} onClick={() => { setBacktestSeed(s.id); setTab("Backtest"); }}>Backtest this</button>
             </article>

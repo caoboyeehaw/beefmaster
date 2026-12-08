@@ -37,11 +37,13 @@ export async function call<T>(cmd: string, args: Record<string, unknown> = {}): 
       const text = await res.text();
       let body: unknown = text;
       try { body = JSON.parse(text); } catch { /* keep text */ }
-      if (!res.ok) {
-        const msg = typeof body === "string" ? body : ((body as { error?: string })?.error ?? JSON.stringify(body));
+      // bm-server replies `{ "ok": value }` or `{ "error": message }`.
+      const env = (typeof body === "object" && body !== null ? body : {}) as { ok?: T; error?: string };
+      if (!res.ok || env.error !== undefined || !("ok" in env)) {
+        const msg = env.error ?? (typeof body === "string" ? body : JSON.stringify(body));
         throw new Error(msg || `HTTP ${res.status}`);
       }
-      out = body as T;
+      out = env.ok as T;
     }
     setOnline(true);
     return out;

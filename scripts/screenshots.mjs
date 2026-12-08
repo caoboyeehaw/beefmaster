@@ -31,9 +31,9 @@ const fail = (msg) => {
 };
 const shot = (name) => page.screenshot({ path: `${OUT}/${name}.png` });
 const T = (id) => `[data-testid="${id}"]`;
-const must = async (sel, timeout = 20000) => {
+const must = async (sel, timeout = 20000, state = "visible") => {
   try {
-    await page.waitForSelector(sel, { timeout });
+    await page.waitForSelector(sel, { timeout, state });
     return true;
   } catch {
     fail(`timeout waiting for ${sel}`);
@@ -75,10 +75,18 @@ const tabs = {
     await page.waitForTimeout(800);
   },
   backtest: async () => {
-    await must(T("strategy-select") + " option");
-    await page.click(T("run-backtest"));
-    await must(T("metrics-table") + " tbody tr", 180000);
-    await must(T("equity-chart") + " polyline");
+    // <option>s inside a closed <select> are never "visible".
+    await must(T("strategy-select") + " option", 20000, "attached");
+    // Three catalog strategies, one of them options; one screenshot each, then the default view.
+    for (const id of ["golden_cross", "dual_momentum", "iron_condor"]) {
+      await page.selectOption(T("strategy-select"), id);
+      await page.click(T("run-backtest"));
+      await must(T("metrics-table") + " tbody tr", 180000);
+      await must(T("equity-chart") + " polyline");
+      await page.waitForTimeout(300);
+      await shot(`backtest-${id}`);
+      console.log("captured backtest", id);
+    }
   },
   research: async () => {
     await must(T("catalog-cards") + " article");

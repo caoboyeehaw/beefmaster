@@ -195,11 +195,7 @@ impl AppService {
             "option_chain" => {
                 let symbol: String = arg(a, "symbol")?;
                 let expiry: Option<i64> = opt_arg(a, "expiry")?;
-                to_value(
-                    self.yahoo
-                        .option_chain(&symbol, expiry)
-                        .map_err(|e| e.to_string())?,
-                )
+                to_value(self.option_chain(&symbol, expiry)?)
             }
             "price_option" => {
                 // Args are the PricingInput itself, or `{ input, target_price? }`.
@@ -346,6 +342,32 @@ impl AppService {
                 };
                 self.broker().log("kill_switch", None, &msg, Value::Null);
             }
+        }
+    }
+
+    /// Chain for an expiry; with none given, the nearest expiry that has not finished trading
+    /// (Yahoo's default is today's, which is useless after the close).
+    pub fn option_chain(
+        &self,
+        symbol: &str,
+        expiry: Option<i64>,
+    ) -> Result<bm_core::OptionChain, String> {
+        let chain = self
+            .yahoo
+            .option_chain(symbol, expiry)
+            .map_err(|e| e.to_string())?;
+        if expiry.is_some() {
+            return Ok(chain);
+        }
+        // Expiry stamps are 00:00 UTC of the expiry date; trading ends 16:00 New York that day.
+        let t = now();
+        let live = |e: i64| e + 20 * 3600 > t + 3600;
+        match chain.expiries.iter().copied().find(|e| live(*e)) {
+            Some(e) if e != chain.expiry => self
+                .yahoo
+                .option_chain(symbol, Some(e))
+                .map_err(|e| e.to_string()),
+            _ => Ok(chain),
         }
     }
 

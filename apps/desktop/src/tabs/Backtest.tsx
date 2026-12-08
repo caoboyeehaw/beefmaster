@@ -3,9 +3,9 @@ import { LineChart } from "../components/SvgCharts";
 import { call } from "../lib/backend";
 import { dateStr, dayTs, num, pct, pnlClass, usd } from "../lib/fmt";
 import { backtestSeed, catalog, catalogError, loadCatalog, setBacktestSeed } from "../lib/store";
-import type { BacktestRequest, BacktestResult } from "../lib/types";
+import type { BacktestRequest, BacktestResult, Metrics } from "../lib/types";
 
-const METRICS: [string, string, (v: number) => string][] = [
+const METRICS: [keyof Metrics, string, (v: number) => string][] = [
   ["total_return", "Total return", (v) => pct(v)], ["cagr", "CAGR", (v) => pct(v)], ["vol", "Volatility", (v) => pct(v)],
   ["sharpe", "Sharpe", (v) => num(v)], ["sortino", "Sortino", (v) => num(v)], ["max_drawdown", "Max drawdown", (v) => pct(v)],
   ["calmar", "Calmar", (v) => num(v)], ["win_rate", "Win rate", (v) => pct(v)], ["profit_factor", "Profit factor", (v) => num(v)],
@@ -29,7 +29,7 @@ export function Backtest() {
     const s = catalog().find((x) => x.id === id);
     setSid(id);
     setParams(Object.fromEntries((s?.params ?? []).map((p) => [p.key, p.default])));
-    if (s?.default_symbols?.length) setSymbols(s.default_symbols.join(","));
+    if (s?.required_symbols.length) setSymbols(s.required_symbols.join(","));
     setResult(null);
   };
   createEffect(on([catalog, backtestSeed], () => {
@@ -42,17 +42,17 @@ export function Backtest() {
 
   const run = async () => {
     setBusy(true); setError(""); setResult(null);
-    const req: BacktestRequest = { strategy: sid(), params: params(), symbols: symbols().split(/[\s,]+/).filter(Boolean).map((s) => s.toUpperCase()), start: dayTs(start()), end: dayTs(end()), starting_cash: cash() };
+    const req: BacktestRequest = { strategy: sid(), params: params(), symbols: symbols().split(/[\s,]+/).filter(Boolean).map((s) => s.toUpperCase()), start: dayTs(start()), end: dayTs(end()), initial_cash: cash() };
     try { setResult(await call<BacktestResult>("backtest", { request: req })); } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     setBusy(false);
   };
   const series = () => {
     const r = result();
     if (!r) return [];
-    const xs = r.equity.map((p) => p.t);
+    const xs = r.t;
     return [
-      { name: "Strategy", color: "var(--coral)", xs, ys: r.equity.map((p) => p.equity) },
-      { name: "Buy & hold", color: "var(--dim)", xs, ys: r.equity.map((p) => p.benchmark), dash: "4 3" },
+      { name: "Strategy", color: "var(--coral)", xs, ys: r.equity },
+      { name: `Buy & hold ${r.benchmark_symbol}`, color: "var(--dim)", xs, ys: r.benchmark, dash: "4 3" },
     ];
   };
 
@@ -69,7 +69,7 @@ export function Backtest() {
           </label>
           <Show when={info()}><div class="dim small">{info()!.description}</div></Show>
           <For each={info()?.params ?? []}>
-            {(p) => <label>{p.label}<input type="number" step={p.step ?? "any"} min={p.min} max={p.max} data-testid={`param-${p.key}`} value={params()[p.key] ?? p.default} onInput={(e) => setParams({ ...params(), [p.key]: Number(e.currentTarget.value) })} /></label>}
+            {(p) => <label>{p.label}<input type="number" step="any" min={p.min} max={p.max} data-testid={`param-${p.key}`} value={params()[p.key] ?? p.default} onInput={(e) => setParams({ ...params(), [p.key]: Number(e.currentTarget.value) })} /></label>}
           </For>
           <label>Symbols<input data-testid="bt-symbols" value={symbols()} onInput={(e) => setSymbols(e.currentTarget.value)} /></label>
           <label>Start<input type="date" data-testid="bt-start" value={start()} onInput={(e) => setStart(e.currentTarget.value)} /></label>
@@ -83,23 +83,28 @@ export function Backtest() {
       <section class="pane wide">
         <h3>Equity vs buy & hold <Show when={result()}><span class="dim">{result()!.symbols.join(", ")}</span></Show></h3>
         <LineChart series={series()} testid="equity-chart" yfmt={(v) => usd(v, 0)} />
-        <Show when={result()?.notes?.length}><div class="note">{result()!.notes!.join(" · ")}</div></Show>
+        <Show when={result()?.synthetic_option_prices}><div class="note">synthetic option prices (Black-Scholes on VIX / realized vol): no free historical chains</div></Show>
+        <Show when={result()?.notes?.length}><div class="note">{result()!.notes.join(" · ")}</div></Show>
         <Show when={!result() && !busy()}><div class="empty">run a strategy to see results</div></Show>
         <Show when={result()}>
           {(r) => (
             <div class="bt-lower">
               <table class="grid" data-testid="metrics-table">
-                <thead><tr><th>Metric</th><th class="r">Value</th></tr></thead>
+                <thead><tr><th>Metric</th><th class="r" colSpan={2}>Value</th></tr></thead>
                 <tbody>
-                  <For each={METRICS.filter((m) => r().metrics[m[0]] != null)}>{([k, label, f]) => <tr><td>{label}</td><td class="r">{f(r().metrics[k])}</td></tr>}</For>
+                  <tr><th></th><th class="r">Strategy</th><th class="r">{r().benchmark_symbol}</th></tr>
+                  <For each={METRICS}>{([k, label, f]) => {
+                    const cell = (m: Metrics) => (m[k] == null ? "—" : f(m[k] as number));
+                    return <tr><td>{label}</td><td class="r">{cell(r().metrics)}</td><td class="r dim">{cell(r().benchmark_metrics)}</td></tr>;
+                  }}</For>
                 </tbody>
               </table>
               <div class="scroll tall">
                 <table class="grid" data-testid="trades-table">
-                  <thead><tr><th>Date</th><th>Symbol</th><th>Side</th><th class="r">Qty</th><th class="r">Price</th><th class="r">P/L</th></tr></thead>
+                  <thead><tr><th>Entry</th><th>Exit</th><th>Symbol</th><th>Type</th><th class="r">Return</th><th class="r">P/L</th></tr></thead>
                   <tbody>
                     <For each={r().trades} fallback={<tr><td colSpan={6} class="empty">no trades</td></tr>}>
-                      {(t) => <tr title={t.note}><td>{dateStr(t.t)}</td><td>{t.symbol}</td><td>{t.side}</td><td class="r">{num(t.qty, 0)}</td><td class="r">{num(t.price)}</td><td class={`r ${pnlClass(t.pnl ?? 0)}`}>{t.pnl == null ? "" : usd(t.pnl)}</td></tr>}
+                      {(t) => <tr><td>{dateStr(t.entry_t)}</td><td>{t.open ? "open" : dateStr(t.exit_t)}</td><td>{t.symbol}</td><td>{t.label}</td><td class={`r ${pnlClass(t.ret)}`}>{pct(t.ret)}</td><td class={`r ${pnlClass(t.pnl)}`}>{usd(t.pnl)}</td></tr>}
                     </For>
                   </tbody>
                 </table>
