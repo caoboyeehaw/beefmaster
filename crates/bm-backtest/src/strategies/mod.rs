@@ -1,0 +1,114 @@
+//! The strategy catalog. Each entry is a `Def`: a `StrategyInfo` plus a builder.
+
+mod equity;
+mod options;
+
+use crate::engine::{Params, Strategy};
+use crate::types::{BacktestError, ParamSpec, Result, StrategyCategory, StrategyInfo};
+use std::collections::HashMap;
+
+pub(crate) struct Def {
+    pub info: fn() -> StrategyInfo,
+    pub build: fn(Params) -> Box<dyn Strategy>,
+}
+
+pub(crate) fn defs() -> Vec<Def> {
+    let mut d = equity::defs();
+    d.extend(options::defs());
+    d
+}
+
+pub(crate) fn p(key: &str, label: &str, default: f64, min: f64, max: f64) -> ParamSpec {
+    ParamSpec {
+        key: key.into(),
+        label: label.into(),
+        default,
+        min,
+        max,
+    }
+}
+
+/// Builder for catalog entries: `(id, name, citation, description)`.
+pub(crate) struct Meta {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub citation: &'static str,
+    pub description: &'static str,
+}
+
+pub(crate) fn equity_info(
+    m: Meta,
+    params: Vec<ParamSpec>,
+    symbols: &[&str],
+    min_max: (u32, u32),
+) -> StrategyInfo {
+    make_info(m, StrategyCategory::Equity, params, symbols, min_max)
+}
+
+pub(crate) fn options_info(m: Meta, params: Vec<ParamSpec>) -> StrategyInfo {
+    make_info(m, StrategyCategory::Options, params, &["SPY"], (1, 1))
+}
+
+fn make_info(
+    m: Meta,
+    category: StrategyCategory,
+    params: Vec<ParamSpec>,
+    symbols: &[&str],
+    (min_symbols, max_symbols): (u32, u32),
+) -> StrategyInfo {
+    let options = category == StrategyCategory::Options;
+    StrategyInfo {
+        id: m.id.into(),
+        name: m.name.into(),
+        category,
+        citation: m.citation.into(),
+        description: m.description.into(),
+        params,
+        required_symbols: symbols.iter().map(|s| s.to_string()).collect(),
+        optional_symbols: if options {
+            vec!["^VIX".into(), "^IRX".into()]
+        } else {
+            vec!["^IRX".into()]
+        },
+        min_symbols,
+        max_symbols,
+        synthetic_options: options,
+    }
+}
+
+pub fn catalog() -> Vec<StrategyInfo> {
+    defs().iter().map(|d| (d.info)()).collect()
+}
+
+/// Validate `overrides` against the strategy's parameter specs and merge with defaults.
+pub(crate) fn resolve(
+    id: &str,
+    overrides: &HashMap<String, f64>,
+) -> Result<(StrategyInfo, Box<dyn Strategy>)> {
+    let def = defs()
+        .into_iter()
+        .find(|d| (d.info)().id == id)
+        .ok_or_else(|| BacktestError::UnknownStrategy(id.to_string()))?;
+    let info = (def.info)();
+    if let Some(k) = overrides
+        .keys()
+        .find(|k| !info.params.iter().any(|p| &p.key == *k))
+    {
+        return Err(BacktestError::InvalidParam {
+            key: k.clone(),
+            reason: "unknown parameter".into(),
+        });
+    }
+    let mut values = HashMap::new();
+    for spec in &info.params {
+        let v = overrides.get(&spec.key).copied().unwrap_or(spec.default);
+        if !v.is_finite() || v < spec.min || v > spec.max {
+            return Err(BacktestError::InvalidParam {
+                key: spec.key.clone(),
+                reason: format!("{v} is outside [{}, {}]", spec.min, spec.max),
+            });
+        }
+        values.insert(spec.key.clone(), v);
+    }
+    Ok((info, (def.build)(Params(values))))
+}

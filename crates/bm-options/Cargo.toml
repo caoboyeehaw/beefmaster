@@ -1,0 +1,11 @@
+[package]
+name = "bm-options"
+description = "Black-Scholes-Merton and American option pricing, Greeks, implied vol, multi-leg risk profiles."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+bm-core.workspace = true
+serde.workspace = true
+ts-rs.workspace = true
