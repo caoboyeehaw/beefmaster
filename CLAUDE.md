@@ -1,0 +1,21 @@
+# Beefmaster, agent instructions
+
+Be concise. Do the work, prove it, stop. Read `docs/ARCHITECTURE.md` first.
+
+## Rules
+- Paper money only. Never add a real-money order path or a live broker host. `bm-alpaca` talks to Alpaca's paper host only (a test enforces it).
+- Risk limits live in `bm-risk` code, never in prompts. Every order goes through `PaperBroker::submit`.
+- `bm-agents` never calls the broker or sees credentials; it returns proposals.
+- Never pass `--bare` to `claude`; never implement or proxy Claude login.
+- Shared Rust types derive `ts_rs::TS` + `#[ts(export)]`; `cargo test` regenerates `apps/desktop/src/lib/bindings` (never hand-edit).
+- The UI reaches Rust only through `AppService::dispatch` (Tauri `call`, or `bm-server` `POST /api/<cmd>` returning `{ok}` / `{error}`).
+- UI is flat and square, VS Code fonts, no shadows, no left stripes: `pnpm check:ui`.
+
+## Verify before you say done
+```bash
+cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
+```
+```bash
+pnpm typecheck && pnpm check:ui && pnpm build
+```
+UI changes: run `bm-server` + `pnpm preview`, then `pnpm screenshots` and look at `docs/screenshots/`.

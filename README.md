@@ -1,52 +1,142 @@
 # Beefmaster
 
-**An automated stock trader steered by an ensemble of large language models, kept on a short
-leash by deterministic risk rules.**
+**A paper-trading and backtesting desk where five Claude Haiku agents research, backtest and
+trade together, and a deterministic risk engine has the final say.**
 
-> **Status: vision only. No trading code exists yet.**
-> Beefmaster will be built with [Anthro²](https://github.com/caoboyeehaw/anthro-bit), our graphical
-> multi-agent coding harness, once Anthro² is ready. This repo holds the intent and the design
-> constraints so the build starts from a clear contract.
->
-> **Not financial advice.** This is an experimental personal project. Markets can lose you
-> money quickly; automated systems can lose it faster. Paper trading comes first, and it may stay
-> that way.
+Thinkorswim-style desktop app (Tauri 2 + Rust + SolidJS), built with the same layout and flat UI
+rules as [Anthro²](https://github.com/caoboyeehaw/anthro-bit).
 
-## The idea
-- Several LLMs from **different providers and open-source models** independently form a view
-  on a ticker from the same data snapshot.
-- Their proposals are **compared, not averaged**: disagreement lowers confidence instead of
-  being smoothed away.
-- A separate, **fresh-context verifier model** checks each proposed order against the data and
-  the rules before it can be submitted (the same verification discipline Anthro² uses for code).
-- A **deterministic risk engine**, plain code with no LLM in it, has the final say: position
-  limits, loss limits, no margin, a kill switch. The LLMs propose; the rules dispose.
-- Every decision, prompt, model version, data snapshot and outcome is **journaled**, so
-  strategies can be evaluated honestly.
+> **Paper money only.** Six in-app paper accounts ($100,000 each: `agent-1`…`agent-5` and a shared
+> `ensemble`) trade against live Yahoo Finance quotes. There is no real-money order path in this
+> code. An optional parity mirror copies fills to an **Alpaca paper** account and can only talk to
+> Alpaca's paper host. **Not financial advice.**
 
-## Hard rules (inherited from the 2023 plan, still non-negotiable)
-1. **Paper first.** Paper stocks → small real stocks → (much later, maybe) defined-risk options.
-2. **Never margin.** No naked short options, no borrowed money. Options only as defined-risk spreads.
-3. **Kill switch.** One action halts all trading and cancels open orders, from desktop or phone.
-4. **Limits in code, not prompts.** Max position size, max daily loss, max open orders, and
-   allowed tickers are enforced by the risk engine and can't be argued with.
+![Backtest: iron condor vs buy-and-hold SPY](docs/screenshots/backtest-iron_condor.png)
 
-## Planned stack
-Tauri desktop dashboard (Rust + TypeScript) · Cloudflare Workers, Durable Objects, D1 and Cron
-Triggers for the always-on market loop · Cloudflare AI Gateway for multi-provider LLM calls
-(caching, spend limits, logs) · Workers AI and local models for cheap passes · Alpaca for market
-data and paper and live brokerage · TA indicators for features.
+| Monitor | Analyze (chain, calculator, risk profile) | Agents (crew, blackboard, Hive) |
+|---|---|---|
+| ![](docs/screenshots/monitor.png) | ![](docs/screenshots/analyze.png) | ![](docs/screenshots/agents.png) |
+| **Trade** | **Charts** | **Research** |
+| ![](docs/screenshots/trade.png) | ![](docs/screenshots/charts.png) | ![](docs/screenshots/research.png) |
 
-See [docs/VISION.md](docs/VISION.md), [docs/ARCHITECTURE-SKETCH.md](docs/ARCHITECTURE-SKETCH.md)
-and [docs/ROADMAP.md](docs/ROADMAP.md).
+## What it does
 
-The combined plan for both projects (decisions, research, phases, handover) lives in
-[anthro-bit/masterplan.md](https://github.com/caoboyeehaw/anthro-bit/blob/main/masterplan.md).
+- **Paper broker** (`bm-broker`): accounts, multi-leg atomic fills (buy at ask, sell at bid,
+  $0.65/contract), positions, marks, realized/unrealized P&L, expiry settlement, append-only
+  SQLite journal.
+- **Risk engine** (`bm-risk`), plain Rust, no LLM: no margin, no short stock, short calls only
+  covered (shares or a long call), short puts only cash-secured, max position 5% of equity, max
+  order notional 10%, max 10 positions, 2% daily loss halts the account, kill switch rejects
+  everything. Agents propose; the rules dispose.
+- **Market data** (`bm-data`): keyless Yahoo Finance history, quotes and option chains, cached
+  locally (daily history refetches only the missing tail).
+- **Backtester** (`bm-backtest`): event-driven over daily bars, signal at close *t*, fill at open
+  *t+1*, adjusted prices, commission and slippage, a test proving future bars are invisible.
+  Metrics: total return, CAGR, vol, Sharpe, Sortino, max drawdown, Calmar, win rate, profit factor,
+  exposure, trades, always against buy-and-hold.
+- **Research catalog**: 24 strategies with citations, from [docs/RESEARCH.md](docs/RESEARCH.md):
+  buy-and-hold, equal weight, 60/40, permanent portfolio, Faber GTAA, dual momentum, risk parity,
+  volatility targeting, golden cross, MACD, Donchian/Turtle, time-series momentum, sector rotation,
+  RSI(2), Bollinger reversion, turn-of-month, sell-in-May, covered call, cash-secured put, bull put
+  spread, iron condor, collar, protective put, long straddle. Option strategies use synthetic
+  Black-Scholes prices (VIX or realized vol), because there are no free historical option chains,
+  and every such result says so.
+- **Options** (`bm-options`): Black-Scholes-Merton with dividends, American pricing, all Greeks,
+  implied vol, multi-leg risk profile (P&L at expiry and today, breakevens, max P/L, POP). Checked
+  against Hull's textbook values (`cargo test -p bm-options reference_values`).
+- **Five Haikus** (`bm-agents`): Mo (momentum), Rev (mean reversion), Vega (options), Maya
+  (macro), and a risk-minded Chair who also trades the ensemble account. They run through **your
+  own logged-in `claude` CLI** (`--model haiku`, stream-json; never `--bare`; the app never
+  touches your login). Each agent's context is capped at 50K tokens and rotated with a summary. A
+  shared blackboard carries ideas, backtest results, proposals, votes and fill/reject verdicts. A
+  daily token budget (400K, crew-wide) pauses them.
+- **Scheduler**: a crew cycle every 15 minutes during US regular hours (09:30–16:00 New York,
+  Mon–Fri), marks every minute, daily-loss window rolls each trading day.
+- **Broker seam** (`bm-alpaca`): a `Venue` trait and an Alpaca **paper** adapter with idempotent
+  client order ids, per [docs/BROKERS.md](docs/BROKERS.md) (broker comparison: Alpaca recommended,
+  Tradier runner-up). Live trading is out of scope by design.
+
+## Run it
+
+Requirements: Rust (stable), Node 22+, pnpm 10, and the [`claude`](https://claude.com/claude-code)
+CLI **logged in** for the agents (run `claude` once and sign in, or `claude auth login`).
+
+```powershell
+pnpm install
+```
+
+```powershell
+pnpm tauri dev
+```
+
+Or in a browser against the real backend (two terminals):
+
+```powershell
+cargo run -p bm-app --bin bm-server
+```
+
+```powershell
+pnpm build; pnpm preview
+```
+
+Then open http://localhost:1420. `bm-server` listens on 127.0.0.1:1421 and only accepts browser
+calls from local origins. State lives in `%LOCALAPPDATA%\Beefmaster` (override with
+`BEEFMASTER_HOME`).
+
+Agents tab: **One Haiku trade** runs one turn of `agent-1` (one simple stock buy on its own paper
+account). **Run cycle now** runs the full 5-agent research, propose and ensemble cycle. Optional
+Alpaca paper mirror: set `APCA_API_KEY_ID` / `APCA_API_SECRET_KEY` in your environment (paper keys
+only).
+
+## Verify
+
+```powershell
+cargo fmt --all --check; cargo clippy --workspace --all-targets -- -D warnings; cargo test --workspace
+```
+
+```powershell
+pnpm typecheck; pnpm check:ui; pnpm build
+```
+
+Live checks (network; the Haiku one needs `claude` logged in and spends a little usage):
+
+```powershell
+cargo test -p bm-data --test live -- --ignored
+```
+
+```powershell
+cargo test -p bm-app --test solo -- --ignored
+```
+
+Screenshots: start `bm-server` and `pnpm preview`, then `pnpm screenshots` (uses Playwright; set
+`CHROMIUM_PATH` to an installed Chromium or Edge to skip the browser download). `RUN_CYCLE=1`
+also runs a real crew cycle first.
+
+## Layout
+
+```
+crates/bm-core      shared types (ts-rs bindings for the UI)
+crates/bm-data      Yahoo client + cache
+crates/bm-options   pricing, Greeks, IV, risk profile
+crates/bm-risk      deterministic risk rules
+crates/bm-broker    paper broker + SQLite journal
+crates/bm-backtest  engine, metrics, strategy catalog
+crates/bm-agents    claude CLI adapter, 5-agent crew, rotation, budget, blackboard
+crates/bm-alpaca    Venue trait, Alpaca paper adapter, parity mirror
+crates/bm-app       AppService (one JSON dispatch), scheduler, bm-server
+apps/desktop        Tauri shell (one `call` command) + SolidJS UI
+docs/               ARCHITECTURE, RESEARCH (strategies, data, math), BROKERS, VISION, ROADMAP
+```
 
 ## History
-This is a fresh start in the same repo. The original 2023 plan (Tauri options-spread trader
-with backtesting and Sharpe-ratio parameter tuning) is kept in this repo's git history, at
-commit `b8feed8`.
+
+Fresh start in the same repo. The original 2023 plan is in git history at commit `b8feed8`.
+
+## Not affiliated
+
+Independent, non-commercial project. Not affiliated with Anthropic, Yahoo or Alpaca. Yahoo
+Finance data is unofficial and for personal use. The Hive bots are fan art of Clawd.
 
 ## License
+
 [MIT](LICENSE)
