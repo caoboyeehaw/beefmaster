@@ -893,8 +893,8 @@ fn benchmark_curve(
     let mut p = 0;
     let mut last = (f64::NAN, f64::NAN);
     let mut px: Vec<(f64, f64)> = Vec::new();
-    for i in start..m.cal.len() {
-        while p < rows.len() && rows[p].0.div_euclid(86_400) <= m.day[i] {
+    for &day in &m.day[start..m.cal.len()] {
+        while p < rows.len() && rows[p].0.div_euclid(86_400) <= day {
             last = (rows[p].1, rows[p].4);
             p += 1;
         }

@@ -401,12 +401,8 @@ fn signal_at_close_fills_at_next_open() {
     r.slippage_bps = 0.0;
     let res = run_strategy(&r, &mut BuyOnBarFive, &["SPY".to_string()], &data).unwrap();
     // Flat in cash (2% default yield) through the signal bar's close.
-    for k in 0..=5 {
-        assert!(
-            (res.equity[k] - 100_000.0).abs() < 100.0,
-            "bar {k}: {}",
-            res.equity[k]
-        );
+    for (k, e) in res.equity[..=5].iter().enumerate() {
+        assert!((e - 100_000.0).abs() < 100.0, "bar {k}: {e}");
     }
     let f = |b: &Bar| b.adj_close / b.close;
     let bars = &data["SPY"];
