@@ -1,0 +1,9 @@
+{"type":"system","subtype":"hook_started","hook_id":"h1","hook_name":"SessionStart:startup","session_id":"11111111-0000-4000-8000-000000000001"}
+{"type":"system","subtype":"hook_response","hook_id":"h1","output":"big hook output","session_id":"11111111-0000-4000-8000-000000000001"}
+{"type":"system","subtype":"init","cwd":"C:\w","session_id":"11111111-0000-4000-8000-000000000001","tools":[],"model":"claude-haiku-5-5","permissionMode":"default"}
+{"type":"assistant","message":{"id":"m1","role":"assistant","model":"claude-haiku-5-5","content":[{"type":"text","text":"Thinking about SPY."}],"usage":{"input_tokens":12,"output_tokens":3,"cache_creation_input_tokens":4000,"cache_read_input_tokens":8000}},"parent_tool_use_id":null,"session_id":"11111111-0000-4000-8000-000000000001"}
+{"type":"assistant","message":{"id":"m2","role":"assistant","model":"claude-haiku-5-5","content":[{"type":"text","text":"Done: ```json\n{\"posts\":[]}\n```"}],"usage":{"input_tokens":20,"output_tokens":40,"cache_creation_input_tokens":500,"cache_read_input_tokens":12000}},"parent_tool_use_id":null,"session_id":"11111111-0000-4000-8000-000000000001"}
+{"type":"rate_limit_event","session_id":"11111111-0000-4000-8000-000000000001"}
+{"type":"brand_new_thing","whatever":[1,2,3]}
+not json at all
+{"type":"result","subtype":"success","is_error":false,"duration_ms":2100,"num_turns":1,"result":"Done: ```json\n{\"posts\":[]}\n```","session_id":"11111111-0000-4000-8000-000000000001","total_cost_usd":0.002,"usage":{"input_tokens":32,"output_tokens":43,"cache_creation_input_tokens":4500,"cache_read_input_tokens":20000}}

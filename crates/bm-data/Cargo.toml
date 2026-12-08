@@ -1,0 +1,13 @@
+[package]
+name = "bm-data"
+description = "Beefmaster market data: keyless Yahoo Finance client with disk and memory caches."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+bm-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+ureq.workspace = true
