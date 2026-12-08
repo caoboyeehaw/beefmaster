@@ -1,0 +1,22 @@
+[package]
+name = "bm-app"
+description = "Beefmaster app service: wires data, broker, backtest and agents behind one JSON dispatch."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+bm-core.workspace = true
+bm-data.workspace = true
+bm-options.workspace = true
+bm-risk.workspace = true
+bm-broker.workspace = true
+bm-backtest.workspace = true
+bm-agents.workspace = true
+bm-alpaca.workspace = true
+
+[[bin]]
+name = "bm-server"
+path = "src/bin/bm-server.rs"

@@ -271,3 +271,21 @@ fn stale_session_retries_fresh() {
     assert!(rep.errors.is_empty(), "{:?}", rep.errors);
     let _ = std::fs::remove_dir_all(&d);
 }
+
+#[test]
+fn solo_turn_proposes_for_own_account_only() {
+    let fake = std::sync::Arc::new(Fake::new(|_| {
+        r#"buy a little ```json
+{"posts":[{"kind":"note","text":"solo"}],"backtests":[],"orders":[{"legs":[{"instrument":{"kind":"stock","symbol":"SPY"},"side":"buy","qty":1}],"rationale":"test buy"}]}
+```"#
+            .to_string()
+    }));
+    let mut crew = Crew::with_runner(dir("solo"), Box::new(Shared(fake.clone())));
+    let rep = crew.run_solo("agent-1", "Buy one share of SPY.", &json!({}), &Tools);
+    assert!(rep.errors.is_empty(), "{:?}", rep.errors);
+    assert_eq!(rep.proposals.len(), 1);
+    assert_eq!(rep.proposals[0].account, "agent-1");
+    assert_eq!(rep.proposals[0].source, "agent-1");
+    assert_eq!(fake.seen.lock().unwrap().len(), 1, "exactly one Haiku turn");
+    assert!(crew.run_solo("agent-9", "x", &json!({}), &Tools).errors[0].contains("unknown"));
+}

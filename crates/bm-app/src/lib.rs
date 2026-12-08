@@ -1,0 +1,570 @@
+//! Beefmaster app service. Owns the Yahoo client, the paper broker, the Haiku crew, the
+//! Alpaca-paper parity mirror and the scheduler. The UI reaches it only through
+//! [`AppService::dispatch`] (Tauri `call` command, or `bm-server` over local HTTP).
+//!
+//! Paper only: orders fill in the in-app `PaperBroker`; the optional mirror copies fills to
+//! an Alpaca *paper* account. No code path reaches real money.
+
+pub mod clock;
+pub mod market;
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use bm_agents::{Crew, CrewTools, CycleReport};
+use bm_alpaca::{Mirror, MirrorResult};
+use bm_backtest::{BacktestRequest, BacktestResult, StrategyInfo};
+use bm_broker::PaperBroker;
+use bm_core::{AgentInfo, AgentStatus, Order, OrderRequest, OrderStatus};
+use bm_data::Yahoo;
+use bm_risk::RiskLimits;
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+/// Minutes between crew cycles while the US market is open.
+pub const CYCLE_MINUTES: i64 = 15;
+
+pub fn now() -> i64 {
+    bm_data::now()
+}
+
+/// Where state lives: `BEEFMASTER_HOME`, else `%LOCALAPPDATA%/Beefmaster` (or `~/.beefmaster`).
+pub fn default_home() -> PathBuf {
+    if let Ok(h) = std::env::var("BEEFMASTER_HOME") {
+        return PathBuf::from(h);
+    }
+    if let Ok(l) = std::env::var("LOCALAPPDATA") {
+        return Path::new(&l).join("Beefmaster");
+    }
+    let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
+    Path::new(&home).join(".beefmaster")
+}
+
+#[derive(Default)]
+struct Sched {
+    on: bool,
+    running: bool,
+    last_cycle: Option<i64>,
+    last_mark: i64,
+    day: String,
+    last_report: Option<Value>,
+    last_error: Option<String>,
+    /// Crew snapshot served while a cycle holds the crew lock.
+    agents: Vec<AgentInfo>,
+}
+
+pub struct AppService {
+    yahoo: Yahoo,
+    broker: Mutex<PaperBroker>,
+    crew: Mutex<Crew>,
+    board_path: PathBuf,
+    mirror: Mirror,
+    limits: RiskLimits,
+    sched: Mutex<Sched>,
+}
+
+fn arg<T: for<'de> Deserialize<'de>>(args: &Value, key: &str) -> Result<T, String> {
+    serde_json::from_value(args.get(key).cloned().unwrap_or(Value::Null))
+        .map_err(|e| format!("argument `{key}`: {e}"))
+}
+
+fn opt_arg<T: for<'de> Deserialize<'de>>(args: &Value, key: &str) -> Result<Option<T>, String> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => serde_json::from_value(v.clone())
+            .map(Some)
+            .map_err(|e| format!("argument `{key}`: {e}")),
+    }
+}
+
+fn to_value<T: serde::Serialize>(v: T) -> Result<Value, String> {
+    serde_json::to_value(v).map_err(|e| e.to_string())
+}
+
+impl AppService {
+    /// Real app: state under `home`, agents through the user's own `claude` CLI.
+    pub fn open(home: &Path) -> Result<Self, String> {
+        let claude = std::env::var("BEEFMASTER_CLAUDE").unwrap_or_else(|_| "claude".into());
+        let crew = Crew::new(home.join("agents"), claude);
+        Self::with_crew(home, crew)
+    }
+
+    /// App with a given crew (tests inject a fake runner).
+    pub fn with_crew(home: &Path, crew: Crew) -> Result<Self, String> {
+        std::fs::create_dir_all(home).map_err(|e| e.to_string())?;
+        let broker = PaperBroker::open(&home.join("beefmaster.db")).map_err(|e| e.to_string())?;
+        let agents = crew.agents();
+        let board_path = crew.blackboard_path();
+        Ok(Self {
+            yahoo: Yahoo::new(home.join("cache")),
+            broker: Mutex::new(broker),
+            crew: Mutex::new(crew),
+            board_path,
+            mirror: Mirror::from_env(),
+            limits: RiskLimits::default(),
+            sched: Mutex::new(Sched {
+                on: true,
+                agents,
+                ..Default::default()
+            }),
+        })
+    }
+
+    pub fn yahoo(&self) -> &Yahoo {
+        &self.yahoo
+    }
+
+    fn broker(&self) -> std::sync::MutexGuard<'_, PaperBroker> {
+        self.broker.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn sched(&self) -> std::sync::MutexGuard<'_, Sched> {
+        self.sched.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// The one entry point for the UI.
+    pub fn dispatch(&self, cmd: &str, args: Value) -> Result<Value, String> {
+        let a = &args;
+        match cmd {
+            "status" => Ok(self.status()),
+            "accounts" => to_value(self.broker().accounts()),
+            "refresh_marks" => {
+                self.mark_all();
+                to_value(self.broker().accounts())
+            }
+            "orders" => {
+                let account: Option<String> = opt_arg(a, "account")?;
+                let limit: Option<usize> = opt_arg(a, "limit")?;
+                to_value(
+                    self.broker()
+                        .orders(account.as_deref(), limit.unwrap_or(200)),
+                )
+            }
+            "journal" => {
+                let limit: Option<usize> = opt_arg(a, "limit")?;
+                to_value(self.broker().journal(limit.unwrap_or(200)))
+            }
+            "submit_order" => {
+                let mut req: OrderRequest = arg(a, "request")?;
+                if req.source.trim().is_empty() {
+                    req.source = "user".into();
+                }
+                if req.rationale.trim().is_empty() {
+                    req.rationale = "manual order".into();
+                }
+                to_value(self.submit(req))
+            }
+            "kill_switch" => {
+                let on: bool = arg(a, "on")?;
+                self.set_kill_switch(on);
+                Ok(json!({ "kill_switch": on }))
+            }
+            "reset" => {
+                self.broker().reset();
+                to_value(self.broker().accounts())
+            }
+            "quotes" => {
+                let symbols: Vec<String> = arg(a, "symbols")?;
+                let refs: Vec<&str> = symbols.iter().map(String::as_str).collect();
+                to_value(self.yahoo.quotes(&refs).map_err(|e| e.to_string())?)
+            }
+            "history" => {
+                let symbol: String = arg(a, "symbol")?;
+                let interval: String = opt_arg(a, "interval")?.unwrap_or_else(|| "1d".into());
+                let days: i64 = opt_arg(a, "days")?.unwrap_or(365);
+                let end = now();
+                let bars = self
+                    .yahoo
+                    .history(&symbol, end - days * 86_400, end, &interval)
+                    .map_err(|e| e.to_string())?;
+                to_value(bars)
+            }
+            "option_chain" => {
+                let symbol: String = arg(a, "symbol")?;
+                let expiry: Option<i64> = opt_arg(a, "expiry")?;
+                to_value(
+                    self.yahoo
+                        .option_chain(&symbol, expiry)
+                        .map_err(|e| e.to_string())?,
+                )
+            }
+            "price_option" => {
+                let input: bm_options::PricingInput = arg(a, "input")?;
+                let g = bm_options::price(&input);
+                let target: Option<f64> = opt_arg(a, "target_price")?;
+                let iv = target.and_then(|p| bm_options::implied_vol(p, &input));
+                Ok(json!({ "greeks": g, "implied_vol": iv }))
+            }
+            "risk_profile" => {
+                let legs: Vec<bm_options::Leg> = arg(a, "legs")?;
+                let spot: f64 = arg(a, "spot")?;
+                let rate: f64 = opt_arg(a, "rate")?.unwrap_or(0.04);
+                let div: f64 = opt_arg(a, "div")?.unwrap_or(0.0);
+                let days: f64 = opt_arg(a, "days_forward")?.unwrap_or(0.0);
+                to_value(bm_options::risk_profile(&legs, spot, rate, div, days))
+            }
+            "catalog" => to_value(bm_backtest::catalog()),
+            "backtest" => {
+                let req: BacktestRequest = arg(a, "request")?;
+                to_value(self.backtest(&req)?)
+            }
+            "agents" => to_value(self.agents()),
+            "blackboard" => {
+                let limit: Option<usize> = opt_arg(a, "limit")?;
+                to_value(
+                    bm_agents::Blackboard::open(self.board_path.clone())
+                        .recent(limit.unwrap_or(100)),
+                )
+            }
+            "run_cycle" => self.run_cycle(),
+            "run_solo" => {
+                let agent: String = opt_arg(a, "agent")?.unwrap_or_else(|| "agent-1".into());
+                let task: Option<String> = opt_arg(a, "task")?;
+                self.run_solo(&agent, task.as_deref())
+            }
+            "scheduler" => {
+                if let Some(on) = opt_arg::<bool>(a, "on")? {
+                    self.sched().on = on;
+                    self.broker().log(
+                        "system",
+                        None,
+                        &format!("scheduler {}", if on { "on" } else { "off" }),
+                        Value::Null,
+                    );
+                }
+                Ok(self.status())
+            }
+            other => Err(format!("unknown command `{other}`")),
+        }
+    }
+
+    pub fn status(&self) -> Value {
+        let t = now();
+        let s = self.sched();
+        json!({
+            "now": t,
+            "ny_date": clock::ny_date(t),
+            "market_open": clock::market_open(t),
+            "kill_switch": self.broker().kill_switch(),
+            "scheduler_on": s.on,
+            "cycle_running": s.running,
+            "last_cycle": s.last_cycle,
+            "next_cycle_minutes": CYCLE_MINUTES,
+            "last_error": s.last_error,
+            "last_report": s.last_report,
+            "mirror": if self.mirror.enabled() { "alpaca-paper" } else { "off (no APCA keys)" },
+            "data": "Yahoo Finance (keyless, may be delayed)",
+        })
+    }
+
+    fn agents(&self) -> Vec<AgentInfo> {
+        let running = self.sched().running;
+        match self.crew.try_lock() {
+            Ok(c) => {
+                let a = c.agents();
+                self.sched().agents = a.clone();
+                a
+            }
+            Err(_) => {
+                let mut a = self.sched().agents.clone();
+                if running {
+                    for x in &mut a {
+                        if x.status == AgentStatus::Idle {
+                            x.status = AgentStatus::Thinking;
+                        }
+                    }
+                }
+                a
+            }
+        }
+    }
+
+    /// Price, risk-check and fill an order in the paper broker; mirror fills to Alpaca paper
+    /// when configured.
+    pub fn submit(&self, req: OrderRequest) -> Order {
+        let marks = market::mark_source(&self.yahoo, req.legs.iter().map(|l| &l.instrument));
+        let order = self.broker().submit(req, &marks, &self.limits);
+        if order.status == OrderStatus::Filled && self.mirror.enabled() {
+            let r = self.mirror.mirror(&order);
+            let summary = match &r {
+                MirrorResult::Sent { status, .. } => format!("mirrored to Alpaca paper ({status})"),
+                MirrorResult::Failed { error, .. } => {
+                    format!("Alpaca paper mirror failed: {error}")
+                }
+                MirrorResult::Skipped { reason } => format!("mirror skipped: {reason}"),
+            };
+            let data = json!({ "order_id": order.id, "mirror": r });
+            self.broker()
+                .log("mirror", Some(&order.request.account), &summary, data);
+        }
+        order
+    }
+
+    fn set_kill_switch(&self, on: bool) {
+        self.broker().set_kill_switch(on);
+        if on {
+            if let Some(v) = self.mirror.venue() {
+                let r = v.cancel_all();
+                let msg = match &r {
+                    Ok(()) => "kill switch: cancelled all Alpaca paper orders".to_string(),
+                    Err(e) => format!("kill switch: Alpaca paper cancel_all failed: {e}"),
+                };
+                self.broker().log("kill_switch", None, &msg, Value::Null);
+            }
+        }
+    }
+
+    /// Revalue every account from fresh quotes (also settles expired options).
+    pub fn mark_all(&self) {
+        let held: Vec<bm_core::Instrument> = self
+            .broker()
+            .accounts()
+            .into_iter()
+            .flat_map(|a| a.positions.into_iter().map(|p| p.instrument))
+            .collect();
+        let marks = market::mark_source(&self.yahoo, held.iter());
+        self.broker().mark(&marks);
+        self.sched().last_mark = now();
+    }
+
+    pub fn backtest(&self, req: &BacktestRequest) -> Result<BacktestResult, String> {
+        let info: StrategyInfo = bm_backtest::catalog()
+            .into_iter()
+            .find(|s| s.id == req.strategy)
+            .ok_or_else(|| format!("unknown strategy `{}`", req.strategy))?;
+        let end = req.end.unwrap_or_else(now);
+        let start = req.start.unwrap_or(end - 10 * 365 * 86_400);
+        // One extra year of warm-up for long lookbacks (200-day SMA, 12-month momentum).
+        let from = start - 400 * 86_400;
+        let mut symbols: Vec<String> = if req.symbols.is_empty() {
+            info.required_symbols.clone()
+        } else {
+            req.symbols.clone()
+        };
+        let required = symbols.clone();
+        symbols.extend(info.optional_symbols.iter().cloned());
+        symbols.push(req.benchmark.clone().unwrap_or_else(|| "SPY".into()));
+        let mut data = HashMap::new();
+        for s in symbols {
+            if data.contains_key(&s) {
+                continue;
+            }
+            match self.yahoo.history(&s, from, end, "1d") {
+                Ok(b) if !b.is_empty() => {
+                    data.insert(s, b);
+                }
+                Ok(_) | Err(_) if !required.contains(&s) => {}
+                Ok(_) => return Err(format!("no history for {s}")),
+                Err(e) => return Err(format!("history for {s}: {e}")),
+            }
+        }
+        let mut req = req.clone();
+        req.start = Some(start);
+        req.end = Some(end);
+        bm_backtest::run(&req, &data).map_err(|e| e.to_string())
+    }
+
+    fn context(&self) -> Value {
+        self.mark_all();
+        let accounts = self.broker().accounts();
+        market::market_context(&self.yahoo, &accounts, now())
+    }
+
+    /// Submit proposals, report each outcome to the journal and the blackboard.
+    fn execute(&self, report: &CycleReport, crew: &mut Crew) -> Vec<Order> {
+        let mut orders = Vec::new();
+        for p in &report.proposals {
+            let o = self.submit(p.clone());
+            let text = match o.status {
+                OrderStatus::Filled => format!(
+                    "FILLED for {}: {} (net cash {:.2})",
+                    o.request.account,
+                    legs_text(&o.request),
+                    o.net_cash
+                ),
+                OrderStatus::Rejected => format!(
+                    "REJECTED for {}: {} — {}",
+                    o.request.account,
+                    legs_text(&o.request),
+                    o.reject_reasons.join("; ")
+                ),
+            };
+            crew.post("system", "verdict", &text, json!({ "order_id": o.id }));
+            orders.push(o);
+        }
+        orders
+    }
+
+    fn begin(&self) -> Result<(), String> {
+        let mut s = self.sched();
+        if s.running {
+            return Err("a crew cycle is already running".into());
+        }
+        s.running = true;
+        Ok(())
+    }
+
+    fn finish(&self, out: &Result<Value, String>) {
+        let mut s = self.sched();
+        s.running = false;
+        s.last_cycle = Some(now());
+        match out {
+            Ok(v) => {
+                s.last_report = Some(json!({
+                    "at": now(),
+                    "proposals": v["report"]["proposals"].as_array().map_or(0, Vec::len),
+                    "filled": v["orders"].as_array().map_or(0, |o| o.iter().filter(|x| x["status"] == "filled").count()),
+                    "errors": v["report"]["errors"],
+                }));
+                s.last_error = None;
+            }
+            Err(e) => s.last_error = Some(e.clone()),
+        }
+    }
+
+    /// Full 3-phase crew cycle (5 Haikus), then execute their proposals.
+    pub fn run_cycle(&self) -> Result<Value, String> {
+        self.begin()?;
+        let out = (|| {
+            let ctx = self.context();
+            let mut crew = self.crew.lock().map_err(|e| e.to_string())?;
+            let report = crew.run_cycle(&ctx, &Tools { app: self });
+            let orders = self.execute(&report, &mut crew);
+            self.sched().agents = crew.agents();
+            drop(crew);
+            self.log_cycle("crew cycle", &report, &orders);
+            Ok(json!({ "report": report, "orders": orders }))
+        })();
+        self.finish(&out);
+        out
+    }
+
+    /// One Haiku, one turn, its own account. The minimal end-to-end path.
+    pub fn run_solo(&self, agent: &str, task: Option<&str>) -> Result<Value, String> {
+        self.begin()?;
+        let out = (|| {
+            let ctx = self.context();
+            let task = task.unwrap_or(
+                "SOLO TRADE. Pick ONE liquid stock or ETF from the watchlist and propose exactly ONE simple \
+                 stock BUY order for YOUR paper account: whole shares, total cost under 4% of your equity, \
+                 with a one-sentence rationale grounded in the market context numbers. No options, no backtests.",
+            );
+            let mut crew = self.crew.lock().map_err(|e| e.to_string())?;
+            let report = crew.run_solo(agent, task, &ctx, &Tools { app: self });
+            let orders = self.execute(&report, &mut crew);
+            self.sched().agents = crew.agents();
+            drop(crew);
+            self.log_cycle(&format!("solo turn ({agent})"), &report, &orders);
+            Ok(json!({ "report": report, "orders": orders }))
+        })();
+        self.finish(&out);
+        out
+    }
+
+    fn log_cycle(&self, what: &str, report: &CycleReport, orders: &[Order]) {
+        let filled = orders
+            .iter()
+            .filter(|o| o.status == OrderStatus::Filled)
+            .count();
+        let summary = format!(
+            "{what}: {} proposals, {filled} filled, {} rejected, {} errors",
+            report.proposals.len(),
+            orders.len() - filled,
+            report.errors.len()
+        );
+        let data = json!({
+            "errors": report.errors,
+            "order_ids": orders.iter().map(|o| o.id.clone()).collect::<Vec<_>>(),
+        });
+        self.broker().log("agent", None, &summary, data);
+    }
+
+    /// One scheduler tick: roll the trading day, mark every minute, run a crew cycle every
+    /// `CYCLE_MINUTES` while the US market is open.
+    pub fn tick(&self) {
+        let t = now();
+        let day = clock::ny_date(t);
+        let (on, roll, mark_due, cycle_due) = {
+            let s = self.sched();
+            let roll = s.day != day;
+            let mark_due = t - s.last_mark >= 60;
+            let cycle_due = s.on
+                && !s.running
+                && clock::market_open(t)
+                && s.last_cycle.is_none_or(|c| t - c >= CYCLE_MINUTES * 60);
+            (s.on, roll, mark_due, cycle_due)
+        };
+        if roll {
+            self.broker().roll_day(t);
+            self.sched().day = day;
+        }
+        if on && mark_due {
+            self.mark_all();
+        }
+        if cycle_due {
+            let _ = self.run_cycle();
+        }
+    }
+
+    /// Background scheduler thread (one per process).
+    pub fn start_scheduler(self: &Arc<Self>) {
+        let app = Arc::clone(self);
+        std::thread::spawn(move || loop {
+            app.tick();
+            std::thread::sleep(Duration::from_secs(20));
+        });
+    }
+}
+
+fn legs_text(r: &OrderRequest) -> String {
+    r.legs
+        .iter()
+        .map(|l| {
+            format!(
+                "{} {} {}",
+                match l.side {
+                    bm_core::Side::Buy => "buy",
+                    bm_core::Side::Sell => "sell",
+                },
+                l.qty,
+                l.instrument.symbol()
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// What agents can call during a cycle: backtests (metrics only, to save context) and the catalog.
+struct Tools<'a> {
+    app: &'a AppService,
+}
+
+impl CrewTools for Tools<'_> {
+    fn backtest(&self, req: Value) -> Value {
+        let date = |k: &str| {
+            req.get(k)
+                .and_then(Value::as_str)
+                .and_then(market::parse_date)
+        };
+        let br = BacktestRequest {
+            strategy: req["strategy"].as_str().unwrap_or_default().to_string(),
+            symbols: serde_json::from_value(req["symbols"].clone()).unwrap_or_default(),
+            params: serde_json::from_value(req["params"].clone()).unwrap_or_default(),
+            start: date("start"),
+            end: date("end"),
+            ..Default::default()
+        };
+        match self.app.backtest(&br) {
+            Ok(r) => {
+                json!({ "strategy": br.strategy, "metrics": r.metrics, "benchmark_metrics": r.benchmark_metrics })
+            }
+            Err(e) => json!({ "error": e }),
+        }
+    }
+
+    fn catalog(&self) -> Value {
+        serde_json::to_value(bm_backtest::catalog()).unwrap_or(Value::Null)
+    }
+}

@@ -356,6 +356,52 @@ impl Crew {
         rep
     }
 
+    /// Append a post from outside the crew (e.g. the app reporting fills or risk rejects),
+    /// so agents see the outcome of their proposals next turn.
+    pub fn post(&mut self, author: &str, kind: &str, text: &str, data: Value) -> BlackboardPost {
+        self.board.append(author, kind, text, data)
+    }
+
+    /// Path of the append-only blackboard file (readable while the crew is busy).
+    pub fn blackboard_path(&self) -> PathBuf {
+        self.state_dir.join("blackboard.jsonl")
+    }
+
+    /// One agent, one turn: it proposes orders for its own paper account. The single-agent
+    /// path, used for quick trades and for proving the pipeline with one Haiku.
+    pub fn run_solo(
+        &mut self,
+        agent_id: &str,
+        task: &str,
+        market_context: &Value,
+        tools: &dyn CrewTools,
+    ) -> CycleReport {
+        let mut rep = CycleReport::default();
+        let Some(idx) = SPECS.iter().position(|s| s.id == agent_id) else {
+            rep.errors.push(format!("unknown agent {agent_id}"));
+            return rep;
+        };
+        let catalog = summarize_catalog(&tools.catalog());
+        let prompt = self.prompt(idx, task, market_context, &catalog);
+        for (i, res) in self.run_phase(vec![(idx, prompt)]) {
+            let Some(reply) = self.take_reply(i, res, None, &mut rep) else {
+                continue;
+            };
+            self.post_reply_posts(i, &reply, &mut rep);
+            for o in reply.orders {
+                let p = self.board.append(
+                    SPECS[i].id,
+                    "proposal",
+                    &format!("{}: {}", SPECS[i].name, clip(&o.rationale, 300)),
+                    serde_json::to_value(&o).unwrap_or(Value::Null),
+                );
+                rep.posts.push(p);
+                rep.proposals.push(o);
+            }
+        }
+        rep
+    }
+
     /// Parse a turn result into a validated reply; failures become error posts.
     /// `account` overrides the agent id as order account and source (ensemble orders).
     fn take_reply(

@@ -74,7 +74,14 @@ dependencies = [
 name = "bm-app"
 version = "0.1.0"
 dependencies = [
+ "bm-agents",
+ "bm-alpaca",
+ "bm-backtest",
+ "bm-broker",
  "bm-core",
+ "bm-data",
+ "bm-options",
+ "bm-risk",
  "serde",
  "serde_json",
 ]
