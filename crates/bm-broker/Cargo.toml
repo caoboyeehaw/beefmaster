@@ -1,0 +1,13 @@
+[package]
+name = "bm-broker"
+description = "Beefmaster paper broker: accounts, fills, positions, marks, SQLite journal. No real-money path."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+bm-core.workspace = true
+bm-risk.workspace = true
+rusqlite.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

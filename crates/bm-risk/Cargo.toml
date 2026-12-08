@@ -1,0 +1,11 @@
+[package]
+name = "bm-risk"
+description = "Beefmaster deterministic risk engine: pure functions, no I/O, limits in code not prompts."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+bm-core.workspace = true
+serde.workspace = true
+ts-rs.workspace = true

@@ -80,6 +80,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "bm-backtest"
+version = "0.1.0"
+dependencies = [
+ "bm-core",
+ "bm-options",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "ts-rs",
+]
+
+[[package]]
 name = "bm-broker"
 version = "0.1.0"
 dependencies = [
