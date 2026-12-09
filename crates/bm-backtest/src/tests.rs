@@ -559,3 +559,54 @@ fn covered_call_and_collar_never_run_negative_cash_or_equity() {
         }
     }
 }
+
+mod source_tests {
+    use crate::{catalog, source_files, strategy_span};
+
+    #[test]
+    fn every_source_file_is_compiled_in() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
+        let mut on_disk = Vec::new();
+        let mut stack = vec![std::path::PathBuf::from(dir)];
+        while let Some(d) = stack.pop() {
+            for e in std::fs::read_dir(d).unwrap() {
+                let p = e.unwrap().path();
+                if p.is_dir() {
+                    stack.push(p);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    let rel = p
+                        .strip_prefix(dir)
+                        .unwrap()
+                        .to_string_lossy()
+                        .replace(std::path::MAIN_SEPARATOR, "/");
+                    on_disk.push(format!("crates/bm-backtest/src/{rel}"));
+                }
+            }
+        }
+        let listed: Vec<String> = source_files().into_iter().map(|f| f.path).collect();
+        for f in &on_disk {
+            assert!(listed.contains(f), "{f} is not in source::FILES");
+        }
+    }
+
+    #[test]
+    fn every_strategy_has_a_code_span() {
+        let files = source_files();
+        for s in catalog() {
+            let span = strategy_span(&s.id).unwrap_or_else(|| panic!("no span for {}", s.id));
+            assert!(span.start_line < span.end_line, "{}", s.id);
+            let text = &files.iter().find(|f| f.path == span.path).unwrap().text;
+            let body: Vec<&str> = text.lines().collect();
+            let section = body[span.start_line as usize - 1..span.end_line as usize].join("\n");
+            assert!(section.contains(&format!("id: \"{}\"", s.id)), "{}", s.id);
+            // The section must not swallow a neighbouring strategy.
+            assert_eq!(
+                section.matches("id: \"").count(),
+                1,
+                "{} span covers several strategies",
+                s.id
+            );
+        }
+        assert!(strategy_span("no_such_strategy").is_none());
+    }
+}

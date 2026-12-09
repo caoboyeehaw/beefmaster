@@ -133,6 +133,18 @@ const tabs = {
   research: async () => {
     await must(T("catalog-cards") + " article");
   },
+  code: async () => {
+    await must(T("code-view") + " .cl");
+    // <option>s inside a closed <select> are never "visible".
+    await must(T("code-strategy") + " option[value=iron_condor]", 20000, "attached");
+    await page.selectOption(T("code-strategy"), "iron_condor");
+    await must(T("code-view") + " .cl.hl");
+    await page.waitForTimeout(400);
+    await shot("code-iron_condor");
+    await page.selectOption(T("code-strategy"), "golden_cross");
+    await must(T("code-view") + " .cl.hl");
+    await page.waitForTimeout(400);
+  },
   agents: async () => {
     await must(T("agent-cards") + " article");
     await must(T("hive") + " canvas");
@@ -221,7 +233,7 @@ await shot("settings");
 console.log("captured settings");
 await page.click(T("set-theme-light"));
 await page.click(T("settings-close"));
-for (const name of ["monitor", "trade", "analyze", "charts", "agents"]) {
+for (const name of ["monitor", "trade", "analyze", "charts", "agents", "code"]) {
   await page.click(T(`tab-${name}`));
   await must(T(`tab-${name}`) + ".active");
   await page.waitForTimeout(name === "agents" ? 2500 : name === "charts" ? 1500 : 800);

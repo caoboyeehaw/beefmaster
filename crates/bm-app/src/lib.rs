@@ -223,6 +223,15 @@ impl AppService {
                 to_value(surface::surface(&req)?)
             }
             "catalog" => to_value(bm_backtest::catalog()),
+            // Read-only code viewer: the backtester's compiled-in source.
+            "source_files" => to_value(bm_backtest::source_files()),
+            "strategy_source" => {
+                let id = a["id"].as_str().ok_or("strategy_source: missing id")?;
+                to_value(
+                    bm_backtest::strategy_span(id)
+                        .ok_or_else(|| format!("strategy_source: unknown strategy {id}"))?,
+                )
+            }
             "backtest" => {
                 let req: BacktestRequest = arg(a, "request")?;
                 to_value(self.backtest(&req)?)

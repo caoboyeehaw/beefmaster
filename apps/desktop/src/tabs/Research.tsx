@@ -1,5 +1,5 @@
 import { For, Show, onMount } from "solid-js";
-import { catalog, catalogError, loadCatalog, setBacktestSeed, setTab } from "../lib/store";
+import { catalog, catalogError, loadCatalog, setBacktestSeed, setTab, viewCode } from "../lib/store";
 
 export function Research() {
   onMount(() => void loadCatalog());
@@ -17,6 +17,7 @@ export function Research() {
               <div class="dim">symbols: {s.required_symbols.join(", ")}{s.params.length ? ` · params: ${s.params.map((p) => `${p.label} ${p.default}`).join(", ")}` : ""}</div>
               <Show when={s.synthetic_options}><div class="note">uses synthetic option prices</div></Show>
               <button class="btn" data-testid={`backtest-this-${s.id}`} onClick={() => { setBacktestSeed(s.id); setTab("Backtest"); }}>Backtest this</button>
+              <button class="btn" data-testid={`code-${s.id}`} onClick={() => viewCode(s.id)}>View code</button>
             </article>
           )}
         </For>

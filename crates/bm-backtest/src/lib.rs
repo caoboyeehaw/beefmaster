@@ -10,10 +10,12 @@ mod engine;
 mod indicators;
 mod metrics;
 mod optmodel;
+mod source;
 mod strategies;
 mod types;
 
 pub use engine::{BarContext, Bars, ComboView, LegSpec, OpenCombo, Params, Sizing, Strategy};
+pub use source::{source_files, strategy_span, SourceFile, StrategySpan};
 pub use strategies::catalog;
 pub use types::{
     BacktestError, BacktestRequest, BacktestResult, Metrics, ParamSpec, Result, StrategyCategory,

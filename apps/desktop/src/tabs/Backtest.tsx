@@ -2,7 +2,7 @@ import { For, Show, createEffect, createSignal, on, onMount } from "solid-js";
 import { LineChart } from "../components/SvgCharts";
 import { call } from "../lib/backend";
 import { dateStr, dayTs, num, pct, pnlClass, usd } from "../lib/fmt";
-import { backtestSeed, catalog, catalogError, loadCatalog, setBacktestSeed } from "../lib/store";
+import { backtestSeed, catalog, catalogError, loadCatalog, setBacktestSeed, viewCode } from "../lib/store";
 import type { BacktestRequest, BacktestResult, Metrics } from "../lib/types";
 
 const METRICS: [keyof Metrics, string, (v: number) => string][] = [
@@ -68,6 +68,7 @@ export function Backtest() {
             </select>
           </label>
           <Show when={info()}><div class="dim small">{info()!.description}</div></Show>
+          <Show when={info()}><button class="btn" data-testid="bt-view-code" onClick={() => viewCode(sid())}>View code</button></Show>
           <For each={info()?.params ?? []}>
             {(p) => <label>{p.label}<input type="number" step="any" min={p.min} max={p.max} data-testid={`param-${p.key}`} value={params()[p.key] ?? p.default} onInput={(e) => setParams({ ...params(), [p.key]: Number(e.currentTarget.value) })} /></label>}
           </For>

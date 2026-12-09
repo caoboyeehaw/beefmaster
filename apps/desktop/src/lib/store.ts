@@ -2,7 +2,7 @@ import { createSignal } from "solid-js";
 import { call, online } from "./backend";
 import type { Account, Quote, SchedulerStatus, TicketLeg } from "./types";
 
-export const TABS = ["Monitor", "Trade", "Analyze", "Charts", "Backtest", "Research", "Agents", "Education"] as const;
+export const TABS = ["Monitor", "Trade", "Analyze", "Charts", "Backtest", "Research", "Agents", "Education", "Code"] as const;
 export type Tab = (typeof TABS)[number];
 
 export const [tab, setTab] = createSignal<Tab>("Monitor");
@@ -18,6 +18,10 @@ export const [symbol, setSymbol] = createSignal("SPY");
 export const [legs, setLegs] = createSignal<TicketLeg[]>([]);
 /** "Backtest this" hand-off from Research. */
 export const [backtestSeed, setBacktestSeed] = createSignal<string | null>(null);
+/** "View code" hand-off: strategy id to open in the Code tab. */
+export const [codeTarget, setCodeTarget] = createSignal<string | null>(null);
+/** Open a strategy's source in the Code tab. */
+export const viewCode = (id: string) => { setCodeTarget(id); setTab("Code"); };
 
 export const account = () => accounts().find((a) => a.id === accountId());
 
