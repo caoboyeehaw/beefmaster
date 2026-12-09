@@ -6,6 +6,14 @@ import type { Study } from "./Study";
 
 export type StrategyAbout = { id: string, 
 /**
+ * 0-100 viability from the lab, relative to the best strategy (= 100); None if untested.
+ */
+rating: number | null, 
+/**
+ * Options priced by the model, not real quotes.
+ */
+synthetic: boolean, 
+/**
  * The strategy's research entry (markdown), empty when it has none.
  */
 entry: string, 

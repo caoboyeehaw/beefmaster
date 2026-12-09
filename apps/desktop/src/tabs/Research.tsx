@@ -28,11 +28,41 @@ async function loadAbout() {
   }
 }
 
-/** "15/36" beats buy-and-hold in at least half the symbols. */
-const beatsHalf = (a?: StrategyAbout) => {
-  const [n, d] = (a?.lab?.beats_bh ?? "0/0").split("/").map(Number);
-  return d > 0 && n * 2 >= d;
+/** Beats buy-and-hold on Sharpe in at least half the symbols tested. */
+const beatsHalf = (a?: StrategyAbout) => !!a?.lab && a.lab.symbols > 0 && a.lab.beats_bh * 2 >= a.lab.symbols;
+
+type SortKey = "rating" | "name" | "oos_sharpe" | "edge" | "oos_cagr" | "oos_maxdd" | "beats" | "trades" | "sheets";
+const [sortKey, setSortKey] = createSignal<SortKey>("rating");
+const [sortDesc, setSortDesc] = createSignal(true);
+const sortValue = (s: StrategyInfo, a: StrategyAbout | undefined, k: SortKey): number | string => {
+  const l = a?.lab;
+  const n = (v: number | undefined) => (v == null || !Number.isFinite(v) ? -Infinity : v);
+  switch (k) {
+    case "name": return s.name.toLowerCase();
+    case "rating": return a?.rating ?? -1;
+    case "oos_sharpe": return n(l?.oos_sharpe);
+    case "edge": return l ? n(l.oos_sharpe - l.bh_sharpe) : -Infinity;
+    case "oos_cagr": return n(l?.oos_cagr);
+    case "oos_maxdd": return l ? -n(l.oos_maxdd) : -Infinity;
+    case "beats": return l && l.symbols ? l.beats_bh / l.symbols : -1;
+    case "trades": return n(l?.trades_per_year);
+    case "sheets": return a?.sheets.length ?? 0;
+  }
 };
+const f2 = (v: number | undefined) => (v == null || !Number.isFinite(v) ? "—" : v.toFixed(2));
+const p1 = (v: number | undefined) => (v == null || !Number.isFinite(v) ? "—" : `${(v * 100).toFixed(1)}%`);
+const p0 = (v: number | undefined) => (v == null || !Number.isFinite(v) ? "—" : `${(v * 100).toFixed(0)}%`);
+const COLS: { k: SortKey; label: string; tip: string }[] = [
+  { k: "rating", label: "Rating", tip: "Viability out of 100 from the walk-forward lab, relative to the best strategy (= 100). Adjusts when the lab is re-run." },
+  { k: "name", label: "Strategy", tip: "Name and catalog id" },
+  { k: "oos_sharpe", label: "Sharpe", tip: "Median out-of-sample Sharpe across every symbol tested (vs buy-and-hold below)" },
+  { k: "edge", label: "Δ B&H", tip: "Out-of-sample Sharpe minus buy-and-hold's Sharpe on the same symbols" },
+  { k: "oos_cagr", label: "CAGR", tip: "Median out-of-sample yearly gain (vs buy-and-hold below)" },
+  { k: "oos_maxdd", label: "Max DD", tip: "Median worst peak-to-trough loss out of sample (vs buy-and-hold below)" },
+  { k: "beats", label: "Beats", tip: "Symbols where it beat buy-and-hold on Sharpe" },
+  { k: "trades", label: "Trades/yr", tip: "Median trades per year out of sample" },
+  { k: "sheets", label: "Sheets", tip: "Research crew performance sheets on this strategy" },
+];
 
 function matches(s: StrategyInfo, a: StrategyAbout | undefined): boolean {
   const q = query().trim().toLowerCase();
@@ -59,7 +89,12 @@ export function Research() {
     const hits = catalog().filter((s) => matches(s, about()[s.id]));
     const q = query().trim().toLowerCase();
     const named = (s: StrategyInfo) => (q && `${s.name} ${s.id}`.toLowerCase().includes(q) ? 0 : 1);
-    return q ? [...hits].sort((x, y) => named(x) - named(y)) : hits;
+    const k = sortKey(), dir = sortDesc() ? -1 : 1;
+    return [...hits].sort((x, y) => {
+      if (q && named(x) !== named(y)) return named(x) - named(y);
+      const a = sortValue(x, about()[x.id], k), b = sortValue(y, about()[y.id], k);
+      return (a < b ? -1 : a > b ? 1 : 0) * dir;
+    });
   });
   const current = createMemo(() => {
     const id = selected();
@@ -97,35 +132,55 @@ export function Research() {
               <option value="sheets">Has crew sheets</option>
             </select>
           </div>
-          <div class="dim cat-count">{list().length} of {catalog().length}</div>
-          <div class="cat-items">
-            <For each={list()}>
-              {(s) => {
-                const a = () => about()[s.id];
-                return (
-                  <button
-                    class="cat-item"
-                    classList={{ on: current()?.id === s.id }}
-                    onClick={() => setSelected(s.id)}
-                    data-testid={`card-${s.id}`}
-                  >
-                    <span class="txt">
-                      <b>{s.name}</b>
-                      <span class="dim">{s.id}</span>
-                    </span>
-                    <span class="tags">
-                      <Show when={a()?.evidence}><span class="badge">{a()!.evidence}</span></Show>
-                      <span class="badge">{s.category}</span>
-                      <Show when={a()?.lab}>
-                        <span class="num" classList={{ up: beatsHalf(a()), down: a()!.lab!.oos_sharpe < 0 }}>
-                          {a()!.lab!.oos_sharpe.toFixed(2)}
-                        </span>
-                      </Show>
-                    </span>
-                  </button>
-                );
-              }}
-            </For>
+          <div class="dim cat-count">{list().length} of {catalog().length} strategies · click a column to sort</div>
+          <div class="cat-table-wrap">
+            <table class="cat-table">
+              <thead>
+                <tr>
+                  <For each={COLS}>
+                    {(c) => (
+                      <th
+                        classList={{ sorted: sortKey() === c.k, num: c.k !== "name" }}
+                        data-tip={c.tip}
+                        data-testid={`sort-${c.k}`}
+                        onClick={() => { if (sortKey() === c.k) setSortDesc(!sortDesc()); else { setSortKey(c.k); setSortDesc(c.k !== "name"); } }}
+                      >
+                        {c.label}{sortKey() === c.k ? (sortDesc() ? " ▾" : " ▴") : ""}
+                      </th>
+                    )}
+                  </For>
+                </tr>
+              </thead>
+              <tbody>
+                <For each={list()}>
+                  {(s) => {
+                    const a = () => about()[s.id];
+                    const l = () => a()?.lab;
+                    return (
+                      <tr classList={{ on: current()?.id === s.id }} onClick={() => setSelected(s.id)} data-testid={`card-${s.id}`}>
+                        <td class="num"><Show when={a()?.rating != null} fallback={<span class="dim">—</span>}><Rating value={a()!.rating} /></Show></td>
+                        <td class="nm">
+                          <b>{s.name}</b>
+                          <span class="dim">
+                            {s.id}
+                            <span class="badge">{s.category}</span>
+                            <Show when={a()?.evidence}><span class="badge" data-tip="Evidence grade: A peer-reviewed, B one paper, C practitioner rule">{a()!.evidence}</span></Show>
+                            <Show when={a()?.synthetic}><span class="badge" data-tip="Option prices are modelled, not historical quotes">†</span></Show>
+                          </span>
+                        </td>
+                        <td class="num"><span classList={{ up: !!l() && l()!.oos_sharpe > l()!.bh_sharpe, down: !!l() && l()!.oos_sharpe < 0 }}>{f2(l()?.oos_sharpe)}</span><span class="sub">{f2(l()?.bh_sharpe)}</span></td>
+                        <td class="num"><span classList={{ up: !!l() && l()!.oos_sharpe > l()!.bh_sharpe, down: !!l() && l()!.oos_sharpe < l()!.bh_sharpe }}>{l() ? `${l()!.oos_sharpe - l()!.bh_sharpe >= 0 ? "+" : ""}${f2(l()!.oos_sharpe - l()!.bh_sharpe)}` : "—"}</span></td>
+                        <td class="num"><span classList={{ down: !!l() && l()!.oos_cagr < 0 }}>{p1(l()?.oos_cagr)}</span><span class="sub">{p1(l()?.bh_cagr)}</span></td>
+                        <td class="num">{p0(l()?.oos_maxdd)}<span class="sub">{p0(l()?.bh_maxdd)}</span></td>
+                        <td class="num" classList={{ up: beatsHalf(a()) }}>{l() ? `${l()!.beats_bh}/${l()!.symbols}` : "—"}</td>
+                        <td class="num">{l() ? l()!.trades_per_year.toFixed(0) : "—"}</td>
+                        <td class="num">{a()?.sheets.length || ""}</td>
+                      </tr>
+                    );
+                  }}
+                </For>
+              </tbody>
+            </table>
           </div>
         </aside>
         <Show when={current()} fallback={<div class="pane dim">No strategy matches these filters.</div>}>
@@ -182,10 +237,15 @@ function AboutPage(props: { s: StrategyInfo; a: StrategyAbout | undefined }) {
         <Show when={a()?.lab}>
           {(l) => (
             <div class="prof-stats">
-              <div class="stat"><span class="dim">OOS Sharpe (median)</span><b>{l().oos_sharpe.toFixed(2)}</b></div>
-              <div class="stat"><span class="dim">Buy-and-hold Sharpe</span><b>{l().bh_sharpe.toFixed(2)}</b></div>
-              <div class="stat"><span class="dim">Beats buy-and-hold</span><b>{l().beats_bh}</b></div>
-              <div class="stat"><span class="dim">OOS max drawdown</span><b>{l().oos_maxdd} <span class="dim">vs {l().bh_maxdd}</span></b></div>
+              <div class="stat" data-tip="Viability out of 100, relative to the best strategy in the lab"><span class="dim">Rating</span><b><Rating value={a()!.rating} /></b></div>
+              <div class="stat"><span class="dim">Sharpe (OOS median)</span><b>{f2(l().oos_sharpe)} <span class="dim">vs {f2(l().bh_sharpe)}</span></b></div>
+              <div class="stat"><span class="dim">CAGR</span><b>{p1(l().oos_cagr)} <span class="dim">vs {p1(l().bh_cagr)}</span></b></div>
+              <div class="stat"><span class="dim">Max drawdown</span><b>{p0(l().oos_maxdd)} <span class="dim">vs {p0(l().bh_maxdd)}</span></b></div>
+              <div class="stat"><span class="dim">Calmar</span><b>{f2(l().oos_calmar)}</b></div>
+              <div class="stat"><span class="dim">Beats buy-and-hold</span><b>{l().beats_bh}/{l().symbols}</b></div>
+              <div class="stat" data-tip="Share of walk-forward test years that made money"><span class="dim">Profitable folds</span><b>{p0(l().folds_profitable)}</b></div>
+              <div class="stat"><span class="dim">Trades per year</span><b>{l().trades_per_year.toFixed(0)}</b></div>
+              <div class="stat" data-tip="Sharpe of the untuned default settings"><span class="dim">Default-params Sharpe</span><b>{f2(l().default_sharpe)}</b></div>
             </div>
           )}
         </Show>

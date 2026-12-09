@@ -51,6 +51,34 @@ if (await page.isVisible(T("backend-offline"))) fail("backend offline: start bm-
 await must(T("account-ensemble"));
 
 const tabs = {
+  news: async () => {
+    // Map (satellite style, borders), placed headlines, pop-ups from the feed, market news list.
+    await must(T("world-map") + " canvas");
+    await must(T("market-news-rows") + " .news-row", 30000);
+    await must(T("map-popup"), 15000);
+    // Clicking a country (the US) lists its reports; a pop-up opens the full story.
+    const box = await page.locator(T("world-map")).boundingBox();
+    const k = Math.min(box.width / 360, box.height / 142);
+    const x = box.x + (box.width - 360 * k) / 2 + 80 * k, y = box.y + (box.height - 142 * k) / 2 + 44 * k;
+    await page.mouse.move(x, y);
+    await page.mouse.click(x, y);
+    await must(T("country-reports") + " .news-row");
+    await shot("news-country");
+    await page.click(T("map-popup"));
+    await must(T("news-story"));
+    // Hover explanation bubble.
+    await page.hover(T("tab-research"));
+    await must(T("tip-bubble"));
+    await page.mouse.move(5, 500);
+    // Feed scheduler popup from the top bar.
+    await page.click(T("scheduler-status"));
+    await must(T("scheduler-popup") + " .sched-row");
+    const feeds = await page.locator(T("scheduler-popup") + " .sched-row").count();
+    if (feeds < 9) fail(`scheduler: expected every feed listed, got ${feeds}`);
+    await shot("scheduler");
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(400);
+  },
   monitor: async () => {
     await must(T("accounts-grid") + " button");
     await must(T("journal-feed"));
@@ -136,8 +164,8 @@ const tabs = {
   },
   research: async () => {
     // Catalog: searchable list on the left, the selected strategy's about page on the right.
-    await must(T("catalog-list") + " .cat-item");
-    const n = await page.locator(T("catalog-list") + " .cat-item").count();
+    await must(T("catalog-list") + " tbody tr");
+    const n = await page.locator(T("catalog-list") + " tbody tr").count();
     if (n < 50) fail(`research: expected the whole catalog in the list, got ${n}`);
     await page.click(T("card-ibs_reversion"));
     await must(T("about-ibs_reversion") + " " + T("about-conclusions") + " li");
@@ -148,8 +176,8 @@ const tabs = {
     await page.fill(T("catalog-search"), "condor");
     await page.selectOption(T("filter-category"), "options");
     await must(T("card-iron_condor"));
-    const all = await page.locator(T("catalog-list") + " .cat-item").count();
-    const first = await page.locator(T("catalog-list") + " .cat-item").first().getAttribute("data-testid");
+    const all = await page.locator(T("catalog-list") + " tbody tr").count();
+    const first = await page.locator(T("catalog-list") + " tbody tr").first().getAttribute("data-testid");
     if (all >= n || !/condor/.test(first ?? "")) fail(`research: search "condor" should list condors first and narrow the list, got ${first} of ${all}`);
     await page.click(T("card-iron_condor"));
     await must(T("about-iron_condor") + " " + T("about-conclusions") + " li");
@@ -182,7 +210,10 @@ const tabs = {
     } else if (!(await page.locator(T("blackboard-feed") + " .post").count())) {
       console.warn("warn: blackboard empty (set RUN_CYCLE=1 to run a cycle)");
     }
-    await page.waitForTimeout(2500); // let the Clawds walk to their spots
+    await page.waitForTimeout(2500); // let the animals walk to their spots
+    // Chat window from an agent card (opening only: no message is sent to the CLI).
+    await page.click(T("chat-agent-2"));
+    await must(T("chat-window") + " " + T("chat-input"));
   },
   lab: async () => {
     // Research agents: 7 cards, 5 enabled by default (lead Opus/medium, researchers Sonnet/high, Zefa Opus/max).
@@ -310,7 +341,7 @@ await shot("settings");
 console.log("captured settings");
 await page.click(T("set-theme-light"));
 await page.click(T("settings-close"));
-for (const name of ["monitor", "trade", "analyze", "charts", "agents", "lab", "profiles", "research", "code"]) {
+for (const name of ["news", "monitor", "trade", "analyze", "charts", "agents", "lab", "profiles", "research", "code"]) {
   await page.click(T(`tab-${name}`));
   await must(T(`tab-${name}`) + ".active");
   await page.waitForTimeout(name === "agents" ? 2500 : name === "charts" ? 1500 : 800);

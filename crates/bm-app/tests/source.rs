@@ -119,3 +119,87 @@ fn strategy_about_covers_the_catalog_and_open_url_only_opens_its_sources() {
         .unwrap_err();
     assert!(err.contains("not one of the catalog's sources"), "{err}");
 }
+
+#[test]
+fn feed_schedule_lists_every_feed_and_clamps_and_persists_changes() {
+    let dir = home().join("schedule");
+    let app = AppService::open(&dir).unwrap();
+    let s = app.dispatch("schedule", json!({})).unwrap();
+    let s = s.as_array().unwrap();
+    let ids: Vec<&str> = s.iter().map(|f| f["id"].as_str().unwrap()).collect();
+    for id in ["news:BBC World", "news:Yahoo symbols", "quotes", "crew"] {
+        assert!(ids.contains(&id), "{id} in {ids:?}");
+    }
+    let crew = s.iter().find(|f| f["id"] == "crew").unwrap();
+    assert_eq!(crew["interval_secs"], 15 * 60);
+    // Below the minimum: clamped. Persisted for the next process.
+    app.dispatch(
+        "set_schedule",
+        json!({ "id": "news:BBC World", "interval_secs": 5, "enabled": false }),
+    )
+    .unwrap();
+    let again = AppService::open(&dir).unwrap();
+    let s = again.dispatch("schedule", json!({})).unwrap();
+    let bbc = s
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["id"] == "news:BBC World")
+        .unwrap()
+        .clone();
+    assert_eq!(
+        (bbc["interval_secs"].as_u64(), bbc["enabled"].as_bool()),
+        (Some(60), Some(false))
+    );
+    assert!(again
+        .dispatch("set_schedule", json!({ "id": "nope" }))
+        .is_err());
+    let st = again.dispatch("scheduler", json!({})).unwrap();
+    assert_eq!(st["cycle_minutes"], 15);
+}
+
+struct EchoRunner(std::sync::Mutex<Vec<String>>);
+impl bm_agents::Runner for EchoRunner {
+    fn run(&self, req: &bm_agents::TurnRequest) -> Result<bm_agents::TurnOutput, String> {
+        self.0.lock().unwrap().push(req.prompt.clone());
+        Ok(bm_agents::TurnOutput {
+            session_id: Some("chat-1".into()),
+            text: "Paper only, but here is my view.".into(),
+            context_tokens: 900,
+            ..Default::default()
+        })
+    }
+}
+
+#[test]
+fn agent_chat_sends_account_context_and_keeps_the_thread() {
+    let mut app = AppService::open(&home().join("chat")).unwrap();
+    let runner = std::sync::Arc::new(EchoRunner(std::sync::Mutex::new(Vec::new())));
+    struct Shared(std::sync::Arc<EchoRunner>);
+    impl bm_agents::Runner for Shared {
+        fn run(&self, req: &bm_agents::TurnRequest) -> Result<bm_agents::TurnOutput, String> {
+            self.0.run(req)
+        }
+    }
+    app.set_chat_runner(Box::new(Shared(runner.clone())));
+    let t = app
+        .dispatch(
+            "agent_chat_send",
+            json!({ "agent": "agent-1", "message": "What would you buy?" }),
+        )
+        .unwrap();
+    assert_eq!(t["messages"].as_array().unwrap().len(), 2);
+    assert_eq!(t["messages"][1]["role"], "agent");
+    assert!(runner.0.lock().unwrap()[0].contains("Your paper account agent-1"));
+    let again = app
+        .dispatch("agent_chat", json!({ "agent": "agent-1" }))
+        .unwrap();
+    assert_eq!(again["messages"].as_array().unwrap().len(), 2);
+    assert!(app
+        .dispatch("agent_chat", json!({ "agent": "nobody" }))
+        .is_err());
+    let cleared = app
+        .dispatch("agent_chat_clear", json!({ "agent": "agent-1" }))
+        .unwrap();
+    assert!(cleared["messages"].as_array().unwrap().is_empty());
+}

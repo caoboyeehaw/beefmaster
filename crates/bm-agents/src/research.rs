@@ -93,6 +93,18 @@ struct Spec {
     enabled: bool,
 }
 
+/// (name, role, model, effort) of a research agent, at its defaults.
+pub(crate) fn spec_persona(id: &str) -> Option<(String, String, String, String)> {
+    SPECS.iter().find(|s| s.id == id).map(|s| {
+        (
+            s.name.to_string(),
+            s.role.to_string(),
+            s.model.to_string(),
+            s.effort.to_string(),
+        )
+    })
+}
+
 const SPECS: [Spec; 7] = [
     Spec {
         id: "research-1",

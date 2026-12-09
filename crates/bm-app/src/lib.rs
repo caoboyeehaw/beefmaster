@@ -6,8 +6,10 @@
 //! an Alpaca *paper* account. No code path reaches real money.
 
 pub mod about;
+mod chat;
 pub mod clock;
 pub mod connections;
+pub mod feeds;
 pub mod market;
 pub mod profiles;
 mod research;
@@ -29,6 +31,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 /// Minutes between crew cycles while the US market is open.
+/// Default trading-crew interval; the feed schedule can change it.
 pub const CYCLE_MINUTES: i64 = 15;
 
 pub fn now() -> i64 {
@@ -73,6 +76,12 @@ pub struct AppService {
     home: PathBuf,
     /// `claude auth status`, cached (unix secs, facts): spawning the CLI takes a second.
     claude_auth: Mutex<Option<(i64, connections::ClaudeAuth)>>,
+    /// News headlines cached per source (see `feeds`).
+    news: Mutex<feeds::NewsState>,
+    /// Held while news sources are fetched, so two callers never fetch the same source.
+    news_fetch: Mutex<()>,
+    /// Direct chats with agents (the Hive's chat windows).
+    chat: chat::ChatState,
 }
 
 fn arg<T: for<'de> Deserialize<'de>>(args: &Value, key: &str) -> Result<T, String> {
@@ -107,6 +116,7 @@ impl AppService {
         let broker = PaperBroker::open(&home.join("beefmaster.db")).map_err(|e| e.to_string())?;
         let agents = crew.agents();
         let board_path = crew.blackboard_path();
+        let (news, news_fetch) = feeds::new_state();
         Ok(Self {
             yahoo: Yahoo::new(home.join("cache")),
             broker: Mutex::new(broker),
@@ -125,6 +135,9 @@ impl AppService {
             }),
             home: home.to_path_buf(),
             claude_auth: Mutex::new(None),
+            news,
+            news_fetch,
+            chat: chat::ChatState::new(home),
         })
     }
 
@@ -138,6 +151,15 @@ impl AppService {
 
     fn sched(&self) -> std::sync::MutexGuard<'_, Sched> {
         self.sched.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    pub(crate) fn sched_last_cycle(&self) -> Option<i64> {
+        self.sched().last_cycle
+    }
+
+    /// The trading-crew interval from the feed schedule, in minutes.
+    fn cycle_minutes(&self) -> i64 {
+        (self.feed(feeds::CREW).1 / 60).max(1)
     }
 
     /// The one entry point for the UI.
@@ -255,10 +277,27 @@ impl AppService {
             "agents" => to_value(self.agents()),
             "agent_profiles" => to_value(self.profiles()),
             "strategy_about" => to_value(self.strategy_about()),
+            "news" => to_value(self.news()),
+            "agent_chat" => to_value(self.chat_thread(&arg::<String>(a, "agent")?)?),
+            "agent_chat_send" => {
+                let agent: String = arg(a, "agent")?;
+                let message: String = arg(a, "message")?;
+                to_value(self.chat_send(&agent, &message)?)
+            }
+            "agent_chat_clear" => to_value(self.chat_clear(&arg::<String>(a, "agent")?)?),
+            "schedule" => to_value(self.schedule()),
+            "set_schedule" => {
+                let id: String = arg(a, "id")?;
+                let enabled: Option<bool> = opt_arg(a, "enabled")?;
+                let interval: Option<u64> = opt_arg(a, "interval_secs")?;
+                to_value(self.set_schedule(&id, enabled, interval)?)
+            }
             "open_url" => {
                 let url: String = arg(a, "url")?;
-                // Only the catalog's own cited sources: never an arbitrary URL from the UI.
-                if !about::known_urls().contains(&url) {
+                // Only the catalog's cited sources and cached news links: never an arbitrary
+                // URL from the UI.
+                let news = url.starts_with("https://") && self.is_news_link(&url);
+                if !news && !about::known_urls().contains(&url) {
                     return Err("open_url: not one of the catalog's sources".into());
                 }
                 research::open_with_os(std::ffi::OsStr::new(&url))?;
@@ -304,6 +343,8 @@ impl AppService {
 
     pub fn status(&self) -> Value {
         let t = now();
+        // Before the sched lock: the feed schedule reads it too.
+        let cycle = self.cycle_minutes();
         let s = self.sched();
         json!({
             "now": t,
@@ -313,7 +354,7 @@ impl AppService {
             "scheduler_on": s.on,
             "cycle_running": s.running,
             "last_cycle": s.last_cycle,
-            "next_cycle_minutes": CYCLE_MINUTES,
+            "next_cycle_minutes": cycle,
             "last_error": s.last_error,
             "last_report": s.last_report,
             "mirror": if self.mirror.enabled() { "alpaca-paper" } else { "off (no APCA keys)" },
@@ -483,10 +524,11 @@ impl AppService {
                     Ok,
                     match last_cycle {
                         Some(c) => format!(
-                            "every {CYCLE_MINUTES} min in market hours, last {} min ago",
+                            "every {} min in market hours, last {} min ago",
+                            self.cycle_minutes(),
                             (t - c) / 60
                         ),
-                        None => format!("every {CYCLE_MINUTES} min in market hours"),
+                        None => format!("every {} min in market hours", self.cycle_minutes()),
                     },
                     None,
                 ),
@@ -500,14 +542,15 @@ impl AppService {
     /// Shape the UI's scheduler badge reads.
     fn scheduler_status(&self) -> Value {
         let t = now();
+        let cycle = self.cycle_minutes();
         let s = self.sched();
         json!({
             "enabled": s.on,
             "running": s.running,
             "market_open": clock::market_open(t),
             "last_run_ms": s.last_cycle.map(|c| c * 1000),
-            "next_run_ms": s.last_cycle.map_or(t, |c| c + CYCLE_MINUTES * 60) * 1000,
-            "cycle_minutes": CYCLE_MINUTES,
+            "next_run_ms": s.last_cycle.map_or(t, |c| c + cycle * 60) * 1000,
+            "cycle_minutes": cycle,
         })
     }
 
@@ -760,18 +803,21 @@ impl AppService {
     }
 
     /// One scheduler tick: roll the trading day, mark every minute, run a crew cycle every
-    /// `CYCLE_MINUTES` while the US market is open.
+    /// crew interval (feed schedule) while the US market is open.
     pub fn tick(&self) {
         let t = now();
         let day = clock::ny_date(t);
+        let (marks_on, mark_every) = self.feed(feeds::QUOTES);
+        let (crew_on, crew_every) = self.feed(feeds::CREW);
         let (on, roll, mark_due, cycle_due) = {
             let s = self.sched();
             let roll = s.day != day;
-            let mark_due = t - s.last_mark >= 60;
+            let mark_due = marks_on && t - s.last_mark >= mark_every;
             let cycle_due = s.on
+                && crew_on
                 && !s.running
                 && clock::market_open(t)
-                && s.last_cycle.is_none_or(|c| t - c >= CYCLE_MINUTES * 60);
+                && s.last_cycle.is_none_or(|c| t - c >= crew_every);
             (s.on, roll, mark_due, cycle_due)
         };
         if roll {
@@ -780,7 +826,10 @@ impl AppService {
         }
         if on && mark_due {
             self.mark_all();
+            self.note_run(feeds::QUOTES, t);
         }
+        // News sources refresh on their own intervals (read-only, scheduler on or off).
+        let _ = self.news();
         if cycle_due {
             let _ = self.run_cycle();
         }

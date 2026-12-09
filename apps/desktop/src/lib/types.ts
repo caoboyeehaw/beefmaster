@@ -102,7 +102,7 @@ export interface BacktestResult {
 
 export interface SchedulerStatus {
   enabled: boolean; running: boolean; market_open: boolean;
-  next_run_ms?: number | null; last_run_ms?: number | null;
+  next_run_ms?: number | null; last_run_ms?: number | null; cycle_minutes?: number;
 }
 
 /** One leg of the option strategy being built in Analyze/Trade. qty signed: + long, - short. */
@@ -164,10 +164,26 @@ export interface AgentProfile {
 export interface SourceLink { label: string; url: string }
 export interface LabRow {
   symbols: number; oos_sharpe: number; bh_sharpe: number; default_sharpe: number;
-  oos_maxdd: string; bh_maxdd: string; beats_bh: string;
+  oos_cagr: number; bh_cagr: number; oos_maxdd: number; bh_maxdd: number; oos_calmar: number;
+  trades_per_year: number; folds_profitable: number; beats_bh: number;
 }
 export interface Study { title: string; path: string }
 export interface StrategyAbout {
-  id: string; entry: string; evidence: string; sources: SourceLink[]; conclusions: string[];
+  id: string; rating: number | null; synthetic: boolean; entry: string; evidence: string; sources: SourceLink[]; conclusions: string[];
   lab: LabRow | null; studies: Study[]; sheets: DocSummary[];
+}
+export interface NewsItem {
+  id: string; title: string; summary: string; link: string; source: string; published: number;
+  kind: "markets" | "world" | string; tickers: string[]; countries: string[];
+}
+export interface NewsFeed { items: NewsItem[]; fetched_at: number; errors: string[] }
+export interface FeedSetting {
+  id: string; name: string; kind: string; detail: string; enabled: boolean;
+  interval_secs: number; min_secs: number; max_secs: number;
+  last_run: number | null; last_error: string | null; items: number;
+}
+export interface ChatMessage { role: "user" | "agent" | string; text: string; at: number }
+export interface ChatThread {
+  agent: string; name: string; role: string; model: string; messages: ChatMessage[];
+  context_tokens: number; context_cap: number;
 }

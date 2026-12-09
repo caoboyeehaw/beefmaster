@@ -34,6 +34,38 @@ pub struct Bar {
     pub volume: f64,
 }
 
+/// One headline from a news feed (RSS or Yahoo search). Read-only market context.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct NewsItem {
+    /// Stable id (hash of the link).
+    pub id: String,
+    pub title: String,
+    /// Plain-text summary from the feed, possibly empty.
+    pub summary: String,
+    pub link: String,
+    /// Publisher, e.g. "BBC World" or "Yahoo Finance".
+    pub source: String,
+    /// Unix seconds.
+    pub published: i64,
+    /// "markets" (financial feeds) or "world" (world and geopolitical feeds).
+    pub kind: String,
+    /// Related tickers when the feed gives them.
+    pub tickers: Vec<String>,
+    /// ISO 3166-1 numeric codes of countries the headline names, e.g. "840".
+    pub countries: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct NewsFeed {
+    /// Newest first.
+    pub items: Vec<NewsItem>,
+    pub fetched_at: i64,
+    /// Feeds that failed this time, as "source: error".
+    pub errors: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct Quote {

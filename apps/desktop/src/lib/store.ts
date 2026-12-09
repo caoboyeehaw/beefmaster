@@ -2,8 +2,24 @@ import { createSignal } from "solid-js";
 import { call, online } from "./backend";
 import type { Account, Quote, SchedulerStatus, TicketLeg } from "./types";
 
-export const TABS = ["Monitor", "Trade", "Analyze", "Charts", "Backtest", "Research", "Agents", "Lab", "Profiles", "Education", "Code"] as const;
+export const TABS = ["News", "Monitor", "Trade", "Analyze", "Charts", "Backtest", "Research", "Agents", "Lab", "Profiles", "Education", "Code"] as const;
 export type Tab = (typeof TABS)[number];
+
+/** One-line explanation of each tab (hover bubble). */
+export const TAB_TIPS: Record<Tab, string> = {
+  News: "World and market headlines: a map of where events happen, and a market news feed",
+  Monitor: "Paper account: positions, orders, P&L and the activity log",
+  Trade: "Build and send a paper order (stock or options), checked by the risk engine",
+  Analyze: "Option chain and a strategy's risk profile before you trade it",
+  Charts: "Price charts with indicators",
+  Backtest: "Run any catalog strategy over history and compare it with buy-and-hold",
+  Research: "The strategy catalog: what each one is, its sources, and what the lab found",
+  Agents: "The five Haiku trading agents, their blackboard and the Hive",
+  Lab: "Research crew and the Library of rated performance sheets",
+  Profiles: "Every agent's profile: skills, track record and contributions",
+  Education: "Lessons on options, volatility, sizing and backtesting",
+  Code: "Read the source of each strategy",
+};
 
 export const [tab, setTab] = createSignal<Tab>("Monitor");
 export const [accounts, setAccounts] = createSignal<Account[]>([]);

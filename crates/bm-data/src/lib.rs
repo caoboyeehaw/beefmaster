@@ -4,6 +4,7 @@
 //! `getcrumb`. Both are fetched lazily and refreshed once on a 401/403.
 
 mod cache;
+pub mod news;
 mod parse;
 
 use std::collections::HashMap;

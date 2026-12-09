@@ -11,7 +11,17 @@ use ts_rs::TS;
 use crate::AppService;
 
 const RESEARCH_MD: &str = include_str!("../../../docs/RESEARCH.md");
-const LAB_SUMMARY_MD: &str = include_str!("../../../docs/lab/summary.md");
+/// The walk-forward lab's per-symbol results (one row per strategy x symbol x score).
+const LAB_CSVS: [&str; 8] = [
+    include_str!("../../../docs/lab/assets.csv"),
+    include_str!("../../../docs/lab/biotech.csv"),
+    include_str!("../../../docs/lab/highrisk.csv"),
+    include_str!("../../../docs/lab/highvol.csv"),
+    include_str!("../../../docs/lab/index.csv"),
+    include_str!("../../../docs/lab/largecap.csv"),
+    include_str!("../../../docs/lab/pairs.csv"),
+    include_str!("../../../docs/lab/tech.csv"),
+];
 const STRATEGY_LAB_MD: &str = include_str!("../../../docs/STRATEGY-LAB.md");
 /// Focused studies: (strategies they cover, title, repo path, text).
 const STUDIES: [(&[&str], &str, &str, &str); 2] = [
@@ -78,7 +88,8 @@ pub struct SourceLink {
     pub url: String,
 }
 
-/// The walk-forward lab's row for a strategy (docs/lab/summary.md).
+/// A strategy's walk-forward lab results: medians across every symbol it was tested on,
+/// out of sample, configs re-chosen on Sharpe each fold.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct LabRow {
@@ -86,10 +97,17 @@ pub struct LabRow {
     pub oos_sharpe: f64,
     pub bh_sharpe: f64,
     pub default_sharpe: f64,
-    pub oos_maxdd: String,
-    pub bh_maxdd: String,
-    /// "15/36": symbols where the out-of-sample Sharpe beat buy-and-hold.
-    pub beats_bh: String,
+    pub oos_cagr: f64,
+    pub bh_cagr: f64,
+    pub oos_maxdd: f64,
+    pub bh_maxdd: f64,
+    pub oos_calmar: f64,
+    /// Trades per year.
+    pub trades_per_year: f64,
+    /// Share of walk-forward folds that made money.
+    pub folds_profitable: f64,
+    /// Symbols where the out-of-sample Sharpe beat buy-and-hold.
+    pub beats_bh: u32,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
@@ -103,6 +121,10 @@ pub struct Study {
 #[ts(export)]
 pub struct StrategyAbout {
     pub id: String,
+    /// 0-100 viability from the lab, relative to the best strategy (= 100); None if untested.
+    pub rating: Option<u32>,
+    /// Options priced by the model, not real quotes.
+    pub synthetic: bool,
     /// The strategy's research entry (markdown), empty when it has none.
     pub entry: String,
     /// A (peer-reviewed), B (one paper or preprint), C (practitioner rule), or empty.
@@ -264,23 +286,95 @@ fn evidence(text: &str) -> String {
         .unwrap_or_default()
 }
 
-fn lab_row(id: &str) -> Option<LabRow> {
-    LAB_SUMMARY_MD.lines().find_map(|line| {
-        let c: Vec<&str> = line.split('|').map(str::trim).collect();
-        if c.len() < 13 || c[2].trim_end_matches(" †") != id {
-            return None;
+fn median(mut v: Vec<f64>) -> f64 {
+    v.retain(|x| x.is_finite());
+    if v.is_empty() {
+        return f64::NAN;
+    }
+    v.sort_by(f64::total_cmp);
+    let n = v.len();
+    if n % 2 == 1 {
+        v[n / 2]
+    } else {
+        (v[n / 2 - 1] + v[n / 2]) / 2.0
+    }
+}
+
+/// Every strategy's lab row, parsed once from the CSVs.
+fn lab_rows() -> &'static std::collections::HashMap<String, LabRow> {
+    static ROWS: std::sync::OnceLock<std::collections::HashMap<String, LabRow>> =
+        std::sync::OnceLock::new();
+    ROWS.get_or_init(|| {
+        let mut by: std::collections::HashMap<String, Vec<std::collections::HashMap<&str, &str>>> =
+            std::collections::HashMap::new();
+        for csv in LAB_CSVS {
+            let mut lines = csv.lines();
+            let Some(head) = lines.next() else { continue };
+            let cols: Vec<&str> = head.split(',').collect();
+            for line in lines {
+                let row: std::collections::HashMap<&str, &str> =
+                    cols.iter().copied().zip(line.split(',')).collect();
+                if row.get("score") == Some(&"sharpe") {
+                    if let Some(id) = row.get("strategy") {
+                        by.entry(id.to_string()).or_default().push(row);
+                    }
+                }
+            }
         }
-        let f = |s: &str| s.trim_start_matches('+').parse::<f64>().ok();
-        Some(LabRow {
-            symbols: c[3].parse().ok()?,
-            oos_sharpe: f(c[4])?,
-            bh_sharpe: f(c[5])?,
-            default_sharpe: f(c[8]).unwrap_or(f64::NAN),
-            oos_maxdd: c[9].into(),
-            bh_maxdd: c[10].into(),
-            beats_bh: c[11].into(),
-        })
+        by.into_iter()
+            .map(|(id, rows)| {
+                let col = |k: &str| -> Vec<f64> {
+                    rows.iter()
+                        .map(|r| r.get(k).and_then(|v| v.parse().ok()).unwrap_or(f64::NAN))
+                        .collect()
+                };
+                let pair = |a: &str, b: &str| col(a).into_iter().zip(col(b));
+                let row = LabRow {
+                    symbols: rows.len() as u32,
+                    oos_sharpe: median(col("oos_sharpe")),
+                    bh_sharpe: median(col("bh_sharpe")),
+                    default_sharpe: median(col("default_sharpe")),
+                    oos_cagr: median(col("oos_cagr")),
+                    bh_cagr: median(col("bh_cagr")),
+                    oos_maxdd: median(col("oos_maxdd")),
+                    bh_maxdd: median(col("bh_maxdd")),
+                    oos_calmar: median(col("oos_calmar")),
+                    trades_per_year: median(
+                        pair("oos_trades", "oos_years")
+                            .map(|(t, y)| if y > 0.0 { t / y } else { f64::NAN })
+                            .collect(),
+                    ),
+                    folds_profitable: median(col("folds_profitable")),
+                    beats_bh: pair("oos_sharpe", "bh_sharpe")
+                        .filter(|(o, b)| o > b)
+                        .count() as u32,
+                };
+                (id, row)
+            })
+            .collect()
     })
+}
+
+fn lab_row(id: &str) -> Option<LabRow> {
+    lab_rows().get(id).cloned()
+}
+
+/// Raw strategy viability from its lab row: risk-adjusted return, edge over holding, how
+/// often it beat holding across symbols (and on how many), and a drawdown penalty. 0 for a
+/// losing strategy.
+fn strategy_viability(l: &LabRow, synthetic: bool) -> f64 {
+    let s = l.oos_sharpe.clamp(-1.0, 2.5);
+    let edge = (l.oos_sharpe - l.bh_sharpe).clamp(-1.5, 1.5);
+    let base = s + 0.5 * edge;
+    if !base.is_finite() || base <= 0.0 || l.symbols == 0 {
+        return 0.0;
+    }
+    // Shrunk toward half (one symbol beating holding proves little), and less confidence in
+    // a result from few symbols.
+    let share = (f64::from(l.beats_bh) + 1.0) / (f64::from(l.symbols) + 2.0);
+    let confidence = 0.6 + 0.4 * (f64::from(l.symbols) / 10.0).min(1.0);
+    let dd = 1.0 / (1.0 + 2.0 * (l.oos_maxdd - 0.25).max(0.0));
+    base * (0.4 + 0.6 * share) * confidence * dd * if synthetic { 0.9 } else { 1.0 }
 }
 
 /// The bold lead of each bullet under a study's `## What it says`.
@@ -311,7 +405,7 @@ impl AppService {
     pub fn strategy_about(&self) -> Vec<StrategyAbout> {
         let entries = entries();
         let docs = self.research.library().list();
-        bm_backtest::catalog()
+        let all: Vec<StrategyAbout> = bm_backtest::catalog()
             .into_iter()
             .map(|info| {
                 let id = info.id.clone();
@@ -334,8 +428,9 @@ impl AppService {
                 let mut conclusions = Vec::new();
                 if let Some(l) = &lab {
                     conclusions.push(format!(
-                        "Walk-forward lab, {} symbols: median out-of-sample Sharpe {:.2} vs {:.2} for buy-and-hold; it beat buy-and-hold on Sharpe in {} (max drawdown {} vs {}).",
-                        l.symbols, l.oos_sharpe, l.bh_sharpe, l.beats_bh, l.oos_maxdd, l.bh_maxdd
+                        "Walk-forward lab, {} symbols: median out-of-sample Sharpe {:.2} vs {:.2} for buy-and-hold, CAGR {:.1}% vs {:.1}%; it beat buy-and-hold on Sharpe in {}/{} (max drawdown {:.0}% vs {:.0}%).",
+                        l.symbols, l.oos_sharpe, l.bh_sharpe, l.oos_cagr * 100.0, l.bh_cagr * 100.0,
+                        l.beats_bh, l.symbols, l.oos_maxdd * 100.0, l.bh_maxdd * 100.0
                     ));
                 }
                 for line in entry.lines() {
@@ -372,6 +467,8 @@ impl AppService {
                     ));
                 }
                 StrategyAbout {
+                    rating: None,
+                    synthetic: info.synthetic_options,
                     evidence: mine.first().map(|(_, t, _)| evidence(t)).unwrap_or_default(),
                     id,
                     entry,
@@ -382,8 +479,29 @@ impl AppService {
                     sheets,
                 }
             })
-            .collect()
+            .collect();
+        rate(all)
     }
+}
+
+/// Fill in ratings: each strategy's viability scaled so the best one is 100. Recomputed on
+/// every call, so a new lab run moves every rating.
+fn rate(mut v: Vec<StrategyAbout>) -> Vec<StrategyAbout> {
+    let raw: Vec<Option<f64>> = v
+        .iter()
+        .map(|a| a.lab.as_ref().map(|l| strategy_viability(l, a.synthetic)))
+        .collect();
+    let best = raw.iter().flatten().copied().fold(0.0, f64::max);
+    for (a, r) in v.iter_mut().zip(raw) {
+        a.rating = r.map(|r| {
+            if best > 0.0 {
+                (100.0 * r / best).round() as u32
+            } else {
+                0
+            }
+        });
+    }
+    v
 }
 
 #[cfg(test)]
@@ -434,7 +552,33 @@ mod tests {
     #[test]
     fn lab_rows_and_study_points_parse() {
         let r = lab_row("cash_secured_put").unwrap();
-        assert!(r.symbols > 10 && r.oos_sharpe.is_finite() && r.beats_bh.contains('/'));
+        assert!(
+            r.symbols > 10
+                && r.oos_sharpe.is_finite()
+                && r.oos_cagr.is_finite()
+                && r.beats_bh <= r.symbols
+        );
+        assert!(lab_rows().len() >= 40);
+        let good = LabRow {
+            symbols: 10,
+            oos_sharpe: 0.8,
+            bh_sharpe: 0.5,
+            oos_maxdd: 0.2,
+            beats_bh: 8,
+            ..Default::default()
+        };
+        let bad = LabRow {
+            oos_sharpe: -0.4,
+            ..good.clone()
+        };
+        assert!(strategy_viability(&good, false) > strategy_viability(&good, true));
+        assert_eq!(strategy_viability(&bad, false), 0.0);
+        let once = LabRow {
+            symbols: 1,
+            beats_bh: 1,
+            ..good.clone()
+        };
+        assert!(strategy_viability(&once, false) < strategy_viability(&good, false));
         assert!(!study_points(STUDIES[0].3).is_empty());
         assert!(!study_points(STUDIES[1].3).is_empty());
     }

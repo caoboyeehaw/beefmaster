@@ -26,6 +26,9 @@ importers:
       solid-js:
         specifier: ^1.9.20
         version: 1.9.20
+      world-atlas:
+        specifier: ^2.0.2
+        version: 2.0.2
     devDependencies:
       '@tauri-apps/cli':
         specifier: ^2.13.0
@@ -812,6 +815,9 @@ packages:
       vite:
         optional: true
 
+  world-atlas@2.0.2:
+    resolution: {integrity: sha512-IXfV0qwlKXpckz1FhwXVwKRjiIhOnWttOskm5CtxMsjgE/MXAYRHWJqgXOpM8IkcPBoXnyTU5lFHcYa5ChG0LQ==}
+
   yallist@3.1.1:
     resolution: {integrity: sha512-a4UGQaWPH59mOXUYnAG2ewncQS4i4F43Tv3JoAM+s2VDAmS9NsK8GpDMLrCHPksFT7h3K6TOoUNn2pb7RoXx4g==}
 
@@ -1433,5 +1439,7 @@ snapshots:
   vitefu@1.1.4(vite@8.4.2):
     optionalDependencies:
       vite: 8.4.2
+
+  world-atlas@2.0.2: {}
 
   yallist@3.1.1: {}

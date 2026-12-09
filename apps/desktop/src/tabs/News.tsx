@@ -1,0 +1,303 @@
+// News: a satellite-style world map of geopolitical headlines (top left), details for the
+// clicked country or headline (bottom left), and a Thinkorswim-style market news list (right).
+// Feeds refresh on their own intervals (top bar > scheduler).
+import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount } from "solid-js";
+import { call } from "../lib/backend";
+import { createPoll } from "../lib/poll";
+import { themeKey } from "../lib/settings";
+import type { NewsFeed, NewsItem } from "../lib/types";
+import { type Country, type Proj, countries, countryAt, fit, mapColors, paintBase, paintHighlight, project, unproject } from "../news/worldmap";
+
+// Module-level so the selection survives switching tabs.
+const [country, setCountry] = createSignal<string>("");
+const [itemId, setItemId] = createSignal<string>("");
+const [query, setQuery] = createSignal("");
+const [source, setSource] = createSignal("");
+const [openError, setOpenError] = createSignal("");
+
+const byId = () => new Map(countries().map((c) => [c.id, c]));
+
+export function ago(sec: number): string {
+  if (!sec) return "";
+  const m = Math.max(0, Math.round((Date.now() / 1000 - sec) / 60));
+  if (m < 60) return `${m}m`;
+  if (m < 48 * 60) return `${Math.round(m / 60)}h`;
+  return `${Math.round(m / 1440)}d`;
+}
+const clock = (sec: number) => (sec ? new Date(sec * 1000).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: false }) : "");
+
+export function News() {
+  const feed = createPoll(() => call<NewsFeed>("news"), 30_000);
+  const items = () => feed.data()?.items ?? [];
+  const item = createMemo(() => items().find((i) => i.id === itemId()));
+  const selectItem = (i: NewsItem) => { setItemId(i.id); if (i.countries[0] && !country()) setCountry(i.countries[0]); };
+  return (
+    <div class="tab news" data-testid="view-news">
+      <div class="news-left">
+        <section class="pane news-map-pane">
+          <WorldMap items={items()} onItem={(i) => { setItemId(i.id); setCountry(i.countries[0] ?? ""); }} />
+        </section>
+        <section class="pane news-detail" data-testid="news-detail">
+          <Show when={item()} fallback={<CountryReports items={items()} onItem={selectItem} />}>
+            {(i) => <Story item={i()} onBack={() => setItemId("")} />}
+          </Show>
+        </section>
+      </div>
+      <MarketNews feed={feed.data()} error={feed.error()} onItem={selectItem} />
+    </div>
+  );
+}
+
+function WorldMap(props: { items: NewsItem[]; onItem: (i: NewsItem) => void }) {
+  let box!: HTMLDivElement;
+  let base!: HTMLCanvasElement;
+  let over!: HTMLCanvasElement;
+  const [proj, setProj] = createSignal<Proj>(fit(800, 400));
+  const [hover, setHover] = createSignal<{ c: Country; x: number; y: number } | null>(null);
+  const [popups, setPopups] = createSignal<{ item: NewsItem; born: number }[]>([]);
+  const geo = createMemo(() => props.items.filter((i) => i.countries.length && byId().has(i.countries[0])));
+  const counts = createMemo(() => {
+    const m = new Map<string, number>();
+    for (const i of geo()) for (const c of i.countries) m.set(c, (m.get(c) ?? 0) + 1);
+    return m;
+  });
+
+  const paint = () => {
+    const w = box.clientWidth, h = box.clientHeight;
+    if (!w || !h) return;
+    const dpr = window.devicePixelRatio || 1;
+    const p = fit(w, h);
+    for (const c of [base, over]) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); c.style.width = `${w}px`; c.style.height = `${h}px`; }
+    paintBase(base, p, mapColors(box), dpr);
+    setProj(p);
+    drawOverlay();
+  };
+  const drawOverlay = () => {
+    const ctx = over.getContext("2d");
+    if (!ctx) return;
+    const dpr = window.devicePixelRatio || 1;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, over.width, over.height);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const cs = getComputedStyle(box);
+    const sel = byId().get(country());
+    if (sel) paintHighlight(ctx, proj(), sel, cs.getPropertyValue("--coral-hi").trim(), cs.getPropertyValue("--map-select").trim());
+    const h = hover()?.c;
+    if (h && h.id !== sel?.id) paintHighlight(ctx, proj(), h, cs.getPropertyValue("--cream").trim(), cs.getPropertyValue("--map-hover").trim());
+  };
+
+  onMount(() => {
+    let t: number | undefined;
+    const ro = new ResizeObserver(() => { window.clearTimeout(t); t = window.setTimeout(paint, 120); });
+    ro.observe(box);
+    onCleanup(() => { ro.disconnect(); window.clearTimeout(t); });
+    // Pop-ups: the feed's newest geo headlines, one every few seconds, each for ~14 s.
+    let next = 0;
+    let seen = new Set<string>();
+    const tick = () => {
+      const g = geo();
+      if (!g.length) return;
+      const now = Date.now();
+      const live = popups().filter((p) => now - p.born < 14_000);
+      // Skip headlines whose bubble would land on one already showing.
+      const clear = (i: NewsItem) => {
+        const a = pos(i.countries[0]);
+        return !!a && live.every((p) => {
+          const b = pos(p.item.countries[0]);
+          return p.item.id !== i.id && (!b || Math.abs(a[0] - b[0]) > 260 || Math.abs(a[1] - b[1]) > 90);
+        });
+      };
+      const fresh = g.find((i) => !seen.has(i.id) && clear(i));
+      let pick = fresh;
+      for (let k = 0; !pick && k < Math.min(g.length, 30); k++) {
+        const c = g[next++ % Math.min(g.length, 30)];
+        if (clear(c)) pick = c;
+      }
+      if (!pick) return;
+      if (fresh) seen.add(fresh.id);
+      if (seen.size > 500) seen = new Set([...seen].slice(-200));
+      setPopups([...live, { item: pick, born: now }].slice(-4));
+    };
+    const iv = window.setInterval(tick, 3500);
+    window.setTimeout(tick, 600);
+    onCleanup(() => window.clearInterval(iv));
+  });
+  createEffect(on(themeKey, () => paint(), { defer: true }));
+  createEffect(on([country, hover], drawOverlay, { defer: true }));
+
+  let raf = 0;
+  const onMove = (e: MouseEvent) => {
+    const r = box.getBoundingClientRect();
+    const x = e.clientX - r.left, y = e.clientY - r.top;
+    cancelAnimationFrame(raf);
+    raf = requestAnimationFrame(() => {
+      const [lon, lat] = unproject(proj(), x, y);
+      const c = countryAt(lon, lat);
+      setHover(c ? { c, x, y } : null);
+    });
+  };
+  const pos = (id: string) => {
+    const c = byId().get(id);
+    return c ? project(proj(), c.center[0], c.center[1]) : null;
+  };
+
+  return (
+    <div
+      class="worldmap"
+      ref={box}
+      data-testid="world-map"
+      onMouseMove={onMove}
+      onMouseLeave={() => setHover(null)}
+      onClick={(e) => {
+        const r = box.getBoundingClientRect();
+        const [lon, lat] = unproject(proj(), e.clientX - r.left, e.clientY - r.top);
+        const c = countryAt(lon, lat);
+        if (c) { setCountry(c.id); setItemId(""); }
+      }}
+    >
+      <canvas ref={base} />
+      <canvas ref={over} />
+      <For each={[...counts().entries()]}>
+        {([id, n]) => {
+          const p = () => pos(id);
+          return (
+            <Show when={p()}>
+              <span
+                class="map-pin"
+                classList={{ on: country() === id }}
+                style={{ left: `${p()![0]}px`, top: `${p()![1]}px`, "--r": `${Math.min(14, 5 + Math.log2(n) * 2.2)}px` }}
+              />
+            </Show>
+          );
+        }}
+      </For>
+      <For each={popups()}>
+        {(pp) => {
+          const p = () => pos(pp.item.countries[0]);
+          return (
+            <Show when={p()}>
+              <button
+                class="map-pop"
+                classList={{ flip: p()![1] < 90, left: p()![0] > proj().w - 260 }}
+                style={{ left: `${p()![0]}px`, top: `${p()![1]}px` }}
+                onClick={(e) => { e.stopPropagation(); props.onItem(pp.item); }}
+                data-testid="map-popup"
+              >
+                <span class="dim">{pp.item.source} · {ago(pp.item.published)}</span>
+                <b>{pp.item.title}</b>
+              </button>
+            </Show>
+          );
+        }}
+      </For>
+      <Show when={hover()}>
+        {(h) => (
+          <div class="map-hover" style={{ left: `${h().x + 14}px`, top: `${h().y + 10}px` }}>
+            <b>{h().c.name}</b>
+            <span class="dim">{counts().get(h().c.id) ?? 0} reports · click for details</span>
+          </div>
+        )}
+      </Show>
+      <div class="map-legend dim">{geo().length} placed headlines · {counts().size} countries</div>
+    </div>
+  );
+}
+
+function CountryReports(props: { items: NewsItem[]; onItem: (i: NewsItem) => void }) {
+  const c = () => byId().get(country());
+  const list = () => props.items.filter((i) => i.countries.includes(country()));
+  return (
+    <Show
+      when={c()}
+      fallback={
+        <div class="dim news-empty">Click a country on the map, a pop-up, or a headline on the right to see the full report here.</div>
+      }
+    >
+      <div class="news-detail-h">
+        <h3>{c()!.name}</h3>
+        <span class="dim">{list().length} recent reports</span>
+        <div class="grow" />
+        <button class="btn" onClick={() => setCountry("")} data-tip="Clear the country selection">Clear</button>
+      </div>
+      <Show when={list().length} fallback={<div class="dim">No headline names {c()!.name} right now.</div>}>
+        <div class="news-rows" data-testid="country-reports">
+          <For each={list()}>{(i) => <Row item={i} onClick={() => props.onItem(i)} />}</For>
+        </div>
+      </Show>
+    </Show>
+  );
+}
+
+function Story(props: { item: NewsItem; onBack: () => void }) {
+  const i = () => props.item;
+  const open = () => call("open_url", { url: i().link }).then(() => setOpenError(""), (e) => setOpenError(String(e)));
+  return (
+    <article class="news-story" data-testid="news-story">
+      <div class="news-detail-h">
+        <button class="btn" onClick={props.onBack} data-tip="Back to the country's reports">Back</button>
+        <span class="dim">{i().source} · {new Date(i().published * 1000).toLocaleString()} ({ago(i().published)} ago)</span>
+      </div>
+      <h2>{i().title}</h2>
+      <Show when={i().summary}><p>{i().summary}</p></Show>
+      <div class="chips">
+        <For each={i().countries}>
+          {(id) => <button class="chip" onClick={() => { setCountry(id); props.onBack(); }} data-tip="Show this country's reports">{byId().get(id)?.name ?? id}</button>}
+        </For>
+        <For each={i().tickers}>{(t) => <span class="chip tk">{t}</span>}</For>
+        <span class="badge">{i().kind}</span>
+      </div>
+      <div class="row">
+        <button class="btn" onClick={() => void open()} data-testid="open-article" data-tip="Open the full article in your browser">Open article</button>
+        <span class="dim url">{(() => { try { return new URL(i().link).hostname; } catch { return ""; } })()}</span>
+      </div>
+      <Show when={openError()}><div class="err">{openError()}</div></Show>
+    </article>
+  );
+}
+
+function Row(props: { item: NewsItem; onClick: () => void }) {
+  return (
+    <button class="news-row" classList={{ on: itemId() === props.item.id }} onClick={props.onClick} data-testid={`news-${props.item.id}`}>
+      <span class="t">{clock(props.item.published)}</span>
+      <span class="src">{props.item.source.replace(" (Yahoo)", "")}</span>
+      <span class="hl">{props.item.title}</span>
+      <Show when={props.item.tickers.length}><span class="tks">{props.item.tickers.slice(0, 3).join(" ")}</span></Show>
+    </button>
+  );
+}
+
+function MarketNews(props: { feed: NewsFeed | undefined; error: string; onItem: (i: NewsItem) => void }) {
+  const sources = createMemo(() => [...new Set((props.feed?.items ?? []).map((i) => i.source.replace(/.* \(Yahoo\)$/, "Yahoo Finance")))].sort());
+  const list = createMemo(() => {
+    const q = query().trim().toLowerCase();
+    return (props.feed?.items ?? []).filter((i) => {
+      const src = i.source.replace(/.* \(Yahoo\)$/, "Yahoo Finance");
+      if (source() ? src !== source() : i.kind !== "markets") return false;
+      if (!q) return true;
+      return i.title.toLowerCase().includes(q) || i.tickers.some((t) => t.toLowerCase() === q) || i.source.toLowerCase().includes(q);
+    });
+  });
+  return (
+    <aside class="pane news-markets" data-testid="market-news">
+      <div class="news-detail-h">
+        <h3>Market news</h3>
+        <div class="grow" />
+        <span class="dim" data-tip="When the newest feed was fetched; each source refreshes on its own interval">
+          {props.feed?.fetched_at ? `updated ${ago(props.feed.fetched_at)} ago` : "loading…"}
+        </span>
+      </div>
+      <div class="news-filters">
+        <input type="search" placeholder="Symbol or keyword" value={query()} onInput={(e) => setQuery(e.currentTarget.value)} data-testid="news-search" data-tip="Filter by ticker (exact) or words in the headline" />
+        <select value={source()} onChange={(e) => setSource(e.currentTarget.value)} data-testid="news-source" data-tip="Market feeds only, or one source (world feeds included)">
+          <option value="">Market feeds</option>
+          <For each={sources()}>{(s) => <option value={s}>{s}</option>}</For>
+        </select>
+      </div>
+      <Show when={props.error}><div class="err">{props.error}</div></Show>
+      <Show when={props.feed?.errors.length}><div class="dim news-errs" data-tip={props.feed!.errors.join("\n")}>{props.feed!.errors.length} feed(s) failed; showing the last good headlines</div></Show>
+      <div class="news-rows" data-testid="market-news-rows">
+        <For each={list()}>{(i) => <Row item={i} onClick={() => props.onItem(i)} />}</For>
+      </div>
+    </aside>
+  );
+}

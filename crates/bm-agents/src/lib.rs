@@ -6,6 +6,7 @@
 //! (array of `Account` or map id → account); each agent is shown only its own.
 
 mod blackboard;
+pub mod chat;
 mod contract;
 mod crew;
 mod doc;
