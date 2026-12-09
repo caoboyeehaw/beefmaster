@@ -137,7 +137,9 @@ const tabs = {
     await must(T("hive") + " canvas");
     if (process.env.RUN_CYCLE) {
       await page.click(T("run-cycle"));
-      await must(T("blackboard-feed") + " .post", 600000);
+      // Wait for the cycle to end, not just for the first post.
+      await page.waitForFunction((sel) => !document.querySelector(sel)?.textContent?.includes("running"), '[data-testid="run-cycle"]', { timeout: 900000 });
+      await must(T("blackboard-feed") + " .post");
     } else if (!(await page.locator(T("blackboard-feed") + " .post").count())) {
       console.warn("warn: blackboard empty (set RUN_CYCLE=1 to run a cycle)");
     }
