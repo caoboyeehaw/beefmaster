@@ -70,6 +70,21 @@ dependency), so it works under the strict Tauri CSP and follows the dark/light t
 | **3D surface (dark)** | **3D surface, theta (dark)** | **3D surface (light)** |
 | ![](docs/screenshots/education-surface3d.png) | ![](docs/screenshots/education-surface3d-theta.png) | ![](docs/screenshots/education-surface3d-light.png) |
 
+### Strategy lab
+
+`bm-lab` grid-searches the backtest catalog walk-forward (tune in-sample, score only the next
+out-of-sample window) across index ETFs, mega-cap tech, high-beta names, biotech and the top
+dollar-volume stocks, plus the options strategies: 90 symbols, about 28,000 backtests, after costs.
+Results, method and caveats: [docs/STRATEGY-LAB.md](docs/STRATEGY-LAB.md); raw CSVs in `docs/lab/`.
+Short version: 15-delta cash-secured puts and vol targeting held up out of sample; iron condors and
+bull put spreads lost after costs; tuned parameters rarely beat the defaults. The agents get these
+findings in every prompt ([docs/lab/AGENT-NOTES.md](docs/lab/AGENT-NOTES.md)). Options results use
+synthetic prices, and today's tickers are survivors, so treat every number as optimistic.
+
+```powershell
+cargo run --release -p bm-app --bin bm-lab -- --universe all
+```
+
 ## What it does
 
 - **Paper broker** (`bm-broker`): accounts, multi-leg atomic fills (buy at ask, sell at bid,
