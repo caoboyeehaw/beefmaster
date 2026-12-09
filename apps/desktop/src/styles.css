@@ -35,7 +35,7 @@
   /* News map: generic satellite colors. */
   --map-ocean-deep: #06121d; --map-ocean: #123049; --map-land: #2e4a2b; --map-land-dry: #8c7a55; --map-ice: #d9e1e6;
   --map-border: #efe9da; --map-select: rgba(240, 238, 230, 0.14); --map-hover: rgba(240, 238, 230, 0.08);
-  --map-pin: #f0a04b; --tip-bg: #f0eee6; --tip-fg: #1f1e1d;
+  --map-pin: #f0a04b; --tip-bg: #2b2a27; --tip-fg: #f0eee6; --tip-line: #4a4844;
 
   --font-ui: -apple-system, BlinkMacSystemFont, "Segoe WPC", "Segoe UI", system-ui, "Ubuntu", "Droid Sans", sans-serif;
   --font-mono: Consolas, "Courier New", Menlo, Monaco, "Droid Sans Mono", monospace;
@@ -47,7 +47,7 @@
 :root[data-theme="light"] {
   --map-ocean-deep: #2d5a7d; --map-ocean: #5f8fb3; --map-land: #6f8d55; --map-land-dry: #c9b48a; --map-ice: #f4f6f7;
   --map-border: #fbf8f0; --map-select: rgba(31, 30, 29, 0.16); --map-hover: rgba(31, 30, 29, 0.08);
-  --map-pin: #c4572f; --tip-bg: #1f1e1d; --tip-fg: #f0eee6;
+  --map-pin: #c4572f; --tip-bg: #ffffff; --tip-fg: #1f1e1d; --tip-line: #cfccc0;
   --ink: #faf9f5;
   --panel: #f0eee6;
   --panel-2: #e6e4da;
@@ -278,7 +278,7 @@ table.grid { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); fo
 .agents-hive .hive-h { display: flex; gap: 8px; align-items: baseline; }
 .agents-hive .hive { flex: 1; aspect-ratio: auto; max-height: none; min-height: 0; height: 100%; }
 /* Chat window: Claude-style, floating over the Hive. */
-.chatwin { position: absolute; right: 16px; bottom: 16px; width: 400px; max-width: calc(100% - 32px); height: min(560px, calc(100% - 60px)); display: flex; flex-direction: column; background: var(--ink); border: 1px solid var(--line); z-index: 5; }
+.chatwin { position: relative; width: 560px; max-width: calc(100vw - 48px); height: min(680px, calc(100vh - 120px)); display: flex; flex-direction: column; background: var(--ink); border: 1px solid var(--line); z-index: 5; }
 .chatwin-h { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 10px; background: var(--panel); border-bottom: 1px solid var(--line); }
 .chatwin-h .who { display: flex; flex-direction: column; min-width: 0; }
 .chatwin-h .who .dim { font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -537,7 +537,7 @@ table.grid { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); fo
 .map-pop:hover { background: var(--panel-2); z-index: 3; }
 @keyframes pop-in { from { opacity: 0; margin-top: 8px; } to { opacity: 1; margin-top: 0; } }
 @keyframes pop-out { to { opacity: 0; } }
-.map-hover { position: absolute; display: flex; flex-direction: column; padding: 4px 8px; background: var(--tip-bg); color: var(--tip-fg); font-size: var(--fs-xs); pointer-events: none; z-index: 4; white-space: nowrap; }
+.map-hover { position: absolute; display: flex; flex-direction: column; padding: 4px 8px; background: var(--tip-bg); color: var(--tip-fg); border: 1px solid var(--tip-line); font-size: var(--fs-xs); pointer-events: none; z-index: 4; white-space: nowrap; }
 .map-hover .dim { color: var(--tip-fg); opacity: 0.7; }
 .map-legend { position: absolute; left: 8px; bottom: 6px; font-size: var(--fs-xs); background: var(--panel); padding: 1px 6px; opacity: 0.85; }
 .news-detail { overflow: auto; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
@@ -563,21 +563,49 @@ button.chip { cursor: pointer; }
 .news-row .tks { grid-column: 3; color: var(--link); font-size: var(--fs-xs); }
 
 /* Hover explanations: one bubble for every [data-tip] (and title) in the app. */
-.tipbubble { position: fixed; z-index: 1000; max-width: 300px; padding: 5px 8px; background: var(--tip-bg); color: var(--tip-fg); font-size: var(--fs-xs); line-height: 1.4; pointer-events: none; white-space: pre-line; }
-.tipbubble::after { content: ""; position: absolute; left: var(--ax, 12px); top: -5px; width: 8px; height: 8px; background: var(--tip-bg); transform: rotate(45deg); }
+.tipbubble { position: fixed; z-index: 1000; max-width: 300px; padding: 5px 8px; background: var(--tip-bg); color: var(--tip-fg); border: 1px solid var(--tip-line); font-size: var(--fs-xs); line-height: 1.4; pointer-events: none; white-space: pre-line; }
+.tipbubble::after { content: ""; position: absolute; left: var(--ax, 12px); top: -5px; width: 8px; height: 8px; background: var(--tip-bg); border: 1px solid var(--tip-line); border-right: 0; border-bottom: 0; transform: rotate(45deg); }
+.tipbubble.up::after { border: 0; border-right: 1px solid var(--tip-line); border-bottom: 1px solid var(--tip-line); }
 .tipbubble.up::after { top: auto; bottom: -5px; }
 
-/* The helper (bottom right): walks with left/top transitions, points with an arrow and a ring. */
-.helper { position: fixed; z-index: 70; width: 48px; height: 48px; padding: 0; border: 0; background: transparent; cursor: pointer; transition-property: left, top; transition-timing-function: linear; }
-.helper svg { display: block; }
-.helper.flip svg { transform: scaleX(-1); }
-.helper.hop svg { animation: helper-hop 0.45s ease-out; }
-.helper:hover svg, .helper.open svg { filter: brightness(1.12); }
-@keyframes helper-hop { 0%, 100% { translate: 0 0; } 40% { translate: 0 -10px; } 70% { translate: 0 0; } 85% { translate: 0 -3px; } }
+/* The helper: no frame or backdrop, just the character. Walks with left/top transitions,
+   drags, reacts to the mouse (preset animations), points with an arrow and a ring. */
+.helper { position: fixed; z-index: 70; width: 48px; height: 48px; cursor: grab; touch-action: none; user-select: none; transition-property: left, top; transition-timing-function: linear; outline: none; }
+.helper:focus-visible .helper-body { outline: 1px dashed var(--focus); outline-offset: 2px; }
+.helper.dragging { cursor: grabbing; }
+.helper-body { display: block; width: 48px; height: 48px; transform-origin: 50% 100%; }
+.helper-sprite { display: block; image-rendering: pixelated; background: none; border: 0; }
+.helper.flip .helper-sprite { transform: scaleX(-1); }
+.helper.dragging .helper-body { animation: helper-dangle 0.5s ease-in-out infinite; }
+.helper.hop .helper-body { animation: helper-hop 0.45s ease-out; }
+.helper.squish .helper-body { animation: helper-squish 0.42s ease-out; }
+.helper.wiggle .helper-body { animation: helper-wiggle 0.7s ease-in-out; }
+.helper.startle .helper-body { animation: helper-startle 0.38s ease-out; }
+.helper.spin .helper-body { animation: helper-spin 0.6s ease-in-out; }
+.helper.glow .helper-body { animation: helper-glow 0.9s ease-in-out; }
+@keyframes helper-hop { 0%, 100% { translate: 0 0; } 40% { translate: 0 -12px; } 70% { translate: 0 0; } 85% { translate: 0 -3px; } }
+@keyframes helper-squish { 0% { scale: 1 1; } 30% { scale: 1.18 0.8; } 60% { scale: 0.92 1.08; } 100% { scale: 1 1; } }
+@keyframes helper-wiggle { 0%, 100% { rotate: 0deg; } 20% { rotate: -9deg; } 40% { rotate: 8deg; } 60% { rotate: -6deg; } 80% { rotate: 4deg; } }
+@keyframes helper-startle { 0% { translate: 0 0; scale: 1 1; } 35% { translate: 0 -8px; scale: 0.9 1.12; } 100% { translate: 0 0; scale: 1 1; } }
+@keyframes helper-spin { 0% { scale: 1 1; } 25% { scale: 0 1; } 50% { scale: -1 1; } 75% { scale: 0 1; } 100% { scale: 1 1; } }
+@keyframes helper-glow { 0%, 100% { filter: none; } 50% { filter: brightness(1.3); } }
+@keyframes helper-dangle { 0%, 100% { rotate: -6deg; } 50% { rotate: 6deg; } }
+/* Speech bubble: preset lines on hover and drag, themed like the tooltips. */
+.helper-say { position: absolute; bottom: calc(100% + 8px); right: 0; padding: 4px 8px; background: var(--tip-bg); color: var(--tip-fg); border: 1px solid var(--tip-line); font-size: var(--fs-xs); line-height: 1.35; white-space: nowrap; pointer-events: none; animation: helper-say 0.18s ease-out; }
+.helper-say::after { content: ""; position: absolute; right: 18px; bottom: -5px; width: 8px; height: 8px; background: var(--tip-bg); border-right: 1px solid var(--tip-line); border-bottom: 1px solid var(--tip-line); transform: rotate(45deg); }
+.helper-say.left { right: auto; left: 0; }
+.helper-say.left::after { right: auto; left: 18px; }
+.helper-say.below { bottom: auto; top: calc(100% + 8px); }
+.helper-say.below::after { bottom: auto; top: -5px; border: 1px solid var(--tip-line); border-right: 0; border-bottom: 0; }
+@keyframes helper-say { from { opacity: 0; translate: 0 4px; } to { opacity: 1; translate: 0 0; } }
 .helper-arrow { position: absolute; left: 50%; margin-left: -7px; width: 0; height: 0; border: 7px solid transparent; animation: helper-nudge 0.8s ease-in-out infinite; }
 .helper-arrow.up { top: -14px; border-bottom-color: var(--helper-body); }
 .helper-arrow.down { bottom: -14px; border-top-color: var(--helper-body); }
 @keyframes helper-nudge { 0%, 100% { translate: 0 0; } 50% { translate: 0 -3px; } }
 .helper-ring { position: fixed; z-index: 69; pointer-events: none; border: 2px dashed var(--helper-body); animation: helper-ring 1s ease-in-out infinite; }
 @keyframes helper-ring { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+/* Agent and researcher chats: centered over the app, the rest blurred behind. */
+.chat-modal-bg { position: fixed; inset: 0; z-index: 55; display: grid; place-items: center; background: rgba(0, 0, 0, 0.35); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); animation: chat-modal-in 0.15s ease-out; }
+:root[data-theme="light"] .chat-modal-bg { background: rgba(255, 255, 255, 0.35); }
+@keyframes chat-modal-in { from { opacity: 0; } to { opacity: 1; } }
 .chatwin.float { position: fixed; right: 14px; bottom: 82px; width: 390px; height: min(540px, calc(100vh - 150px)); z-index: 68; }

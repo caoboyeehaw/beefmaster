@@ -8,7 +8,7 @@ import { LineChart } from "../components/SvgCharts";
 import { call } from "../lib/backend";
 import { compact, dateStr, num, pct, timeStr, usd } from "../lib/fmt";
 import { createPoll } from "../lib/poll";
-import { setTab } from "../lib/store";
+import { setChatWith, setTab } from "../lib/store";
 import type { DocMetrics, DocSummary, ResearchAgent, ResearchDoc, RoundStatus } from "../lib/types";
 
 const MODELS = ["opus", "sonnet", "haiku"];
@@ -103,6 +103,7 @@ function Crew(props: {
                 </label>
               </div>
               <Show when={a.last_error}><div class="errbox" data-testid={`ragent-error-${a.id}`}>{a.last_error}</div></Show>
+              <button class="btn" onClick={() => setChatWith(a.id)} data-testid={`chat-${a.id}`} data-tip={`Open a chat window with ${a.name}`}>Chat</button>
               <div class="last" title={a.last_message}>{a.last_message ? <Md text={a.last_message} /> : <span class="dim">no turns yet</span>}</div>
               <div class="meter-l"><span>Context (latest turn)</span><span>{compact(a.context_tokens)} / {compact(RESEARCH_CONTEXT)}</span></div>
               <div class="meter" data-testid={`rctx-${a.id}`}><i classList={{ hot: a.context_tokens > RESEARCH_CONTEXT * 0.8 }} style={{ width: `${Math.min(100, (a.context_tokens / RESEARCH_CONTEXT) * 100)}%` }} /></div>

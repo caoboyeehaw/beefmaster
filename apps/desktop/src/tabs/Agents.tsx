@@ -1,6 +1,5 @@
 import { For, Show, createSignal } from "solid-js";
 import { AgentSprite } from "../components/AgentSprite";
-import { ChatWindow } from "../components/ChatWindow";
 import { Md, PostBody } from "../components/PostBody";
 import { HiveView } from "../hive/HiveView";
 import type { HiveAgent } from "../hive/scene";
@@ -97,7 +96,6 @@ export function Agents() {
         <section class="pane agents-hive" data-testid="agents-hive">
           <div class="hive-h"><h3>Hive</h3><span class="dim">click an animal to chat with it</span></div>
           <HiveView crew={crew} terminal={terminal} onAgentClick={(id) => setChatWith(id)} />
-          <Show when={chatWith()}>{(id) => <ChatWindow agent={id()} onClose={() => setChatWith(null)} />}</Show>
         </section>
       </div>
     </div>

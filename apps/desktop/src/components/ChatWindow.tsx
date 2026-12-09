@@ -71,7 +71,7 @@ export function ChatWindow(props: ChatWindowProps) {
   });
 
   const name = () => thread()?.name ?? props.agent;
-  return (
+  const win = () => (
     <div class="chatwin" classList={{ float: !!props.floating }} role="dialog" aria-label={`Chat with ${name()}`} data-testid="chat-window">
       <div class="chatwin-h">
         {props.avatar ? props.avatar(32) : <AgentSprite id={props.agent} size={32} />}
@@ -136,6 +136,11 @@ export function ChatWindow(props: ChatWindowProps) {
           Send
         </button>
       </div>
+    </div>
+  );
+  return props.floating ? win() : (
+    <div class="chat-modal-bg" data-testid="chat-modal" onMouseDown={(e) => e.target === e.currentTarget && props.onClose()}>
+      {win()}
     </div>
   );
 }

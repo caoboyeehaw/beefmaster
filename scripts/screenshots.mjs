@@ -211,9 +211,13 @@ const tabs = {
       console.warn("warn: blackboard empty (set RUN_CYCLE=1 to run a cycle)");
     }
     await page.waitForTimeout(2500); // let the animals walk to their spots
-    // Chat window from an agent card (opening only: no message is sent to the CLI).
+    // Agent chat: a centered window over a blurred backdrop (opening only: no CLI turn).
     await page.click(T("chat-agent-2"));
-    await must(T("chat-window") + " " + T("chat-input"));
+    await must(T("chat-modal") + " " + T("chat-input"));
+    await page.waitForTimeout(400);
+    await shot("agent-chat");
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(200);
   },
   lab: async () => {
     // Research agents: 7 cards, 5 enabled by default (lead Opus/medium, researchers Sonnet/high, Zefa Opus/max).
@@ -284,6 +288,26 @@ for (const [name, ready] of Object.entries(tabs)) {
 // Helper: bottom-right buddy; its chat opens floating over the app (opening only, no CLI turn).
 await page.click(T("tab-monitor"));
 await must(T("helper"));
+// Hover: a preset reaction with a speech bubble (no model call).
+await page.hover(T("helper"));
+await must(T("helper-say"));
+await page.waitForTimeout(300);
+await shot("helper-hover");
+// Drag: it moves and remembers the spot.
+{
+  const b = await page.locator(T("helper")).boundingBox();
+  await page.mouse.move(b.x + 24, b.y + 24);
+  await page.mouse.down();
+  await page.mouse.move(b.x - 300, b.y - 200, { steps: 8 });
+  await page.mouse.up();
+  const a = await page.locator(T("helper")).boundingBox();
+  if (Math.abs(a.x - (b.x - 324)) > 6 || Math.abs(a.y - (b.y - 224)) > 6) fail(`helper drag: expected to move, got ${JSON.stringify(a)}`);
+  if (!(await page.evaluate(() => localStorage.getItem("beefmaster.helper.pos")))) fail("helper drag: position not saved");
+  await page.waitForTimeout(500);
+  await page.evaluate(() => localStorage.removeItem("beefmaster.helper.pos"));
+  await page.reload();
+  await must(T("helper"));
+}
 await page.click(T("helper"));
 await must(".chatwin.float " + T("chat-input"));
 await page.waitForTimeout(400);
