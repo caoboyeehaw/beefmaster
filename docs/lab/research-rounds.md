@@ -34,3 +34,22 @@ Takeaways:
   -1.61 on QQQ). Condors stay a loser after costs.
 - Trend-gating TQQQ kept a 17% CAGR with a 38% drawdown; the same gate on SOXL still fell 74%.
 - Allocation strategies (dual momentum, risk parity, rotation) cut drawdown but trailed SPY.
+
+## Rounds with Strike and Zefa (2026-12-09)
+
+Six rounds, five researchers (Quill, Sage, Strike, Zefa and the lead's review), 801K tokens,
+33 sheets; the Library now holds 53. Windows are the crew's default, 2021-12 to 2026-12, which
+held no crash: put-selling Sharpes of 1.5 to 2.1 here are about 0.5 to 0.8 over 2006-2026
+(see [wheel-etfs.md](wheel-etfs.md)). Ratings are relative to the best sheet (100).
+
+| Goal | What the crew found |
+|---|---|
+| Puts on sector and country ETFs | Cash-secured puts beat holding on Sharpe on XLI (2.12), XRT (1.83), EEM (1.46), FXI (0.92); return trails holding where the ETF rose. |
+| Put spreads vs naked puts | Every spread trailed the naked put; QQQ's best full-window spread fell to -0.39 out of sample. Wider spreads (width 40) behave like the naked put. |
+| Timing premium selling | The VRP gate lost to always-on puts on SPY, on Sharpe and drawdown, at both thresholds tested. |
+| Portfolio of survivors | Time-series momentum matched holding's Sharpe with about 70% less drawdown, and lower CAGR. Vol targeting and risk parity cut drawdown at a heavy return cost. |
+| Mean reversion on SPY/QQQ/IWM/DIA | RSI(2) improved Sharpe on QQQ, IWM and DIA but decayed out of sample; IBS lost on QQQ and IWM. |
+| Trend across asset classes | Donchian and TSMOM cut drawdown on SPY and GLD and gave up 30-50% of CAGR. |
+
+Conclusion: nothing new beats the 15-delta cash-secured put. Spreads, VRP gating and short-term
+mean reversion all fail the out-of-sample check; trend rules buy drawdown protection with return.
