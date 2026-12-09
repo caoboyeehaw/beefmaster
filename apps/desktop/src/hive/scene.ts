@@ -1,7 +1,7 @@
-// The Hive: a 480x270 pixel world, integer-scaled to the window, capped at 30fps.
+// The Hive: a 480x270 pixel world, scaled to fill its pane, capped at 30fps.
 //
 // The world renders into a 480x270 texture that is then drawn at an integer
-// scale with nearest sampling. Upscaling never relies on CSS `image-rendering`,
+// scale with nearest sampling (and the canvas fitted to the pane, see `fit`). Upscaling never relies on CSS `image-rendering`,
 // which some webviews (WebKitGTK, older WebKit) ignore for canvases.
 // Text is not pixel art: it lives in a HUD layer above the world (see hud.ts).
 //
@@ -10,10 +10,10 @@
 //   x 144..480 the floor: five desks (thinking), lounge (idle/paused), alert bubble (error).
 // Tauri CSP forbids eval; this swaps Pixi's generated shader code for static versions.
 import "pixi.js/unsafe-eval";
-import { Application, Container, Graphics, RenderTexture, Sprite, Texture } from "pixi.js";
+import { Application, Container, Graphics, RenderTexture, Sprite } from "pixi.js";
 import { C, syncPalette } from "./palette";
 import { Hud } from "./hud";
-import { bubble, CLAWD_H, CLAWD_W, clawdFrames } from "./sprites";
+import { ANIMAL_H, ANIMAL_W, animalTexture, bubble } from "./sprites";
 
 export const W = 480;
 export const H = 270;
@@ -44,7 +44,6 @@ type Ent = {
   tag: Container; // HUD name tag, follows root
   body: Sprite;
   bubble: Sprite;
-  frames: Texture[];
   x: number;
   y: number;
   tx: number;
@@ -68,15 +67,20 @@ export async function createHive(host: HTMLElement, deps: HiveDeps) {
   const hud = new Hud();
   app.stage.addChild(screen, hud.root);
 
-  // Integer scale in *physical* pixels, so Windows 125%/150% display scaling stays crisp.
+  // Fill the host. The world renders at the next integer scale up (physical pixels, so
+  // Windows 125%/150% stays crisp) and the canvas is shown at the exact fit: pixel-perfect when
+  // the fit is a whole number, a slight smooth downscale otherwise (never a tiny 1x island).
   const fit = () => {
     const dpr = window.devicePixelRatio || 1;
-    const s = Math.max(1, Math.floor(Math.min((host.clientWidth * dpr) / W, (host.clientHeight * dpr) / H)));
+    const want = Math.max(1, Math.min((host.clientWidth * dpr) / W, (host.clientHeight * dpr) / H));
+    const s = Math.ceil(want - 0.01);
     app.renderer.resize(W * s, H * s);
     screen.scale.set(s);
     hud.setScale(s);
-    canvas.style.width = `${(W * s) / dpr}px`;
-    canvas.style.height = `${(H * s) / dpr}px`;
+    const whole = Math.abs(want - s) < 0.01;
+    canvas.style.imageRendering = whole ? "pixelated" : "auto";
+    canvas.style.width = `${(W * (whole ? s : want)) / dpr}px`;
+    canvas.style.height = `${(H * (whole ? s : want)) / dpr}px`;
   };
   const ro = new ResizeObserver(fit);
   ro.observe(host);
@@ -108,30 +112,29 @@ export async function createHive(host: HTMLElement, deps: HiveDeps) {
   };
 
   const spawn = (a: HiveAgent): Ent => {
-    const frames = clawdFrames();
     const root = new Container();
-    const body = new Sprite(frames[0]);
+    const body = new Sprite(animalTexture(a.id));
     const tag = hud.chip(a.nickname, C.cream, C.ink);
     tags.addChild(tag);
     const bub = new Sprite(bubbles.dots);
-    bub.position.set(CLAWD_W - 3, -18);
+    bub.position.set(ANIMAL_W - 4, -9);
     bub.visible = false;
     root.addChild(body, bub);
     actors.addChild(root);
     const start = DOOR;
-    return { id: a.id, root, tag, body, bubble: bub, frames, x: start.x, y: start.y, tx: start.x, ty: start.y, tick: 0, wanderAt: 0 };
+    return { id: a.id, root, tag, body, bubble: bub, x: start.x, y: start.y, tx: start.x, ty: start.y, tick: 0, wanderAt: 0 };
   };
 
   const targetFor = (a: HiveAgent, e: Ent, crew: HiveAgent[], now: number) => {
     if (a.activity === "working" || a.activity === "alert") {
       const d = DESKS[Math.max(0, crew.indexOf(a)) % DESKS.length];
-      return { x: d.x + 5, y: d.y + 18 };
+      return { x: d.x + 6, y: d.y + 14 };
     }
     // idle / sleeping: wander the lounge
     const arrived = Math.abs(e.x - e.tx) < 1 && Math.abs(e.y - e.ty) < 1;
     if (arrived && now > e.wanderAt) {
       e.wanderAt = now + 1500 + Math.random() * 3000;
-      return { x: LOUNGE.x + Math.random() * (LOUNGE.w - 16), y: LOUNGE.y + Math.random() * (LOUNGE.h - 14) };
+      return { x: LOUNGE.x + Math.random() * (LOUNGE.w - 16), y: LOUNGE.y + 4 + Math.random() * (LOUNGE.h - 22) };
     }
     return { x: e.tx, y: e.ty };
   };
@@ -183,18 +186,16 @@ export async function createHive(host: HTMLElement, deps: HiveDeps) {
         e.y += (dy / dist) * step;
       }
       e.tick++;
-      // Walking alternates the two step frames; standing uses the stand frame
-      // (working bots bob 1px while "typing").
-      e.body.texture = moving ? e.frames[1 + (Math.floor(e.tick / 5) % 2)] : e.frames[0];
-      e.body.y = !moving && a.activity === "working" ? Math.floor(e.tick / 12) % 2 : 0;
+      // Walking hops 1px every few frames; working bots bob 1px while "typing".
+      e.body.y = moving ? -(Math.floor(e.tick / 5) % 2) : a.activity === "working" ? Math.floor(e.tick / 12) % 2 : 0;
 
       const b = { working: bubbles.dots, alert: bubbles.hand, sleeping: bubbles.zzz }[a.activity as string];
       e.bubble.visible = !!b && (a.activity !== "working" || Math.floor(frame / 20) % 2 === 0);
       if (b) e.bubble.texture = b;
-      e.bubble.y = a.activity === "alert" ? -18 - (Math.floor(frame / 8) % 2) : -18;
+      e.bubble.y = a.activity === "alert" ? -9 - (Math.floor(frame / 8) % 2) : -9;
       e.root.position.set(Math.round(e.x), Math.round(e.y));
       e.root.zIndex = Math.round(e.y);
-      e.tag.position.set(e.root.x + CLAWD_W / 2, e.root.y - 2);
+      e.tag.position.set(e.root.x + ANIMAL_W / 2, e.root.y - 2);
     }
 
     for (const e of ents.values()) {
@@ -216,7 +217,7 @@ export async function createHive(host: HTMLElement, deps: HiveDeps) {
   const hit = (ev: PointerEvent): string | null => {
     const p = toWorld(ev);
     const bot = [...ents.values()]
-      .filter((e) => p.x >= e.x - 2 && p.x <= e.x + CLAWD_W + 2 && p.y >= e.y - 9 && p.y <= e.y + CLAWD_H + 2)
+      .filter((e) => p.x >= e.x - 2 && p.x <= e.x + ANIMAL_W + 2 && p.y >= e.y - 9 && p.y <= e.y + ANIMAL_H + 2)
       .sort((a, b) => b.y - a.y)[0];
     return bot ? bot.id : null;
   };

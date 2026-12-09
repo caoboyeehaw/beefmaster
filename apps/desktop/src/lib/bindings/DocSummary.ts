@@ -3,4 +3,10 @@
 /**
  * One row of the Library list.
  */
-export type DocSummary = { id: string, title: string, author: string, author_name: string, created_at: number, strategy: string, strategy_name: string, symbols: Array<string>, start: string, end: string, cagr: number, benchmark_cagr: number, sharpe: number, max_drawdown: number, trades: number, };
+export type DocSummary = { id: string, title: string, author: string, author_name: string, created_at: number, strategy: string, strategy_name: string, symbols: Array<string>, start: string, end: string, cagr: number, benchmark_cagr: number, sharpe: number, max_drawdown: number, trades: number, 
+/**
+ * Viability as a trading strategy, 0-100, relative to the best sheet in the Library:
+ * the best scores 100 and every other is scaled against it, so ratings move whenever
+ * a better (or the best) sheet is added or removed. See [`viability`].
+ */
+rating: number, };

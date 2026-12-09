@@ -8,6 +8,7 @@
 pub mod clock;
 pub mod connections;
 pub mod market;
+pub mod profiles;
 mod research;
 pub mod surface;
 
@@ -251,6 +252,7 @@ impl AppService {
                 to_value(self.backtest(&req)?)
             }
             "agents" => to_value(self.agents()),
+            "agent_profiles" => to_value(self.profiles()),
             "blackboard" => {
                 let limit: Option<usize> = opt_arg(a, "limit")?;
                 to_value(

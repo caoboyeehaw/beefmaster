@@ -64,3 +64,36 @@ fn connections_web_lists_every_link_without_secrets() {
     let email = (1..b.len()).any(|i| b[i] == b'@' && b[i - 1].is_ascii_alphanumeric());
     assert!(!email, "no account email in the web: {text}");
 }
+
+#[test]
+fn agent_profiles_list_both_crews_with_skills() {
+    let app = AppService::open(&home().join("profiles")).unwrap();
+    let p = app.dispatch("agent_profiles", json!({})).unwrap();
+    let p = p.as_array().unwrap();
+    assert_eq!(p.len(), 12, "5 trading + 7 research");
+    assert_eq!(p.iter().filter(|x| x["team"] == "trading").count(), 5);
+    let zefa = p.iter().find(|x| x["id"] == "research-7").unwrap();
+    assert_eq!(
+        (&zefa["name"], &zefa["model"], &zefa["effort"]),
+        (&json!("Zefa"), &json!("opus"), &json!("max"))
+    );
+    let strike = p.iter().find(|x| x["id"] == "research-6").unwrap();
+    assert_eq!(strike["name"], "Strike");
+    assert!(strike["enabled"].as_bool().unwrap());
+    for x in p {
+        assert!(
+            x["skill"].as_str().unwrap().starts_with("# "),
+            "{}",
+            x["id"]
+        );
+        assert!(x["specialties"].as_array().unwrap().len() >= 3);
+        assert!(x["context_cap"].as_u64().unwrap() > 0);
+    }
+    // Trading profiles carry their paper account in the track record.
+    let mo = p.iter().find(|x| x["id"] == "agent-1").unwrap();
+    assert!(mo["stats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|s| s["label"] == "Paper equity"));
+}

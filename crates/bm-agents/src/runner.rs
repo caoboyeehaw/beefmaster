@@ -16,7 +16,7 @@ pub struct TurnRequest {
     pub resume: Option<String>,
     /// Per-turn `--model` (`opus`/`sonnet`/`haiku`); `None` = the runner's default.
     pub model: Option<String>,
-    /// Per-turn `--effort` (`low`/`medium`/`high`); `None` = the CLI default.
+    /// Per-turn `--effort` (`low`/`medium`/`high`/`xhigh`/`max`); `None` = the CLI default.
     pub effort: Option<String>,
 }
 

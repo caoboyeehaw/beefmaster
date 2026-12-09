@@ -163,10 +163,10 @@ const tabs = {
     await page.waitForTimeout(2500); // let the Clawds walk to their spots
   },
   lab: async () => {
-    // Research agents: 5 cards, 3 enabled by default (lead Opus/medium, researchers Sonnet/high).
+    // Research agents: 7 cards, 5 enabled by default (lead Opus/medium, researchers Sonnet/high, Zefa Opus/max).
     await must(T("research-agents") + " article");
     const n = await page.locator(T("research-agents") + " article").count();
-    if (n !== 5) fail(`lab: expected 5 research agent cards, got ${n}`);
+    if (n !== 7) fail(`lab: expected 7 research agent cards, got ${n}`);
     await page.waitForTimeout(500);
     await shot("lab-crew");
     // Library: needs at least one document (run a research round first, see README).
@@ -195,6 +195,23 @@ const tabs = {
       await page.click(T("doc-back"));
     }
     await page.click(T("lab-view-crew"));
+  },
+  profiles: async () => {
+    await must(T("profile-page"));
+    const n = await page.locator(T("profile-list") + " .prof-item").count();
+    if (n !== 12) fail(`profiles: expected 12 agents, got ${n}`);
+    await must(T("profile-skill") + " h4");
+    await must(T("sprite-research-1") + " rect");
+    // A trading agent's profile: paper account in the track record, then back to the lead.
+    await page.click(T("profile-agent-3"));
+    await must(T("profile-stats") + " .stat");
+    await page.waitForTimeout(300);
+    await shot("profiles-trading");
+    await page.click(T("profile-research-6"));
+    await page.waitForTimeout(300);
+    await shot("profiles-strike");
+    await page.click(T("profile-research-1"));
+    await page.waitForTimeout(300);
   },
   education: async () => {
     await must(T("edu-cards") + " article");
@@ -271,7 +288,7 @@ await shot("settings");
 console.log("captured settings");
 await page.click(T("set-theme-light"));
 await page.click(T("settings-close"));
-for (const name of ["monitor", "trade", "analyze", "charts", "agents", "lab", "code"]) {
+for (const name of ["monitor", "trade", "analyze", "charts", "agents", "lab", "profiles", "code"]) {
   await page.click(T(`tab-${name}`));
   await must(T(`tab-${name}`) + ".active");
   await page.waitForTimeout(name === "agents" ? 2500 : name === "charts" ? 1500 : 800);

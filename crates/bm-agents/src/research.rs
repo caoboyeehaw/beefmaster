@@ -1,5 +1,5 @@
-//! The research crew: five agents in a hierarchy (one Opus lead, four Sonnet researchers; the
-//! last two ship disabled). On demand only: the lead plans a round, researchers request
+//! The research crew: seven agents in a hierarchy (Atlas, the Opus lead; five Sonnet researchers,
+//! Rook and Ember shipped disabled; Zefa, a principal researcher on Opus at max effort). Each agent's skill file (its CLAUDE.md) opens every turn. On demand only: the lead plans a round, researchers request
 //! backtests through structured actions, the app runs them, researchers write findings, the
 //! lead reviews and publishes the round's documents (JSON + PDF) to the [`Library`].
 //!
@@ -19,7 +19,7 @@ use crate::doc::{valid_id, DocMetrics, Library, ResearchDoc};
 use crate::runner::{CliRunner, Runner, TurnRequest};
 
 pub const MODELS: [&str; 3] = ["opus", "sonnet", "haiku"];
-pub const EFFORTS: [&str; 3] = ["low", "medium", "high"];
+pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
 /// What a round may spend. Everything is bounded; nothing here is a prompt rule.
 #[derive(Debug, Clone, Copy)]
@@ -75,6 +75,11 @@ pub struct ResearchAgent {
     pub last_run_at: Option<i64>,
     /// Tokens this agent used in the latest round.
     pub round_tokens: u64,
+    /// What the model read on its latest turn (fresh + cached input): its context size.
+    pub context_tokens: u64,
+    /// Lifetime totals across every round.
+    pub total_tokens: u64,
+    pub turns: u64,
 }
 
 struct Spec {
@@ -87,7 +92,7 @@ struct Spec {
     enabled: bool,
 }
 
-const SPECS: [Spec; 5] = [
+const SPECS: [Spec; 7] = [
     Spec {
         id: "research-1",
         name: "Atlas",
@@ -132,6 +137,24 @@ const SPECS: [Spec; 5] = [
         model: "sonnet",
         effort: "high",
         enabled: false,
+    },
+    Spec {
+        id: "research-6",
+        name: "Strike",
+        role: "options income and spreads researcher",
+        focus: "cash-secured puts, the wheel, covered calls, verticals and condors; strike delta, expiry, assignment and tail risk",
+        model: "sonnet",
+        effort: "high",
+        enabled: true,
+    },
+    Spec {
+        id: "research-7",
+        name: "Zefa",
+        role: "principal researcher",
+        focus: "the hardest open questions: options spreads and income, walk-forward robustness across many symbols, and combining the lab's survivors into portfolios",
+        model: "opus",
+        effort: "max",
+        enabled: true,
     },
 ];
 
@@ -209,7 +232,8 @@ impl ResearchCrew {
     /// Real crew: each agent's turn is the user's own `claude` CLI with its own `--model` / `--effort`.
     pub fn new(dir: PathBuf, claude_bin: String) -> Self {
         let mut runner = CliRunner::new(claude_bin, dir.join("claude-work"));
-        runner.timeout = std::time::Duration::from_secs(600);
+        // Max-effort turns (Zefa) think longer than the others.
+        runner.timeout = std::time::Duration::from_secs(900);
         Self::with_runner(dir, Box::new(runner))
     }
 
@@ -233,6 +257,10 @@ impl ResearchCrew {
                 a.last_error = s.last_error.clone();
                 a.last_run_at = s.last_run_at;
                 a.round_tokens = s.round_tokens;
+                a.context_tokens = s.context_tokens;
+                // Lifetime counters arrived after the first rounds: never show less than the last round.
+                a.total_tokens = s.total_tokens.max(s.round_tokens);
+                a.turns = s.turns;
             }
         }
         Self {
@@ -362,7 +390,7 @@ impl ResearchCrew {
             .ok_or_else(|| format!("unknown agent {id}"))?;
         self.set_agent_state(id, |x| x.status = "working".into());
         let req = TurnRequest {
-            prompt,
+            prompt: format!("{}{prompt}", crate::skills::preamble(id)),
             system: system_prompt(&a),
             resume: None,
             model: Some(a.model.clone()),
@@ -387,6 +415,9 @@ impl ResearchCrew {
                 x.last_message = clip(t.text.trim(), 240);
                 x.last_run_at = Some(now_secs());
                 x.round_tokens += t.usage.budget_tokens();
+                x.total_tokens += t.usage.budget_tokens();
+                x.turns += 1;
+                x.context_tokens = t.usage.context_tokens();
             }),
             Err(e) => {
                 let hint = if e.to_lowercase().contains("model") {

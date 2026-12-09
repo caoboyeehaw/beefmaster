@@ -2,15 +2,17 @@
 // performance sheets they publish. Research runs only when you press Run (it spends your
 // Claude subscription usage); it is backtest-only and never touches the broker.
 import { For, Show, createMemo, createSignal } from "solid-js";
+import { AgentSprite } from "../components/AgentSprite";
 import { Md } from "../components/PostBody";
 import { LineChart } from "../components/SvgCharts";
 import { call } from "../lib/backend";
 import { compact, dateStr, num, pct, timeStr, usd } from "../lib/fmt";
 import { createPoll } from "../lib/poll";
+import { setTab } from "../lib/store";
 import type { DocMetrics, DocSummary, ResearchAgent, ResearchDoc, RoundStatus } from "../lib/types";
 
 const MODELS = ["opus", "sonnet", "haiku"];
-const EFFORTS = ["low", "medium", "high"];
+const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 type View = "crew" | "library";
@@ -18,6 +20,10 @@ type View = "crew" | "library";
 const [view, setView] = createSignal<View>("crew");
 const [openDoc, setOpenDoc] = createSignal<string | null>(null);
 const showDoc = (id: string) => { setOpenDoc(id); setView("library"); };
+/** Open a Library sheet from another tab (Profiles). */
+export const openLabDoc = (id: string) => { showDoc(id); setTab("Lab"); };
+/** Context window of the research models; the meter shows the latest turn against it. */
+const RESEARCH_CONTEXT = 200_000;
 
 export function Lab() {
   const agents = createPoll(() => call<ResearchAgent[]>("research_agents"), 3000);
@@ -80,10 +86,9 @@ function Crew(props: {
           {(a) => (
             <article class="card ragent" classList={{ off: !a.enabled }} data-testid={`ragent-${a.id}`}>
               <div class="card-h">
-                <span><b>{a.name}</b> <Show when={a.lead}><span class="badge lead">lead</span></Show></span>
+                <span class="who"><AgentSprite id={a.id} size={48} /><span><b>{a.name} <Show when={a.lead}><span class="badge lead">lead</span></Show></b><span class="dim">{a.role}</span></span></span>
                 <span class={`badge st-${a.status}`}>{a.status}</span>
               </div>
-              <div class="dim">{a.role}</div>
               <div class="ctl">
                 <label class="chk"><input type="checkbox" data-testid={`ragent-enabled-${a.id}`} checked={a.enabled} onChange={(e) => void patch(a.id, { enabled: e.currentTarget.checked })} />enabled</label>
                 <label>model
@@ -99,7 +104,11 @@ function Crew(props: {
               </div>
               <Show when={a.last_error}><div class="errbox" data-testid={`ragent-error-${a.id}`}>{a.last_error}</div></Show>
               <div class="last" title={a.last_message}>{a.last_message ? <Md text={a.last_message} /> : <span class="dim">no turns yet</span>}</div>
-              <div class="dim">{a.last_run_at ? `last turn ${timeStr(a.last_run_at * 1000)}` : "never ran"} · {compact(a.round_tokens)} tokens last round</div>
+              <div class="meter-l"><span>Context (latest turn)</span><span>{compact(a.context_tokens)} / {compact(RESEARCH_CONTEXT)}</span></div>
+              <div class="meter" data-testid={`rctx-${a.id}`}><i classList={{ hot: a.context_tokens > RESEARCH_CONTEXT * 0.8 }} style={{ width: `${Math.min(100, (a.context_tokens / RESEARCH_CONTEXT) * 100)}%` }} /></div>
+              <div class="meter-l"><span>Tokens last round</span><span>{compact(a.round_tokens)} / {compact(props.status.data()?.token_budget || 300_000)}</span></div>
+              <div class="meter"><i style={{ width: `${Math.min(100, (a.round_tokens / (props.status.data()?.token_budget || 300_000)) * 100)}%` }} /></div>
+              <div class="dim">{a.last_run_at ? `last turn ${timeStr(a.last_run_at * 1000)}` : "never ran"} · {a.turns} turns · {compact(a.total_tokens)} tokens lifetime</div>
             </article>
           )}
         </For>
@@ -136,7 +145,7 @@ function Crew(props: {
   );
 }
 
-type SortKey = "date" | "sharpe" | "cagr";
+type SortKey = "date" | "rating" | "sharpe" | "cagr";
 
 function Library(props: { docs: DocSummary[]; error: string; nameOf: (id: string) => string }) {
   const [agent, setAgent] = createSignal("all");
@@ -148,7 +157,7 @@ function Library(props: { docs: DocSummary[]; error: string; nameOf: (id: string
     const k = sort();
     return props.docs
       .filter((d) => (agent() === "all" || d.author === agent()) && (strategy() === "all" || d.strategy === strategy()))
-      .sort((a, b) => (k === "date" ? b.created_at - a.created_at : k === "sharpe" ? b.sharpe - a.sharpe : b.cagr - a.cagr));
+      .sort((a, b) => (k === "date" ? b.created_at - a.created_at : k === "rating" ? b.rating - a.rating : k === "sharpe" ? b.sharpe - a.sharpe : b.cagr - a.cagr));
   });
   return (
     <Show when={openDoc()} fallback={
@@ -169,18 +178,19 @@ function Library(props: { docs: DocSummary[]; error: string; nameOf: (id: string
           <label>Sort by
             <select data-testid="lib-sort" value={sort()} onChange={(e) => setSort(e.currentTarget.value as SortKey)}>
               <option value="date">newest</option>
+              <option value="rating">rating</option>
               <option value="sharpe">Sharpe</option>
               <option value="cagr">CAGR</option>
             </select>
           </label>
-          <span class="dim">{rows().length} of {props.docs.length} documents</span>
+          <span class="dim">{rows().length} of {props.docs.length} documents · ratings are relative to the best sheet and update as the Library grows</span>
         </div>
         <Show when={props.error}><div class="err">{props.error}</div></Show>
         <section class="pane">
           <table class="grid" data-testid="library-list">
-            <thead><tr><th>Document</th><th>Author</th><th>Strategy</th><th>Symbols</th><th>Period</th><th class="r">CAGR</th><th class="r">B&amp;H CAGR</th><th class="r">Sharpe</th><th class="r">Max DD</th><th class="r">Trades</th><th>Date</th></tr></thead>
+            <thead><tr><th>Document</th><th>Author</th><th>Strategy</th><th>Symbols</th><th>Period</th><th class="r" title="Viability as a trading strategy, 0-100, relative to the best sheet in the Library">Rating</th><th class="r">CAGR</th><th class="r">B&amp;H CAGR</th><th class="r">Sharpe</th><th class="r">Max DD</th><th class="r">Trades</th><th>Date</th></tr></thead>
             <tbody>
-              <For each={rows()} fallback={<tr><td colSpan={11} class="empty">no documents yet: run a research round on the Research agents view</td></tr>}>
+              <For each={rows()} fallback={<tr><td colSpan={12} class="empty">no documents yet: run a research round on the Research agents view</td></tr>}>
                 {(d) => (
                   <tr data-testid={`doc-row-${d.id}`}>
                     <td><button class="doc-link" onClick={() => setOpenDoc(d.id)}>{d.title}</button></td>
@@ -188,6 +198,7 @@ function Library(props: { docs: DocSummary[]; error: string; nameOf: (id: string
                     <td>{d.strategy_name}</td>
                     <td>{d.symbols.join(", ")}</td>
                     <td>{d.start} to {d.end}</td>
+                    <td class="r"><Rating value={d.rating} /></td>
                     <td class="r" classList={{ up: d.cagr >= d.benchmark_cagr, down: d.cagr < d.benchmark_cagr }}>{pct(d.cagr, 1)}</td>
                     <td class="r">{pct(d.benchmark_cagr, 1)}</td>
                     <td class="r">{num(d.sharpe)}</td>
@@ -202,7 +213,7 @@ function Library(props: { docs: DocSummary[]; error: string; nameOf: (id: string
         </section>
       </>
     }>
-      <Sheet id={openDoc()!} onBack={() => setOpenDoc(null)} />
+      <Sheet id={openDoc()!} rating={props.docs.find((d) => d.id === openDoc())?.rating} onBack={() => setOpenDoc(null)} />
     </Show>
   );
 }
@@ -230,7 +241,17 @@ async function savePdf(id: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
-function Sheet(props: { id: string; onBack: () => void }) {
+/** 0-100 viability score with a small bar; the best sheet in the Library is 100. */
+export function Rating(props: { value: number | null | undefined }) {
+  const v = () => props.value ?? 0;
+  return (
+    <span class="rating" classList={{ hi: v() >= 70, mid: v() >= 40 && v() < 70 }} data-testid="rating" title="Viability as a trading strategy, relative to the best sheet in the Library (= 100)">
+      <b>{v()}</b><i><u style={{ width: `${v()}%` }} /></i>
+    </span>
+  );
+}
+
+function Sheet(props: { id: string; rating?: number; onBack: () => void }) {
   const doc = createPoll(() => call<ResearchDoc>("research_doc", { id: props.id }), 600_000);
   const [info, setInfo] = createSignal("");
   const act = async (f: () => Promise<unknown>, ok: string) => {
@@ -256,7 +277,7 @@ function Sheet(props: { id: string; onBack: () => void }) {
           const caveats = () => [...d().caveats, ...(d().synthetic_options ? ["Option legs are priced with a model (no free historical option chains), not historical quotes."] : [])];
           return (
             <article class="pane sheet" data-testid="doc-sheet">
-              <h2>{d().title}</h2>
+              <h2>{d().title} <Show when={props.rating != null}><Rating value={props.rating} /></Show></h2>
               <div class="meta">{d().author_name} ({d().author_model}) · {new Date(d().created_at * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC{d().review ? " · reviewed by the lead" : ""}</div>
               <Show when={d().goal}><div class="meta">Round goal: {d().goal}</div></Show>
               <h4>Setup</h4>

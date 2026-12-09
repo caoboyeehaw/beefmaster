@@ -88,6 +88,50 @@ pub struct DocSummary {
     pub sharpe: f64,
     pub max_drawdown: f64,
     pub trades: u32,
+    /// Viability as a trading strategy, 0-100, relative to the best sheet in the Library:
+    /// the best scores 100 and every other is scaled against it, so ratings move whenever
+    /// a better (or the best) sheet is added or removed. See [`viability`].
+    pub rating: u32,
+}
+
+/// Raw viability score (>= 0) of one sheet; [`ratings`] scales it to 0-100.
+///
+/// Quality is Sharpe, weighted 60% out-of-sample when the sheet has a split, plus half the
+/// Sharpe edge over buy-and-hold. It is then discounted for few trades (full credit from 20),
+/// drawdown beyond 20%, out-of-sample Sharpe falling below in-sample, and model-priced options.
+pub fn viability(d: &ResearchDoc) -> f64 {
+    let m = &d.metrics;
+    let oos = d.oos_metrics.as_ref().map_or(m.sharpe, |o| o.sharpe);
+    let quality = 0.4 * m.sharpe.clamp(-1.0, 3.0) + 0.6 * oos.clamp(-1.0, 3.0);
+    let edge = (m.sharpe - d.benchmark_metrics.sharpe).clamp(-1.5, 1.5);
+    let base = quality + 0.5 * edge;
+    if !base.is_finite() || base <= 0.0 {
+        return 0.0;
+    }
+    let sample = (f64::from(m.trades) / 20.0).min(1.0).sqrt();
+    let drawdown = 1.0 / (1.0 + 2.0 * (m.max_drawdown - 0.2).max(0.0));
+    let consistency = match (&d.is_metrics, &d.oos_metrics) {
+        (Some(i), Some(o)) if i.sharpe > 0.0 => 0.7 + 0.3 * (o.sharpe / i.sharpe).clamp(0.0, 1.0),
+        (Some(_), Some(o)) if o.sharpe > 0.0 => 1.0,
+        (Some(_), Some(_)) => 0.7,
+        _ => 0.85,
+    };
+    let model = if d.synthetic_options { 0.9 } else { 1.0 };
+    base * sample * drawdown * consistency * model
+}
+
+/// Scale raw scores so the best is 100 (all 0 when nothing scores above 0).
+pub fn ratings(raw: &[f64]) -> Vec<u32> {
+    let best = raw.iter().copied().fold(0.0_f64, f64::max);
+    raw.iter()
+        .map(|r| {
+            if best > 0.0 {
+                (100.0 * r.max(0.0) / best).round() as u32
+            } else {
+                0
+            }
+        })
+        .collect()
 }
 
 impl ResearchDoc {
@@ -108,6 +152,7 @@ impl ResearchDoc {
             sharpe: self.metrics.sharpe,
             max_drawdown: self.metrics.max_drawdown,
             trades: self.metrics.trades,
+            rating: 0,
         }
     }
 }
@@ -163,16 +208,24 @@ impl Library {
         self.dir.join(format!("{id}.pdf"))
     }
 
-    /// All documents, newest first.
+    /// All documents, newest first, each rated against the whole Library.
     pub fn list(&self) -> Vec<DocSummary> {
-        let mut v: Vec<DocSummary> = std::fs::read_dir(&self.dir)
+        let docs: Vec<ResearchDoc> = std::fs::read_dir(&self.dir)
             .into_iter()
             .flatten()
             .flatten()
             .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
             .filter_map(|e| std::fs::read_to_string(e.path()).ok())
             .filter_map(|s| serde_json::from_str::<ResearchDoc>(&s).ok())
-            .map(|d| d.summary())
+            .collect();
+        let raw: Vec<f64> = docs.iter().map(viability).collect();
+        let mut v: Vec<DocSummary> = docs
+            .iter()
+            .zip(ratings(&raw))
+            .map(|(d, r)| DocSummary {
+                rating: r,
+                ..d.summary()
+            })
             .collect();
         v.sort_by_key(|d| std::cmp::Reverse(d.created_at));
         v

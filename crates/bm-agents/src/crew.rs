@@ -478,9 +478,17 @@ fn agent_turn(
     } else {
         None
     };
+    // A fresh session (first turn or after a rotation) opens with the agent's skill file.
+    let skill = if st.session_id.is_none() {
+        crate::skills::preamble(spec.id)
+    } else {
+        String::new()
+    };
     let full = match &seed {
-        Some(s) => format!("YOUR MEMORY FROM A PREVIOUS SESSION (summary):\n{s}\n\n{prompt}"),
-        None => prompt.to_string(),
+        Some(s) => {
+            format!("{skill}YOUR MEMORY FROM A PREVIOUS SESSION (summary):\n{s}\n\n{prompt}")
+        }
+        None => format!("{skill}{prompt}"),
     };
 
     let mut resume = st.session_id.clone();

@@ -1,4 +1,5 @@
 import { For, Show, createSignal } from "solid-js";
+import { AgentSprite } from "../components/AgentSprite";
 import { Md, PostBody } from "../components/PostBody";
 import { HiveView } from "../hive/HiveView";
 import type { HiveAgent } from "../hive/scene";
@@ -59,8 +60,10 @@ export function Agents() {
                 const budget = a.token_budget ?? DEFAULT_TOKEN_BUDGET;
                 return (
                   <article class="card agent" data-testid={`agent-${a.id}`}>
-                    <div class="card-h"><b>{a.name}</b><span class={`badge st-${a.status}`}>{a.status}</span></div>
-                    <div class="dim">{a.role} · {a.model}</div>
+                    <div class="card-h">
+                      <span class="who"><AgentSprite id={a.id} size={48} /><span><b>{a.name}</b><span class="dim">{a.role} · {a.model}</span></span></span>
+                      <span class={`badge st-${a.status}`}>{a.status}</span>
+                    </div>
                     <div class="meter-l"><span>Context</span><span>{compact(a.context_tokens)} / 50K</span></div>
                     <div class="meter" data-testid={`ctx-${a.id}`}><i classList={{ hot: a.context_tokens > CONTEXT_CAP * 0.8 }} style={{ width: `${Math.min(100, (a.context_tokens / CONTEXT_CAP) * 100)}%` }} /></div>
                     <div class="meter-l"><span>Tokens today</span><span>{compact(a.tokens_today)} / {compact(budget)}</span></div>

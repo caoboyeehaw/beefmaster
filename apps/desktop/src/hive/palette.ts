@@ -1,4 +1,4 @@
-// Anthro² palette: Claude-app warm darks, Clawd-orange bots, teal = verification.
+// Anthro² palette: Claude-app warm darks, Claude-orange animal bots, teal = verification.
 // Surfaces and text are re-read from the DOM theme (styles.css variables) by `syncPalette()`
 // before the scene is built, so the Hive follows dark/light/accent settings.
 export const C = {
@@ -26,8 +26,12 @@ export const C = {
   wood: 0x5e4636,
   woodHi: 0x7a5b45,
   pit: 0x0d0d0c,
-  /** Clawd orange, the one body colour every bot shares. */
-  clawd: 0xd77757,
+  /** Agent sprites (lib/animals.ts), read from the --sprite-* variables. */
+  spriteBody: 0xd77757,
+  spriteShade: 0xa8553b,
+  spriteLight: 0xf0eee6,
+  spriteDark: 0x1f1e1d,
+  spriteGold: 0xf7d154,
 };
 
 const hex = (css: CSSStyleDeclaration, name: string, fallback: number) => {
@@ -56,6 +60,11 @@ export function syncPalette() {
   C.gold = hex(css, "--gold", C.gold);
   C.green = hex(css, "--green", C.green);
   C.red = hex(css, "--red", C.red);
+  C.spriteBody = hex(css, "--sprite-body", C.spriteBody);
+  C.spriteShade = hex(css, "--sprite-shade", C.spriteShade);
+  C.spriteLight = hex(css, "--sprite-light", C.spriteLight);
+  C.spriteDark = hex(css, "--sprite-dark", C.spriteDark);
+  C.spriteGold = hex(css, "--sprite-gold", C.spriteGold);
   C.floorA = mix(C.ink, C.cream, 0.01);
   C.floorB = mix(C.ink, C.cream, 0.035);
   // Recessed areas: darker than the floor on a dark theme, a light grey on a light one.

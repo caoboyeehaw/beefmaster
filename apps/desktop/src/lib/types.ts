@@ -122,6 +122,8 @@ export interface ResearchAgent {
   id: string; name: string; role: string; lead: boolean; enabled: boolean;
   model: string; effort: string; status: string; last_message: string; last_error: string;
   last_run_at: number | null; round_tokens: number;
+  /** Context the model read on its latest turn; lifetime totals across rounds. */
+  context_tokens: number; total_tokens: number; turns: number;
 }
 export interface ResearchLogLine { at: number; agent: string; kind: string; text: string }
 export interface RoundStatus {
@@ -136,6 +138,8 @@ export interface DocSummary {
   id: string; title: string; author: string; author_name: string; created_at: number;
   strategy: string; strategy_name: string; symbols: string[]; start: string; end: string;
   cagr: number; benchmark_cagr: number; sharpe: number; max_drawdown: number; trades: number;
+  /** 0-100, relative to the best sheet in the Library (recomputed on every read). */
+  rating: number;
 }
 export interface ResearchDoc {
   id: string; title: string; author: string; author_name: string; author_model: string; created_at: number;
@@ -144,4 +148,16 @@ export interface ResearchDoc {
   is_metrics: DocMetrics | null; oos_metrics: DocMetrics | null; split_date: string | null;
   t: number[]; equity: number[]; benchmark: number[]; writeup: string; caveats: string[];
   review: string | null; synthetic_options: boolean;
+}
+
+// bm-app agent profiles (mirrors ./bindings/AgentProfile, with u64/i64 as number)
+export interface ProfileStat { label: string; value: string }
+export interface Contribution {
+  at: number; kind: string; title: string; detail: string; doc_id: string | null; rating: number | null;
+}
+export interface AgentProfile {
+  id: string; name: string; team: "trading" | "research"; role: string; model: string; effort: string;
+  lead: boolean; enabled: boolean; status: string; specialties: string[]; skill: string;
+  context_tokens: number; context_cap: number; tokens_label: string; tokens: number;
+  stats: ProfileStat[]; contributions: Contribution[];
 }

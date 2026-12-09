@@ -20,4 +20,12 @@ last_error: string, last_run_at: number | null,
 /**
  * Tokens this agent used in the latest round.
  */
-round_tokens: bigint, };
+round_tokens: bigint, 
+/**
+ * What the model read on its latest turn (fresh + cached input): its context size.
+ */
+context_tokens: bigint, 
+/**
+ * Lifetime totals across every round.
+ */
+total_tokens: bigint, turns: bigint, };

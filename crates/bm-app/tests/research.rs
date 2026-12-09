@@ -56,8 +56,8 @@ fn agents_config_docs_commands() {
     let a = app("cmds");
     let agents = a.dispatch("research_agents", json!({})).unwrap();
     let agents = agents.as_array().unwrap();
-    assert_eq!(agents.len(), 5);
-    assert_eq!(agents.iter().filter(|x| x["enabled"] == true).count(), 3);
+    assert_eq!(agents.len(), 7);
+    assert_eq!(agents.iter().filter(|x| x["enabled"] == true).count(), 5);
     assert_eq!(
         (agents[0]["model"].as_str(), agents[0]["effort"].as_str()),
         (Some("opus"), Some("medium"))
@@ -99,7 +99,7 @@ fn connection_web_has_a_research_node() {
         .expect("research link");
     assert_eq!(l.parent, "agents");
     assert!(
-        l.detail.contains("3 of 5 enabled") && l.detail.contains("opus"),
+        l.detail.contains("5 of 7 enabled") && l.detail.contains("opus"),
         "{}",
         l.detail
     );

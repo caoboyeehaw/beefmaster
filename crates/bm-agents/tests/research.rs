@@ -4,7 +4,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use bm_agents::{
-    AgentPatch, Limits, ResearchCrew, ResearchTools, Runner, TurnOutput, TurnRequest, Usage,
+    ratings, viability, AgentPatch, DocMetrics, Limits, ResearchCrew, ResearchDoc, ResearchTools,
+    Runner, TurnOutput, TurnRequest, Usage,
 };
 use serde_json::{json, Value};
 
@@ -124,17 +125,20 @@ fn tools() -> Tools {
 }
 
 #[test]
-fn defaults_three_enabled_lead_opus_medium() {
+fn defaults_five_enabled_lead_opus_medium_zefa_opus_max() {
     let (c, _) = crew("defaults", false);
     let a = c.agents();
-    assert_eq!(a.len(), 5);
-    assert_eq!(a.iter().filter(|x| x.enabled).count(), 3);
+    assert_eq!(a.len(), 7);
+    assert_eq!(a.iter().filter(|x| x.enabled).count(), 5);
     assert!(a[0].lead && a[0].enabled && a[0].model == "opus" && a[0].effort == "medium");
-    for r in &a[1..] {
+    let z = &a[6];
+    assert!(z.name == "Zefa" && z.enabled && !z.lead && z.model == "opus" && z.effort == "max");
+    for r in &a[1..6] {
         assert_eq!((r.model.as_str(), r.effort.as_str()), ("sonnet", "high"));
         assert!(!r.lead);
     }
-    assert!(a[1].enabled && a[2].enabled && !a[3].enabled && !a[4].enabled);
+    assert!(a[1].enabled && a[2].enabled && !a[3].enabled && !a[4].enabled && a[5].enabled);
+    assert_eq!(a[5].name, "Strike");
     assert_eq!(a[3].status, "disabled");
 }
 
@@ -173,7 +177,7 @@ fn config_persists_and_validates() {
         .set_agent(
             "research-4",
             AgentPatch {
-                effort: Some("max".into()),
+                effort: Some("extreme".into()),
                 ..Default::default()
             }
         )
@@ -214,6 +218,14 @@ fn round_publishes_a_document_with_pdf_and_uses_per_agent_model_effort() {
         .iter()
         .all(|r| r.model.as_deref() == Some("sonnet") && r.effort.as_deref() == Some("high")));
     assert!(seen.iter().all(|r| r.resume.is_none()));
+    // Every turn opens with the agent's own skill file.
+    assert!(atlas
+        .iter()
+        .all(|r| r.prompt.starts_with("== YOUR SKILL FILE") && r.prompt.contains("# Atlas")));
+    assert!(quill.iter().all(|r| r.prompt.contains("# Quill")));
+    // Context size and lifetime counters are tracked per agent.
+    let q = &c.agents()[1];
+    assert_eq!((q.turns, q.total_tokens, q.context_tokens), (2, 2400, 1000));
     // The roster given to the lead lists only enabled researchers.
     let plan = &atlas[0].prompt;
     assert!(
@@ -267,7 +279,7 @@ fn disabled_lead_or_no_researcher_is_a_clear_error() {
     assert!(e.contains("lead") && e.contains("disabled"), "{e}");
 
     let (c, _) = crew("noteam", false);
-    for id in ["research-2", "research-3"] {
+    for id in ["research-2", "research-3", "research-6", "research-7"] {
         c.set_agent(
             id,
             AgentPatch {
@@ -342,4 +354,61 @@ fn library_rejects_path_traversal() {
     let (c, _) = crew("trav", false);
     assert!(c.library().get("../agents").is_err());
     assert!(c.library().get("a/b").is_err());
+}
+
+fn sheet(sharpe: f64, oos: f64, bh: f64, dd: f64, trades: u32) -> ResearchDoc {
+    let m = |s: f64| DocMetrics {
+        sharpe: s,
+        max_drawdown: dd,
+        trades,
+        ..Default::default()
+    };
+    ResearchDoc {
+        metrics: m(sharpe),
+        benchmark_metrics: DocMetrics {
+            sharpe: bh,
+            ..Default::default()
+        },
+        is_metrics: Some(m(sharpe)),
+        oos_metrics: Some(m(oos)),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn ratings_scale_to_the_best_and_adapt() {
+    let good = sheet(1.25, 1.19, 0.28, 0.13, 66);
+    let ok = sheet(0.6, 0.5, 0.4, 0.37, 40);
+    let few_trades = sheet(1.25, 1.19, 0.28, 0.13, 3);
+    let loser = sheet(-0.4, -0.6, 0.5, 0.3, 30);
+    let raw: Vec<f64> = [&good, &ok, &few_trades, &loser]
+        .iter()
+        .map(|d| viability(d))
+        .collect();
+    let r = ratings(&raw);
+    assert_eq!(r[0], 100, "{r:?}");
+    assert!(r[1] < r[0] && r[2] < r[0] && r[1] > 0, "{r:?}");
+    assert_eq!(r[3], 0);
+    // Remove the best: the next one becomes 100 (the scale adapts to the Library).
+    let r2 = ratings(&raw[1..]);
+    assert_eq!(r2.iter().copied().max(), Some(100));
+    assert!(r2[0] > r[1]);
+    assert_eq!(ratings(&[0.0, 0.0]), vec![0, 0]);
+}
+
+#[test]
+fn library_list_carries_ratings() {
+    let (c, _) = crew("rated", false);
+    for (id, d) in [
+        ("a", sheet(1.2, 1.1, 0.3, 0.1, 50)),
+        ("b", sheet(0.5, 0.4, 0.3, 0.3, 50)),
+    ] {
+        c.library()
+            .save(&ResearchDoc { id: id.into(), ..d })
+            .unwrap();
+    }
+    let l = c.library().list();
+    let get = |id: &str| l.iter().find(|d| d.id == id).unwrap().rating;
+    assert_eq!(get("a"), 100);
+    assert!(get("b") > 0 && get("b") < 100);
 }
