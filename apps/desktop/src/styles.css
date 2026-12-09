@@ -140,7 +140,18 @@ input[type="checkbox"] { height: auto; width: 13px; accent-color: var(--coral); 
 .winctl:hover { background: var(--panel-3); color: var(--cream); }
 .winctl.close:hover { background: #e81123; color: #ffffff; }
 .logo { font-weight: 600; font-size: 14px; letter-spacing: 0.2px; }
-.paper { color: var(--coral); font-size: var(--fs-xs); margin-left: 4px; }
+.paper { color: var(--gold); font-size: var(--fs-xs); margin-left: 4px; }
+.logo { display: flex; align-items: center; gap: 6px; }
+.logo-mark { display: block; width: 22px; height: 22px; }
+.logo-mark .helper-sprite { animation: logo-bob 1.8s steps(2, jump-none) infinite; }
+.logo:hover .logo-mark .helper-sprite { animation: helper-hop 0.45s ease-out; }
+@keyframes logo-bob { 0%, 100% { translate: 0 0; } 50% { translate: 0 -1px; } }
+/* Every animal idles (a pixel bob, desynced per agent) and hops when its card is hovered. */
+.sprite { overflow: hidden; }
+.sprite-anim { animation: sprite-bob 1.6s steps(1) infinite; }
+.card:hover .sprite-anim, .sprite:hover .sprite-anim { animation: sprite-hop 0.5s ease-out; }
+@keyframes sprite-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-0.5px); } }
+@keyframes sprite-hop { 0%, 100% { transform: translateY(0); } 40% { transform: translateY(-2px); } 70% { transform: translateY(0); } 85% { transform: translateY(-0.6px); } }
 .acct-sel { display: flex; gap: 6px; align-items: center; color: var(--dim); font-size: var(--fs-sm); }
 .stat { display: flex; flex-direction: column; line-height: 1.15; }
 .stat span { color: var(--dim); font-size: var(--fs-xs); }

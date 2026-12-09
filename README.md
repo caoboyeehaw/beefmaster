@@ -248,7 +248,7 @@ Fresh start in the same repo. The original 2023 plan is in git history at commit
 ## Not affiliated
 
 Independent, non-commercial project. Not affiliated with Anthropic, Yahoo or Alpaca. Yahoo
-Finance data is unofficial and for personal use. The Hive bots are fan art of Clawd.
+Finance data is unofficial and for personal use. The Hive animals, the helper and the app icon are original pixel characters.
 
 ## License
 

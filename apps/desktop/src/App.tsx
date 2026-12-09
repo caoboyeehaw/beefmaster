@@ -2,7 +2,7 @@ import { For, Match, Show, Switch, createEffect, on, onCleanup, onMount } from "
 import { Settings } from "./components/Settings";
 import { SchedulerPopup } from "./components/SchedulerPopup";
 import { Tooltips } from "./components/Tooltips";
-import { Helper } from "./components/Helper";
+import { Helper, HelperSprite } from "./components/Helper";
 import { ChatWindow } from "./components/ChatWindow";
 import { WindowControls } from "./components/WindowControls";
 import { backendKind, inTauri, online } from "./lib/backend";
@@ -44,7 +44,7 @@ export function App() {
   return (
     <div class="app">
       <header class="topbar" classList={{ framed }} data-testid="topbar" data-tauri-drag-region>
-        <div class="logo" data-tauri-drag-region>Beefmaster <span class="paper" data-tauri-drag-region>PAPER</span></div>
+        <div class="logo" data-tauri-drag-region data-testid="logo"><span class="logo-mark"><HelperSprite size={22} /></span>Beefmaster <span class="paper" data-tauri-drag-region>PAPER</span></div>
         <label class="acct-sel">Account
           <select data-testid="account-select" value={accountId()} onChange={(e) => setAccountId(e.currentTarget.value)}>
             <For each={accounts().length ? accounts().map((a) => a.id) : [accountId()]}>{(id) => <option value={id} selected={id === accountId()}>{id}</option>}</For>
