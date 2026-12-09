@@ -96,6 +96,18 @@ Event-driven over daily bars; signals at close of day *t* fill at open of *t+1*;
 win rate, profit factor, exposure, trades. Always returns a buy-and-hold benchmark curve.
 Catalog: every strategy in `docs/RESEARCH.md` that is backtestable on daily bars.
 
+Every `BacktestResult` also carries `analytics` (`analytics.rs`): monthly/yearly returns, rolling
+6/12-month Sharpe, top-5 drawdown episodes, alpha/beta/correlation/tracking error/capture vs the
+benchmark, trade statistics (avg win/loss, streaks, expectancy, holding period) and return
+distribution (skew, kurtosis, VaR/CVaR 95%). `BacktestRequest.risk` (`RiskControls`, `risk.rs`)
+layers volatility-target sizing, a position cap, stop-loss / take-profit / trailing-stop exits
+(tested on closes, filled at the next open) and a weekly/monthly rebalance gate over any strategy's
+stock orders; the defaults change nothing (a regression test pins six strategies' results).
+Robustness tools run the same engine: `sweep` (1 or 2 params or `risk.*` fields, any `Metrics`
+field), `walk_forward_run` (in-sample grid search, out-of-sample stitching) and `monte_carlo`
+(bootstrap of daily returns or trades, percentile bands, drawdown probabilities). The shared pieces
+(`stats`, `walkforward`, `grid`) moved here from `bm-lab`, which re-exports them.
+
 ### bm-agents
 ```rust
 pub struct Crew { /* 5 agents, blackboard, token accounting */ }
@@ -140,7 +152,7 @@ are rendered to PDF by `sheet.rs`/`pdf.rs`. App commands: `research_agents`, `se
 ### bm-app
 `AppService::dispatch(cmd: &str, args: Value) -> Result<Value, String>` is the only API the UI
 uses. Commands: `accounts`, `orders`, `journal`, `submit_order`, `kill_switch`, `reset`,
-`quotes`, `history`, `option_chain`, `price_option`, `risk_profile`, `catalog`, `backtest`,
+`quotes`, `history`, `option_chain`, `price_option`, `risk_profile`, `catalog`, `backtest`, `sweep`, `walk_forward`, `monte_carlo`,
 `agents`, `blackboard`, `run_cycle`, `scheduler` (on/off, status). A scheduler thread runs a
 crew cycle every 15 min during US regular hours (09:30–16:00 America/New_York, Mon–Fri) and
 marks accounts every minute. `bm-server` serves `POST /api/<cmd>` on 127.0.0.1:1421 so the UI
@@ -151,5 +163,5 @@ runs in a plain browser (dev, Playwright screenshots) against the real backend. 
 Thinkorswim-style tabs: **Monitor** (accounts, positions, orders, journal, kill switch),
 **Trade** (quote, order ticket incl. verticals/iron condors), **Analyze** (option chain +
 calculator + risk-profile chart), **Charts** (candles + indicators), **Backtest** (run catalog
-strategies, equity vs benchmark, metrics), **Research** (strategy catalog), **Agents** (crew
+strategies with risk controls; Summary / Charts / Trades / Robustness / Compare), **Research** (strategy catalog), **Agents** (crew
 status, blackboard, small Hive panel), **Lab** (research agents + Library of their performance sheets). Flat, square, VS Code fonts, anthro-bit palette.

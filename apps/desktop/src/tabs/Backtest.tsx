@@ -1,16 +1,38 @@
-import { For, Show, createEffect, createSignal, on, onMount } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, on, onMount } from "solid-js";
+import { Heat, StatTable } from "../components/BtParts";
+import type { HeatCell, StatRow } from "../components/BtParts";
 import { LineChart } from "../components/SvgCharts";
 import { call } from "../lib/backend";
+import { saveRun } from "../lib/btHistory";
 import { dateStr, dayTs, num, pct, pnlClass, usd } from "../lib/fmt";
 import { backtestSeed, catalog, catalogError, loadCatalog, setBacktestSeed, viewCode } from "../lib/store";
-import type { BacktestRequest, BacktestResult, Metrics } from "../lib/types";
+import type { BacktestRequest, BacktestResult, Metrics, RiskControls } from "../lib/types";
+import { BacktestCompare } from "./BacktestCompare";
+import { Robustness } from "./BacktestRobust";
 
-const METRICS: [keyof Metrics, string, (v: number) => string][] = [
-  ["total_return", "Total return", (v) => pct(v)], ["cagr", "CAGR", (v) => pct(v)], ["vol", "Volatility", (v) => pct(v)],
-  ["sharpe", "Sharpe", (v) => num(v)], ["sortino", "Sortino", (v) => num(v)], ["max_drawdown", "Max drawdown", (v) => pct(v)],
-  ["calmar", "Calmar", (v) => num(v)], ["win_rate", "Win rate", (v) => pct(v)], ["profit_factor", "Profit factor", (v) => num(v)],
-  ["exposure", "Exposure", (v) => pct(v)], ["trades", "Trades", (v) => num(v, 0)],
+const METRICS: [keyof Metrics, string, (v: number) => string, string][] = [
+  ["total_return", "Total return", (v) => pct(v), "Ending equity over starting equity, minus 1."],
+  ["cagr", "CAGR", (v) => pct(v), "Compound annual growth rate: the steady yearly return that gives the same ending equity."],
+  ["vol", "Volatility", (v) => pct(v), "Annualised standard deviation of daily returns. How bumpy the ride was."],
+  ["sharpe", "Sharpe", (v) => num(v), "Daily return above the cash yield, divided by its standard deviation, annualised. Above 1 is decent, above 2 is rare."],
+  ["sortino", "Sortino", (v) => num(v), "Like Sharpe but only downside moves count as risk."],
+  ["max_drawdown", "Max drawdown", (v) => pct(v), "Largest fall from a peak to a later low."],
+  ["calmar", "Calmar", (v) => num(v), "CAGR divided by the max drawdown: return per unit of worst-case pain."],
+  ["win_rate", "Win rate", (v) => pct(v), "Share of trades that made money."],
+  ["profit_factor", "Profit factor", (v) => num(v), "Total profit of winning trades over total loss of losing trades. Above 1 means profitable."],
+  ["exposure", "Time in market", (v) => pct(v), "Share of trading days with any position open. The rest of the time the account sat in cash."],
+  ["trades", "Trades", (v) => num(v, 0), "Number of round trips, including one still open at the end."],
 ];
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const VIEWS = ["Summary", "Charts", "Trades", "Robustness", "Compare"] as const;
+type View = (typeof VIEWS)[number];
+
+const opt = (s: string) => (s.trim() === "" || !Number.isFinite(Number(s)) ? null : Number(s));
+const cap = (v: number | null | undefined, f: (x: number) => string) => (v == null ? "—" : f(v));
+
+interface RiskForm { sizing: "fixed" | "vol_target"; target: number; window: number; maxPos: number; stop: string; take: string; trail: string; rebalance: "daily" | "weekly" | "monthly" }
+const RISK0: RiskForm = { sizing: "fixed", target: 15, window: 20, maxPos: 100, stop: "", take: "", trail: "", rebalance: "daily" };
 
 export function Backtest() {
   onMount(() => void loadCatalog());
@@ -20,9 +42,12 @@ export function Backtest() {
   const [start, setStart] = createSignal(dateStr(Date.now() / 1000 - 5 * 365 * 86400));
   const [end, setEnd] = createSignal(dateStr(Date.now() / 1000));
   const [cash, setCash] = createSignal(100000);
+  const [rk, setRk] = createSignal<RiskForm>({ ...RISK0 });
+  const setR = <K extends keyof RiskForm>(k: K, v: RiskForm[K]) => setRk({ ...rk(), [k]: v });
   const [result, setResult] = createSignal<BacktestResult | null>(null);
   const [error, setError] = createSignal("");
   const [busy, setBusy] = createSignal(false);
+  const [view, setView] = createSignal<View>("Summary");
 
   const info = () => catalog().find((s) => s.id === sid());
   const pick = (id: string) => {
@@ -41,19 +66,108 @@ export function Backtest() {
     else if (!sid()) pick(c[0].id);
   }));
 
+  const riskControls = (): RiskControls => {
+    const r = rk();
+    return { sizing: r.sizing, target_vol_pct: r.target, vol_window: r.window, max_position_pct: r.maxPos, stop_loss_pct: opt(r.stop), take_profit_pct: opt(r.take), trailing_stop_pct: opt(r.trail), rebalance: r.rebalance };
+  };
+  const buildReq = (): BacktestRequest => ({
+    strategy: sid(), params: params(), symbols: symbols().split(/[\s,]+/).filter(Boolean).map((s) => s.toUpperCase()),
+    start: dayTs(start()), end: dayTs(end()), initial_cash: cash(), risk: riskControls(),
+  });
+  const riskTag = () => {
+    const r = rk();
+    const t = [r.sizing === "vol_target" ? `vol ${r.target}%` : "", r.maxPos < 100 ? `max ${r.maxPos}%` : "", opt(r.stop) != null ? `SL ${r.stop}%` : "", opt(r.take) != null ? `TP ${r.take}%` : "", opt(r.trail) != null ? `trail ${r.trail}%` : "", r.rebalance !== "daily" ? r.rebalance : ""];
+    return t.filter(Boolean).join(" ");
+  };
+
   const run = async () => {
     setBusy(true); setError(""); setResult(null);
-    const req: BacktestRequest = { strategy: sid(), params: params(), symbols: symbols().split(/[\s,]+/).filter(Boolean).map((s) => s.toUpperCase()), start: dayTs(start()), end: dayTs(end()), initial_cash: cash() };
-    try { setResult(await call<BacktestResult>("backtest", { request: req })); } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    try {
+      const res = await call<BacktestResult>("backtest", { request: buildReq() });
+      setResult(res);
+      saveRun(`${res.name} · ${res.symbols.join("+")}${riskTag() ? ` · ${riskTag()}` : ""}`, res);
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     setBusy(false);
   };
+
   const series = () => {
     const r = result();
     if (!r) return [];
-    const xs = r.t;
     return [
-      { name: "Strategy", color: "var(--coral)", xs, ys: r.equity },
-      { name: `Buy & hold ${r.benchmark_symbol}`, color: "var(--dim)", xs, ys: r.benchmark, dash: "4 3" },
+      { name: "Strategy", color: "var(--coral)", xs: r.t, ys: r.equity },
+      { name: `Buy & hold ${r.benchmark_symbol}`, color: "var(--dim)", xs: r.t, ys: r.benchmark, dash: "4 3" },
+    ];
+  };
+
+  // ---- derived chart data
+  const underwater = () => {
+    const r = result();
+    if (!r) return { series: [], bands: [] };
+    const ys = r.drawdown.map((d) => -d);
+    return { series: [{ name: "Drawdown", color: "var(--red)", xs: r.t, ys }], bands: [{ xs: r.t, lo: ys, hi: ys.map(() => 0), color: "var(--red)", opacity: 0.22 }] };
+  };
+  const rolling = () => {
+    const r = result();
+    if (!r) return [];
+    const pick = (v: (number | null)[], name: string, color: string) => {
+      const xs: number[] = [], ys: number[] = [];
+      v.forEach((y, i) => { if (y != null) { xs.push(r.t[i]); ys.push(y); } });
+      return { name, color, xs, ys };
+    };
+    return [pick(r.analytics.rolling_sharpe_6m, "6 months", "var(--teal-hi)"), pick(r.analytics.rolling_sharpe_12m, "12 months", "var(--gold)")].filter((s) => s.xs.length > 1);
+  };
+  const monthly = createMemo(() => {
+    const r = result();
+    if (!r) return { cols: MONTHS, rows: [] as { label: string; cells: HeatCell[]; extra: HeatCell }[] };
+    const a = r.analytics;
+    const scale = Math.max(0.02, ...a.monthly.map((m) => Math.abs(m.ret)));
+    const yscale = Math.max(0.05, ...a.yearly.map((m) => Math.abs(m.ret)));
+    const cell = (v: number | null, name: string, sc: number): HeatCell => ({ v, z: v == null ? null : v / sc, text: v == null ? "" : (v * 100).toFixed(1), tip: v == null ? "" : `${name}: ${pct(v)}` });
+    const rows = a.yearly.map((y) => ({
+      label: String(y.year),
+      cells: MONTHS.map((_, mi) => { const m = a.monthly.find((x) => x.year === y.year && x.month === mi + 1); return cell(m ? m.ret : null, `${MONTHS[mi]} ${y.year}`, scale); }),
+      extra: cell(y.ret, `${y.year} total`, yscale),
+    }));
+    return { cols: MONTHS, rows };
+  });
+
+  const benchRows = (r: BacktestResult): StatRow[] => {
+    const b = r.analytics.vs_benchmark;
+    return [
+      { label: "Alpha (annual)", value: pct(b.alpha), tip: "Return per year not explained by market exposure: strategy excess return minus beta times the benchmark's excess return." },
+      { label: "Beta", value: num(b.beta), tip: "How much the strategy moves per 1% move in the benchmark. 1 = same swings, 0 = unrelated." },
+      { label: "Correlation", value: num(b.correlation), tip: "How closely daily returns track the benchmark: 1 identical, 0 unrelated, -1 opposite." },
+      { label: "Tracking error", value: pct(b.tracking_error), tip: "Annualised standard deviation of the daily gap between strategy and benchmark returns." },
+      { label: "Information ratio", value: num(b.information_ratio), tip: "Average yearly gap to the benchmark divided by the tracking error." },
+      { label: "Up capture", value: cap(b.up_capture, (v) => pct(v, 0)), tip: "Share of the benchmark's gains on its up days that the strategy captured." },
+      { label: "Down capture", value: cap(b.down_capture, (v) => pct(v, 0)), tip: "Share of the benchmark's losses on its down days that the strategy suffered. Below 100% is good." },
+    ];
+  };
+  const tradeRows = (r: BacktestResult): StatRow[] => {
+    const t = r.analytics.trade_stats;
+    return [
+      { label: "Average trade", value: usd(t.avg_trade), tip: "Mean profit or loss per trade in dollars.", cls: pnlClass(t.avg_trade) },
+      { label: "Average win", value: cap(t.avg_win, (v) => usd(v)), tip: "Mean profit of the winning trades.", cls: "up" },
+      { label: "Average loss", value: cap(t.avg_loss, (v) => usd(v)), tip: "Mean loss of the losing trades.", cls: "down" },
+      { label: "Payoff ratio", value: cap(t.payoff_ratio, (v) => num(v)), tip: "Average win divided by the size of the average loss." },
+      { label: "Best trade", value: usd(t.best_trade), tip: "Largest single trade profit.", cls: "up" },
+      { label: "Worst trade", value: usd(t.worst_trade), tip: "Largest single trade loss.", cls: "down" },
+      { label: "Avg holding period", value: `${num(t.avg_holding_days, 1)} d`, tip: "Mean calendar days from entry to exit." },
+      { label: "Max consecutive losses", value: String(t.max_consecutive_losses), tip: "Longest run of losing trades in a row, by exit date. Plan for a streak at least this long." },
+      { label: "Expectancy", value: usd(t.expectancy), tip: "Win rate times average win plus loss rate times average loss: what one more trade is worth on average.", cls: pnlClass(t.expectancy) },
+      { label: "Expectancy (return)", value: pct(t.expectancy_pct), tip: "The same average, on each trade's return over the capital it put at risk.", cls: pnlClass(t.expectancy_pct) },
+    ];
+  };
+  const distRows = (r: BacktestResult): StatRow[] => {
+    const d = r.analytics.distribution;
+    return [
+      { label: "Skew", value: num(d.skew), tip: "Asymmetry of daily returns. Negative means the big days are the losing ones." },
+      { label: "Excess kurtosis", value: num(d.kurtosis), tip: "Tail weight of daily returns compared with a normal curve (0). Higher means rarer, larger moves." },
+      { label: "VaR 95% (1 day)", value: pct(d.var95), tip: "On 95% of days the loss was smaller than this (historical, from this run's own daily returns)." },
+      { label: "CVaR 95% (1 day)", value: pct(d.cvar95), tip: "Average loss on the worst 5% of days: how bad it gets when VaR is breached." },
+      { label: "Best day", value: pct(d.best_day), tip: "Largest one-day gain.", cls: "up" },
+      { label: "Worst day", value: pct(d.worst_day), tip: "Largest one-day loss.", cls: "down" },
+      { label: "Positive months", value: pct(d.positive_months, 0), tip: "Share of calendar months that ended with a gain." },
     ];
   };
 
@@ -77,43 +191,122 @@ export function Backtest() {
           <label>Start<input type="date" data-testid="bt-start" value={start()} onInput={(e) => setStart(e.currentTarget.value)} /></label>
           <label>End<input type="date" data-testid="bt-end" value={end()} onInput={(e) => setEnd(e.currentTarget.value)} /></label>
           <label>Starting cash<input type="number" value={cash()} onInput={(e) => setCash(Number(e.currentTarget.value) || 100000)} /></label>
+
+          <details class="bt-risk" data-testid="bt-risk" open={info()?.category === "equity"}>
+            <summary data-tip="Sizing, stops and rebalance frequency applied on top of the strategy. Left alone they change nothing. They act on stock positions only, not option combos.">Risk and sizing</summary>
+            <div class="form col">
+              <label data-tip="Fixed uses the strategy's own weight. Vol-target scales each position down when its recent volatility is above the target (never up: no leverage), and sizes it when the strategy opens or rebalances it.">Sizing
+                <select data-testid="risk-sizing" value={rk().sizing} onChange={(e) => setR("sizing", e.currentTarget.value as RiskForm["sizing"])}>
+                  <option value="fixed">Fixed fraction</option><option value="vol_target">Volatility target</option>
+                </select>
+              </label>
+              <Show when={rk().sizing === "vol_target"}>
+                <label data-tip="Annualised volatility each position is sized to.">Target vol %<input type="number" min="1" step="1" data-testid="risk-target" value={rk().target} onInput={(e) => setR("target", Number(e.currentTarget.value) || 15)} /></label>
+                <label data-tip="Trading days of past returns used to measure each symbol's volatility.">Vol window (days)<input type="number" min="2" max="504" step="1" value={rk().window} onInput={(e) => setR("window", Number(e.currentTarget.value) || 20)} /></label>
+              </Show>
+              <label data-tip="No single stock position may exceed this share of equity.">Max position %<input type="number" min="1" max="100" step="1" data-testid="risk-maxpos" value={rk().maxPos} onInput={(e) => setR("maxPos", Number(e.currentTarget.value) || 100)} /></label>
+              <label data-tip="Sell when the close is this far below the average entry price. Fills at the next open, so a gap can cost more. Blank = off.">Stop-loss %<input type="number" min="0" step="0.5" placeholder="off" data-testid="risk-stop" value={rk().stop} onInput={(e) => setR("stop", e.currentTarget.value)} /></label>
+              <label data-tip="Sell when the close is this far above the average entry price. Blank = off.">Take-profit %<input type="number" min="0" step="0.5" placeholder="off" data-testid="risk-take" value={rk().take} onInput={(e) => setR("take", e.currentTarget.value)} /></label>
+              <label data-tip="Sell when the close falls this far below the highest close since entry: the stop rises with the price. Blank = off.">Trailing stop %<input type="number" min="0" step="0.5" placeholder="off" data-testid="risk-trail" value={rk().trail} onInput={(e) => setR("trail", e.currentTarget.value)} /></label>
+              <label data-tip="Stock orders reach the market only on the last bar of each week or month (stops still act at once). Strategies that already trade monthly are unaffected.">Rebalance
+                <select data-testid="risk-rebalance" value={rk().rebalance} onChange={(e) => setR("rebalance", e.currentTarget.value as RiskForm["rebalance"])}>
+                  <option value="daily">Daily (as the strategy asks)</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option>
+                </select>
+              </label>
+            </div>
+          </details>
           <button class="btn primary" data-testid="run-backtest" disabled={busy() || !sid()} onClick={run}>{busy() ? "Running…" : "Run backtest"}</button>
         </div>
         <Show when={error()}><div class="err" data-testid="bt-error">{error()}</div></Show>
       </section>
 
       <section class="pane wide">
-        <h3>Equity vs buy & hold <Show when={result()}><span class="dim">{result()!.symbols.join(", ")}</span></Show></h3>
-        <LineChart series={series()} testid="equity-chart" yfmt={(v) => usd(v, 0)} />
+        <div class="seg bt-views" data-testid="bt-views">
+          <For each={VIEWS}>{(v) => <button classList={{ on: view() === v }} data-testid={`bt-view-${v.toLowerCase()}`} onClick={() => setView(v)}>{v}</button>}</For>
+        </div>
         <Show when={result()?.synthetic_option_prices}><div class="note">synthetic option prices (Black-Scholes on VIX / realized vol): no free historical chains</div></Show>
         <Show when={result()?.notes?.length}><div class="note">{result()!.notes.join(" · ")}</div></Show>
-        <Show when={!result() && !busy()}><div class="empty">run a strategy to see results</div></Show>
-        <Show when={result()}>
+
+        <Show when={view() === "Summary" || view() === "Charts" || view() === "Trades"}>
+          <Show when={!result()}><div class="empty">{busy() ? "running…" : "run a strategy to see results"}</div></Show>
+        </Show>
+
+        <Show when={view() === "Summary" && result()}>
           {(r) => (
-            <div class="bt-lower">
-              <table class="grid" data-testid="metrics-table">
-                <thead><tr><th>Metric</th><th class="r" colSpan={2}>Value</th></tr></thead>
+            <>
+              <h3>Equity vs buy & hold <span class="dim">{r().symbols.join(", ")}</span></h3>
+              <LineChart series={series()} testid="equity-chart" yfmt={(v) => usd(v, 0)} />
+              <div class="bt-cards">
+                <div class="bt-stats">
+                  <h3>Performance</h3>
+                  <table class="grid" data-testid="metrics-table">
+                    <thead><tr><th></th><th class="r">Strategy</th><th class="r">{r().benchmark_symbol}</th></tr></thead>
+                    <tbody>
+                      <For each={METRICS}>{([k, label, f, tip]) => {
+                        const cell = (m: Metrics) => (m[k] == null ? "—" : f(m[k] as number));
+                        return <tr data-tip={tip}><td>{label}</td><td class="r">{cell(r().metrics)}</td><td class="r dim">{cell(r().benchmark_metrics)}</td></tr>;
+                      }}</For>
+                    </tbody>
+                  </table>
+                </div>
+                <StatTable title={`Versus ${r().benchmark_symbol}`} rows={benchRows(r())} testid="bt-vs-benchmark" />
+                <StatTable title="Trades" rows={tradeRows(r())} testid="bt-trade-stats" />
+                <StatTable title="Daily returns" rows={distRows(r())} testid="bt-distribution" />
+              </div>
+              <h3>Worst drawdowns</h3>
+              <table class="grid bt-dd" data-testid="drawdown-table">
+                <thead><tr>
+                  <th>#</th>
+                  <th class="r" data-tip="Fall from the peak to the lowest point of the episode.">Depth</th>
+                  <th data-tip="Last close at the old high, before the fall.">Peak</th>
+                  <th data-tip="Date of the lowest point.">Trough</th>
+                  <th data-tip="First close back at the old high. Blank while still under water.">Recovered</th>
+                  <th class="r" data-tip="Calendar days from peak to trough.">To trough</th>
+                  <th class="r" data-tip="Calendar days from peak to recovery, or to the last bar if not recovered.">Length</th>
+                </tr></thead>
                 <tbody>
-                  <tr><th></th><th class="r">Strategy</th><th class="r">{r().benchmark_symbol}</th></tr>
-                  <For each={METRICS}>{([k, label, f]) => {
-                    const cell = (m: Metrics) => (m[k] == null ? "—" : f(m[k] as number));
-                    return <tr><td>{label}</td><td class="r">{cell(r().metrics)}</td><td class="r dim">{cell(r().benchmark_metrics)}</td></tr>;
-                  }}</For>
+                  <For each={r().analytics.drawdowns} fallback={<tr><td colSpan={7} class="empty">no drawdowns</td></tr>}>
+                    {(d, i) => <tr><td>{i() + 1}</td><td class="r down">{pct(-d.depth)}</td><td>{dateStr(d.start_t)}</td><td>{dateStr(d.trough_t)}</td><td>{d.recovery_t == null ? "not yet" : dateStr(d.recovery_t)}</td><td class="r">{num(d.days_to_trough, 0)} d</td><td class="r">{num(d.length_days, 0)} d</td></tr>}
+                  </For>
                 </tbody>
               </table>
-              <div class="scroll tall">
-                <table class="grid" data-testid="trades-table">
-                  <thead><tr><th>Entry</th><th>Exit</th><th>Symbol</th><th>Type</th><th class="r">Return</th><th class="r">P/L</th></tr></thead>
-                  <tbody>
-                    <For each={r().trades} fallback={<tr><td colSpan={6} class="empty">no trades</td></tr>}>
-                      {(t) => <tr><td>{dateStr(t.entry_t)}</td><td>{t.open ? "open" : dateStr(t.exit_t)}</td><td>{t.symbol}</td><td>{t.label}</td><td class={`r ${pnlClass(t.ret)}`}>{pct(t.ret)}</td><td class={`r ${pnlClass(t.pnl)}`}>{usd(t.pnl)}</td></tr>}
-                    </For>
-                  </tbody>
-                </table>
-              </div>
+            </>
+          )}
+        </Show>
+
+        <Show when={view() === "Charts" && result()}>
+          {(r) => (
+            <div class="bt-charts">
+              <h3 data-tip="Strategy value against buying and holding the benchmark.">Equity vs buy & hold</h3>
+              <LineChart series={series()} testid="equity-chart-big" yfmt={(v) => usd(v, 0)} />
+              <h3 data-tip="How far below its previous peak the account is on each day. Deep, long valleys are what makes a strategy hard to hold.">Underwater</h3>
+              <LineChart series={underwater().series} bands={underwater().bands} testid="underwater-chart" yfmt={(v) => pct(v, 0)} />
+              <h3 data-tip="Sharpe ratio over the trailing 6 and 12 months. A strategy whose rolling Sharpe often drops below zero has long dry spells.">Rolling Sharpe <span class="dim"><span class="swatch" style={{ background: "var(--teal-hi)" }} /> 6 months <span class="swatch" style={{ background: "var(--gold)" }} /> 12 months</span></h3>
+              <LineChart series={rolling()} testid="rolling-sharpe-chart" yfmt={(v) => num(v, 1)} />
+              <h3 data-tip="Return of each calendar month in percent, with the calendar-year total at the right. Green up, red down; colour strength scales with size.">Monthly returns (%)</h3>
+              <Heat testid="monthly-heat" cols={monthly().cols} rows={monthly().rows} extraLabel="Year" />
+              <div class="dim small">{r().analytics.monthly.length} months</div>
             </div>
           )}
         </Show>
+
+        <Show when={view() === "Trades" && result()}>
+          {(r) => (
+            <div class="scroll tall bt-trades">
+              <table class="grid" data-testid="trades-table">
+                <thead><tr><th>Entry</th><th>Exit</th><th>Symbol</th><th>Type</th><th class="r" data-tip="Profit or loss over the capital the trade put at risk.">Return</th><th class="r">P/L</th></tr></thead>
+                <tbody>
+                  <For each={r().trades} fallback={<tr><td colSpan={6} class="empty">no trades</td></tr>}>
+                    {(t) => <tr><td>{dateStr(t.entry_t)}</td><td>{t.open ? "open" : dateStr(t.exit_t)}</td><td>{t.symbol}</td><td>{t.label}</td><td class={`r ${pnlClass(t.ret)}`}>{pct(t.ret)}</td><td class={`r ${pnlClass(t.pnl)}`}>{usd(t.pnl)}</td></tr>}
+                  </For>
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Show>
+
+        <Show when={view() === "Robustness"}><Robustness buildReq={buildReq} info={info} /></Show>
+        <Show when={view() === "Compare"}><BacktestCompare /></Show>
       </section>
     </div>
   );

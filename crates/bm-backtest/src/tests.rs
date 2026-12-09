@@ -1165,3 +1165,410 @@ fn all_in_far_otm_calls_never_drive_equity_negative() {
     assert!(res.metrics.trades > 0);
     assert!(res.equity.iter().all(|e| *e >= 0.0), "equity went negative");
 }
+
+// ------------------------------------------------------------ regression baseline
+
+/// Default-request results pinned as `(strategy, equity checksum, final equity, trades)`.
+/// Recorded before risk controls and analytics existed: defaults must keep reproducing them.
+const BASELINE: [(&str, f64, f64, usize); 6] = [
+    ("golden_cross", 420_493_837.807_359, 292_704.941_916, 6),
+    ("rsi2", 294_562_281.055_868, 141_462.114_461, 36),
+    ("sector_rotation", 465_527_821.249_569, 359_407.063_348, 88),
+    ("vol_target", 345_753_487.798_110, 193_007.353_767, 1),
+    ("covered_call", 227_994_097.125_139, 96_431.848_537, 101),
+    ("iron_condor", 215_305_579.092_636, 74_050.023_205, 216),
+];
+
+fn fingerprint(r: &BacktestResult) -> (f64, f64, usize) {
+    (
+        r.equity.iter().sum(),
+        *r.equity.last().unwrap(),
+        r.trades.len(),
+    )
+}
+
+#[test]
+fn default_risk_controls_reproduce_the_baseline_exactly() {
+    let data = market(2500);
+    for (id, sum, last, n) in BASELINE {
+        let r = run(&req(id), &data).unwrap();
+        let (s, l, k) = fingerprint(&r);
+        assert!((s - sum).abs() < 1e-3, "{id}: equity checksum {s} vs {sum}");
+        assert!((l - last).abs() < 1e-5, "{id}: final equity {l} vs {last}");
+        assert_eq!(k, n, "{id}: trades");
+    }
+}
+
+// ------------------------------------------------------------ risk controls
+
+/// One symbol following `closes` exactly (open = close), plus a flat cash yield.
+fn path_data(closes: &[f64]) -> HashMap<String, Vec<Bar>> {
+    let bars = weekday_stamps(closes.len())
+        .into_iter()
+        .zip(closes)
+        .map(|(t, &c)| Bar {
+            t,
+            open: c,
+            high: c,
+            low: c,
+            close: c,
+            adj_close: c,
+            volume: 1e6,
+        })
+        .collect();
+    HashMap::from([("SPY".to_string(), bars)])
+}
+
+fn steps(parts: &[(usize, f64)]) -> Vec<f64> {
+    let mut v = vec![100.0];
+    for &(n, g) in parts {
+        for _ in 0..n {
+            v.push(v[v.len() - 1] * (1.0 + g));
+        }
+    }
+    v
+}
+
+fn bh(risk: RiskControls) -> BacktestRequest {
+    BacktestRequest {
+        symbols: vec!["SPY".into()],
+        slippage_bps: 0.0,
+        risk,
+        ..req("buy_hold")
+    }
+}
+
+#[test]
+fn stop_loss_exits_at_the_next_open_and_is_not_undone() {
+    // +1%/day for 30 days, then -2%/day for 40 days.
+    let data = path_data(&steps(&[(30, 0.01), (40, -0.02)]));
+    let plain = run(&bh(RiskControls::default()), &data).unwrap();
+    let stopped = run(
+        &bh(RiskControls {
+            stop_loss_pct: Some(10.0),
+            ..RiskControls::default()
+        }),
+        &data,
+    )
+    .unwrap();
+    assert_eq!(stopped.trades.len(), 1);
+    let tr = &stopped.trades[0];
+    assert!(!tr.open, "the stop closed the position");
+    // Bought at 101; the stop is 10% below that, so it sells near 90, not at the 60 the slide ends on.
+    assert!((-0.15..-0.09).contains(&tr.ret), "ret {}", tr.ret);
+    assert!(stopped.metrics.total_return > plain.metrics.total_return + 0.25);
+    assert!(stopped.metrics.exposure < 0.9);
+    assert!(stopped
+        .notes
+        .iter()
+        .any(|n| n.contains("stop-loss 10% (1 exits)")));
+}
+
+#[test]
+fn trailing_stop_and_take_profit_trigger_where_they_should() {
+    let data = path_data(&steps(&[(30, 0.01), (40, -0.02)]));
+    let trail = run(
+        &bh(RiskControls {
+            trailing_stop_pct: Some(8.0),
+            ..RiskControls::default()
+        }),
+        &data,
+    )
+    .unwrap();
+    // Peak is 100 * 1.01^30 = 134.8; the 8% trail sits at 124 and fills a gap below it.
+    let t = &trail.trades[0];
+    assert!(!t.open && t.ret > 0.15 && t.ret < 0.25, "ret {}", t.ret);
+    assert!(trail
+        .notes
+        .iter()
+        .any(|n| n.contains("trailing stop 8% (1 exits)")));
+
+    let target = run(
+        &bh(RiskControls {
+            take_profit_pct: Some(20.0),
+            ..RiskControls::default()
+        }),
+        &data,
+    )
+    .unwrap();
+    let t = &target.trades[0];
+    assert!(!t.open && t.ret >= 0.2 && t.ret < 0.23, "ret {}", t.ret);
+    assert!(target
+        .notes
+        .iter()
+        .any(|n| n.contains("take-profit 20% (1 exits)")));
+}
+
+#[test]
+fn max_position_caps_the_stock_weight() {
+    let data = path_data(&steps(&[(100, 0.002)]));
+    let full = run(&bh(RiskControls::default()), &data).unwrap();
+    let half = run(
+        &bh(RiskControls {
+            max_position_pct: 50.0,
+            ..RiskControls::default()
+        }),
+        &data,
+    )
+    .unwrap();
+    let ratio = half.metrics.total_return / full.metrics.total_return;
+    assert!((0.45..0.55).contains(&ratio), "half the exposure: {ratio}");
+}
+
+#[test]
+fn vol_target_scales_a_noisy_position_down() {
+    // Alternating +3% / -2%: about 40% annualised vol.
+    let mut closes = vec![100.0];
+    for k in 0..200 {
+        let g = if k % 2 == 0 { 0.03 } else { -0.02 };
+        closes.push(closes[k] * (1.0 + g));
+    }
+    let data = path_data(&closes);
+    let r = run(
+        &bh(RiskControls {
+            sizing: SizingMode::VolTarget,
+            target_vol_pct: 10.0,
+            ..RiskControls::default()
+        }),
+        &data,
+    )
+    .unwrap();
+    // Buy-and-hold orders its weight on bar 0; vol needs a 20-bar window, which does not exist yet,
+    // so the first order is unscaled. Use a later start to give the window history.
+    let r2 = run(
+        &BacktestRequest {
+            start: Some(data["SPY"][40].t),
+            ..bh(RiskControls {
+                sizing: SizingMode::VolTarget,
+                target_vol_pct: 10.0,
+                ..RiskControls::default()
+            })
+        },
+        &data,
+    )
+    .unwrap();
+    let t = &r2.trades[0];
+    let invested = t.pnl / t.ret / 100_000.0;
+    assert!(
+        (0.2..0.32).contains(&invested),
+        "~25% sized, got {invested}"
+    );
+    assert!(r2.notes.iter().any(|n| n.contains("vol-target sizing 10%")));
+    assert!(
+        r.metrics.vol > r2.metrics.vol * 2.0,
+        "less risk when scaled"
+    );
+}
+
+#[test]
+fn monthly_rebalance_only_trades_on_month_boundaries() {
+    use crate::indicators::month_key;
+    let data = market(2500);
+    let daily = run(&req("rsi2"), &data).unwrap();
+    let monthly = run(
+        &BacktestRequest {
+            risk: RiskControls {
+                rebalance: Rebalance::Monthly,
+                ..RiskControls::default()
+            },
+            ..req("rsi2")
+        },
+        &data,
+    )
+    .unwrap();
+    assert!(!monthly.trades.is_empty() && monthly.trades.len() < daily.trades.len());
+    for tr in &monthly.trades {
+        for ts in [tr.entry_t, tr.exit_t].into_iter().filter(|_| !tr.open) {
+            let i = monthly.t.iter().position(|x| *x == ts).unwrap();
+            assert!(
+                i <= 1 || month_key(monthly.t[i - 1]) != month_key(ts),
+                "trade filled on {ts}, not the first bar of a month"
+            );
+        }
+    }
+}
+
+#[test]
+fn invalid_risk_controls_are_rejected() {
+    let data = path_data(&steps(&[(30, 0.01)]));
+    for risk in [
+        RiskControls {
+            max_position_pct: 0.0,
+            ..RiskControls::default()
+        },
+        RiskControls {
+            stop_loss_pct: Some(-5.0),
+            ..RiskControls::default()
+        },
+        RiskControls {
+            vol_window: 1,
+            ..RiskControls::default()
+        },
+    ] {
+        assert!(run(&bh(risk), &data).is_err());
+    }
+}
+
+// ------------------------------------------------------------ analytics on real runs
+
+#[test]
+fn analytics_agree_with_the_headline_metrics() {
+    let data = market(2500);
+    let r = run(&req("golden_cross"), &data).unwrap();
+    let a = &r.analytics;
+    let from_months: f64 = a.monthly.iter().map(|m| 1.0 + m.ret).product::<f64>() - 1.0;
+    assert!((from_months - r.metrics.total_return).abs() < 1e-9);
+    let from_years: f64 = a.yearly.iter().map(|m| 1.0 + m.ret).product::<f64>() - 1.0;
+    assert!((from_years - r.metrics.total_return).abs() < 1e-9);
+    assert!((a.drawdowns[0].depth - r.metrics.max_drawdown).abs() < 1e-12);
+    assert!(a.drawdowns.len() <= 5);
+    assert_eq!(a.rolling_sharpe_6m.len(), r.equity.len());
+    assert_eq!(a.rolling_sharpe_12m.len(), r.equity.len());
+    assert_eq!(a.trade_stats.trades as usize, r.trades.len());
+    assert!((0.0..=1.0).contains(&a.distribution.positive_months));
+    assert!(a.distribution.cvar95 >= a.distribution.var95);
+}
+
+#[test]
+fn buy_and_hold_is_the_benchmark_so_beta_is_one() {
+    let data = market(1500);
+    let r = run(
+        &BacktestRequest {
+            symbols: vec!["SPY".into()],
+            ..req("buy_hold")
+        },
+        &data,
+    )
+    .unwrap();
+    let b = &r.analytics.vs_benchmark;
+    assert!((b.beta - 1.0).abs() < 1e-3, "beta {}", b.beta);
+    assert!((b.correlation - 1.0).abs() < 1e-3);
+    assert!(b.alpha.abs() < 1e-2 && b.tracking_error < 1e-3);
+}
+
+// ------------------------------------------------------------ robustness tools
+
+#[test]
+fn sweep_fills_a_grid_and_matches_single_runs() {
+    use crate::{sweep, SweepAxis, SweepSpec};
+    let data = market(2500);
+    let spec = SweepSpec {
+        request: req("golden_cross"),
+        x: SweepAxis {
+            key: "fast".into(),
+            values: vec![10.0, 20.0, 50.0],
+        },
+        y: Some(SweepAxis {
+            key: "risk.stop_loss_pct".into(),
+            values: vec![5.0, 15.0],
+        }),
+        metric: "sharpe".into(),
+    };
+    let s = sweep(&spec, &data).unwrap();
+    assert_eq!((s.cells.len(), s.cells[0].len()), (2, 3));
+    assert_eq!((s.runs, s.failed), (6, 0));
+    let mut direct = req("golden_cross");
+    direct.params.insert("fast".into(), 20.0);
+    direct.risk.stop_loss_pct = Some(15.0);
+    let want = run(&direct, &data).unwrap().metrics.sharpe;
+    assert!((s.cells[1][1].unwrap() - want).abs() < 1e-12);
+    let best = s.best.unwrap();
+    let max = s
+        .cells
+        .iter()
+        .flatten()
+        .flatten()
+        .fold(f64::MIN, |a, b| a.max(*b));
+    assert_eq!(best.value, max);
+    assert!(best.y.is_some() && s.higher_is_better);
+
+    // Drawdown is minimised, not maximised.
+    let dd = sweep(
+        &SweepSpec {
+            metric: "max_drawdown".into(),
+            y: None,
+            ..spec.clone()
+        },
+        &data,
+    )
+    .unwrap();
+    assert!(!dd.higher_is_better && dd.cells.len() == 1);
+    let min = dd.cells[0]
+        .iter()
+        .flatten()
+        .fold(f64::MAX, |a, b| a.min(*b));
+    assert_eq!(dd.best.unwrap().value, min);
+
+    assert!(sweep(
+        &SweepSpec {
+            metric: "nonsense".into(),
+            ..spec.clone()
+        },
+        &data
+    )
+    .is_err());
+    let mut bad = spec;
+    bad.x.key = "no_such_param".into();
+    assert!(sweep(&bad, &data).is_err());
+}
+
+#[test]
+fn walk_forward_stitches_only_out_of_sample_windows() {
+    use crate::{walk_forward_run, WalkForwardSpec};
+    let data = market(3000);
+    let spec = WalkForwardSpec {
+        request: req("golden_cross"),
+        is_years: 3.0,
+        oos_years: 1.0,
+        ..WalkForwardSpec::default()
+    };
+    let w = walk_forward_run(&spec, &data).unwrap();
+    assert!(w.folds.len() >= 4 && w.configs > 10);
+    assert_eq!(w.t.len(), w.equity.len());
+    assert_eq!(w.t.len(), w.benchmark.len());
+    assert_eq!(w.t.len(), w.default_equity.len());
+    assert_eq!(w.equity[0], spec.request.initial_cash);
+    let year = 365.25 * 86_400.0;
+    for f in &w.folds {
+        assert!(
+            (f.oos_start - f.is_start) as f64 >= 3.0 * year - 7.0 * 86_400.0,
+            "out-of-sample starts after the in-sample window"
+        );
+        assert!(f.oos_end > f.oos_start);
+    }
+    assert!(
+        w.t.windows(2).all(|p| p[1] > p[0]),
+        "stitched time is increasing"
+    );
+    assert_eq!(w.t[0], w.folds[0].oos_start);
+    assert!(w.oos.cagr.is_finite() && w.efficiency.is_some());
+    // The first fold's out-of-sample return is its own slice of the stitched curve.
+    let i = w.t.iter().position(|t| *t == w.folds[0].oos_end).unwrap();
+    assert!((w.equity[i] / w.equity[0] - 1.0 - w.folds[0].oos_ret).abs() < 1e-9);
+
+    // Too little history for the windows asked.
+    let short = WalkForwardSpec {
+        is_years: 9.0,
+        oos_years: 5.0,
+        ..spec.clone()
+    };
+    assert!(walk_forward_run(&short, &data).is_err());
+    let bad = WalkForwardSpec {
+        score: "luck".into(),
+        ..spec
+    };
+    assert!(walk_forward_run(&bad, &data).is_err());
+}
+
+#[test]
+fn old_requests_without_risk_fields_still_deserialize_to_defaults() {
+    let r: BacktestRequest = serde_json::from_str(r#"{"strategy":"buy_hold"}"#).unwrap();
+    assert!(r.risk.is_default());
+    let r: BacktestRequest = serde_json::from_str(
+        r#"{"strategy":"buy_hold","risk":{"stop_loss_pct":7.5,"rebalance":"monthly"}}"#,
+    )
+    .unwrap();
+    assert_eq!(r.risk.stop_loss_pct, Some(7.5));
+    assert_eq!(r.risk.rebalance, Rebalance::Monthly);
+    assert_eq!(r.risk.max_position_pct, 100.0);
+}

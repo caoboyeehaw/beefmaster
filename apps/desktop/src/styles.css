@@ -723,3 +723,34 @@ button.chip { cursor: pointer; }
 :root[data-theme="light"] .chat-modal-bg { background: rgba(255, 255, 255, 0.35); }
 @keyframes chat-modal-in { from { opacity: 0; } to { opacity: 1; } }
 .chatwin.float { position: fixed; right: 14px; bottom: 82px; width: 390px; height: min(540px, calc(100vh - 150px)); z-index: 68; }
+
+/* Backtest: sub-views, stat cards, heat grids, robustness tools. */
+.bt-views { margin-bottom: 8px; }
+.backtest .pane.wide { min-width: 0; }
+.bt-risk { border: 1px solid var(--line); padding: 4px 6px; }
+.bt-risk summary { cursor: pointer; color: var(--dim); font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: 0.5px; }
+.bt-risk .form { margin: 8px 0 2px; }
+.bt-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; margin: 10px 0; align-items: start; }
+.bt-stats h3 { margin-bottom: 4px; }
+.bt-card { border: 1px solid var(--line); padding: 8px; margin-bottom: 10px; background: var(--ink); }
+.bt-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; margin-bottom: 6px; }
+.bt-row label { display: flex; flex-direction: column; gap: 2px; color: var(--dim); font-size: var(--fs-xs); }
+.bt-row input, .bt-row select, .bt-axis input, .bt-axis select { min-width: 70px; color: var(--cream); }
+.bt-axes { display: grid; grid-template-columns: auto; gap: 2px 8px; }
+.bt-axis { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; margin-bottom: 4px; }
+.bt-axis label { display: flex; flex-direction: column; gap: 2px; color: var(--dim); font-size: var(--fs-xs); }
+.bt-axis input { width: 76px; }
+.swatch { display: inline-block; width: 8px; height: 8px; margin: 0 4px 0 8px; }
+.bt-heat { border-collapse: separate; border-spacing: 1px; font-size: var(--fs-xs); margin: 6px 0; }
+.bt-heat th { color: var(--dim); font-weight: 400; padding: 2px 6px; text-align: right; white-space: nowrap; }
+.bt-heat thead th { text-align: center; }
+.bt-heat tbody th { text-align: left; }
+.bt-heat td { min-width: 48px; padding: 4px 6px; text-align: center; font-family: var(--font-mono); background: var(--panel); color: var(--cream); }
+.bt-heat td.best { outline: 2px solid var(--cream); outline-offset: -2px; font-weight: 700; }
+.bt-heat .sep { border-left: 1px solid var(--line); }
+.bt-wf-stats { margin: 8px 0; max-width: 520px; }
+.bt-compare-table th { vertical-align: bottom; max-width: 190px; }
+.bt-run { display: inline-flex; align-items: center; gap: 2px; max-width: 160px; }
+.bt-run-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bt-best { font-weight: 700; color: var(--cream); }
+.mono { font-family: var(--font-mono); font-size: var(--fs-xs); }

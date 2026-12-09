@@ -6,20 +6,36 @@
 //!   `synthetic_option_prices`.
 //! * Every result carries a buy-and-hold benchmark curve.
 
+mod analytics;
 mod engine;
+pub mod grid;
 mod indicators;
 mod metrics;
+mod montecarlo;
 mod optmodel;
+mod risk;
+mod robust;
 mod source;
+pub mod stats;
 mod strategies;
 mod types;
+pub mod walkforward;
 
+pub use analytics::{
+    Analytics, BenchmarkStats, Distribution, DrawdownPeriod, MonthlyReturn, TradeStats,
+    YearlyReturn,
+};
 pub use engine::{BarContext, Bars, ComboView, LegSpec, OpenCombo, Params, Sizing, Strategy};
+pub use montecarlo::{monte_carlo, DdProb, McMode, McResult, McSpec};
+pub use robust::{
+    sweep, walk_forward_run, SweepAxis, SweepBest, SweepResult, SweepSpec, WalkForwardFold,
+    WalkForwardResult, WalkForwardSpec,
+};
 pub use source::{source_files, strategy_span, SourceFile, StrategySpan};
 pub use strategies::catalog;
 pub use types::{
-    BacktestError, BacktestRequest, BacktestResult, Metrics, ParamSpec, Result, StrategyCategory,
-    StrategyInfo, TradeRecord,
+    BacktestError, BacktestRequest, BacktestResult, Metrics, ParamSpec, Rebalance, Result,
+    RiskControls, SizingMode, StrategyCategory, StrategyInfo, TradeRecord,
 };
 
 use bm_core::Bar;
