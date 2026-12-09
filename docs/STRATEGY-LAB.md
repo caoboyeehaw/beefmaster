@@ -910,3 +910,12 @@ The in-app research crew ran four rounds on 2026-12-09 (options income, defined-
 leveraged ETFs with filters, rotation). Results and caveats: [lab/research-rounds.md](lab/research-rounds.md).
 Best: the IWM wheel (Sharpe 1.25 vs 0.28 buy-and-hold, stable in and out of sample); the lab's
 SPY iron condor pick did not replicate as a fixed config.
+
+## Wheel across 30 ETFs
+
+The research crew's IWM wheel (Sharpe 1.25, 2020-2026) was re-run walk-forward on 30 ETFs over
+their full histories with `--universe custom`. Over 2005-2026, IWM's wheel scores 0.60 against
+0.39 for holding, with a 37% drawdown. Across all 30, wheel and cash-secured puts beat holding
+on Sharpe in 21 and 23 funds (median 0.51 and 0.52 vs 0.42); covered calls lose. Untuned
+15-delta defaults beat tuning. TLT and GLD put results are model artifacts (equity skew).
+Details: [lab/wheel-etfs.md](lab/wheel-etfs.md).

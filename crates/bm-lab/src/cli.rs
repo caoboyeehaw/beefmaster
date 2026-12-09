@@ -25,6 +25,8 @@ use crate::universe::{
 const UNIVERSES: [&str; 8] = [
     "index", "tech", "highrisk", "biotech", "highvol", "assets", "largecap", "pairs",
 ];
+/// `--universe custom` tests exactly the `--symbols` list as single symbols; not part of `all`.
+const CUSTOM: &str = "custom";
 /// Basket members with bars from before this date form the "core" basket (full history).
 const CORE_CUTOFF: i64 = 1_451_606_400; // 2016-01-01
 const EQUITY_SINGLE: [&str; 16] = [
@@ -85,7 +87,7 @@ struct Opts {
 }
 
 const USAGE: &str =
-    "usage: bm-lab [--universe index|tech|highrisk|biotech|highvol|assets|largecap|pairs|all[,..]] \
+    "usage: bm-lab [--universe index|tech|highrisk|biotech|highvol|assets|largecap|pairs|custom|all[,..]] \
 [--out docs/lab] [--from 2000-01-01] [--strategies a,b] [--symbols A,B] [--threads N] \
 [--score sharpe|calmar|both] [--is-years 3] [--oos-years 1]
        bm-lab target --help  (the 5%-a-day search)";
@@ -160,9 +162,12 @@ fn parse(args: &[String]) -> Result<Opts, String> {
     if let Some(u) = o
         .universes
         .iter()
-        .find(|u| !UNIVERSES.contains(&u.as_str()))
+        .find(|u| !UNIVERSES.contains(&u.as_str()) && u.as_str() != CUSTOM)
     {
         return Err(format!("unknown universe '{u}'"));
+    }
+    if o.universes.iter().any(|u| u == CUSTOM) && o.symbols.is_none() {
+        return Err("--universe custom needs --symbols".into());
     }
     Ok(o)
 }
@@ -203,9 +208,10 @@ pub(crate) fn fetch(y: &Yahoo, sym: &str, from: i64, to: i64) -> Result<Vec<Bar>
     Err(last)
 }
 
-fn universe_symbols(name: &str, highvol: &[String]) -> Vec<String> {
+fn universe_symbols(name: &str, highvol: &[String], custom: Option<&[String]>) -> Vec<String> {
     let s = |l: &[&str]| l.iter().map(|x| x.to_string()).collect();
     match name {
+        CUSTOM => custom.map(<[String]>::to_vec).unwrap_or_default(),
         "index" => s(INDEX),
         "tech" => s(TECH),
         "highrisk" => s(HIGHRISK),
@@ -352,7 +358,7 @@ fn real_main(args: &[String]) -> Result<(), String> {
         .collect();
     for u in &o.universes {
         if u != "highvol" {
-            need.extend(universe_symbols(u, &[]));
+            need.extend(universe_symbols(u, &[], o.symbols.as_deref()));
         }
     }
     if want_hv {
@@ -425,7 +431,7 @@ fn real_main(args: &[String]) -> Result<(), String> {
     };
     let mut uni: Vec<(String, Vec<String>)> = Vec::new();
     for u in &o.universes {
-        let mut s = universe_symbols(u, &highvol);
+        let mut s = universe_symbols(u, &highvol, o.symbols.as_deref());
         s.retain(|x| all.contains_key(x));
         if let Some(f) = &o.symbols {
             s.retain(|x| f.contains(x));

@@ -92,6 +92,7 @@ synthetic prices, and today's tickers are survivors, so treat every number as op
 
 ```powershell
 cargo run --release -p bm-app --bin bm-lab -- --universe all
+# any list of tickers: --universe custom --symbols IWM,GLD,XLV
 ```
 
 Round four asked for strategies averaging more than 5% a day over the last 6 months (9,614
