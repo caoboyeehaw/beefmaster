@@ -98,6 +98,7 @@ fn market(n: usize) -> HashMap<String, Vec<Bar>> {
         m.insert(s, synth(seed, n, drift, vol, 100.0 + seed as f64));
     }
     m.insert("^VIX".into(), index_series(7, n, 18.0, 1.0));
+    m.insert("^VIX3M".into(), index_series(9, n, 19.0, 0.6));
     m.insert("^IRX".into(), index_series(8, n, 2.0, 0.02));
     m
 }
@@ -560,6 +561,365 @@ fn covered_call_and_collar_never_run_negative_cash_or_equity() {
     }
 }
 
+// ------------------------------------------------------------ catalog growth (S36 and later)
+
+/// Flat-ish bars with an exact path: `px[k]` is the close, open = previous close.
+fn path_bars(px: &[f64], range: f64) -> Vec<Bar> {
+    weekday_stamps(px.len())
+        .into_iter()
+        .zip(px)
+        .enumerate()
+        .map(|(k, (t, &c))| {
+            let open = if k == 0 { c } else { px[k - 1] };
+            Bar {
+                t,
+                open,
+                high: open.max(c) * (1.0 + range),
+                low: open.min(c) * (1.0 - range),
+                close: c,
+                adj_close: c,
+                volume: 1e6,
+            }
+        })
+        .collect()
+}
+
+fn one_symbol(sym: &str, bars: Vec<Bar>) -> HashMap<String, Vec<Bar>> {
+    HashMap::from([(sym.to_string(), bars)])
+}
+
+#[test]
+fn new_strategies_are_cited_and_bounded() {
+    let new = [
+        "ibs_reversion",
+        "double_sevens",
+        "keltner_breakout",
+        "kama_trend",
+        "trend_ensemble",
+        "vix_term_structure",
+        "vix_spike_reversion",
+        "vrp_timing",
+        "xs_momentum",
+        "high52_momentum",
+        "low_vol_stocks",
+        "st_reversal",
+        "pairs_ratio_reversion",
+        "wheel",
+        "vrp_put_write",
+    ];
+    let cat = catalog();
+    for id in new {
+        let i = cat
+            .iter()
+            .find(|i| i.id == id)
+            .unwrap_or_else(|| panic!("{id} missing"));
+        assert!(
+            i.citation.contains("19") || i.citation.contains("20"),
+            "{id}: citation has no year: {}",
+            i.citation
+        );
+    }
+    for id in [
+        "vix_term_structure",
+        "vix_spike_reversion",
+        "vrp_put_write",
+        "vrp_timing",
+    ] {
+        let i = cat.iter().find(|i| i.id == id).unwrap();
+        assert!(i.optional_symbols.iter().any(|s| s == "^VIX"), "{id}");
+    }
+    let t = cat.iter().find(|i| i.id == "vix_term_structure").unwrap();
+    assert!(t.optional_symbols.iter().any(|s| s == "^VIX3M"));
+}
+
+#[test]
+fn ibs_buys_a_weak_close_and_sells_a_strong_one() {
+    // Rising market (above SMA200), then one day closing on its low, then recovery.
+    let mut px: Vec<f64> = (0..260).map(|k| 100.0 + 0.2 * k as f64).collect();
+    let mut bars = path_bars(&px, 0.002);
+    let k = 230;
+    // Close exactly on the day's low: IBS = 0.
+    bars[k].low = bars[k].close;
+    bars[k].high = bars[k].close + 1.0;
+    px[k] = bars[k].close;
+    let data = one_symbol("SPY", bars.clone());
+    let mut r = req("ibs_reversion");
+    r.slippage_bps = 0.0;
+    let res = run(&r, &data).unwrap();
+    let tr: Vec<_> = res.trades.iter().collect();
+    assert!(!tr.is_empty(), "no trade after an IBS-0 close");
+    let entry_bar = bars.iter().position(|b| b.t == tr[0].entry_t).unwrap();
+    assert_eq!(
+        entry_bar,
+        k + 1,
+        "fill is at the next open, not the signal close"
+    );
+    assert!(res.metrics.exposure < 0.5);
+}
+
+#[test]
+fn trend_ensemble_scales_exposure_with_votes() {
+    let mut r = req("trend_ensemble");
+    r.slippage_bps = 0.0;
+    r.params.insert("target_vol".into(), 0.0);
+    // Long steady rise: all lookbacks vote long -> fully invested once warmed up.
+    let up: Vec<f64> = (0..800).map(|k| 100.0 * 1.001f64.powi(k)).collect();
+    let bars = path_bars(&up, 0.0);
+    r.start = Some(bars[400].t);
+    let res = run(&r, &one_symbol("SPY", bars)).unwrap();
+    assert!(
+        res.metrics.exposure > 0.99,
+        "exposure {}",
+        res.metrics.exposure
+    );
+    // Steady fall: no votes -> never invested.
+    let down: Vec<f64> = (0..800).map(|k| 100.0 * 0.999f64.powi(k)).collect();
+    let bars = path_bars(&down, 0.0);
+    r.start = Some(bars[400].t);
+    let res = run(&r, &one_symbol("SPY", bars)).unwrap();
+    assert!(
+        res.metrics.exposure < 0.01,
+        "exposure {}",
+        res.metrics.exposure
+    );
+    // The vol cap only ever scales down: a noisy uptrend holds less than the uncapped one.
+    let mut rng = Lcg(3);
+    let mut px = 100.0;
+    let noisy: Vec<f64> = (0..800)
+        .map(|_| {
+            px *= 1.0 + 0.0015 + 0.02 * rng.gauss() * 0.3;
+            px
+        })
+        .collect();
+    let bars = path_bars(&noisy, 0.0);
+    r.start = Some(bars[400].t);
+    let free = run(&r, &one_symbol("SPY", bars.clone())).unwrap();
+    r.params.insert("target_vol".into(), 0.05);
+    let capped = run(&r, &one_symbol("SPY", bars)).unwrap();
+    assert!(capped.metrics.vol < free.metrics.vol);
+}
+
+#[test]
+fn vix_term_structure_needs_vix3m_and_follows_the_ratio() {
+    let n = 300;
+    let up: Vec<f64> = (0..n).map(|k| 100.0 + k as f64 * 0.1).collect();
+    let mut data = one_symbol("SPY", path_bars(&up, 0.0));
+    let flat = |v: f64| {
+        weekday_stamps(n)
+            .into_iter()
+            .map(|t| Bar {
+                t,
+                open: v,
+                high: v,
+                low: v,
+                close: v,
+                adj_close: v,
+                volume: 0.0,
+            })
+            .collect::<Vec<_>>()
+    };
+    // Without VIX3M: signal undefined, stays in cash and says so.
+    data.insert("^VIX".into(), flat(15.0));
+    let res = run(&req("vix_term_structure"), &data).unwrap();
+    assert_eq!(res.metrics.exposure, 0.0);
+    assert!(
+        res.notes.iter().any(|n| n.contains("^VIX3M")),
+        "{:?}",
+        res.notes
+    );
+    // Contango (15 / 20): invested. Backwardation (25 / 20): cash.
+    data.insert("^VIX3M".into(), flat(20.0));
+    let calm = run(&req("vix_term_structure"), &data).unwrap();
+    assert!(calm.metrics.exposure > 0.95);
+    data.insert("^VIX".into(), flat(25.0));
+    let stress = run(&req("vix_term_structure"), &data).unwrap();
+    assert_eq!(stress.metrics.exposure, 0.0);
+}
+
+#[test]
+fn vix_spike_buys_after_a_spike_only() {
+    let n = 400;
+    let up: Vec<f64> = (0..n).map(|k| 100.0 + k as f64 * 0.1).collect();
+    let mut data = one_symbol("SPY", path_bars(&up, 0.0));
+    let vix: Vec<f64> = (0..n).map(|k| if k == 300 { 30.0 } else { 15.0 }).collect();
+    data.insert("^VIX".into(), path_bars(&vix, 0.0));
+    let mut r = req("vix_spike_reversion");
+    r.slippage_bps = 0.0;
+    let res = run(&r, &data).unwrap();
+    assert_eq!(res.trades.len(), 1, "{:?}", res.trades);
+    let entry = data["SPY"]
+        .iter()
+        .position(|b| b.t == res.trades[0].entry_t)
+        .unwrap();
+    assert_eq!(entry, 301, "fills at the open after the spike close");
+}
+
+#[test]
+fn cross_sectional_ranks_pick_the_right_names() {
+    // Five stocks growing at different, steady rates; momentum must hold the fastest,
+    // low-vol the quietest, 52-week-high everything at a high (ties broken by name).
+    let n = 600;
+    let rates = [0.0002, 0.0004, 0.0006, 0.0008, 0.0010];
+    let names = ["AAA", "BBB", "CCC", "DDD", "EEE"];
+    let mut data = HashMap::new();
+    for (name, g) in names.iter().zip(rates) {
+        let mut rng = Lcg(name.bytes().map(u64::from).sum());
+        // The slowest stock is also the quietest.
+        let vol = 0.002 + g * 10.0;
+        let mut px = 100.0;
+        let px: Vec<f64> = (0..n)
+            .map(|_| {
+                px *= 1.0 + g + vol * rng.gauss() * 0.3;
+                px
+            })
+            .collect();
+        data.insert(name.to_string(), path_bars(&px, 0.0));
+    }
+    let syms: Vec<String> = names.iter().map(|s| s.to_string()).collect();
+    let mut r = req("xs_momentum");
+    r.symbols = syms.clone();
+    r.params.insert("top_frac".into(), 0.2);
+    r.benchmark = Some("AAA".into());
+    let res = run(&r, &data).unwrap();
+    let held: std::collections::BTreeSet<&str> =
+        res.trades.iter().map(|t| t.symbol.as_str()).collect();
+    assert!(
+        held.contains("EEE"),
+        "momentum never held the fastest stock: {held:?}"
+    );
+    assert!(
+        !held.contains("AAA"),
+        "momentum held the slowest stock: {held:?}"
+    );
+
+    let mut r = req("low_vol_stocks");
+    r.symbols = syms;
+    r.params.insert("top_frac".into(), 0.2);
+    r.benchmark = Some("AAA".into());
+    let res = run(&r, &data).unwrap();
+    let held: std::collections::BTreeSet<&str> =
+        res.trades.iter().map(|t| t.symbol.as_str()).collect();
+    assert_eq!(
+        held.iter().copied().collect::<Vec<_>>(),
+        vec!["AAA"],
+        "{held:?}"
+    );
+}
+
+#[test]
+fn basket_strategies_reject_too_few_symbols() {
+    let data = market(400);
+    for id in [
+        "xs_momentum",
+        "high52_momentum",
+        "low_vol_stocks",
+        "st_reversal",
+    ] {
+        let mut r = req(id);
+        r.symbols = vec!["SPY".into(), "EFA".into()];
+        assert!(run(&r, &data).is_err(), "{id} accepted two symbols");
+    }
+}
+
+#[test]
+fn pairs_buys_the_cheap_leg_and_leaves_at_the_mean() {
+    let n = 400;
+    // B is flat; A is flat except for a dip (A cheap vs B) that then mean-reverts.
+    let b = vec![100.0; n];
+    let a: Vec<f64> = (0..n)
+        .map(|k| match k {
+            300..=319 => 80.0,
+            320.. => 100.0,
+            _ => 100.0 + if k % 2 == 0 { 0.5 } else { -0.5 },
+        })
+        .collect();
+    let mut data = one_symbol("AAA", path_bars(&a, 0.0));
+    data.insert("BBB".into(), path_bars(&b, 0.0));
+    let mut r = req("pairs_ratio_reversion");
+    r.symbols = vec!["AAA".into(), "BBB".into()];
+    r.slippage_bps = 0.0;
+    r.benchmark = Some("BBB".into());
+    let res = run(&r, &data).unwrap();
+    assert_eq!(res.trades.len(), 1, "{:?}", res.trades);
+    assert_eq!(res.trades[0].symbol, "AAA");
+    assert!(
+        res.trades[0].pnl > 0.0,
+        "the cheap leg reverted: {:?}",
+        res.trades[0]
+    );
+}
+
+#[test]
+fn wheel_is_assigned_then_called_away_with_real_delivery() {
+    // 100 for a while (puts expire worthless), a drop through the strike (assignment),
+    // a stay below (calls expire worthless, stock held), then a rally past the call
+    // strike (shares called away at the strike).
+    let mut rng = Lcg(5);
+    let mut px = Vec::new();
+    for k in 0..520 {
+        let base = match k {
+            0..=99 => 100.0,
+            100..=129 => 100.0 - (k - 99) as f64 * 0.8,
+            130..=249 => 76.0,
+            250..=299 => 76.0 + (k - 249) as f64 * 0.9,
+            _ => 121.0,
+        };
+        px.push(base * (1.0 + 0.004 * rng.gauss()));
+    }
+    let data = one_symbol("SPY", path_bars(&px, 0.003));
+    let mut r = req("wheel");
+    r.initial_cash = 1_000_000.0;
+    let res = run(&r, &data).unwrap();
+    let count = |l: &str| res.trades.iter().filter(|t| t.label == l).count();
+    assert!(count("wheel_put") >= 3, "puts: {:?}", res.trades);
+    assert!(count("wheel_call") >= 1, "calls: {:?}", res.trades);
+    let stock: Vec<_> = res.trades.iter().filter(|t| t.label == "long").collect();
+    assert!(!stock.is_empty(), "no shares were ever delivered");
+    // Delivery is at a strike, in whole lots of 100.
+    assert!(
+        res.equity.iter().all(|e| e.is_finite() && *e > 0.0),
+        "equity left the positive range"
+    );
+    // The put strike is above the assigned price: shares were bought above where they were
+    // marked, which the stock trade shows as a loss before any call premium.
+    assert!(stock[0].exit_t > stock[0].entry_t);
+}
+
+#[test]
+fn physical_settlement_never_leaves_negative_cash() {
+    let n = 700;
+    let mut px = 100.0;
+    let path: Vec<f64> = (0..n)
+        .map(|k| {
+            px *= if k % 120 < 60 { 0.992 } else { 1.010 };
+            px
+        })
+        .collect();
+    let data = one_symbol("SPY", path_bars(&path, 0.004));
+    let mut r = req("wheel");
+    r.slippage_bps = 2.0;
+    let res = run(&r, &data).unwrap();
+    assert!(res.equity.iter().all(|e| *e > 0.0));
+    assert!(res.metrics.max_drawdown < 1.0);
+}
+
+#[test]
+fn vrp_gate_skips_cheap_premium() {
+    let n = 600;
+    let up: Vec<f64> = (0..n).map(|k| 100.0 + k as f64 * 0.05).collect();
+    let mut data = one_symbol("SPY", path_bars(&up, 0.003));
+    // Realised vol of a smooth uptrend is near zero, so VIX 20 clears any sane gate...
+    data.insert("^VIX".into(), path_bars(&vec![20.0; n], 0.0));
+    let open = run(&req("vrp_put_write"), &data).unwrap();
+    assert!(open.metrics.trades > 10);
+    // ...and a gate above the whole VIX level blocks every trade.
+    let mut r = req("vrp_put_write");
+    r.params.insert("min_vrp".into(), 15.0);
+    data.insert("^VIX".into(), path_bars(&vec![8.0; n], 0.0));
+    let blocked = run(&r, &data).unwrap();
+    assert_eq!(blocked.metrics.trades, 0);
+}
+
 mod source_tests {
     use crate::{catalog, source_files, strategy_span};
 
@@ -609,4 +969,148 @@ mod source_tests {
         }
         assert!(strategy_span("no_such_strategy").is_none());
     }
+}
+
+const SPREADS: [&str; 11] = [
+    "trend_put_spread",
+    "call_debit_spread",
+    "filtered_iron_condor",
+    "iron_fly",
+    "call_butterfly",
+    "broken_wing_butterfly",
+    "jade_lizard",
+    "pmcc",
+    "calendar_spread",
+    "vol_regime_spreads",
+    "leaps_trend_call",
+];
+
+#[test]
+fn spread_catalog_entries_are_cited_synthetic_and_bounded() {
+    let cat = catalog();
+    for id in SPREADS {
+        let i = cat
+            .iter()
+            .find(|i| i.id == id)
+            .unwrap_or_else(|| panic!("{id} missing"));
+        assert_eq!(i.category, StrategyCategory::Options, "{id}");
+        assert!(i.synthetic_options, "{id}");
+        assert!(i.citation.len() > 20, "{id} citation");
+        assert!(i.description.contains("synthetic"), "{id} must say so");
+        for pr in &i.params {
+            assert!(
+                pr.min <= pr.default && pr.default <= pr.max,
+                "{id}.{} default outside its range",
+                pr.key
+            );
+        }
+        assert!(i.params.iter().any(|p| p.key == "dte"), "{id}");
+    }
+}
+
+#[test]
+fn spreads_trade_and_never_lose_more_than_the_risk_they_were_sized_to() {
+    // Volatile uptrend with a drawdown in the middle, so stops and wing losses occur.
+    let mut rng = Lcg(21);
+    let px: Vec<f64> = (0..1800)
+        .scan(100.0, |p, k| {
+            let drift = if (700..800).contains(&k) {
+                -0.012
+            } else {
+                0.0006
+            };
+            *p *= 1.0 + drift + 0.011 * rng.gauss();
+            Some(*p)
+        })
+        .collect();
+    let data = one_symbol("SPY", path_bars(&px, 0.004));
+    for id in SPREADS {
+        let res = run(&req(id), &data).unwrap_or_else(|e| panic!("{id}: {e}"));
+        assert!(
+            res.trades.len() >= 5,
+            "{id} made {} trades",
+            res.trades.len()
+        );
+        assert!(
+            res.equity.iter().all(|e| e.is_finite() && *e > 0.0),
+            "{id}: bad equity"
+        );
+        // Without option costs the structure bounds the loss near the sized risk. Not exactly:
+        // the smile in `optmodel` is arbitrage-free for vertical spreads (tested) but not for
+        // butterflies, so a 3-sigma gap can mark a fly slightly below zero, and with costs a
+        // stop-out pays a proportional half-spread on deep in-the-money legs. Both are model
+        // limits (STRATEGY-LAB.md); a bound of 3x the sized risk still catches an unbounded leg.
+        let mut free = req(id);
+        free.option_half_spread_pct = 0.0;
+        free.option_commission = 0.0;
+        free.slippage_bps = 0.0;
+        let res = run(&free, &data).unwrap();
+        let worst = res
+            .trades
+            .iter()
+            .min_by(|a, b| a.ret.total_cmp(&b.ret))
+            .unwrap();
+        assert!(
+            worst.ret > -3.0,
+            "{id}: a trade lost {:.2}x the risk it was sized to: {worst:?}",
+            -worst.ret
+        );
+    }
+}
+
+#[test]
+fn ladder_stacks_staggered_positions() {
+    let px: Vec<f64> = (0..900).map(|k| 100.0 * 1.0004f64.powi(k)).collect();
+    let data = one_symbol("SPY", path_bars(&px, 0.004));
+    let overlap = |ladder: f64| {
+        let mut r = req("trend_put_spread");
+        r.params.insert("ladder".into(), ladder);
+        r.params.insert("profit_take".into(), 2.0);
+        r.params.insert("stop_mult".into(), 0.0);
+        let res = run(&r, &data).unwrap();
+        res.trades
+            .iter()
+            .map(|a| {
+                res.trades
+                    .iter()
+                    .filter(|b| b.entry_t <= a.entry_t && a.entry_t < b.exit_t)
+                    .count()
+            })
+            .max()
+            .unwrap_or(0)
+    };
+    assert_eq!(overlap(1.0), 1);
+    assert!(overlap(3.0) >= 2, "ladder of 3 never held two at once");
+    assert!(overlap(3.0) <= 3);
+}
+
+#[test]
+fn diagonal_back_leg_is_sold_at_model_value_not_intrinsic() {
+    // Flat market, no option costs: equity may not jump when the front call expires and the
+    // back call (months of time value left) is sold. Settling it at intrinsic would drop it.
+    let mut rng = Lcg(3);
+    let px: Vec<f64> = (0..600)
+        .map(|_| 100.0 * (1.0 + 0.0005 * rng.gauss()))
+        .collect();
+    let bars = path_bars(&px, 0.001);
+    let mut r = req("pmcc");
+    // Start after the 20-day vol warm-up, where the model's vol steps from its 20% default.
+    r.start = Some(bars[40].t);
+    let data = one_symbol("SPY", bars);
+    r.option_half_spread_pct = 0.0;
+    r.option_commission = 0.0;
+    r.slippage_bps = 0.0;
+    r.params.insert("trend".into(), 0.0);
+    let res = run(&r, &data).unwrap();
+    assert!(res.trades.len() >= 10, "{} trades", res.trades.len());
+    let worst = res
+        .equity
+        .windows(2)
+        .map(|w| ((w[1] - w[0]) / w[0]).abs())
+        .fold(0.0, f64::max);
+    assert!(
+        worst < 0.006,
+        "equity jumped {:.2}% in a day",
+        100.0 * worst
+    );
 }

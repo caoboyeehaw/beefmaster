@@ -53,6 +53,14 @@ impl Market {
 /// in strike, so `strike_for_delta` picks absurd strikes (a "15-delta" put at 65% of spot).
 const SKEW_X_MAX: f64 = 3.0;
 
+/// ATM vol below which the smile is scaled down in proportion. At low vol a given dollar move
+/// is many standardised units, so the full smile is steep enough per dollar of strike that
+/// option prices stop being monotonic in strike: a call spread could be marked above its width
+/// (up to ~40% above at 6% vol and 60 days). Scaling the smile by `atm / SKEW_FULL_VOL` below
+/// this level removes the arbitrage (worst slope excess 0.4%, checked by a test), at the cost
+/// of a flatter smile for quiet underlyings.
+const SKEW_FULL_VOL: f64 = 0.2;
+
 /// Vol at `strike` given the ATM vol.
 pub(crate) fn skew_vol(spot: f64, strike: f64, t_years: f64, atm: f64, rate: f64) -> f64 {
     if t_years <= 0.0 {
@@ -60,7 +68,8 @@ pub(crate) fn skew_vol(spot: f64, strike: f64, t_years: f64, atm: f64, rate: f64
     }
     let fwd = spot * ((rate - DIV_YIELD) * t_years).exp();
     let x = ((strike / fwd).ln() / (atm * t_years.sqrt())).clamp(-SKEW_X_MAX, SKEW_X_MAX);
-    (atm + SKEW_SLOPE * x + SKEW_CURVE * x * x).clamp(0.05, 3.0)
+    let scale = (atm / SKEW_FULL_VOL).min(1.0);
+    (atm + scale * (SKEW_SLOPE * x + SKEW_CURVE * x * x)).clamp(0.05, 3.0)
 }
 
 fn input(right: OptionRight, spot: f64, strike: f64, t: f64, atm: f64, rate: f64) -> PricingInput {
@@ -162,6 +171,32 @@ mod tests {
                         "put delta fell at K={k} atm={atm} {days}d"
                     );
                     (prev_c, prev_p) = (dc, dp);
+                }
+            }
+        }
+    }
+
+    /// A vertical spread can never be worth more than its width (discounted): call price must
+    /// fall and put price rise with strike, at every vol and expiry the model produces.
+    #[test]
+    fn vertical_spreads_never_exceed_their_width() {
+        let spot = 100.0;
+        for atm in [0.06, 0.08, 0.12, 0.2, 0.35, 0.6, 1.0] {
+            for days in [3.0, 7.0, 14.0, 30.0, 60.0, 120.0, 200.0] {
+                let t = days / 365.0;
+                let df = (-0.02f64 * t).exp();
+                let px = |right, i: usize| {
+                    let k = spot * (0.3 + 1.7 * i as f64 / 3000.0);
+                    (k, price(&input(right, spot, k, t, atm, 0.02)).price)
+                };
+                for i in 1..=3000 {
+                    let ((k0, c0), (k1, c1)) = (px(Call, i - 1), px(Call, i));
+                    let ((_, p0), (_, p1)) = (px(Put, i - 1), px(Put, i));
+                    let dk = k1 - k0;
+                    assert!(
+                        (c0 - c1) / dk <= df + 0.01 && (p1 - p0) / dk <= df + 0.01,
+                        "vertical spread over its width at K={k1:.1} atm={atm} {days}d"
+                    );
                 }
             }
         }

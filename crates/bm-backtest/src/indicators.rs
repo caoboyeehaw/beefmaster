@@ -99,6 +99,11 @@ pub fn returns(c: &[f64]) -> Vec<f64> {
     c.windows(2).map(|w| w[1] / w[0] - 1.0).collect()
 }
 
+/// Log one-bar returns.
+pub fn log_returns(c: &[f64]) -> Vec<f64> {
+    c.windows(2).map(|w| (w[1] / w[0]).ln()).collect()
+}
+
 /// Civil (year, month, day) of a day count since 1970-01-01 (Hinnant).
 pub fn civil_from_days(z: i64) -> (i64, u32, u32) {
     let z = z + 719_468;

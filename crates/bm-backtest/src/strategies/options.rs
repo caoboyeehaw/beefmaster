@@ -1,8 +1,9 @@
 //! Options strategies on SPY (or any single symbol). Legs are priced with
 //! `bm-options` from a vol model, so results carry `synthetic_option_prices`.
 
-use super::{options_info, p, Def, Meta};
+use super::{options_info, p, with_aux, Def, Meta};
 use crate::engine::{BarContext, LegSpec, OpenCombo, Params, Sizing, Strategy};
+use crate::indicators::{log_returns, stdev_sample};
 use crate::types::{ParamSpec, StrategyInfo};
 use bm_core::OptionRight::{self, Call, Put};
 
@@ -24,11 +25,18 @@ pub(crate) fn defs() -> Vec<Def> {
         def!(collar_info, Collar),
         def!(protective_put_info, ProtectivePut),
         def!(straddle_info, Straddle),
+        def!(wheel_info, Wheel),
+        def!(vrp_put_info, VrpPut),
     ]
 }
 
 fn leg(right: OptionRight, strike: f64, qty: f64) -> LegSpec {
-    LegSpec { right, strike, qty }
+    LegSpec {
+        right,
+        strike,
+        qty,
+        extra_days: 0,
+    }
 }
 
 fn managed_params() -> Vec<ParamSpec> {
@@ -442,5 +450,139 @@ impl Strategy for ProtectivePut {
                 sizing: Sizing::CoveredShares,
             });
         }
+    }
+}
+
+// ------------------------------------------------------------------ S48
+
+fn wheel_info() -> StrategyInfo {
+    options_info(
+        Meta {
+            id: "wheel",
+            name: "The wheel (cash-secured put, then covered call)",
+            citation: "Practitioner strategy (no peer-reviewed test); built from Cboe PUT and BXM: Bondarenko (2019), Historical Performance of Put-Writing Strategies, Cboe/SSRN; Whaley (2002), J. Derivatives 10(2); Israelov & Nielsen (2015), Covered Calls Uncovered, FAJ 71(6)",
+            description: "Sell a cash-secured put. If it expires in the money you buy 100 shares at the strike (real delivery, not cash settlement); then sell covered calls on them (optionally never below the assigned strike) until they are called away at the strike and the cycle restarts. Collects premium all the way round and owns the stock only after a drop. Prices are synthetic.",
+        },
+        vec![
+            // Lab (docs/STRATEGY-LAB.md): 15-delta puts won 44 of 48 walk-forward picks, and the
+            // "never below basis" rule lost in-sample on 35 of 48, so both are the defaults.
+            p("put_delta", "Put delta", 0.15, 0.1, 0.5),
+            p("call_delta", "Call delta", 0.3, 0.1, 0.6),
+            p("dte", "Days to expiry", 30.0, 7.0, 60.0),
+            p("above_basis", "Calls never below the assigned strike (0/1)", 0.0, 0.0, 1.0),
+        ],
+    )
+}
+
+struct Wheel {
+    p: Params,
+    /// Strike at which the current shares were put to us.
+    basis: f64,
+    put_k: f64,
+}
+impl Wheel {
+    fn new(p: Params) -> Self {
+        Self {
+            p,
+            basis: 0.0,
+            put_k: 0.0,
+        }
+    }
+}
+impl Strategy for Wheel {
+    fn info(&self) -> StrategyInfo {
+        wheel_info()
+    }
+    fn on_bar(&mut self, ctx: &mut BarContext) {
+        let sym = ctx.sym(0);
+        let dte = self.p.get("dte") as u32;
+        if ctx.shares(sym) >= 100.0 {
+            // A put that just settled in the money delivered the shares: its strike is the basis.
+            if self.put_k > 0.0 {
+                self.basis = self.put_k;
+                self.put_k = 0.0;
+            }
+            if !has(ctx, "wheel_call") {
+                let mut k = ctx.strike_for_delta(sym, Call, self.p.get("call_delta"), dte);
+                if self.p.get("above_basis") > 0.5 {
+                    k = k.max(ctx.round_strike(self.basis));
+                }
+                ctx.open_combo_physical(OpenCombo {
+                    tag: "wheel_call".into(),
+                    underlying: sym.into(),
+                    legs: vec![leg(Call, k, -1.0)],
+                    dte,
+                    sizing: Sizing::CoveredShares,
+                });
+            }
+        } else if !has(ctx, "wheel_put") {
+            self.basis = 0.0;
+            self.put_k = ctx.strike_for_delta(sym, Put, self.p.get("put_delta"), dte);
+            ctx.open_combo_physical(OpenCombo {
+                tag: "wheel_put".into(),
+                underlying: sym.into(),
+                legs: vec![leg(Put, self.put_k, -1.0)],
+                dte,
+                sizing: Sizing::MaxLossPct(1.0),
+            });
+        }
+    }
+}
+
+// ------------------------------------------------------------------ S49
+
+fn vrp_put_info() -> StrategyInfo {
+    with_aux(
+        options_info(
+            Meta {
+                id: "vrp_put_write",
+                name: "Put-write gated by the volatility risk premium",
+                citation: "Bollerslev, Tauchen & Zhou (2009), Expected Stock Returns and Variance Risk Premia, RFS 22(11); Bondarenko (2014), Why Are Put Options So Expensive?, QJF 4(3); Bondarenko (2019), Historical Performance of Put-Writing Strategies, Cboe/SSRN",
+                description: "A cash-secured put (as in the PutWrite index) written only when the VIX exceeds the underlying's 20-day realised volatility by at least the gate (vol points), i.e. when option sellers are paid more than the recent movement of the stock. Otherwise the cash waits. Needs ^VIX; without it the gate is off. Prices are synthetic.",
+            },
+            vec![
+                p("delta", "Put delta", 0.15, 0.1, 0.5),
+                p("dte", "Days to expiry", 30.0, 7.0, 60.0),
+                p("min_vrp", "Write only if VIX - realised vol > (pts)", 2.0, -5.0, 15.0),
+            ],
+        ),
+        &["^VIX"],
+    )
+}
+
+struct VrpPut(Params);
+impl VrpPut {
+    fn new(p: Params) -> Self {
+        Self(p)
+    }
+}
+impl Strategy for VrpPut {
+    fn info(&self) -> StrategyInfo {
+        vrp_put_info()
+    }
+    fn on_bar(&mut self, ctx: &mut BarContext) {
+        let sym = ctx.sym(0);
+        if has(ctx, "vrp_put") {
+            return;
+        }
+        if let Some(vix) = ctx.aux("^VIX") {
+            let c = ctx.bars(sym).close;
+            if c.len() < 21 {
+                return;
+            }
+            let rv = 100.0 * stdev_sample(&log_returns(&c[c.len() - 21..])) * 252f64.sqrt();
+            if vix - rv < self.0.get("min_vrp") {
+                return;
+            }
+        }
+        let dte = self.0.get("dte") as u32;
+        let k = ctx.strike_for_delta(sym, Put, self.0.get("delta"), dte);
+        ctx.open_combo(OpenCombo {
+            tag: "vrp_put".into(),
+            underlying: sym.into(),
+            legs: vec![leg(Put, k, -1.0)],
+            dte,
+            sizing: Sizing::MaxLossPct(1.0),
+        });
     }
 }

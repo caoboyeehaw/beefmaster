@@ -4,6 +4,7 @@
 //! Run it with `cargo run --release -p bm-app --bin bm-lab -- --universe tech`; results land in
 //! `docs/lab/` and are discussed in `docs/STRATEGY-LAB.md`.
 
+pub mod check;
 pub mod cli;
 pub mod grid;
 pub mod lab;

@@ -39,19 +39,19 @@ pub(crate) fn defs() -> Vec<Def> {
 }
 
 /// First traded bar or last trading day of a month.
-fn rebalance_due(ctx: &BarContext) -> bool {
+pub(super) fn rebalance_due(ctx: &BarContext) -> bool {
     ctx.first || ctx.is_month_end()
 }
 
 /// Hold `sym` fully when `want`, otherwise be flat. Only queues an order on a change.
-fn go(ctx: &mut BarContext, sym: &str, want: bool) {
+pub(super) fn go(ctx: &mut BarContext, sym: &str, want: bool) {
     if want != (ctx.shares(sym) > 0.0) {
         ctx.set_weight(sym, if want { 1.0 } else { 0.0 });
     }
 }
 
 /// Trailing `months` return from month-end closes, or `None` without enough history.
-fn month_return(ctx: &BarContext, sym: &str, months: usize) -> Option<f64> {
+pub(super) fn month_return(ctx: &BarContext, sym: &str, months: usize) -> Option<f64> {
     let b = ctx.bars(sym);
     let mc = month_end_closes(b.t, b.close);
     (mc.len() > months).then(|| mc[mc.len() - 1] / mc[mc.len() - 1 - months] - 1.0)

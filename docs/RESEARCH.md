@@ -35,7 +35,7 @@ These come up repeatedly in the catalog. Each needs an explicit owner decision r
 
 ---
 
-## 1. Strategy catalog (36 strategies)
+## 1. Strategy catalog (36 strategies, plus 15 added in section G and 11 in section H)
 
 Legend for each entry: **Src** = origin and citation. **Rules** = entry, exit and sizing. **Data** = data required.
 **YD** = Yahoo daily OHLCV is enough. **Pit** = known pitfalls. **LLM** = overlay suitability.
@@ -379,7 +379,169 @@ options with BSM from `^VIX`-derived or realized vol (§3.8). The calibration ta
   Recommend: show 0DTE chains in the UI for education, but do not offer them as an agent strategy.
 - LLM: no.
 
-Summary: 36 entries. 24 (S01-S24) are YD-backtestable. Some of those (S13, S14, S18, S24) carry the survivorship caveat.
+### G. Added after the strategy lab (S36-S50, all in the catalog)
+
+Sweep of 2026-12-08: academic and practitioner sources checked against bibliographic records. Candidates had to fit daily
+Yahoo bars (plus `^VIX`, `^VIX3M`), long-only stock or cash, and defined-risk or cash-secured options. "Our OOS" is the walk-forward
+result in [STRATEGY-LAB.md](STRATEGY-LAB.md) (out of sample, after costs, vs buy and hold for a single symbol or 1/N for a basket).
+McLean & Pontiff (2016, *JF* 71(1)) found published anomaly returns 26% lower out of sample and 58% lower after publication
+([link](https://econpapers.repec.org/RePEc:bla:jfinan:v:71:y:2016:i:1:p:5-32)): treat every published premium below as roughly half.
+Evidence class: A = peer-reviewed; B = one paper or preprint; C = practitioner rule, no independent test. Options are † synthetic.
+
+**S36 IBS mean reversion (`ibs_reversion`)** - evidence B
+- Idea: IBS = (close - low) / (high - low). A close near the day's low is followed by a bounce in index and country ETFs.
+- Evidence: Pandey & Joshi (2023), *Using Internal Bar Strength as a Key Indicator for Trading Country ETFs*, arXiv:2306.12434
+  ([link](https://arxiv.org/abs/2306.12434)); 2009-2019 country ETFs, one-day effect, authors warn costs can erase it. The rule is older folklore; no peer-reviewed test found.
+- Ours: buy next open when IBS < 0.2 and close > SMA200; sell when IBS > 0.8 or after 10 days. Next-open fill loses part of the close-to-close edge the paper measures.
+- Our OOS: median Sharpe 0.38 vs 0.57 on 37 symbols; SPY 0.67 vs 0.53 with max drawdown 15.7% vs 55.2% (CAGR 7.2% vs 10.5%).
+
+**S37 Connors Double 7s (`double_sevens`)** - evidence C
+- Idea: buy a 7-day closing low above the 200-day SMA, sell a 7-day closing high. Source: Connors & Alvarez (2008), *Short Term Trading Strategies That Work*, TradingMarkets.
+- Ours: N and trend SMA as parameters, no stop. Our OOS: 0.35 vs 0.57 (37 symbols); only META passes the robust gate. Kept as a documented rule, not a recommendation.
+
+**S38 Keltner channel breakout (`keltner_breakout`)** - evidence C
+- Idea: EMA(20) +/- 2 x ATR(10); buy a close above the upper band, exit below the EMA. Keltner (1960), *How to Make Money in Commodities*; EMA + ATR version after Raschke.
+  The literature sweep found no peer-reviewed test and rated it a duplicate of the trend rules; kept because it was requested and costs nothing to test.
+- Our OOS: 0.24 vs 0.57, the weakest new rule (SPY 0.04). Passes the robust gate only on MSTR.
+
+**S39 Kaufman adaptive moving average (`kama_trend`)** - evidence C
+- Idea: KAMA speeds up when the efficiency ratio (net move / path length over N days) is high and freezes in chop. Kaufman (1995), *Smarter Trading*, McGraw-Hill.
+- Ours: ER window 10, fast 2, slow 30; long above KAMA by a 0.5% band, flat below. Our OOS: 0.37 vs 0.57; passes the robust gate only on TSLA.
+
+**S40 Multi-lookback trend ensemble (`trend_ensemble`)** - evidence A
+- Idea: vote long on each of the 1-, 3- and 12-month excess returns; position = share of votes, scaled down when realised vol exceeds a cap (never levered).
+- Evidence: Moskowitz, Ooi & Pedersen (2012), *Time Series Momentum*, *JFE* 104(2):228-250 ([link](https://econpapers.repec.org/RePEc:eee:jfinec:v:104:y:2012:i:2:p:228-250));
+  Hurst, Ooi & Pedersen (2017), *A Century of Evidence on Trend-Following Investing*, *JPM* ([link](https://www.aqr.com/Insights/Research/Journal-Article/A-Century-of-Evidence-on-Trend-Following-Investing));
+  Harvey et al. (2018), *The Impact of Volatility Targeting*, *JPM* 45(1) ([link](https://people.duke.edu/~charvey/Research/Published_Papers/P135_The_impact_of.pdf)).
+  All long-short across futures; a single-asset long-only version keeps the crash protection, not the short profits.
+- Ours: lookbacks 21/63/252 days, 12% vol cap over 21 days, trade only on a 10-point move. Our OOS: Sharpe 0.47 vs 0.57, max drawdown 38.8% vs 66.4%, beats B&H Calmar on 21/37; default 0.45 vs tuned 0.47.
+
+**S41 VIX term-structure timing (`vix_term_structure`)** - evidence B
+- Idea: ratio of the 30-day VIX to the 3-month VIX3M above 1 (backwardation) means near-term stress; hold cash until contango returns.
+- Evidence: Johnson (2017), *Risk Premia and the VIX Term Structure*, *JFQA* 52(6):2461-2490 ([link](https://ideas.repec.org/a/cup/jfinqa/v52y2017i06p2461-2490_00.html)):
+  the slope prices variance risk and predicts variance-swap and VIX-futures returns. The equity-timing cash rule is a practitioner heuristic with no peer-reviewed performance test.
+- Ours: 3-day average of VIX/VIX3M; sell above 1.00, buy back below 0.97 (hysteresis). Yahoo `^VIX3M` starts July 2006, so one full cycle of history. Our OOS (4 index ETFs, from 2009): 0.68 vs 0.77, drawdown 33.5% vs 35.9%: no value.
+
+**S42 VIX spike mean reversion (`vix_spike_reversion`)** - evidence B
+- Idea: a VIX far above its recent average marks forced selling; buy and hold briefly. Evidence: Giot (2005), *Relationships Between Implied Volatility Indexes and Stock Index Returns*,
+  *JPM* 31(3):92-100 ([link](https://ideas.repec.org/p/cor/louvco/2002050.html)): high implied vol precedes positive short-horizon returns on the S&P 100 and Nasdaq 100. Thresholds and holds are practitioner choices.
+- Ours: buy when VIX > 1.2 x its 10-day average and the close is within 10% of SMA200; sell when VIX falls back to the average or after 5 days. Our OOS (4 ETFs): 0.34 vs 0.52, drawdown 16.7% vs 54.3%; few trades.
+
+**S43 Cross-sectional momentum 12-1 (`xs_momentum`)** - evidence A
+- Idea: rank stocks on the return from 12 months ago to one month ago (skipping the reversal month); hold the winners.
+- Evidence: Jegadeesh & Titman (1993), *JF* 48(1):65-91 ([link](https://ideas.repec.org/a/bla/jfinan/v48y1993i1p65-91.html)); Asness, Moskowitz & Pedersen (2013), *Value and Momentum Everywhere*, *JF* 68(3) ([link](https://econpapers.repec.org/RePEc:bla:jfinan:v:68:y:2013:i:3:p:929-985));
+  Daniel & Moskowitz (2016), *Momentum Crashes*, *JFE* 122(2) ([link](https://econpapers.repec.org/RePEc:eee:jfinec:v:122:y:2016:i:2:p:221-247)). Much of the classic profit sits in the short leg, which is not available here.
+- Ours: monthly, top 30% of the basket equal-weight, picks that do not beat cash go to cash. Our OOS: 50 large caps 0.66 vs 1/N 0.66 with drawdown 34.8% vs 60.5%; highvol core 1.05 vs 0.99; tech 0.91 vs 1.04; negative on highrisk, below 1/N on biotech.
+
+**S44 52-week-high momentum (`high52_momentum`)** - evidence A
+- Idea: stocks closest to their 52-week high keep outperforming (anchoring). George & Hwang (2004), *The 52-Week High and Momentum Investing*, *JF* 59(5):2145-2176 ([link](https://www.bauer.uh.edu/tgeorge/papers/gh5-paper.pdf)).
+- Ours: monthly, rank close / 252-day high, hold the top 30%. Our OOS: 50 large caps 0.67 vs 0.66 (drawdown 46.8% vs 60.5%); below 1/N on tech and highvol.
+
+**S45 Low-volatility stocks (`low_vol_stocks`)** - evidence A
+- Idea: high-volatility stocks earn lower risk-adjusted returns. Ang, Hodrick, Xing & Zhang (2006), *JF* 61(1):259-299 ([link](https://econpapers.repec.org/RePEc:bla:jfinan:v:61:y:2006:i:1:p:259-299));
+  Baker, Bradley & Wurgler (2011), *FAJ* 67(1):40-54 ([link](https://papers.ssrn.com/abstract=1745108)). Frazzini & Pedersen's betting-against-beta needs leverage and shorting, so only the long side is tested.
+- Ours: monthly, lowest-vol 20% by 252-day stdev, equal weight. Our OOS: 50 large caps 0.57 vs 0.66 (drawdown 35.6% vs 60.5%, CAGR 9.3% vs 15.2%).
+
+**S46 Short-term reversal (`st_reversal`)** - evidence A for the long-short spread
+- Idea: last week's losers bounce. Lehmann (1990), *QJE* 105(1):1-28 ([link](https://ideas.repec.org/a/oup/qjecon/v105y1990i1p1-28..html)); Jegadeesh (1990), *JF* 45(3):881-898 ([link](https://econpapers.repec.org/RePEc:bla:jfinan:v:45:y:1990:i:3:p:881-98));
+  de Groot, Huij & Zhou (2012), *J. Banking & Finance* 36(2) ([link](https://ideas.repec.org/a/eee/jbfina/v36y2012i2p371-382.html)): 30-50 bp a week net of costs in large caps, long-short.
+- Ours: every 5 days buy the bottom 10% by 5-day return (optional SMA200 filter). Roughly 50 turns a year. Our OOS: 0.45 vs 0.66 on 50 large caps, drawdown 60%: costs and the missing short leg erase it (supersedes the S18 sketch above).
+
+**S47 Pairs ratio reversion, long leg only (`pairs_ratio_reversion`)** - evidence A for the market-neutral version
+- Idea: buy the cheap leg when the log price ratio is 2 z-scores below its 60-day mean, leave at the mean. Gatev, Goetzmann & Rouwenhorst (2006), *RFS* 19(3):797-827 ([link](https://econpapers.repec.org/RePEc:oup:rfinst:v:19:y:2006:i:3:p:797-827)); Chan (2013), *Algorithmic Trading*, Wiley, ch. 7.
+  The edge is the long-short spread; one leg alone is reversal plus market beta, and profits fell after the paper's sample (the sweep rated it "reject"; kept because it was requested).
+- Ours: six ETF pairs, stop at |z| 4. Our OOS: beats a 50/50 mix on Sharpe in 1 of 6 (GLD/SLV 0.28 vs 0.17); EWA/EWC drawdown 34% vs 63%.
+
+**S48 The wheel (`wheel`)** - evidence C, †
+- Idea: sell a cash-secured put; if assigned, own the shares and sell covered calls until they are called away; repeat. Practitioner strategy with no peer-reviewed test; economically a path-dependent mix of Cboe PUT and BXM.
+  Sources for the legs: Bondarenko (2019), *Historical Performance of Put-Writing Strategies*, Cboe/SSRN ([summary](https://www.cboe.com/insights/posts/white-paper-shows-volatility-risk-premium-facilitated-higher-risk-adjusted-returns-for-put-index));
+  Whaley (2002), *J. Derivatives* 10(2):35-42; Israelov & Nielsen (2015), *Covered Calls Uncovered*, *FAJ* 71(6):44-57 ([link](https://ideas.repec.org/a/taf/ufajxx/v71y2015i6p44-57.html)).
+- Ours: real share delivery at the strike (`open_combo_physical`), 15-delta put, 30-delta call, 30 DTE, calls may sit below the assigned strike (default changed from the lab, see STRATEGY-LAB). Synthetic prices.
+  Our OOS: median Sharpe 0.66 vs 0.54, drawdown 39.6% vs 61.8%; below plain put-writing (0.71, 29.2%).
+
+**S49 Put-write gated by the volatility risk premium (`vrp_put_write`)** - evidence A for the signal, †
+- Idea: write the cash-secured put only when implied vol exceeds recent realised vol. Bollerslev, Tauchen & Zhou (2009), *RFS* 22(11):4463-4492 ([link](https://econpapers.repec.org/RePEc:oup:rfinst:v:22:y:2009:i:11:p:4463-4492));
+  Carr & Wu (2009), *RFS* 22(3) ([link](https://econpapers.repec.org/RePEc:oup:rfinst:v:22:y:2009:i:3:p:1311-1341)); trade after Bondarenko (2014), *Why Are Put Options So Expensive?*, *QJF* 4(3) ([link](https://ideas.repec.org/a/wsi/qjfxxx/v04y2014i03ns2010139214500153.html)).
+- Ours: 15-delta, 30 DTE, write only if VIX minus 20-day realised vol >= 2 points (no VIX series: always write). Meaningful on index ETFs only (VIX is an S&P 500 measure).
+  Our OOS (4 index ETFs): 1.18 vs plain put-writing 0.94; level with it on default parameters.
+
+**S50 Variance-risk-premium timing (`vrp_timing`)** - evidence A
+- Idea: stay invested while (VIX/100)^2 exceeds realised variance. Bollerslev, Tauchen & Zhou (2009) and Carr & Wu (2009) above. Their realised variance is high-frequency; ours is 21 daily returns, noisier.
+- Ours: 5-day average of VRP, full weight if positive, else 0 (parameter). Our OOS (4 ETFs): 0.60 vs 0.52, drawdown 39.4% vs 54.3%; QQQ 0.74 vs 0.65.
+
+**Calibration of the synthetic option model.** At the money, 30 DTE, SPY, 2000-2026, the model's put-write has CAGR 6.5%, Sharpe 0.40, max drawdown 37.7%;
+the Cboe PUT index (real SPX options; Yahoo `^PUT`) has 6.8%, 0.38, 37.1% (`docs/lab/index_check.md`). Aggregate premium level is validated; skew is not.
+
+**Considered and rejected.**
+
+| Candidate | Why not |
+|---|---|
+| Overnight drift (Lou, Polk & Skouras 2019, *JFE* 134(1); Cliff, Cooper & Gulen 2008) | Needs a close-to-open round trip every day; the engine fills only at the open, and two fills a day cost about 10% a year at 2 bp. Lou et al. say costs make it far less attractive. Diagnostic only |
+| Iron condor (Cboe CNDR), defined-risk calendars | P&L depends on skew between 0.15 and 0.05 delta (condor) and on the vol term structure and vol of vol (calendar); flat-vol synthetic prices would give artifacts. The condor is in the catalog (S31) and loses after costs; calendars also need legs with different expiries, which the engine does not support |
+| Residual momentum (Blitz, Huij & Martens 2011, *J. Empirical Finance* 18(3)) | Needs Fama-French residuals; a one-factor approximation from OHLCV would not carry the paper's numbers |
+| Quality / QMJ (Asness, Frazzini & Pedersen 2019, *RAS* 24(1)) | Needs fundamentals |
+| Betting-against-beta long-short (Frazzini & Pedersen 2014, *JFE* 111(1)) | Leverage and shorting; the long-only remnant is `low_vol_stocks` |
+| Faber 10-month SMA, Moreira-Muir volatility targeting, Halloween, turn of the month, RSI(2), sector momentum, dual momentum, put-write index replication (PUT = `cash_secured_put` at 0.5 delta) | Already S05, S08, S21, S20, S16, S15, S06 and S28 |
+| Pre-FOMC drift (Lucca & Moench 2015) | Needs an event calendar the data source does not supply; the effect weakened after publication |
+
+### H. Defined-risk option spreads (S51-S61, all in the catalog)
+
+Added for the user's request to weight the lab toward option spreads. Every structure is defined-risk (a long leg caps each short leg), cash-secured or a debit, so it fits the no-margin, no-shorting risk rules. Evidence for spreads is thinner than for factors: the academic work on index options asks whether option premia exist (they do, mainly in short volatility), not whether a particular spread captures them after retail costs. Evidence classes as in section G; all results are out of sample and use synthetic option prices (†). Sources checked by search on 2026-12-09.
+
+General evidence behind the short-premium family (S51, S53, S54, S56, S57, S60):
+- Coval & Shumway (2001), *Expected Option Returns*, *J. Finance* 56(3):983-1009 ([link](https://econpapers.repec.org/RePEc:bla:jfinan:v:56:y:2001:i:3:p:983-1009)): S&P 500 index options earn returns consistent with priced risk; zero-beta at-the-money straddles lost about 3% a week, which suggests volatility risk is priced and sellers collect it.
+- Broadie, Chernov & Johannes (2009), *Understanding Index Option Returns*, *RFS* 22(11):4493-4529 ([link](https://econpapers.repec.org/RePEc:oup:rfinst:v:22:y:2009:i:11:p:4493-4529)): the large average returns of writing out-of-the-money index puts are statistically insignificant against standard models because of extreme sampling uncertainty; market-neutral positions such as straddles can be explained by jump risk premia and estimation risk. Read as: do not expect to find an exploitable premium in 26 years of one index.
+- Bondarenko (2019), *Historical Performance of Put-Writing Strategies*, Cboe/SSRN ([summary](https://www.cboe.com/insights/posts/white-paper-shows-volatility-risk-premium-facilitated-higher-risk-adjusted-returns-for-put-index)): PUT earned a higher Sharpe than the S&P 500 with lower drawdowns; the cash-secured structure, not a spread, is what was tested.
+- Cboe (2016), study of its options-selling benchmark indexes (iron condor CNDR, iron butterfly BFLY, PUT, BXM) ([release](https://ir.cboe.com/news/news-details/2016/Study-Analyzes-Performance-of-CBOE-SP-500-SPX-Options-Selling-Indexes-02-23-2016/default.aspx)); Cboe benchmark series post ([link](https://www.cboe.com/insights/posts/benchmark-indices-series-volatility-management-with-cboes-bfly-and-cndr-indices/)): CNDR and BFLY had smaller maximum drawdowns than the S&P 500 over about 35 years (worst monthly peak-to-trough 19% for CNDR, 47.1% for BFLY, 51% for the S&P 500). Cboe is the index owner and publishes these; the indexes trade mid-priced monthly SPX options without retail costs, so net-of-cost returns for a retail account are lower.
+- Textbook structures and payoffs: McMillan (2012), *Options as a Strategic Investment*, 5th ed., Penguin/Prentice Hall.
+
+**S51 Trend-filtered put credit spread (`trend_put_spread`)** - evidence C for the filtered spread, A for the trend filter
+- Idea: sell a put spread only while the underlying is above its SMA and the 20-day realised-vol rank is below a cap; the trend rule follows Faber (2007) and Moskowitz-Ooi-Pedersen (2012). Our implementation: `crates/bm-backtest/src/strategies/spreads.rs`; delta 0.25, width 3% of spot, 30 DTE, 5% max loss per trade, 50% profit target, 2x stop, 14 days to close, optional ladder of 2-4 staggered positions.
+- Our OOS result: median Sharpe -0.91 vs B&H 0.54 (0/36 beat it, SPY -0.37); default parameters -2.47; in-sample fold Sharpe -0.11, out-of-sample -0.68. With no option costs on SPY the Sharpe is still -1.04: the premium is too thin.
+
+**S52 Trend-filtered call debit spread (`call_debit_spread`)** - evidence C
+- Idea: buy a 0.5-0.65 delta call, sell a 0.2-0.3 delta call, above the SMA and in a low-vol regime; a bullish, defined-risk alternative to owning the stock. Defaults: 0.6/0.3 delta, 45 DTE, 5% max loss, 75% profit target, 0.6x stop.
+- Our OOS result: median Sharpe -0.30 (0/36 beat B&H; best AVGO 0.19 vs 0.96); in-sample 0.13, out-of-sample -0.50.
+
+**S53 Filtered iron condor (`filtered_iron_condor`)** - evidence B (Cboe CNDR)
+- Idea: the plain `iron_condor` loses after costs, so widen the wings to 3-8% of spot, drop the short strikes to 7-16 delta, skip high vol ranks and optionally require price near SMA50, manage at 50-75% of credit and 21 DTE.
+- Our OOS result: median Sharpe -1.13 (1/36 beat B&H); SPY alone 0.67 vs 0.53 with 2.5% CAGR and a 4.8% maximum drawdown (in-sample fold 1.35, out-of-sample 0.90), the only new structure that passes the robustness gates. Gross of option costs SPY is 0.92 against 0.52 with costs.
+
+**S54 Iron butterfly (`iron_fly`)** - evidence B (Cboe BFLY)
+- Idea: sell the at-the-money straddle, buy wings 3-8% of spot away, manage at 25-50% of credit. Cboe's BFLY index methodology documents the structure ([methodology](https://cdn.cboe.com/resources/indices/governance/BFLY_Methodology.pdf)); the 47.1% worst monthly drawdown there is a reminder that a fly is short gamma.
+- Our OOS result: median Sharpe -1.10, median drawdown 50.8% (B&H 61.8%); the grid search chose the narrowest vol-rank cap (0.5) most often.
+
+**S55 Long call butterfly (`call_butterfly`)** - evidence C
+- Idea: a small debit for a pinned-price payoff, body at or above spot. Coval & Shumway's negative straddle returns cut the other way for long-vega positions: buyers pay the premium.
+- Our OOS result: median Sharpe -1.29, the worst of the group; the modelled smile is not convex beyond 3 standardised units, which can mark a fly slightly below zero after a large gap (see limits in STRATEGY-LAB.md).
+
+**S56 Put broken-wing butterfly (`broken_wing_butterfly`)** - evidence C
+- Idea: buy a put above the body, sell two at the body, buy one further out than the upper wing is above, often at a net credit so a rally costs nothing. Practitioner structure (McMillan).
+- Our OOS result: median Sharpe -1.33 (worst), drawdown 56.0% median; the unprotected gap below the body is where the losses sit.
+
+**S57 Jade lizard (`jade_lizard`)** - evidence C
+- Idea: a cash-secured short put plus a short call spread above, so the total credit can exceed the call spread's width and a rally cannot lose. Practitioner structure; the put leg is the PutWrite exposure of Bondarenko (2019). Max loss is sized from the put's strike so the position stays fully collateralised.
+- Our OOS result: median Sharpe 0.14, 3/36 beat B&H; best NVDA and AMZN 0.67; in-sample 0.80, out-of-sample 0.31. Below plain put-writing (0.59) because the call spread caps the upside the put's premium relies on.
+
+**S58 Poor man's covered call (`pmcc`)** - evidence C
+- Idea: a long 0.7-0.9 delta call 90-240 days out replaces the 100 shares; a short 0.2-0.3 delta front call collects BXM-style premium (Whaley 2002; Israelov & Nielsen 2015). Our diagonal closes at each front expiry and sells the back leg at the model bid, which pays its half-spread every cycle (the engine has per-leg expiry offsets for exactly this, but no way to keep a long call open across cycles while selling short calls against it without margin).
+- Our OOS result: median Sharpe -0.17; in-sample 0.33, out-of-sample -0.20. On SPY the full-history Sharpe is 0.94 without option costs and 0.22 with them: the cost of re-buying the back leg dominates.
+
+**S59 At-the-money call calendar (`calendar_spread`)** - evidence C
+- Idea: sell the near call and buy the same strike one cycle later. Goyal & Saretto (2009), *Cross-section of option returns and volatility*, *J. Financial Economics* 94(2):310-326 ([link](https://econpapers.repec.org/RePEc:eee:jfinec:v:94:y:2009:i:2:p:310-326)), sort stocks by the gap between realised and at-the-money implied vol and find large option returns that standard factors do not explain. That is the vol-gap premium behind our vol-rank gates, not evidence about calendars themselves; the real calendar mechanism is the vol term structure, and our model has a single flat vol per date, so it measures theta and gamma only.
+- Our OOS result: median Sharpe -0.65 (0/36 beat B&H); SPY gross of costs 1.09 vs 0.25 with costs. Not evidence for or against real calendars.
+
+**S60 Volatility-regime spreads (`vol_regime_spreads`)** - evidence C
+- Idea: in an uptrend, buy the call debit spread when the vol rank is low, sell the put credit spread when it is middling, hold cash when it is extreme. Rank-based sizing follows Moreira & Muir (2017), *Volatility-Managed Portfolios*, *J. Finance* 72(4):1611-1644 (as in `vol_target`).
+- Our OOS result: median Sharpe -0.54; the switch inherits the weakness of both legs.
+
+**S61 Trend-gated long call (`leaps_trend_call`)** - evidence A for the trend filter
+- Idea: a deep in-the-money call 90-240 days out as a stock substitute while the close is above its SMA, leaving at the trend break. Loss capped at the premium; leverage about 2-3x.
+- Our OOS result: median Sharpe 0.21, drawdown 82.6% median (B&H 61.8%): the leverage hurts more than the cap helps. AVGO 0.74 vs 0.96, VOO 0.70 vs 0.76.
+
+**Considered and not built.** Ratio spreads and naked short strangles (undefined risk, not allowed); bear call spreads and put debit spreads as directional shorts (shorting is excluded; as hedges they match `protective_put`, which is dead weight); zero-DTE structures (daily bars cannot see them); earnings-event straddles and strangles (no event calendar in the data source); the Cboe CNDR index itself could not be fetched from Yahoo to calibrate the condor, so only PUT is used for model checks.
+
+Summary: 36 entries in sections A-F; section G adds 15 more (S36-S50) and section H adds 11 defined-risk option spreads (S51-S61). 24 (S01-S24) are YD-backtestable. Some of those (S13, S14, S18, S24) carry the survivorship caveat.
 S27-S35 (9) are synthetic-only. S25, S26 and S36 are not backtestable with free data.
 The best LLM-overlay candidates are S13-S19, S25, S26 and S30-S32.
 

@@ -76,7 +76,7 @@ pub struct Market {
     pub(crate) cal: Vec<i64>,
     pub(crate) day: Vec<i64>,
     pub(crate) series: HashMap<String, Series>,
-    /// Forward-filled closes of `^VIX` / `^IRX`, NaN before the first print.
+    /// Forward-filled closes of `^VIX` / `^VIX3M` / `^IRX`, NaN before the first print.
     pub(crate) aux: HashMap<String, Vec<f64>>,
     /// Month boundaries per bar (calendar knowledge, not prices).
     last_of_month: Vec<usize>,
@@ -146,7 +146,7 @@ impl Market {
         let day: Vec<i64> = cal.iter().map(|t| t.div_euclid(86_400)).collect();
 
         let mut aux = HashMap::new();
-        for name in ["^VIX", "^IRX"] {
+        for name in ["^VIX", "^VIX3M", "^IRX"] {
             let Some(bars) = data.get(name) else { continue };
             let mut v: Vec<(i64, f64)> = bars
                 .iter()
@@ -207,6 +207,10 @@ pub struct LegSpec {
     pub strike: f64,
     /// Signed contracts per unit of the combo.
     pub qty: f64,
+    /// Calendar days added to the combo's `dte` for this leg's expiry. 0 puts every leg on
+    /// one expiry; a positive value on the long leg builds a calendar or diagonal. The combo
+    /// ends at its earliest expiry, where later legs are sold at the model bid.
+    pub extra_days: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -230,7 +234,8 @@ pub struct OpenCombo {
 #[derive(Debug, Clone)]
 pub(crate) enum Order {
     Weight(String, f64),
-    Open(OpenCombo),
+    /// `true`: a single short leg settles by delivery (see `Combo::physical`).
+    Open(OpenCombo, bool),
     Close(u64),
 }
 
@@ -239,9 +244,16 @@ pub(crate) struct Combo {
     id: u64,
     tag: String,
     underlying: String,
+    /// Earliest leg expiry: the day the combo settles.
     expiry_ts: i64,
+    /// Expiry of each leg, parallel to `legs`.
+    leg_expiry: Vec<i64>,
     legs: Vec<LegSpec>,
     units: f64,
+    /// A lone short put or short call that is settled by delivery at expiry: an in-the-money
+    /// put buys 100 shares per unit at the strike, an in-the-money call sells 100 shares per
+    /// unit at the strike. Everything else is cash-settled at intrinsic value.
+    physical: bool,
     /// Net cash at entry after commissions (positive = credit).
     entry_cash: f64,
     entry_t: i64,
@@ -255,6 +267,8 @@ pub struct ComboView {
     pub id: u64,
     pub tag: String,
     pub underlying: String,
+    /// Contracts of the combo.
+    pub units: f64,
     pub days_to_expiry: f64,
     /// Net cash received (+) or paid (-) at entry.
     pub entry_cash: f64,
@@ -314,7 +328,7 @@ impl<'a> BarContext<'a> {
             },
         }
     }
-    /// Latest close of an auxiliary index (`^VIX`, `^IRX`), if supplied.
+    /// Latest close of an auxiliary index (`^VIX`, `^VIX3M`, `^IRX`), if supplied.
     pub fn aux(&self, name: &str) -> Option<f64> {
         self.m
             .aux
@@ -359,7 +373,13 @@ impl<'a> BarContext<'a> {
             .push(Order::Weight(sym.to_string(), w.clamp(0.0, 1.0)));
     }
     pub fn open_combo(&mut self, o: OpenCombo) {
-        self.orders.push(Order::Open(o));
+        self.orders.push(Order::Open(o, false));
+    }
+    /// Like `open_combo` for one short put or short call that settles by delivery: assigned
+    /// puts add shares (paid at the strike from cash), assigned calls deliver shares (sold at
+    /// the strike). Needed for the wheel; other strategies keep cash settlement.
+    pub fn open_combo_physical(&mut self, o: OpenCombo) {
+        self.orders.push(Order::Open(o, true));
     }
     pub fn close_combo(&mut self, id: u64) {
         self.orders.push(Order::Close(id));
@@ -398,6 +418,7 @@ impl<'a> BarContext<'a> {
                     id: c.id,
                     tag: c.tag.clone(),
                     underlying: c.underlying.clone(),
+                    units: c.units,
                     days_to_expiry: (c.expiry_ts - ts) as f64 / 86_400.0,
                     entry_cash: c.entry_cash,
                     pnl: c.entry_cash + value,
@@ -409,13 +430,16 @@ impl<'a> BarContext<'a> {
 
 /// Dollar value of the combo's legs (negative for short exposure).
 fn combo_value(m: &Market, c: &Combo, spot: f64, ts: i64, vol_i: usize) -> f64 {
-    let t = ((c.expiry_ts - ts) as f64 / SECS_PER_YEAR).max(0.0);
     let (atm, r) = (m.atm_vol(&c.underlying, vol_i), m.rate(vol_i));
     c.units
         * OPTION_MULTIPLIER
         * c.legs
             .iter()
-            .map(|l| l.qty * mid_price(l.right, spot, l.strike, t, atm, r))
+            .zip(&c.leg_expiry)
+            .map(|(l, e)| {
+                let t = ((e - ts) as f64 / SECS_PER_YEAR).max(0.0);
+                l.qty * mid_price(l.right, spot, l.strike, t, atm, r)
+            })
             .sum::<f64>()
 }
 
@@ -490,7 +514,7 @@ impl Sim<'_> {
                 Order::Weight(s, w) => {
                     weights.insert(s, w);
                 }
-                Order::Open(c) => opens.push(c),
+                Order::Open(c, physical) => opens.push((c, physical)),
                 Order::Close(id) => closes.push(id),
             }
         }
@@ -500,9 +524,9 @@ impl Sim<'_> {
         if !weights.is_empty() {
             self.rebalance(m, i, &weights);
         }
-        for o in opens {
+        for (o, physical) in opens {
             let equity = self.equity_open(m, i);
-            self.open_combo(m, i, o, equity);
+            self.open_combo(m, i, o, physical, equity);
         }
         self.cover_cash(m, i, false);
     }
@@ -616,24 +640,36 @@ impl Sim<'_> {
         }
     }
 
-    fn open_combo(&mut self, m: &Market, i: usize, o: OpenCombo, equity: f64) {
+    fn open_combo(&mut self, m: &Market, i: usize, o: OpenCombo, physical: bool, equity: f64) {
         let Some(s) = m.series.get(&o.underlying) else {
             return;
         };
         if o.legs.is_empty() || o.dte == 0 {
             return;
         }
+        let physical = physical && o.legs.len() == 1 && o.legs[0].qty < 0.0;
         let (t, spot) = (m.cal[i], s.o[i]);
-        let expiry_ts =
-            friday_on_or_after(m.day[i] + i64::from(o.dte)) * 86_400 + EXPIRY_TIME_OF_DAY;
-        let t_years = (expiry_ts - t) as f64 / SECS_PER_YEAR;
+        let leg_expiry: Vec<i64> = o
+            .legs
+            .iter()
+            .map(|l| {
+                friday_on_or_after(m.day[i] + i64::from(o.dte + l.extra_days)) * 86_400
+                    + EXPIRY_TIME_OF_DAY
+            })
+            .collect();
+        let expiry_ts = leg_expiry.iter().copied().min().unwrap_or_default();
+        let t_legs: Vec<f64> = leg_expiry
+            .iter()
+            .map(|e| (e - t) as f64 / SECS_PER_YEAR)
+            .collect();
         let (atm, r) = (m.atm_vol(&o.underlying, i - 1), m.rate(i - 1));
 
         // Per-unit fill prices: buy at mid + half-spread, sell at mid - half-spread.
         let fills: Vec<f64> = o
             .legs
             .iter()
-            .map(|l| {
+            .zip(&t_legs)
+            .map(|(l, &t_years)| {
                 let mid = mid_price(l.right, spot, l.strike, t_years, atm, r);
                 if l.qty > 0.0 {
                     mid + self.half_spread(mid)
@@ -658,7 +694,8 @@ impl Sim<'_> {
             .legs
             .iter()
             .zip(&fills)
-            .map(|(l, p)| Leg {
+            .zip(&t_legs)
+            .map(|((l, p), t_years)| Leg {
                 right: Some(l.right),
                 strike: l.strike,
                 expiry_days: t_years * 365.0,
@@ -706,8 +743,10 @@ impl Sim<'_> {
             tag: o.tag,
             underlying: o.underlying,
             expiry_ts,
+            leg_expiry,
             legs: o.legs,
             units,
+            physical,
             entry_cash,
             entry_t: t,
             risk: risk.max(EPS),
@@ -721,10 +760,10 @@ impl Sim<'_> {
         let c = self.pf.combos.remove(pos);
         let t = m.cal[i];
         let spot = m.series[&c.underlying].o[i];
-        let t_years = ((c.expiry_ts - t) as f64 / SECS_PER_YEAR).max(0.0);
         let (atm, r) = (m.atm_vol(&c.underlying, i - 1), m.rate(i - 1));
         let mut cash = 0.0;
-        for l in &c.legs {
+        for (l, e) in c.legs.iter().zip(&c.leg_expiry) {
+            let t_years = ((e - t) as f64 / SECS_PER_YEAR).max(0.0);
             let mid = mid_price(l.right, spot, l.strike, t_years, atm, r);
             // Closing a long sells at the bid; closing a short buys at the ask.
             let px = if l.qty > 0.0 {
@@ -751,7 +790,8 @@ impl Sim<'_> {
         });
     }
 
-    /// Cash-settle combos whose expiry day has been reached, at this bar's close.
+    /// Settle combos whose expiry day has been reached, at this bar's close: by delivery for
+    /// `physical` combos that finish in the money, otherwise in cash at intrinsic value.
     fn settle(&mut self, m: &Market, i: usize) {
         let (day, t) = (m.day[i], m.cal[i]);
         let (done, keep): (Vec<Combo>, Vec<Combo>) = std::mem::take(&mut self.pf.combos)
@@ -760,15 +800,87 @@ impl Sim<'_> {
         self.pf.combos = keep;
         for c in done {
             let spot = m.series[&c.underlying].c[i];
-            let cash: f64 = c.units
-                * OPTION_MULTIPLIER
-                * c.legs
-                    .iter()
-                    .map(|l| l.qty * intrinsic(l.right, spot, l.strike))
-                    .sum::<f64>();
+            if c.physical && self.deliver(&c, spot, t) {
+                self.record_combo(&c, t, c.entry_cash, false);
+                continue;
+            }
+            let ts = t + OPEN_TO_CLOSE;
+            let (atm, r) = (m.atm_vol(&c.underlying, i), m.rate(i));
+            let mut cash = 0.0;
+            for (l, e) in c.legs.iter().zip(&c.leg_expiry) {
+                if *e <= c.expiry_ts {
+                    cash +=
+                        c.units * OPTION_MULTIPLIER * l.qty * intrinsic(l.right, spot, l.strike);
+                } else {
+                    // A later leg outlives the combo: sell it at the model bid.
+                    let t_years = (e - ts) as f64 / SECS_PER_YEAR;
+                    let mid = mid_price(l.right, spot, l.strike, t_years, atm, r);
+                    let px = if l.qty > 0.0 {
+                        (mid - self.half_spread(mid)).max(0.0)
+                    } else {
+                        mid + self.half_spread(mid)
+                    };
+                    cash += c.units
+                        * (l.qty * px * OPTION_MULTIPLIER
+                            - l.qty.abs() * self.req.option_commission);
+                }
+            }
             self.pf.cash += cash;
             self.record_combo(&c, t, c.entry_cash + cash, false);
         }
+    }
+
+    /// Physical settlement of a lone short option. Returns false when it expires worthless
+    /// or cannot be delivered (a call without the shares, a put without the cash), in which
+    /// case the caller cash-settles it.
+    fn deliver(&mut self, c: &Combo, spot: f64, t: i64) -> bool {
+        let l = c.legs[0];
+        if intrinsic(l.right, spot, l.strike) <= 0.0 {
+            return false;
+        }
+        let shares_per_unit = OPTION_MULTIPLIER;
+        let have = self.pf.shares.get(&c.underlying).copied().unwrap_or(0.0);
+        match l.right {
+            OptionRight::Put => {
+                let units = c
+                    .units
+                    .min((self.pf.cash.max(0.0) / (l.strike * shares_per_unit)).floor());
+                if units < c.units {
+                    return false;
+                }
+                let cost = units * shares_per_unit * l.strike;
+                self.pf.cash -= cost;
+                *self.pf.shares.entry(c.underlying.clone()).or_insert(0.0) +=
+                    units * shares_per_unit;
+                let tr = self
+                    .stock_trades
+                    .entry(c.underlying.clone())
+                    .or_insert(StockTrade {
+                        entry_t: t,
+                        cost: 0.0,
+                        proceeds: 0.0,
+                    });
+                tr.cost += cost;
+            }
+            OptionRight::Call => {
+                let qty = c.units * shares_per_unit;
+                if have + EPS < qty {
+                    return false;
+                }
+                let proceeds = qty * l.strike;
+                self.pf.cash += proceeds;
+                if let Some(tr) = self.stock_trades.get_mut(&c.underlying) {
+                    tr.proceeds += proceeds;
+                }
+                if have - qty <= EPS {
+                    self.pf.shares.remove(&c.underlying);
+                    self.finish_stock_trade(&c.underlying, t);
+                } else {
+                    self.pf.shares.insert(c.underlying.clone(), have - qty);
+                }
+            }
+        }
+        true
     }
 }
 
@@ -889,6 +1001,16 @@ pub(crate) fn execute(
              are not modelled; treat results as hypothesis-generating."
                 .to_string(),
         );
+    }
+    for name in ["^VIX", "^VIX3M"] {
+        if !info.synthetic_options
+            && info.optional_symbols.iter().any(|s| s == name)
+            && !m.aux.contains_key(name)
+        {
+            notes.push(format!(
+                "{name} not supplied: this strategy's signal is undefined, so it stays in cash."
+            ));
+        }
     }
     if !m.aux.contains_key("^IRX") {
         notes.push("^IRX not supplied: cash earns a flat 2%.".to_string());

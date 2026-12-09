@@ -2,6 +2,9 @@
 
 mod equity;
 mod options;
+mod rotation;
+mod spreads;
+mod timing;
 
 use crate::engine::{Params, Strategy};
 use crate::types::{BacktestError, ParamSpec, Result, StrategyCategory, StrategyInfo};
@@ -14,7 +17,10 @@ pub(crate) struct Def {
 
 pub(crate) fn defs() -> Vec<Def> {
     let mut d = equity::defs();
+    d.extend(timing::defs());
+    d.extend(rotation::defs());
     d.extend(options::defs());
+    d.extend(spreads::defs());
     d
 }
 
@@ -43,6 +49,16 @@ pub(crate) fn equity_info(
     min_max: (u32, u32),
 ) -> StrategyInfo {
     make_info(m, StrategyCategory::Equity, params, symbols, min_max)
+}
+
+/// Declare extra index series (`^VIX`, `^VIX3M`) the strategy reads when they are supplied.
+pub(crate) fn with_aux(mut info: StrategyInfo, extra: &[&str]) -> StrategyInfo {
+    for e in extra {
+        if !info.optional_symbols.iter().any(|s| s == e) {
+            info.optional_symbols.push((*e).to_string());
+        }
+    }
+    info
 }
 
 pub(crate) fn options_info(m: Meta, params: Vec<ParamSpec>) -> StrategyInfo {

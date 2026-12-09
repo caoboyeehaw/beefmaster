@@ -11,17 +11,23 @@ use bm_backtest::{catalog, StrategyCategory, StrategyInfo};
 use bm_core::Bar;
 use bm_data::Yahoo;
 
+use crate::check::index_checks;
 use crate::lab::{evaluate, FoldRow, Job, Output, Row, Settings};
 use crate::report::{
     basket_table, breadth_table, folds_csv, robust_pairs, rows_csv, strategy_table, top_pairs, ymd,
 };
 use crate::stats::Score;
-use crate::universe::{ADV_DAYS, ASSETS, BIOTECH, HIGHRISK, HIGHVOL_N, HIGHVOL_POOL, INDEX, TECH};
+use crate::universe::{
+    ADV_DAYS, ASSETS, BIOTECH, HIGHRISK, HIGHVOL_N, HIGHVOL_POOL, INDEX, LARGECAP, PAIRS, TECH,
+    VIX_SYMBOLS,
+};
 
-const UNIVERSES: [&str; 6] = ["index", "tech", "highrisk", "biotech", "highvol", "assets"];
+const UNIVERSES: [&str; 8] = [
+    "index", "tech", "highrisk", "biotech", "highvol", "assets", "largecap", "pairs",
+];
 /// Basket members with bars from before this date form the "core" basket (full history).
 const CORE_CUTOFF: i64 = 1_451_606_400; // 2016-01-01
-const EQUITY_SINGLE: [&str; 8] = [
+const EQUITY_SINGLE: [&str; 16] = [
     "golden_cross",
     "macd",
     "donchian",
@@ -30,13 +36,32 @@ const EQUITY_SINGLE: [&str; 8] = [
     "vol_target",
     "turn_of_month",
     "sell_in_may",
+    "ibs_reversion",
+    "double_sevens",
+    "keltner_breakout",
+    "kama_trend",
+    "trend_ensemble",
+    "vix_term_structure",
+    "vix_spike_reversion",
+    "vrp_timing",
 ];
-const BASKET: [&str; 5] = [
+/// Strategies whose signal or gate is the S&P 500 volatility index: tested on the index ETFs only.
+const VIX_STRATEGIES: [&str; 4] = [
+    "vix_term_structure",
+    "vix_spike_reversion",
+    "vrp_timing",
+    "vrp_put_write",
+];
+const BASKET: [&str; 9] = [
     "equal_weight",
     "tsmom",
     "faber_gtaa",
     "risk_parity",
     "sector_rotation",
+    "xs_momentum",
+    "high52_momentum",
+    "low_vol_stocks",
+    "st_reversal",
 ];
 const ASSET_STRATEGIES: [&str; 8] = [
     "equal_weight",
@@ -60,7 +85,7 @@ struct Opts {
 }
 
 const USAGE: &str =
-    "usage: bm-lab [--universe index|tech|highrisk|biotech|highvol|assets|all[,..]] \
+    "usage: bm-lab [--universe index|tech|highrisk|biotech|highvol|assets|largecap|pairs|all[,..]] \
 [--out docs/lab] [--from 2000-01-01] [--strategies a,b] [--symbols A,B] [--threads N] \
 [--score sharpe|calmar|both] [--is-years 3] [--oos-years 1]";
 
@@ -141,6 +166,11 @@ fn parse(args: &[String]) -> Result<Opts, String> {
     Ok(o)
 }
 
+/// Universes that only run multi-symbol strategies.
+fn basket_only(u: &str) -> bool {
+    matches!(u, "assets" | "pairs" | "largecap")
+}
+
 fn cache_dir() -> PathBuf {
     match std::env::var("BEEFMASTER_HOME") {
         Ok(h) => Path::new(&h).join("cache"),
@@ -181,6 +211,12 @@ fn universe_symbols(name: &str, highvol: &[String]) -> Vec<String> {
         "biotech" => s(BIOTECH),
         "highvol" => highvol.to_vec(),
         "assets" => s(ASSETS),
+        "largecap" => s(LARGECAP),
+        "pairs" => PAIRS
+            .iter()
+            .flat_map(|(a, b)| [a, b])
+            .map(|x| x.to_string())
+            .collect(),
         _ => Vec::new(),
     }
 }
@@ -214,7 +250,7 @@ fn basket_jobs(
             continue;
         }
         for id in BASKET {
-            if let Some(info) = pick(infos, id) {
+            if let Some(info) = pick(infos, id).filter(|i| set.len() >= i.min_symbols as usize) {
                 jobs.push(Job {
                     group: group.into(),
                     basket: label.into(),
@@ -304,7 +340,7 @@ fn real_main(args: &[String]) -> Result<(), String> {
 
     // ---- symbols to fetch
     let want_hv = o.universes.iter().any(|u| u == "highvol");
-    let mut need: BTreeSet<String> = ["^VIX", "^IRX", "AGG"]
+    let mut need: BTreeSet<String> = ["^VIX", "^VIX3M", "^IRX", "^PUT", "SPY", "AGG"]
         .iter()
         .map(|s| s.to_string())
         .collect();
@@ -317,7 +353,7 @@ fn real_main(args: &[String]) -> Result<(), String> {
         need.extend(HIGHVOL_POOL.iter().map(|s| s.to_string()));
     }
     if let Some(f) = &o.symbols {
-        need.retain(|s| s.starts_with('^') || s == "AGG" || f.contains(s));
+        need.retain(|s| s.starts_with('^') || s == "AGG" || s == "SPY" || f.contains(s));
     }
 
     // ---- load
@@ -393,15 +429,33 @@ fn real_main(args: &[String]) -> Result<(), String> {
     let mut seen: BTreeSet<String> = BTreeSet::new();
     let mut jobs: Vec<Job> = Vec::new();
     for (u, syms) in &uni {
-        if u != "assets" {
-            for s in syms {
+        if u == "pairs" {
+            let info = pick(&infos, "pairs_ratio_reversion");
+            for (a, b) in PAIRS {
+                let sy = vec![a.to_string(), b.to_string()];
+                if let Some(info) = info.filter(|i| ok_strategy(&i.id)) {
+                    if sy.iter().all(|x| all.contains_key(x)) {
+                        jobs.push(Job {
+                            group: "pairs".into(),
+                            basket: "pair".into(),
+                            strategy: info.clone(),
+                            symbols: sy,
+                        });
+                    }
+                }
+            }
+        } else if u != "assets" {
+            // The large-cap list exists for the factor baskets only: no single-symbol jobs.
+            for s in syms.iter().filter(|_| u != "largecap") {
                 if !seen.insert(s.clone()) {
                     continue;
                 }
                 for info in &infos {
                     let single = EQUITY_SINGLE.contains(&info.id.as_str())
                         || info.category == StrategyCategory::Options;
-                    if single && ok_strategy(&info.id) {
+                    let vix_only = VIX_STRATEGIES.contains(&info.id.as_str())
+                        && !VIX_SYMBOLS.contains(&s.as_str());
+                    if single && !vix_only && ok_strategy(&info.id) {
                         jobs.push(Job {
                             group: String::new(),
                             basket: "single".into(),
@@ -416,7 +470,7 @@ fn real_main(args: &[String]) -> Result<(), String> {
                     .into_iter()
                     .filter(|j| ok_strategy(&j.strategy.id)),
             );
-        } else {
+        } else if u == "assets" {
             for id in ASSET_STRATEGIES {
                 let Some(info) = pick(&infos, id) else {
                     continue;
@@ -464,7 +518,7 @@ fn real_main(args: &[String]) -> Result<(), String> {
     for (u, syms) in &uni {
         let mine = |r: &Row| {
             if r.basket == "single" {
-                u != "assets" && syms.contains(&r.symbols)
+                !basket_only(u) && syms.contains(&r.symbols)
             } else {
                 r.group == *u
             }
@@ -475,7 +529,7 @@ fn real_main(args: &[String]) -> Result<(), String> {
             .filter(|f| {
                 f.score == "sharpe"
                     && if f.group.is_empty() {
-                        u != "assets" && syms.contains(&f.symbols)
+                        !basket_only(u) && syms.contains(&f.symbols)
                     } else {
                         f.group == *u
                     }
@@ -517,5 +571,8 @@ fn real_main(args: &[String]) -> Result<(), String> {
         robust_pairs(&everyone, "sharpe", 40)
     );
     write(&o.out.join("summary.md"), &summary)?;
+    if let Some(md) = index_checks(&all) {
+        write(&o.out.join("index_check.md"), &md)?;
+    }
     Ok(())
 }

@@ -1,11 +1,11 @@
 # Strategy lab
 
-Walk-forward research over the whole `bm-backtest` catalog: every single-symbol equity and options strategy on 37 tickers, every multi-asset strategy on a basket per universe, with the parameters min-maxed in-sample and **scored only on data the optimiser never saw**. Everything here is reproducible from `docs/lab/*.csv`.
+Walk-forward research over the whole `bm-backtest` catalog: every single-symbol equity and options strategy on 37 tickers (the volatility-index rules on the four index ETFs), every multi-asset strategy on a basket per universe (now including 50 large caps for the stock-factor strategies, and six ETF pairs), plus 11 defined-risk option-spread structures (round three), with the parameters min-maxed in-sample and **scored only on data the optimiser never saw**. Everything here is reproducible from `docs/lab/*.csv`.
 
 **Read this first**
 
 - All numbers are out-of-sample (OOS) unless a column says otherwise, after costs, over the same calendar windows as buy-and-hold (B&H) of the same symbol.
-- **Options results use synthetic prices** (Black-Scholes with a vol model: 0.9 x `^VIX` for SPY, 1.1 x 20-day realised vol for everything else, plus a fixed skew). There are no free historical option chains. They are marked † in every table. Treat them as hypotheses to check against the live chain, never as evidence of an edge.
+- **Options results use synthetic prices** (Black-Scholes with a vol model: 0.9 x `^VIX` for SPY, 1.1 x 20-day realised vol for everything else, plus a fixed skew that is scaled down below 20% ATM vol so vertical spreads cannot price above their width: see finding 11). There are no free historical option chains. They are marked † in every table. Treat them as hypotheses to check against the live chain, never as evidence of an edge.
 - Today's tickers only: the universes are survivors and winners (NVDA, META, MSTR, MU...). B&H on them is flattered, and so is anything that stays long them.
 - Paper money only. Nothing in this lab has a real-money path.
 
@@ -17,9 +17,15 @@ Medians across all 37 single symbols (`docs/lab/summary.md` has the full table; 
 |---|---|
 | **1. `vol_target` is the only real-price strategy that keeps B&H-class risk-adjusted return while halving the drawdown.** | Median Sharpe 0.55 vs B&H 0.57; median max drawdown 30.0% vs 66.4%; median Calmar 0.30 vs 0.22; beats B&H Calmar on 24 of 37 symbols (Sharpe on 15 of 37). Cost: lower CAGR (9.7% vs 14.5%). |
 | **2. `donchian` is crash insurance, not alpha.** | Median max drawdown 16.4% vs 66.4%, Calmar 0.25 vs 0.22 (beats B&H Calmar on 22 of 37), but Sharpe 0.29 vs 0.57 and CAGR 4.7% vs 14.5%. Worth it only where the drawdown matters more than the return (MSTR: DD 47.5% vs 89.3%, Sharpe 0.52 vs 0.45). |
-| **3. † `cash_secured_put` (15-delta, 14-30 DTE) is the one options idea that beats B&H on risk-adjusted terms across the board, in the model.** | Median Sharpe 0.71 vs 0.54, Calmar 0.45 vs 0.22, max drawdown 29.2% vs 61.8%; beats B&H Sharpe on 24 of 36 and Calmar on 27 of 36. SPY, the only symbol priced from real VIX: Sharpe 0.77 vs 0.53, CAGR 7.7% vs 10.5%, DD 29.8% vs 55.2%. The non-SPY symbols price off 1.1 x realised vol, a built-in volatility risk premium, so they overstate it. It gives up upside (median CAGR 9.9% vs 14.5%). |
+| **3. † `cash_secured_put` (15-delta, 14-45 DTE) is still the best options idea, but only at buy-and-hold Sharpe with half the drawdown, in the model.** | Median Sharpe 0.59 vs 0.54, max drawdown 28.9% vs 61.8%; beats B&H Sharpe on 19 of 36 and Calmar on 25 of 36. The default parameters (15-delta, 30 DTE) score 0.71, higher than the walk-forward pick. SPY, the only symbol priced from real VIX: Sharpe 0.46 vs 0.53, CAGR 5.1% vs 10.5%, DD 29.3% vs 55.2% (the four index ETFs: 0.46 to 0.54 vs B&H 0.39 to 0.65). The non-SPY symbols price off 1.1 x realised vol, a built-in volatility risk premium, so they overstate it. It gives up upside. Before the smile fix (finding 11) this row read 0.71 and SPY 0.77. |
 | **4. Grid-searching parameters adds almost nothing out of sample. Keep the catalog defaults.** | The walk-forward pick beat the untouched default parameters on only 19/37 (golden_cross), 21/37 (turn_of_month), 15/37 (donchian), 14/37 (rsi2), 13/37 (macd), 17/37 (vol_target) symbols. Best in-sample Sharpe to OOS fold Sharpe (median): rsi2 1.03 to 0.31, bollinger 1.00 to 0.17, golden_cross 0.77 to 0.34, donchian 0.69 to 0.17. |
-| **5. Short-premium spreads lose money after costs; hedged stock (collar, protective put) is dead weight.** | † `iron_condor` median Sharpe -1.12 and † `bull_put_spread` -0.94 (0/36 beat B&H Sharpe; median CAGR -0.6% and +0.7%, no better than cash). † `collar` 0.11 and † `protective_put` 0.27 vs B&H 0.54, 0/36 beat B&H Sharpe. |
+| **5. Short-premium spreads lose money after costs; hedged stock (collar, protective put) is dead weight.** | † `iron_condor` median Sharpe -1.16 and † `bull_put_spread` -0.92 (0/36 beat B&H Sharpe). † `collar` 0.11 and † `protective_put` 0.30 vs B&H 0.54, 0/36 beat B&H Sharpe. Round three (finding 10) tests wide wings, trend and vol-rank gates, flies, calendars and diagonals: the same result. |
+| **6. Round two (15 literature strategies, S36-S50): none beats buy-and-hold Sharpe across the board, the useful ones cut drawdown.** | `trend_ensemble` (1/3/12-month votes, vol-capped): median Sharpe 0.47 vs B&H 0.57, max drawdown 38.8% vs 66.4%, beats B&H Calmar on 21 of 37; default parameters 0.45, tuned 0.47. `xs_momentum` (12-1) on 50 large caps: Sharpe 0.66 = 1/N 0.66, max drawdown 34.8% vs 60.5%, CAGR 13.0% vs 15.2%, beats 1/N in 32% of folds. `vrp_timing`: Sharpe 0.60 vs 0.52 on the 4 index ETFs (3 of 4), drawdown 39.4% vs 54.3%. |
+| **7. Weekly reversal, pairs, and the VIX term-structure and spike rules did not pay.** | `st_reversal` Sharpe 0.45 vs 0.66 on 50 large caps (max drawdown 60%, 49 configs searched); `pairs_ratio_reversion` beat 1/N on Sharpe in 1 of 6 ETF pairs; `vix_term_structure` 0.68 vs 0.77 and `vix_spike_reversion` 0.34 vs 0.52 (0 of 4 index ETFs each). `kama_trend` 0.37, `double_sevens` 0.35 and `keltner_breakout` 0.24 vs 0.57. |
+| **8. † Neither the VRP gate nor the wheel improves on plain put-writing under the corrected model.** | `vrp_put_write` (15-delta put only when VIX minus 20-day realised vol exceeds a gate): median OOS Sharpe 0.45 vs 0.53 for plain `cash_secured_put` on the same 4 index ETFs (SPY 0.72 vs 0.46, QQQ 0.53 vs 0.53, DIA 0.37 vs 0.54, IWM -0.06 vs 0.53), so the gate helps SPY only. `wheel` median Sharpe 0.54 = B&H 0.54, max drawdown 40.4%: below plain put-writing (0.59, 28.9%) because the covered-call leg adds stock risk. |
+| **9. The synthetic option model matches the real Cboe PutWrite index in aggregate.** | At the money, 30 DTE, SPY, 2000 to 2026: model CAGR 6.5%, Sharpe 0.40, max drawdown 37.4%; real `^PUT` 6.8%, 0.38, 37.1% (`docs/lab/index_check.md`). The model's volatility is lower (13.1% vs 15.6%). It validates the at-the-money premium level, not the 15-delta skew. |
+| **10. Round three (11 defined-risk spread structures, S51-S61): none beats buy-and-hold, and 9 of 11 have negative out-of-sample Sharpe.** | Median Sharpe over 36 symbols: `leaps_trend_call` 0.21, `jade_lizard` 0.14, `pmcc` -0.17, `call_debit_spread` -0.30, `vol_regime_spreads` -0.54, `calendar_spread` -0.65, `trend_put_spread` -0.91, `iron_fly` -1.10, `filtered_iron_condor` -1.13, `call_butterfly` -1.29, `broken_wing_butterfly` -1.33, vs B&H 0.54. Best single result: † `filtered_iron_condor` on SPY, Sharpe 0.67 vs 0.53 at 2.5% CAGR and 4.8% max drawdown (in-sample fold Sharpe 1.35, out-of-sample 0.90). Without option costs the pmcc, calendar and filtered condor on SPY improve a lot (0.22 to 0.94, 0.25 to 1.09, 0.52 to 0.92), so costs are much of the story; the rest is a thin modelled premium. See the round-three section. |
+| **11. The old skew was not arbitrage-free, and fixing it lowered every put-writing number.** | At low vol a dollar of strike moved the smile so steeply that call and put prices stopped being monotonic in strike (a call spread could mark up to 40% above its width at 6% vol). The smile is now scaled by `min(1, ATM vol / 20%)`, which removes it (test: `vertical_spreads_never_exceed_their_width`). The ATM put-write still matches `^PUT`, but 15-delta puts collect less skew premium: plain `cash_secured_put` median Sharpe fell from 0.71 to 0.59, `vrp_put_write` from 1.18 to 0.45, `wheel` from 0.66 to 0.54. Residual: the smile is still not butterfly-convex beyond about 3 standardised units, so a fly can mark slightly below zero after a large gap. |
 
 Also notable: on the speculative names trend filters do help a little (`macd` MSTR OOS CAGR 27.8% vs 11.6% B&H, Sharpe 0.74 vs 0.45, max DD 59.8% vs 89.3%), `turn_of_month` and `sell_in_may` have no stable edge, and no strategy beat B&H Sharpe on a majority of symbols except the † put-writing one.
 
@@ -41,11 +47,11 @@ Single universe: `--universe tech` (also `index`, `highrisk`, `biotech`, `highvo
 | `--is-years` / `--oos-years` | `3` / `1` | Walk-forward windows |
 | `--threads` | CPU count | Worker threads |
 
-Data is cached in `.beefmaster/cache` (or `$BEEFMASTER_HOME/cache`). The full run took 2 min 41 s on 16 threads with a warm cache (about 28,500 backtests); the first run also downloads 90 symbols from Yahoo. Yahoo data moves every day, so a rerun changes the last digits.
+Data is cached in `.beefmaster/cache` (or `$BEEFMASTER_HOME/cache`). The full run took about 13 minutes on 16 threads with a warm cache (about 121,000 backtests in 1,286 jobs); the first run also downloads about 128 symbols from Yahoo. Yahoo data moves every day, so a rerun changes the last digits.
 
 ## Method
 
-**Data.** Keyless Yahoo daily bars via `bm_data::Yahoo`, `2000-01-01` to `2026-12-08`, 90 symbols (65 high-volume candidates, the four listed universes, `^VIX`, `^IRX`, `AGG` and the asset-allocation ETFs), no download failures (`docs/lab/data_gaps.csv`). OHLC are split- and dividend-adjusted by the engine. Signals are computed at the close of day t and filled at the open of t+1.
+**Data.** Keyless Yahoo daily bars via `bm_data::Yahoo`, `2000-01-01` to `2026-12-08`, about 128 series (the 65 high-volume candidates, the listed universes, 50 large caps, 12 pair ETFs, `^VIX3M`, `^PUT`, `^VIX`, `^IRX`, `AGG` and the asset-allocation ETFs), no download failures (`docs/lab/data_gaps.csv`). OHLC are split- and dividend-adjusted by the engine. Signals are computed at the close of day t and filled at the open of t+1.
 
 **Universes** (daily bars, longest history Yahoo has; first bar per symbol in `docs/lab/data_summary.csv`):
 
@@ -57,12 +63,14 @@ Data is cached in `.beefmaster/cache` (or `$BEEFMASTER_HOME/cache`). The full ru
 | biotech | XBI, IBB, MRNA, VRTX, REGN, BIIB, CRSP, NVAX, SRPT, BNTX |
 | highvol | top 15 by average dollar volume (below) |
 | assets | the ETFs the multi-asset strategies were designed for (SPY, EFA, IEF, VNQ, GLD, VTI, DBC, AGG, TLT, SHY, nine sector SPDRs) |
+| largecap | 50 liquid US large caps with history from before 2005 (`LARGECAP` in `universe.rs`): basket strategies only (the four factor strategies and the existing basket ones), no single-symbol jobs. Survivors by construction |
+| pairs | EWA/EWC, GLD/SLV, SPY/IWM, XLP/XLU, EFA/EEM, TLT/IEF for `pairs_ratio_reversion` (benchmark: monthly 50/50) |
 
 **How the high-volume 15 were picked.** A hand-made pool of 65 liquid US stocks and ETFs (`HIGHVOL_POOL` in `crates/bm-lab/src/universe.rs`; leveraged, inverse and volatility products are excluded as path-decay instruments) was ranked by mean `close x volume` over the last 60 sessions of Yahoo data. The top 15 (all ranks in `docs/lab/highvol_selection.csv`): SPY ($37.3B/day), NVDA (36.5), QQQ (31.8), MU (25.9), AMD (15.7), AAPL (14.7), TSLA (13.9), META (13.8), MSFT (12.9), AMZN (11.0), GOOGL (10.4), INTC (9.9), AVGO (8.7), IWM (7.0), VOO (6.1). The pool is my list, not an exchange-wide screen, so a name I did not think of could be missing, and ranking by recent volume selects today's most-traded names (a look-ahead into the past).
 
-**Strategies.** Single-symbol equity: `golden_cross`, `macd`, `donchian` (trend), `rsi2`, `bollinger` (mean reversion), `vol_target`, `turn_of_month`, `sell_in_may` (seasonality). Options †: `covered_call`, `cash_secured_put`, `bull_put_spread`, `iron_condor`, `collar`, `protective_put`, `long_straddle`. Multi-asset, one basket per universe: `equal_weight`, `tsmom`, `faber_gtaa`, `risk_parity`, `sector_rotation`, and `dual_momentum` on the basket's two most-traded names plus `AGG` (not the canonical SPY/EFA/AGG, which runs in `assets`). `assets` also runs `sixty_forty` and `permanent_portfolio`. Baskets use two cuts: *core* (members with bars before 2016; highrisk core is therefore only MSTR, SMCI, MARA, and biotech core drops MRNA, CRSP, BNTX) and *all* (every member, so the common history starts when the youngest member listed; few folds, low confidence). `buy_hold` is the benchmark, not a candidate.
+**Strategies.** Single-symbol equity: `golden_cross`, `macd`, `donchian` (trend), `rsi2`, `bollinger` (mean reversion), `vol_target`, `turn_of_month`, `sell_in_may` (seasonality). Options †: `covered_call`, `cash_secured_put`, `bull_put_spread`, `iron_condor`, `collar`, `protective_put`, `long_straddle`. Multi-asset, one basket per universe: `equal_weight`, `tsmom`, `faber_gtaa`, `risk_parity`, `sector_rotation`, and `dual_momentum` on the basket's two most-traded names plus `AGG` (not the canonical SPY/EFA/AGG, which runs in `assets`). `assets` also runs `sixty_forty` and `permanent_portfolio`. Baskets use two cuts: *core* (members with bars before 2016; highrisk core is therefore only MSTR, SMCI, MARA, and biotech core drops MRNA, CRSP, BNTX) and *all* (every member, so the common history starts when the youngest member listed; few folds, low confidence). `buy_hold` is the benchmark, not a candidate. **Round three** (S51-S61, defined-risk spreads, see its section): all eleven run as single-symbol strategies on every optionable symbol. **Round two** (S36-S50, see the next section): single-symbol `ibs_reversion`, `double_sevens`, `keltner_breakout`, `kama_trend`, `trend_ensemble` on all 37 symbols; `vix_term_structure`, `vix_spike_reversion`, `vrp_timing` and † `vrp_put_write` on the four index ETFs only (they read the S&P 500 volatility index); † `wheel` on every optionable symbol; baskets `xs_momentum`, `high52_momentum`, `low_vol_stocks`, `st_reversal` on every basket and on the large-cap universe; `pairs_ratio_reversion` on six pairs. `vix_term_structure` starts when `^VIX3M` does (July 2006), so its out-of-sample window starts in August 2009 (17 folds).
 
-**Grid.** `crates/bm-lab/src/grid.rs` lists the axes per strategy (3 to 5 values each, always including the catalog default as config 0). Position-sizing knobs (`risk_pct`) stay at their defaults so a config cannot win by simply taking more risk. Orderings the strategies do not validate (fast < slow, exit < entry) are filtered. Spread widths are scaled to the symbol's median price. Configs tried per job: 10 to 145 (column `configs_tried`); 28,475 backtests in total.
+**Grid.** `crates/bm-lab/src/grid.rs` lists the axes per strategy (3 to 5 values each, always including the catalog default as config 0). Position-sizing knobs (`risk_pct`) stay at their defaults so a config cannot win by simply taking more risk. Orderings the strategies do not validate (fast < slow, exit < entry) are filtered. Spread widths for the older spreads are scaled to the symbol's median price; round-three structures use widths as a share of spot. Configs tried per job: 10 to 217 (column `configs_tried`); about 121,000 backtests in total.
 
 **Walk-forward.** Each config is backtested once over the full history. For fold k: pick the config with the best score on a 3-year in-sample window, then keep only that config's returns for the next 1 year, roll forward 1 year, repeat. Stitching the kept windows gives one OOS return series per job, which is what every headline number measures. Histories shorter than 6.5 years get a 6-month warm-up and a 2-year in-sample window; jobs with fewer than 2 folds are skipped (`docs/lab/skipped.csv`: SMCI options, whose split-adjusted price was below the option minimum until 2023). For long histories the first OOS window starts 5 years after the first bar (2-year warm-up plus 3-year in-sample). SPY OOS runs 2005-01 to 2026-12 (22 folds).
 
@@ -70,7 +78,7 @@ Data is cached in `.beefmaster/cache` (or `$BEEFMASTER_HOME/cache`). The full ru
 
 **Costs.** Stock commission 0.5 bp (regulatory-fee stand-in). Slippage per side by liquidity tier: liquid ETFs 2 bp, large caps 3 bp, speculative and small-cap names (COIN, MSTR, PLTR, SMCI, MARA, RIOT, SOFI, RIVN, UPST, AFRM, MRNA, CRSP, NVAX, SRPT, BNTX...) 10 bp; baskets pay the worst member's tier. Options: $0.65 per contract per leg, half-spread of 2.5% / 4% / 8% of mid by the same tiers (floor $0.025). Cash earns `^IRX`.
 
-**Options specifics.** Options strategies only start trading once the (adjusted) underlying price is at least $15, because the engine lists strikes $0.50 apart below $25 and $1 apart above, which is too coarse for delta selection on a cheap stock; this is also why SMCI (price below $15 until 2023) has no options result. Spread widths are fixed dollars in the engine, so they are scaled to the symbol's median price over the traded window; on names that moved 10x (NVDA, TSLA, AMD) the width is wrong at one end of the history. Positions are sized by the strategy's own rule (`risk_pct` 2% of equity at risk per trade for spreads and straddles; fully cash-secured for puts; 100 shares per contract for covered strategies). Because of that sizing, credit-spread CAGR is small by construction: compare their Sharpe, Calmar and drawdown, not their CAGR, with B&H.
+**Options specifics.** Options strategies only start trading once the (adjusted) underlying price is at least $15, because the engine lists strikes $0.50 apart below $25 and $1 apart above, which is too coarse for delta selection on a cheap stock; this is also why SMCI (price below $15 until 2023) has no options result. Spread widths are fixed dollars in the engine, so they are scaled to the symbol's median price over the traded window; on names that moved 10x (NVDA, TSLA, AMD) the width is wrong at one end of the history. Positions are sized by the strategy's own rule (`risk_pct` 2% of equity at risk per trade for the older spreads and straddles, 3% to 10% for round three, a long call-stock substitute 30%; fully cash-secured for puts; 100 shares per contract for covered strategies). Because of that sizing, credit-spread CAGR is small by construction: compare their Sharpe, Calmar and drawdown, not their CAGR, with B&H.
 
 **Benchmark.** Single symbol: B&H of the same symbol over the same OOS windows. Baskets: monthly 1/N of the same symbols (`equal_weight`). The CSV also holds the default-parameter OOS result of every strategy so you can see what the optimiser added.
 
@@ -83,32 +91,218 @@ The first full run produced absurd options numbers (a cash-secured put on SPY co
 1. **Skew blow-up picked absurd strikes** (`optmodel.rs`). The quadratic skew was unbounded in standardised moneyness, so a strike 10+ sigma out on a short expiry got a vol of several hundred percent, delta stopped being monotonic in strike, and the delta search for a "15-delta" 14-day put on SPY returned a strike at 65% of spot (booking about 13% of risked capital per two-week trade, compounding to 10^17). The skew now clamps at +-3 standardised units (`SKEW_X_MAX`). Tests: delta is monotonic in strike across vols and expiries; low-delta strikes stay near the money.
 2. **Hidden margin on covered strategies** (`engine.rs`). Short calls are cash-settled while the shares are kept, so every rally booked a cash loss and the account silently borrowed; protective puts and collars financed premiums the same way. A rally followed by a crash drove equity negative (drawdowns over 100% in dozens of results). The engine now enforces no margin: whenever option flows or settlement leave cash negative, it sells shares at that bar's open (fills) or close (settlement), which is what assignment followed by re-buying leaves. Regression test: a 3x rally then 80% collapse keeps equity positive for covered call, collar and protective put (it fails without the fix). Also, `TradeRecord.ret` for covered-share combos no longer divides by zero risk.
 
-Everything else in the engine is untouched.
+3. **Round three: the smile priced vertical spreads above their width** (`optmodel.rs`). Building the butterflies and spreads exposed that the quadratic smile at low ATM vol gave a call spread a value up to 40% above its width (6% vol, 60 days) and a short-dated iron fly a loss of 1.3x its sized risk with every option cost set to zero. The smile is now multiplied by `min(1, ATM vol / 20%)` (worst remaining slope excess 0.4%, below one cent per dollar of strike). This also cut the premium on 15-delta puts for low-vol names, which is why every put-writing number moved (finding 11). Not fixed: butterfly convexity. Beyond about 3 standardised units the clamp in the smile can make a fly mark slightly below zero, so the defined-risk test for round three allows 3x the sized risk with option costs off. A second, separate effect: the half-spread is a share of mid, so closing deep in-the-money legs early (a stop-out) pays much more than closing near the money, and a stopped-out spread can lose more than its nominal maximum.
+
+Everything else in the engine is untouched (plus: legs can now carry an `extra_days` expiry offset for calendars and diagonals, and `open_combo_physical` from round two).
+
+## Round two: 15 strategies added from the literature (S36-S50)
+
+A literature sweep (verified citations, in `docs/RESEARCH.md` section 1.G) picked strategies with published evidence that fit daily bars, long-only stock or cash, and defined-risk or cash-secured options; each was implemented, unit-tested, given a parameter grid and run through the same walk-forward as everything above. Results are out of sample, after costs, against B&H (single symbols) or 1/N of the same names (baskets).
+
+| Strategy | Evidence | Tested on | OOS Sharpe | Benchmark Sharpe | OOS max drawdown | Benchmark max drawdown | Verdict |
+|---|---|---|---|---|---|---|---|
+| `trend_ensemble` | A: Hurst-Ooi-Pedersen 2017, Moskowitz-Ooi-Pedersen 2012 | 37 symbols (median) | 0.47 | 0.57 | 38.8% | 66.4% | Defensive: Calmar beats B&H on 21 of 37; Sharpe does not |
+| `ibs_reversion` | B: preprint (arXiv 2306.12434) | 37 symbols | 0.38 | 0.57 | 42.3% | 66.4% | Index ETFs only: SPY 0.67 vs 0.53 with drawdown 15.7% vs 55.2% (CAGR 7.2% vs 10.5%) |
+| `double_sevens` | C: practitioner (Connors 2008) | 37 symbols | 0.35 | 0.57 | 43.5% | 66.4% | No edge |
+| `kama_trend` | C: practitioner (Kaufman 1995) | 37 symbols | 0.37 | 0.57 | 57.4% | 66.4% | No edge |
+| `keltner_breakout` | C: practitioner (Keltner 1960) | 37 symbols | 0.24 | 0.57 | 38.2% | 66.4% | Worst of the new ones; SPY 0.04 |
+| `vix_term_structure` | B: Johnson 2017 (variance risk), cash rule is a heuristic | 4 index ETFs, from 2009 | 0.68 | 0.77 | 33.5% | 35.9% | No value: B&H was strong and the drawdown is the same |
+| `vix_spike_reversion` | B: Giot 2005 | 4 index ETFs | 0.34 | 0.52 | 16.7% | 54.3% | Few trades, low return; 0 of 4 beat B&H |
+| `vrp_timing` | A: Bollerslev-Tauchen-Zhou 2009, Carr-Wu 2009 | 4 index ETFs | 0.60 | 0.52 | 39.4% | 54.3% | Modest: 3 of 4 beat B&H Sharpe; QQQ 0.74 vs 0.65 |
+| † `wheel` | C: practitioner; built from Cboe PUT/BXM | 36 symbols | 0.54 | 0.54 | 40.4% | 61.8% | Beats B&H on 15 of 36, below plain `cash_secured_put` (0.59, 28.9%); default parameters 0.62 |
+| † `vrp_put_write` | A for the signal (BTZ 2009), PUT index for the trade | 4 index ETFs | 0.45 | 0.52 | 23.2% | 54.3% | Helps on SPY only (0.72 vs 0.46 plain); worse than plain put-writing elsewhere (median 0.45 vs 0.53) |
+| `xs_momentum` | A: Jegadeesh-Titman 1993 (long leg only) | 50 large caps vs 1/N | 0.66 | 0.66 | 34.8% | 60.5% | Same Sharpe as 1/N, drawdown cut by 40%; tech 0.91 vs 1.04, highvol core 1.05 vs 0.99 |
+| `high52_momentum` | A: George-Hwang 2004 | 50 large caps vs 1/N | 0.67 | 0.66 | 46.8% | 60.5% | Level with 1/N; below it on tech (0.92 vs 1.04) and highvol (0.84 vs 0.99) |
+| `low_vol_stocks` | A: Ang et al. 2006, Baker-Bradley-Wurgler 2011 | 50 large caps vs 1/N | 0.57 | 0.66 | 35.6% | 60.5% | Lower drawdown, lower return; best on the young high-risk names (3 folds, low confidence) |
+| `st_reversal` | A: Lehmann 1990, Jegadeesh 1990 | 50 large caps vs 1/N | 0.45 | 0.66 | 60.1% | 60.5% | Fails after costs on every basket (negative CAGR on the young-ticker highrisk and biotech baskets) |
+| `pairs_ratio_reversion` | A for the short-leg version (Gatev et al. 2006); long-only is weak | 6 ETF pairs vs 50/50 | 0.15 to 0.40 | 0.17 to 0.55 | 22% to 45% | 37% to 63% | Beats 50/50 on Sharpe only for GLD/SLV (0.28 vs 0.17); cuts drawdown on EWA/EWC (34% vs 63%) |
+
+Evidence classes: A = peer-reviewed journal; B = single paper or preprint, partial support; C = practitioner rule with no independent test. Notes:
+
+- **What changed in the engine.** `^VIX3M` is a new auxiliary series (strategies declare it in `optional_symbols`, so the app fetches it). The `wheel` needed real delivery: a lone short put or call opened with `open_combo_physical` settles by delivering 100 shares at the strike (put) or selling them at the strike (call) instead of cash-settling; every other options strategy still cash-settles. Tests: delivery in whole lots, no negative cash through a 5-year chop, the wheel cycle (put assigned, calls written, shares called away).
+- **Defaults changed (one).** `wheel`: `put_delta` 0.2 to 0.15 and `above_basis` 1 to 0. The 15-delta put won most walk-forward selections (the same finding as plain put-writing), and "never write calls below the assigned strike" lost in-sample on most picks. The default-parameter median OOS Sharpe is 0.62, above the walk-forward 0.54, so the defaults were not hurt by the smile fix; caveat: they were chosen from the modal walk-forward picks of the earlier run, so that comparison is mildly in-sample. No other default changed in rounds two or three: nothing beat the current best (`vol_target`, 15-delta `cash_secured_put`) on a broad base, and tuned parameters again rarely beat the defaults.
+- **Same-symbol put-writing comparison (4 index ETFs, OOS Sharpe).** `cash_secured_put`: SPY 0.46, QQQ 0.53, IWM 0.53, DIA 0.54. `vrp_put_write`: SPY 0.72, QQQ 0.53, IWM -0.06, DIA 0.37. `wheel`: SPY 0.48, QQQ 0.51, IWM 0.60, DIA 0.62. The VRP gate helps SPY, where the VIX is the model's own vol input, and hurts IWM, and the gate threshold itself is the most unstable parameter.
+- **Option model check.** `docs/lab/index_check.md` compares the model's at-the-money 30-day SPY put-write with the Cboe PUT index (real SPX option prices) over 2000 to 2026:
+
+| Series | CAGR | Vol | Sharpe | Max drawdown | Total return |
+|---|---|---|---|---|---|
+| `^PUT` (real chains) | 6.8% | 15.6% | 0.38 | 37.1% | 489% |
+| Model (synthetic prices, our costs) | 6.5% | 13.1% | 0.40 | 37.4% | 451% |
+| SPY buy and hold | 8.1% | 19.3% | 0.40 | 55.2% | 707% |
+
+The aggregate matches, which supports the premium level; it says nothing about 15-delta strikes (skew) or single stocks (1.1 x realised vol), where the results stay hypotheses. Yahoo has no `^BXM` bars, so the covered-call side could not be checked.
+- **Rejected after research** (reasons in `docs/RESEARCH.md` 1.G): overnight drift (trades every day; the engine fills only at the open and costs eat the edge), residual momentum (needs a factor model), quality (needs fundamentals), long-short betting-against-beta (shorting, leverage), Faber 10-month SMA and Moreira-Muir volatility targeting (already `faber_gtaa`, `vol_target`), Halloween and turn-of-month (already `sell_in_may`, `turn_of_month`), RSI(2) (already `rsi2`). Iron condors, flies and calendars were first rejected here for lack of a skew and term-structure model and were then built in round three with that limit stated.
+
+## Round three: defined-risk option spreads (S51-S61)
+
+Scope from the user: weight the lab toward option spreads and maximise out-of-sample Sharpe, with defined-risk, cash-secured or covered positions only, no margin and no shorting. Eleven structures were added in `crates/bm-backtest/src/strategies/spreads.rs` (sources in `docs/RESEARCH.md` 1.H), each with a parameter grid of 54 to 217 configs (delta, width as a share of spot, DTE ladder 14 to 60, profit target, trend filter, a vol-rank cap), run on every optionable symbol of the five single-symbol universes through the same walk-forward as everything else. Costs are the engine's: $0.65 per contract per leg and a half-spread of 2.5%/4%/8% of mid by liquidity tier. † Every number here uses synthetic option prices.
+
+| Id | Structure | Entry gate | Exit |
+|---|---|---|---|
+| `trend_put_spread` | Bull put credit spread, delta and width searched | Close above SMA(n), 20-day vol rank below a cap, optional ladder of staggered positions | Profit target, 2x stop, time exit |
+| `call_debit_spread` | Buy 0.5-0.65 delta call, sell 0.2-0.3 delta call | Same gates | Profit target, stop, time exit |
+| `filtered_iron_condor` | Put and call credit spreads, wings 3-8% of spot | Vol rank inside a window; optional distance to SMA50 | 50-75% of credit, 2x stop, 21 DTE |
+| `iron_fly` | Short ATM straddle, wings 3-8% of spot | Vol-rank cap, optional trend | 25-50% of credit, 14 DTE |
+| `call_butterfly` | Long call butterfly, body at or above spot | Optional trend | Profit target, time exit |
+| `broken_wing_butterfly` | Put BWB, far wing 1.5x to 3x the near wing | Trend, vol rank | Profit target, stop, 21 DTE |
+| `jade_lizard` | Cash-secured put + short call spread, fully collateralised | Optional trend, vol rank | Profit target, time exit |
+| `pmcc` | Diagonal: long 0.7-0.9 delta call 90-240 days out, short 0.2-0.3 delta front call | Close above SMA | Profit target, stop, back leg sold at the model bid at front expiry |
+| `calendar_spread` | ATM call: sell front, buy 14-60 days later | Vol-rank cap | Profit target, 3 DTE |
+| `vol_regime_spreads` | Uptrend: call debit spread if vol rank low, put credit spread if middling, cash if high | Vol rank, trend | Same as its components |
+| `leaps_trend_call` | Long 0.7-0.9 delta call 90-240 DTE (stock substitute) | Close above SMA(100-200) | Trend break or 30-60 DTE |
+
+The vol rank is where today's 20-day realised vol sits among the last 252 days (0 to 1). It stands in for IV rank because the synthetic IV is a multiple of realised vol; for SPY with a VIX series it is a close proxy.
+
+### Result: all 36 optionable symbols
+
+In-sample (IS) is the 3-year selection window's Sharpe of the config the optimiser picked, averaged over folds; out-of-sample (OOS) is the following year, averaged the same way ("fold mean"), and the stitched series Sharpe is the number used everywhere else in this document. Medians over symbols.
+
+| Structure | Symbols | In-sample Sharpe (fold mean) | Out-of-sample Sharpe (fold mean) | Out-of-sample Sharpe (stitched) | B&H Sharpe | Beats B&H | OOS Sharpe above 0.3 | OOS MaxDD | B&H MaxDD | Most common walk-forward pick |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `leaps_trend_call` † | 36 | 0.41 | -0.14 | 0.21 | 0.54 | 2/36 | 12/36 | 82.6% | 61.8% | `close_dte=30;delta=0.7;dte=90;trend=100` |
+| `jade_lizard` † | 36 | 0.80 | 0.31 | 0.14 | 0.54 | 3/36 | 12/36 | 38.3% | 61.8% | `call_delta=0.15;delta=0.35;dte=45;profit_take=0.75;trend=0;width_pct=0.02` |
+| `pmcc` † | 36 | 0.33 | -0.20 | -0.17 | 0.54 | 0/36 | 2/36 | 25.7% | 61.8% | `dte=45;long_delta=0.7;long_dte=240;short_delta=0.2;trend=0` |
+| `call_debit_spread` † | 36 | 0.13 | -0.50 | -0.30 | 0.54 | 0/36 | 0/36 | 30.5% | 61.8% | `dte=60;long_delta=0.65;max_vol_rank=0.6;profit_take=1;short_delta=0.2;trend=0` |
+| `vol_regime_spreads` † | 36 | -0.10 | -0.50 | -0.54 | 0.54 | 0/36 | 0/36 | 29.9% | 61.8% | `delta=0.2;dte=45;hi_rank=0.7;lo_rank=0.2;trend=0;width_pct=0.06` |
+| `calendar_spread` † | 36 | -0.09 | -0.68 | -0.65 | 0.54 | 0/36 | 0/36 | 23.1% | 61.8% | `back_extra=60;dte=30;max_vol_rank=0.4;profit_take=0.5;trend=0` |
+| `trend_put_spread` † | 36 | -0.11 | -0.68 | -0.91 | 0.54 | 0/36 | 0/36 | 22.6% | 61.8% | `delta=0.15;dte=45;max_vol_rank=1;profit_take=0.75;trend=0;width_pct=0.06` |
+| `iron_fly` † | 36 | -0.50 | -0.75 | -1.10 | 0.54 | 0/36 | 0/36 | 50.8% | 61.8% | `dte=14;max_vol_rank=0.5;profit_take=0.25;trend=100;width_pct=0.08` |
+| `filtered_iron_condor` † | 36 | -0.34 | -0.67 | -1.13 | 0.54 | 1/36 | 1/36 | 18.2% | 61.8% | `delta=0.07;dte=30;max_vol_rank=1;min_vol_rank=0.3;profit_take=0.75;width_pct=0.08` |
+| `call_butterfly` † | 36 | -0.78 | -1.23 | -1.29 | 0.54 | 0/36 | 0/36 | 65.3% | 61.8% | `center_pct=0.02;dte=45;profit_take=0.5;trend=100;width_pct=0.02` |
+| `broken_wing_butterfly` † | 36 | -0.56 | -0.73 | -1.33 | 0.54 | 0/36 | 0/36 | 56.0% | 61.8% | `delta=0.2;dte=30;profit_take=0.5;trend=0;wide_mult=1.5;width_pct=0.02` |
+
+Reference rows, same columns:
+
+| Structure | Symbols | In-sample Sharpe (fold mean) | Out-of-sample Sharpe (fold mean) | Out-of-sample Sharpe (stitched) | B&H Sharpe | Beats B&H | OOS Sharpe above 0.3 | OOS MaxDD | B&H MaxDD | Most common walk-forward pick |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `cash_secured_put` † | 36 | 1.38 | 1.21 | 0.59 | 0.54 | 19/36 | 32/36 | 28.9% | 61.8% | `delta=0.15;dte=45` |
+| `wheel` † | 36 | 1.26 | 1.08 | 0.54 | 0.54 | 15/36 | 29/36 | 40.4% | 61.8% | `above_basis=0;call_delta=0.4;dte=45;put_delta=0.15` |
+| `iron_condor` † | 36 | -0.71 | -1.17 | -1.16 | 0.54 | 0/36 | 0/36 | 16.2% | 61.8% | `close_dte=7;delta=0.1;dte=60;profit_take=0.75;stop_mult=0;width=1` |
+| `bull_put_spread` † | 36 | -0.22 | -0.80 | -0.92 | 0.54 | 0/36 | 0/36 | 7.4% | 61.8% | `close_dte=7;delta=0.2;dte=60;profit_take=0.75;stop_mult=0;width=1` |
+
+How to read it:
+
+- **In-sample Sharpe is above out-of-sample Sharpe for every structure, by 0.2 to 0.6** (`trend_put_spread` 0.57, `jade_lizard` 0.49, `calendar_spread` 0.59, `pmcc` 0.53, `broken_wing_butterfly` 0.17). The in-sample ranking broadly tracks the out-of-sample one, so the search mostly finds which structure is bad, not a good setting of a bad structure.
+- **Nothing beats buy-and-hold on Sharpe on a majority of symbols**; the best of the eleven is 3/36 (`jade_lizard`). Eight of them have a smaller median drawdown than B&H's 61.8% (18% to 38%); `iron_fly`, `broken_wing_butterfly` and `call_butterfly` (51% to 65%) and `leaps_trend_call` (82.6%) do not.
+- **Tuning helps only because the defaults are poor.** The walk-forward pick beats the catalog default on 26 to 35 of 36 symbols for the weak structures, but the picks are still negative: `trend_put_spread` -2.47 (default) to -0.91, `calendar_spread` -1.80 to -0.65, `call_debit_spread` -0.83 to -0.30. Compare plain put-writing, where the default (0.71) beats the pick (0.59).
+
+#### Index ETFs only (SPY, QQQ, IWM, DIA)
+
+| Structure | In-sample Sharpe (fold mean) | OOS Sharpe (fold mean) | OOS Sharpe (stitched) | B&H Sharpe | OOS MaxDD | B&H MaxDD |
+|---|---|---|---|---|---|---|
+| `wheel` † | 1.78 | 1.99 | 0.56 | 0.52 | 32.6% | 54.3% |
+| `cash_secured_put` † | 1.96 | 1.90 | 0.53 | 0.52 | 28.6% | 54.3% |
+| `leaps_trend_call` † | 0.63 | 0.23 | 0.41 | 0.52 | 69.9% | 54.3% |
+| `pmcc` † | 0.65 | 0.27 | 0.19 | 0.52 | 19.3% | 54.3% |
+| `call_debit_spread` † | 0.49 | 0.02 | 0.12 | 0.52 | 22.4% | 54.3% |
+| `jade_lizard` † | 1.15 | 0.43 | 0.10 | 0.52 | 34.7% | 54.3% |
+| `vol_regime_spreads` † | 0.31 | -0.25 | -0.09 | 0.52 | 24.3% | 54.3% |
+| `bull_put_spread` † | 0.29 | 0.04 | -0.15 | 0.52 | 5.9% | 54.3% |
+| `calendar_spread` † | 0.12 | -0.25 | -0.29 | 0.52 | 24.6% | 54.3% |
+| `trend_put_spread` † | 0.29 | -0.21 | -0.44 | 0.52 | 17.1% | 54.3% |
+| `filtered_iron_condor` † | 0.03 | -0.39 | -0.54 | 0.52 | 12.0% | 54.3% |
+| `iron_condor` † | 0.03 | -0.58 | -0.64 | 0.52 | 17.0% | 54.3% |
+| `iron_fly` † | -0.03 | -0.67 | -0.87 | 0.52 | 56.3% | 54.3% |
+| `call_butterfly` † | -0.09 | -0.70 | -0.97 | 0.52 | 57.8% | 54.3% |
+| `broken_wing_butterfly` † | -0.44 | -0.55 | -1.18 | 0.52 | 56.5% | 54.3% |
+
+#### Best single symbols (round-three structures only)
+
+| Structure | Symbol | Folds | In-sample Sharpe (fold mean) | OOS Sharpe (fold mean) | OOS Sharpe (stitched) | B&H Sharpe | OOS CAGR | OOS MaxDD | B&H MaxDD | Pick |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `leaps_trend_call` † | AVGO | 7 | 0.69 | 0.59 | 0.74 | 0.96 | 33.6% | 62.1% | 48.3% | `close_dte=30;delta=0.7;dte=90;trend=100` |
+| `leaps_trend_call` † | VOO | 11 | 0.88 | 0.59 | 0.70 | 0.76 | 26.6% | 63.9% | 34.0% | `close_dte=60;delta=0.7;dte=150;trend=200` |
+| `jade_lizard` † | NVDA | 3 | 0.94 | 0.84 | 0.67 | 0.58 | 21.2% | 37.1% | 47.5% | `call_delta=0.15;delta=0.35;dte=30;profit_take=0.75;trend=0;width_pct=0.02` |
+| `filtered_iron_condor` † | SPY | 22 | 1.35 | 0.90 | 0.67 | 0.53 | 2.5% | 4.8% | 55.2% | `delta=0.07;dte=30;max_vol_rank=1;min_vol_rank=0;profit_take=0.75;width_pct=0.08` |
+| `jade_lizard` † | AMZN | 10 | 1.19 | 0.72 | 0.67 | 0.67 | 9.0% | 16.7% | 56.1% | `call_delta=0.15;delta=0.35;dte=45;profit_take=0.75;trend=0;width_pct=0.02` |
+| `jade_lizard` † | PLTR | 4 | 1.00 | 0.64 | 0.65 | 1.54 | 17.4% | 26.2% | 48.2% | `call_delta=0.15;delta=0.35;dte=45;profit_take=0.75;trend=100;width_pct=0.04` |
+| `jade_lizard` † | AVGO | 7 | 1.04 | 0.79 | 0.65 | 0.96 | 13.5% | 38.9% | 48.3% | `call_delta=0.3;delta=0.25;dte=14;profit_take=0.75;trend=100;width_pct=0.02` |
+| `jade_lizard` † | BNTX | 3 | 1.04 | 0.92 | 0.62 | 0.04 | 13.1% | 21.5% | 33.9% | `call_delta=0.15;delta=0.15;dte=14;profit_take=0.75;trend=0;width_pct=0.04` |
+
+Each row is the best of about 100 configs on one symbol, so it is an upper bound. Only the SPY `filtered_iron_condor` row also passes the lab's robustness gates (8+ folds, 30+ trades, profitable folds): it makes 2.5% a year with a 4.8% maximum drawdown, i.e. it is a small cash-plus position, not a return engine.
+
+#### Why they lose
+
+An in-sample illustration on SPY only (2000 to 2026, one configuration per structure, the most common walk-forward pick; not out-of-sample, shown to separate costs from the premium itself):
+
+| Structure (SPY) | Sharpe with costs | Sharpe with no option costs | CAGR with / without | Trades |
+|---|---|---|---|---|
+| `cash_secured_put` (15-delta, 45 DTE) | 0.51 | 0.50 | 5.9% / 5.9% | 201 |
+| `bull_put_spread` | -3.18 | -0.49 | -1.3% / 1.5% | 635 / 485 |
+| `trend_put_spread` | -1.81 | -1.04 | -0.6% / 0.4% | 473 / 393 |
+| `iron_condor` | -0.59 | -0.42 | 1.2% / 1.4% | 185 |
+| `filtered_iron_condor` | 0.52 | 0.92 | 2.4% / 2.8% | 294 |
+| `iron_fly` | -0.19 | 0.17 | 1.2% / 2.5% | 415 |
+| `jade_lizard` | 0.48 | 0.39 | 6.9% / 6.0% | 244 |
+| `call_debit_spread` | -0.11 | 0.12 | 0.9% / 2.6% | 167 |
+| `pmcc` | 0.22 | 0.94 | 3.2% / 8.1% | 233 |
+| `calendar_spread` | 0.25 | 1.09 | 2.9% / 6.2% | 195 |
+| `leaps_trend_call` | 0.38 | 0.70 | 9.3% / 22.4% | 219 |
+
+1. **The modelled premium is thin.** Single-name implied vol is 1.1 x realised and SPY's is 0.9 x VIX, so the volatility risk premium is about 10%, and the smile is flat in the quiet regimes where condors and credit spreads are entered. A defined-risk credit spread sized to 5% of equity at risk therefore earns 0.4% to 2.8% a year gross on SPY.
+2. **Costs take the rest.** Four legs in and out cost $5.20 of commission plus half-spreads on every leg against credits of about $40 to $110 per unit in the cases checked; the diagonal and calendar pay a spread on the back leg every cycle. Costs cut the diagonal's Sharpe from 0.94 to 0.22 and the calendar's from 1.09 to 0.25.
+3. **Debit structures pay theta with no edge.** Call debit spreads, butterflies and calendars profit only if the stock moves the right amount; the synthetic model has no mispricing for them to harvest (the calendar has no term structure at all), so what is left is the cost of holding them.
+4. **What earns money here is long equity exposure.** `cash_secured_put` and the wheel are partly invested long positions with premium on top, and their Sharpe lands at buy-and-hold's (0.59 and 0.54 vs 0.54). `leaps_trend_call` is the same exposure levered, with an 82.6% median drawdown. The spreads that cap both the risk and the exposure cannot earn that, and cash earns about 2%.
+
+#### Limits to keep in mind
+
+- All of this is the synthetic model. Real chains would differ in three ways that matter here: real VRP is larger at high vol and in the index than the 10% modelled, real skew is steeper and carries more credit on the put side, and real calendars and diagonals earn or lose on term structure and vol-of-vol, which the model does not have. A real-chain test could move any of these results. What the lab shows is that, with the premium the model has and ordinary retail costs, spread structure alone does not produce edge.
+- The smile is arbitrage-free for vertical spreads (tested) but not for butterflies in 3-sigma gaps, and early exits of deep in-the-money legs pay a proportional half-spread (finding 11, engine fix 3).
+- The `pmcc` closes its diagonal at each front expiry, so every cycle re-buys the back leg; a version that keeps the LEAPS and only rolls the short call would pay less friction, but the engine does not support a short call covered by a separate long-call combo without margin.
+- Defined risk is by construction (the engine sizes each trade from its worst-case loss). With option costs on, a stop-out can lose more than the nominal maximum (see engine fix 3), so treat `risk_pct` as the target, not a hard cap.
+
+#### Best configuration per structure
+
+None of the eleven clears the bar for a catalog default change: none beats the current best (`vol_target`, 15-delta `cash_secured_put`) on a broad base, so all eleven keep their documented defaults and all are marked "do not give the agents". The most common walk-forward pick is in the last column of the table above, for anyone who wants a starting point. The only one with a defensible config:
+
+- `filtered_iron_condor` on SPY: 7-delta short strikes, wings 8% of spot, 30 DTE, close at 75% of the credit, no vol-rank floor or cap. In-sample fold Sharpe 1.35, out-of-sample 0.90 (stitched 0.67), 2.5% CAGR, 4.8% maximum drawdown, one symbol, 22 folds. The most common pick covered only 18% of folds, so treat the exact strikes as one of several similar settings.
 
 ## Results
 
 Sharpe-selected walk-forward, 3-year in-sample / 1-year out-of-sample. † = synthetic option prices. "Beats defaults" counts symbols where the walk-forward pick had a higher OOS Sharpe than the untouched catalog parameters.
 
-### All strategies, all 37 symbols
+### All strategies
 
+"Symbols" is how many symbols the strategy ran on: 36 or 37 for the single-symbol strategies, 4 for the volatility-index ones (index ETFs only). Medians are across those symbols, so rows with 4 symbols are not comparable with rows with 37; compare them with the four-ETF rows of the index universe below.
 
 | # | Strategy | Symbols | OOS Sharpe | B&H Sharpe | Median ΔSharpe | OOS Sharpe (Calmar-selected) | Default-params Sharpe | OOS MaxDD | B&H MaxDD | Beats B&H Sharpe | Beats B&H Calmar | Beats defaults |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| 1 | cash_secured_put † | 36 | 0.71 | 0.54 | +0.10 | 0.70 | 0.63 | 29.2% | 61.8% | 24/36 | 27/36 | 22/36 |
-| 2 | vol_target | 37 | 0.55 | 0.57 | -0.05 | 0.49 | 0.55 | 30.0% | 66.4% | 15/37 | 24/37 | 17/37 |
-| 3 | golden_cross | 37 | 0.43 | 0.57 | -0.13 | 0.44 | 0.49 | 55.6% | 66.4% | 7/37 | 17/37 | 19/37 |
-| 4 | covered_call † | 36 | 0.39 | 0.54 | -0.14 | 0.34 | 0.39 | 35.0% | 61.8% | 5/36 | 14/36 | 16/36 |
-| 5 | sell_in_may | 37 | 0.37 | 0.57 | -0.26 | 0.36 | 0.40 | 66.0% | 66.4% | 3/37 | 6/37 | 16/37 |
-| 6 | turn_of_month | 37 | 0.32 | 0.57 | -0.26 | 0.27 | 0.29 | 54.2% | 66.4% | 5/37 | 12/37 | 21/37 |
-| 7 | macd | 37 | 0.30 | 0.57 | -0.28 | 0.31 | 0.37 | 52.0% | 66.4% | 6/37 | 9/37 | 13/37 |
-| 8 | protective_put † | 36 | 0.27 | 0.54 | -0.30 | 0.29 | 0.18 | 46.2% | 61.8% | 0/36 | 6/36 | 24/36 |
-| 9 | rsi2 | 37 | 0.29 | 0.57 | -0.30 | 0.28 | 0.33 | 34.2% | 66.4% | 3/37 | 13/37 | 14/37 |
-| 10 | donchian | 37 | 0.29 | 0.57 | -0.31 | 0.26 | 0.31 | 16.4% | 66.4% | 2/37 | 22/37 | 15/37 |
-| 11 | collar † | 36 | 0.11 | 0.54 | -0.39 | 0.09 | 0.18 | 33.4% | 61.8% | 0/36 | 6/36 | 16/36 |
-| 12 | long_straddle † | 36 | 0.15 | 0.54 | -0.40 | 0.09 | 0.07 | 6.7% | 61.8% | 3/36 | 24/36 | 22/36 |
-| 13 | bollinger | 37 | 0.13 | 0.57 | -0.41 | 0.13 | 0.13 | 26.9% | 66.4% | 1/37 | 11/37 | 19/37 |
-| 14 | bull_put_spread † | 36 | -0.94 | 0.54 | -1.43 | -0.78 | -2.57 | 8.1% | 61.8% | 0/36 | 11/36 | 30/36 |
-| 15 | iron_condor † | 36 | -1.12 | 0.54 | -1.69 | -1.15 | -2.26 | 15.1% | 61.8% | 0/36 | 7/36 | 33/36 |
+| 1 | vrp_timing | 4 | 0.60 | 0.52 | +0.08 | 0.61 | 0.57 | 39.4% | 54.3% | 3/4 | 3/4 | 4/4 |
+| 2 | cash_secured_put † | 36 | 0.59 | 0.54 | +0.03 | 0.59 | 0.71 | 28.9% | 61.8% | 19/36 | 25/36 | 14/36 |
+| 3 | wheel † | 36 | 0.54 | 0.54 | -0.02 | 0.58 | 0.62 | 40.4% | 61.8% | 15/36 | 21/36 | 18/36 |
+| 4 | vol_target | 37 | 0.55 | 0.57 | -0.05 | 0.49 | 0.55 | 30.0% | 66.4% | 15/37 | 24/37 | 17/37 |
+| 5 | trend_ensemble | 37 | 0.47 | 0.57 | -0.11 | 0.50 | 0.45 | 38.8% | 66.4% | 6/37 | 21/37 | 17/37 |
+| 6 | covered_call † | 36 | 0.45 | 0.54 | -0.12 | 0.35 | 0.39 | 35.0% | 61.8% | 4/36 | 14/36 | 17/36 |
+| 7 | vrp_put_write † | 4 | 0.45 | 0.52 | -0.13 | 0.46 | 0.42 | 23.2% | 54.3% | 1/4 | 1/4 | 2/4 |
+| 8 | golden_cross | 37 | 0.43 | 0.57 | -0.13 | 0.44 | 0.49 | 55.6% | 66.4% | 7/37 | 17/37 | 19/37 |
+| 9 | vix_term_structure | 4 | 0.68 | 0.77 | -0.14 | 0.70 | 0.64 | 33.5% | 35.9% | 0/4 | 1/4 | 3/4 |
+| 10 | kama_trend | 37 | 0.37 | 0.57 | -0.22 | 0.34 | 0.25 | 57.4% | 66.4% | 3/37 | 8/37 | 24/37 |
+| 11 | ibs_reversion | 37 | 0.38 | 0.57 | -0.22 | 0.37 | 0.45 | 42.3% | 66.4% | 8/37 | 16/37 | 20/37 |
+| 12 | vix_spike_reversion | 4 | 0.34 | 0.52 | -0.24 | 0.37 | 0.19 | 16.7% | 54.3% | 0/4 | 2/4 | 3/4 |
+| 13 | double_sevens | 37 | 0.35 | 0.57 | -0.25 | 0.35 | 0.40 | 43.5% | 66.4% | 5/37 | 12/37 | 18/37 |
+| 14 | sell_in_may | 37 | 0.37 | 0.57 | -0.26 | 0.36 | 0.40 | 66.0% | 66.4% | 3/37 | 6/37 | 16/37 |
+| 15 | turn_of_month | 37 | 0.32 | 0.57 | -0.26 | 0.27 | 0.29 | 54.2% | 66.4% | 5/37 | 12/37 | 21/37 |
+| 16 | protective_put † | 36 | 0.30 | 0.54 | -0.27 | 0.31 | 0.22 | 46.2% | 61.8% | 0/36 | 5/36 | 21/36 |
+| 17 | macd | 37 | 0.30 | 0.57 | -0.28 | 0.31 | 0.37 | 52.0% | 66.4% | 6/37 | 9/37 | 13/37 |
+| 18 | rsi2 | 37 | 0.29 | 0.57 | -0.30 | 0.28 | 0.33 | 34.2% | 66.4% | 3/37 | 13/37 | 14/37 |
+| 19 | donchian | 37 | 0.29 | 0.57 | -0.31 | 0.26 | 0.31 | 16.4% | 66.4% | 2/37 | 22/37 | 15/37 |
+| 20 | collar † | 36 | 0.11 | 0.54 | -0.36 | 0.10 | 0.19 | 33.6% | 61.8% | 0/36 | 5/36 | 15/36 |
+| 21 | keltner_breakout | 37 | 0.24 | 0.57 | -0.37 | 0.24 | 0.32 | 38.2% | 66.4% | 3/37 | 8/37 | 16/37 |
+| 22 | leaps_trend_call † | 36 | 0.21 | 0.54 | -0.37 | 0.15 | 0.20 | 82.6% | 61.8% | 2/36 | 3/36 | 20/36 |
+| 23 | long_straddle † | 36 | 0.12 | 0.54 | -0.40 | 0.09 | 0.06 | 6.8% | 61.8% | 3/36 | 22/36 | 24/36 |
+| 24 | bollinger | 37 | 0.13 | 0.57 | -0.41 | 0.13 | 0.13 | 26.9% | 66.4% | 1/37 | 11/37 | 19/37 |
+| 25 | jade_lizard † | 36 | 0.14 | 0.54 | -0.43 | 0.12 | -0.15 | 38.3% | 61.8% | 3/36 | 9/36 | 29/36 |
+| 26 | pmcc † | 36 | -0.17 | 0.54 | -0.73 | -0.14 | -0.36 | 25.7% | 61.8% | 0/36 | 11/36 | 26/36 |
+| 27 | call_debit_spread † | 36 | -0.30 | 0.54 | -0.95 | -0.33 | -0.83 | 30.5% | 61.8% | 0/36 | 1/36 | 34/36 |
+| 28 | vol_regime_spreads † | 36 | -0.54 | 0.54 | -1.03 | -0.54 | -1.20 | 29.9% | 61.8% | 0/36 | 1/36 | 32/36 |
+| 29 | calendar_spread † | 36 | -0.65 | 0.54 | -1.19 | -0.67 | -1.80 | 23.1% | 61.8% | 0/36 | 7/36 | 35/36 |
+| 30 | trend_put_spread † | 36 | -0.91 | 0.54 | -1.50 | -0.87 | -2.47 | 22.6% | 61.8% | 0/36 | 3/36 | 35/36 |
+| 31 | bull_put_spread † | 36 | -0.92 | 0.54 | -1.50 | -0.84 | -1.94 | 7.4% | 61.8% | 0/36 | 13/36 | 30/36 |
+| 32 | iron_fly † | 36 | -1.10 | 0.54 | -1.67 | -1.19 | -1.52 | 50.8% | 61.8% | 0/36 | 2/36 | 26/36 |
+| 33 | filtered_iron_condor † | 36 | -1.13 | 0.54 | -1.74 | -1.27 | -1.86 | 18.2% | 61.8% | 1/36 | 5/36 | 28/36 |
+| 34 | iron_condor † | 36 | -1.16 | 0.54 | -1.75 | -1.15 | -2.26 | 16.2% | 61.8% | 0/36 | 7/36 | 33/36 |
+| 35 | call_butterfly † | 36 | -1.29 | 0.54 | -1.85 | -1.26 | -2.04 | 65.3% | 61.8% | 0/36 | 2/36 | 35/36 |
+| 36 | broken_wing_butterfly † | 36 | -1.33 | 0.54 | -1.91 | -1.66 | -3.02 | 56.0% | 61.8% | 0/36 | 2/36 | 34/36 |
 
 ## Results by universe
 
@@ -120,36 +314,57 @@ Symbols: SPY, QQQ, IWM, DIA
 
 | # | Strategy | Symbols | OOS Sharpe | B&H Sharpe | Default-params Sharpe | OOS CAGR | B&H CAGR | OOS MaxDD | B&H MaxDD | Beats B&H Sharpe | Beats B&H Calmar | Beats defaults |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| 1 | cash_secured_put † | 4 | 0.93 | 0.52 | 0.62 | 9.7% | 10.1% | 26.4% | 54.3% | 4/4 | 4/4 | 4/4 |
-| 2 | vol_target | 4 | 0.59 | 0.52 | 0.61 | 8.3% | 10.1% | 28.4% | 54.3% | 2/4 | 4/4 | 1/4 |
-| 3 | golden_cross | 4 | 0.48 | 0.52 | 0.50 | 7.5% | 10.1% | 31.7% | 54.3% | 1/4 | 3/4 | 2/4 |
-| 4 | rsi2 | 4 | 0.48 | 0.52 | 0.36 | 4.9% | 10.1% | 10.8% | 54.3% | 2/4 | 3/4 | 3/4 |
-| 5 | turn_of_month | 4 | 0.39 | 0.52 | 0.36 | 6.0% | 10.1% | 25.9% | 54.3% | 0/4 | 3/4 | 3/4 |
-| 6 | covered_call † | 4 | 0.36 | 0.52 | 0.38 | 5.5% | 10.1% | 32.2% | 54.3% | 0/4 | 1/4 | 1/4 |
-| 7 | sell_in_may | 4 | 0.32 | 0.52 | 0.40 | 5.7% | 10.1% | 51.0% | 54.3% | 0/4 | 0/4 | 0/4 |
-| 8 | bollinger | 4 | 0.27 | 0.52 | 0.17 | 3.5% | 10.1% | 22.9% | 54.3% | 1/4 | 2/4 | 2/4 |
-| 9 | donchian | 4 | 0.25 | 0.52 | 0.37 | 3.2% | 10.1% | 13.9% | 54.3% | 0/4 | 3/4 | 1/4 |
-| 10 | macd | 4 | 0.23 | 0.52 | 0.37 | 3.6% | 10.1% | 35.0% | 54.3% | 0/4 | 0/4 | 0/4 |
-| 11 | long_straddle † | 4 | 0.22 | 0.52 | 0.07 | 2.5% | 10.1% | 7.6% | 54.3% | 1/4 | 3/4 | 4/4 |
-| 12 | protective_put † | 4 | 0.20 | 0.52 | 0.14 | 3.4% | 10.1% | 38.6% | 54.3% | 0/4 | 0/4 | 3/4 |
-| 13 | collar † | 4 | 0.20 | 0.52 | 0.30 | 3.3% | 10.1% | 29.8% | 54.3% | 0/4 | 1/4 | 1/4 |
-| 14 | bull_put_spread † | 4 | -0.30 | 0.52 | -2.60 | 1.3% | 10.1% | 7.4% | 54.3% | 0/4 | 2/4 | 4/4 |
-| 15 | iron_condor † | 4 | -0.46 | 0.52 | -1.95 | 0.8% | 10.1% | 9.9% | 54.3% | 0/4 | 1/4 | 4/4 |
+| 1 | vix_term_structure | 4 | 0.68 | 0.77 | 0.64 | 9.3% | 13.8% | 33.5% | 35.9% | 0/4 | 1/4 | 3/4 |
+| 2 | ibs_reversion | 4 | 0.61 | 0.52 | 0.45 | 7.2% | 10.1% | 20.4% | 54.3% | 2/4 | 3/4 | 4/4 |
+| 3 | vrp_timing | 4 | 0.60 | 0.52 | 0.57 | 10.2% | 10.1% | 39.4% | 54.3% | 3/4 | 3/4 | 4/4 |
+| 4 | vol_target | 4 | 0.59 | 0.52 | 0.61 | 8.3% | 10.1% | 28.4% | 54.3% | 2/4 | 4/4 | 1/4 |
+| 5 | wheel † | 4 | 0.56 | 0.52 | 0.52 | 7.2% | 10.1% | 32.6% | 54.3% | 2/4 | 3/4 | 3/4 |
+| 6 | cash_secured_put † | 4 | 0.53 | 0.52 | 0.54 | 5.8% | 10.1% | 28.6% | 54.3% | 2/4 | 3/4 | 1/4 |
+| 7 | golden_cross | 4 | 0.48 | 0.52 | 0.50 | 7.5% | 10.1% | 31.7% | 54.3% | 1/4 | 3/4 | 2/4 |
+| 8 | rsi2 | 4 | 0.48 | 0.52 | 0.36 | 4.9% | 10.1% | 10.8% | 54.3% | 2/4 | 3/4 | 3/4 |
+| 9 | vrp_put_write † | 4 | 0.45 | 0.52 | 0.42 | 4.4% | 10.1% | 23.2% | 54.3% | 1/4 | 1/4 | 2/4 |
+| 10 | trend_ensemble | 4 | 0.45 | 0.52 | 0.48 | 5.6% | 10.1% | 19.8% | 54.3% | 0/4 | 4/4 | 2/4 |
+| 11 | covered_call † | 4 | 0.43 | 0.52 | 0.37 | 6.5% | 10.1% | 32.7% | 54.3% | 1/4 | 2/4 | 3/4 |
+| 12 | leaps_trend_call † | 4 | 0.41 | 0.52 | 0.29 | 10.0% | 10.1% | 69.9% | 54.3% | 1/4 | 1/4 | 4/4 |
+| 13 | kama_trend | 4 | 0.40 | 0.52 | 0.16 | 5.9% | 10.1% | 32.1% | 54.3% | 0/4 | 1/4 | 4/4 |
+| 14 | turn_of_month | 4 | 0.39 | 0.52 | 0.36 | 6.0% | 10.1% | 25.9% | 54.3% | 0/4 | 3/4 | 3/4 |
+| 15 | double_sevens | 4 | 0.35 | 0.52 | 0.42 | 5.8% | 10.1% | 37.3% | 54.3% | 1/4 | 1/4 | 1/4 |
+| 16 | vix_spike_reversion | 4 | 0.34 | 0.52 | 0.19 | 4.1% | 10.1% | 16.7% | 54.3% | 0/4 | 2/4 | 3/4 |
+| 17 | protective_put † | 4 | 0.32 | 0.52 | 0.34 | 5.0% | 10.1% | 40.4% | 54.3% | 0/4 | 0/4 | 1/4 |
+| 18 | sell_in_may | 4 | 0.32 | 0.52 | 0.40 | 5.7% | 10.1% | 51.0% | 54.3% | 0/4 | 0/4 | 0/4 |
+| 19 | collar † | 4 | 0.31 | 0.52 | 0.40 | 4.5% | 10.1% | 30.4% | 54.3% | 0/4 | 0/4 | 0/4 |
+| 20 | bollinger | 4 | 0.27 | 0.52 | 0.17 | 3.5% | 10.1% | 22.9% | 54.3% | 1/4 | 2/4 | 2/4 |
+| 21 | donchian | 4 | 0.25 | 0.52 | 0.37 | 3.2% | 10.1% | 13.9% | 54.3% | 0/4 | 3/4 | 1/4 |
+| 22 | macd | 4 | 0.23 | 0.52 | 0.37 | 3.6% | 10.1% | 35.0% | 54.3% | 0/4 | 0/4 | 0/4 |
+| 23 | pmcc † | 4 | 0.19 | 0.52 | 0.02 | 3.1% | 10.1% | 19.3% | 54.3% | 0/4 | 2/4 | 4/4 |
+| 24 | keltner_breakout | 4 | 0.13 | 0.52 | 0.29 | 2.4% | 10.1% | 21.7% | 54.3% | 0/4 | 1/4 | 1/4 |
+| 25 | call_debit_spread † | 4 | 0.12 | 0.52 | -0.42 | 2.5% | 10.1% | 22.4% | 54.3% | 0/4 | 0/4 | 4/4 |
+| 26 | jade_lizard † | 4 | 0.10 | 0.52 | 0.10 | 2.3% | 10.1% | 34.7% | 54.3% | 0/4 | 0/4 | 2/4 |
+| 27 | long_straddle † | 4 | 0.05 | 0.52 | -0.12 | 1.9% | 10.1% | 10.9% | 54.3% | 0/4 | 2/4 | 4/4 |
+| 28 | vol_regime_spreads † | 4 | -0.09 | 0.52 | -0.58 | 1.1% | 10.1% | 24.3% | 54.3% | 0/4 | 0/4 | 4/4 |
+| 29 | bull_put_spread † | 4 | -0.15 | 0.52 | -1.18 | 1.5% | 10.1% | 5.9% | 54.3% | 0/4 | 3/4 | 4/4 |
+| 30 | calendar_spread † | 4 | -0.29 | 0.52 | -1.18 | 0.3% | 10.1% | 24.6% | 54.3% | 0/4 | 1/4 | 4/4 |
+| 31 | trend_put_spread † | 4 | -0.44 | 0.52 | -1.34 | 0.6% | 10.1% | 17.1% | 54.3% | 0/4 | 0/4 | 4/4 |
+| 32 | filtered_iron_condor † | 4 | -0.54 | 0.52 | -2.06 | 1.0% | 10.1% | 12.0% | 54.3% | 1/4 | 1/4 | 4/4 |
+| 33 | iron_condor † | 4 | -0.64 | 0.52 | -2.14 | 0.4% | 10.1% | 17.0% | 54.3% | 0/4 | 1/4 | 4/4 |
+| 34 | iron_fly † | 4 | -0.87 | 0.52 | -1.45 | -2.6% | 10.1% | 56.3% | 54.3% | 0/4 | 0/4 | 4/4 |
+| 35 | call_butterfly † | 4 | -0.97 | 0.52 | -1.86 | -3.0% | 10.1% | 57.8% | 54.3% | 0/4 | 0/4 | 4/4 |
+| 36 | broken_wing_butterfly † | 4 | -1.18 | 0.52 | -2.92 | -2.7% | 10.1% | 56.5% | 54.3% | 0/4 | 0/4 | 4/4 |
 
 #### Best strategy/symbol pairs (selected on sharpe, at least 5 folds)
 
 | Strategy | Symbol | Folds | Configs | OOS Sharpe | B&H Sharpe | OOS CAGR | B&H CAGR | OOS MaxDD | B&H MaxDD | OOS Calmar | B&H Calmar | Beat B&H in folds | Most-chosen config (share of folds) |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| cash_secured_put † | DIA | 22 | 21 | 1.42 | 0.51 | 10.1% | 9.7% | 23.1% | 51.9% | 0.44 | 0.19 | 45.5% | `delta=0.15;dte=14` (36.4%) |
-| cash_secured_put † | QQQ | 22 | 21 | 1.10 | 0.65 | 9.7% | 14.5% | 22.2% | 53.4% | 0.44 | 0.27 | 40.9% | `delta=0.15;dte=14` (31.8%) |
-| long_straddle † | DIA | 22 | 55 | 0.88 | 0.51 | 5.3% | 9.7% | 6.3% | 51.9% | 0.84 | 0.19 | 27.3% | `close_dte=14;dte=60;profit_take=0.5;stop_mult=0.5` (27.3%) |
-| cash_secured_put † | SPY | 22 | 21 | 0.77 | 0.53 | 7.7% | 10.5% | 29.8% | 55.2% | 0.26 | 0.19 | 40.9% | `delta=0.15;dte=30` (40.9%) |
-| cash_secured_put † | IWM | 22 | 21 | 0.75 | 0.39 | 9.7% | 8.6% | 31.8% | 58.6% | 0.31 | 0.15 | 40.9% | `delta=0.15;dte=14` (27.3%) |
+| vrp_timing | QQQ | 22 | 13 | 0.74 | 0.65 | 13.4% | 14.5% | 20.2% | 53.4% | 0.66 | 0.27 | 31.8% | `rv_window=10;smooth=1;w_low=0` (22.7%) |
+| vrp_put_write † | SPY | 22 | 21 | 0.72 | 0.53 | 6.4% | 10.5% | 22.3% | 55.2% | 0.29 | 0.19 | 27.3% | `delta=0.15;dte=14;min_vrp=2` (22.7%) |
+| vix_term_structure | SPY | 17 | 22 | 0.69 | 0.80 | 9.6% | 14.5% | 30.2% | 33.7% | 0.32 | 0.43 | 17.6% | `enter_below=0.9;exit_above=0.95;smooth=1` (35.3%) |
+| vix_term_structure | QQQ | 17 | 22 | 0.68 | 0.90 | 12.0% | 19.4% | 36.8% | 35.1% | 0.33 | 0.55 | 11.8% | `enter_below=0.9;exit_above=0.95;smooth=1` (23.5%) |
+| vix_term_structure | DIA | 17 | 22 | 0.68 | 0.75 | 9.0% | 13.1% | 25.3% | 36.7% | 0.36 | 0.36 | 17.6% | `enter_below=0.9;exit_above=0.95;smooth=1` (29.4%) |
+| filtered_iron_condor † | SPY | 22 | 217 | 0.67 | 0.53 | 2.5% | 10.5% | 4.8% | 55.2% | 0.53 | 0.19 | 18.2% | `delta=0.07;dte=30;max_vol_rank=1;min_vol_rank=0;profit_take=0.75;width_pct=0.08` (18.2%) |
+| ibs_reversion | SPY | 22 | 37 | 0.67 | 0.53 | 7.2% | 10.5% | 15.7% | 55.2% | 0.46 | 0.19 | 18.2% | `ibs_entry=0.1;ibs_exit=0.6;max_days=5;trend=100` (13.6%) |
+| trend_ensemble | QQQ | 22 | 19 | 0.65 | 0.65 | 9.1% | 14.5% | 20.7% | 53.4% | 0.44 | 0.27 | 13.6% | `l1=21;l2=126;l3=252;target_vol=0.12` (18.2%) |
+| ibs_reversion | QQQ | 22 | 37 | 0.65 | 0.65 | 9.6% | 14.5% | 22.8% | 53.4% | 0.42 | 0.27 | 27.3% | `ibs_entry=0.1;ibs_exit=0.8;max_days=10;trend=0` (18.2%) |
 | rsi2 | SPY | 22 | 49 | 0.63 | 0.53 | 5.9% | 10.5% | 10.8% | 55.2% | 0.54 | 0.19 | 27.3% | `exit_sma=5;rsi_entry=15;trend=100` (18.2%) |
-| bollinger | IWM | 22 | 73 | 0.62 | 0.39 | 5.4% | 8.6% | 13.0% | 58.6% | 0.41 | 0.15 | 50.0% | `k=1.5;max_days=10;period=10;trend=100` (13.6%) |
-| vol_target | DIA | 22 | 37 | 0.61 | 0.51 | 8.4% | 9.7% | 24.7% | 51.9% | 0.34 | 0.19 | 22.7% | `band=0.1;lambda=0.94;target_vol=0.1` (13.6%) |
-| vol_target | QQQ | 22 | 37 | 0.59 | 0.65 | 9.3% | 14.5% | 28.9% | 53.4% | 0.32 | 0.27 | 18.2% | `band=0.1;lambda=0.9;target_vol=0.1` (22.7%) |
-| vol_target | SPY | 22 | 37 | 0.58 | 0.53 | 8.3% | 10.5% | 27.9% | 55.2% | 0.30 | 0.19 | 13.6% | `band=0.1;lambda=0.9;target_vol=0.1` (13.6%) |
 
 #### Multi-asset baskets (selected on sharpe)
 
@@ -170,21 +385,38 @@ Symbols: AAPL, MSFT, NVDA, GOOGL, AMZN, META, TSLA, AMD, AVGO, NFLX
 
 | # | Strategy | Symbols | OOS Sharpe | B&H Sharpe | Default-params Sharpe | OOS CAGR | B&H CAGR | OOS MaxDD | B&H MaxDD | Beats B&H Sharpe | Beats B&H Calmar | Beats defaults |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| 1 | vol_target | 10 | 0.67 | 0.75 | 0.71 | 14.0% | 27.4% | 32.1% | 69.4% | 5/10 | 6/10 | 4/10 |
-| 2 | cash_secured_put † | 10 | 0.67 | 0.64 | 0.71 | 10.3% | 21.7% | 33.5% | 57.0% | 6/10 | 4/10 | 4/10 |
-| 3 | golden_cross | 10 | 0.64 | 0.75 | 0.63 | 22.8% | 27.4% | 54.8% | 69.4% | 3/10 | 6/10 | 6/10 |
-| 4 | covered_call † | 10 | 0.53 | 0.64 | 0.55 | 9.3% | 21.7% | 37.0% | 57.0% | 1/10 | 2/10 | 5/10 |
-| 5 | sell_in_may | 10 | 0.49 | 0.75 | 0.46 | 12.5% | 27.4% | 66.3% | 69.4% | 0/10 | 1/10 | 6/10 |
-| 6 | turn_of_month | 10 | 0.47 | 0.75 | 0.48 | 10.7% | 27.4% | 52.4% | 69.4% | 2/10 | 2/10 | 6/10 |
-| 7 | rsi2 | 10 | 0.44 | 0.75 | 0.37 | 7.5% | 27.4% | 40.2% | 69.4% | 1/10 | 2/10 | 5/10 |
-| 8 | macd | 10 | 0.43 | 0.75 | 0.46 | 11.3% | 27.4% | 48.9% | 69.4% | 2/10 | 3/10 | 3/10 |
-| 9 | donchian | 10 | 0.43 | 0.75 | 0.58 | 5.3% | 27.4% | 18.4% | 69.4% | 1/10 | 3/10 | 3/10 |
-| 10 | protective_put † | 10 | 0.41 | 0.64 | 0.36 | 10.3% | 21.7% | 42.9% | 57.0% | 0/10 | 1/10 | 8/10 |
-| 11 | collar † | 10 | 0.32 | 0.64 | 0.28 | 7.2% | 21.7% | 32.8% | 57.0% | 0/10 | 1/10 | 5/10 |
-| 12 | bollinger | 10 | 0.24 | 0.75 | 0.28 | 4.2% | 27.4% | 27.4% | 69.4% | 0/10 | 1/10 | 5/10 |
-| 13 | long_straddle † | 10 | 0.21 | 0.64 | 0.29 | 3.2% | 21.7% | 6.7% | 57.0% | 0/10 | 5/10 | 3/10 |
-| 14 | bull_put_spread † | 10 | -1.01 | 0.64 | -2.69 | -0.1% | 21.7% | 11.0% | 57.0% | 0/10 | 1/10 | 9/10 |
-| 15 | iron_condor † | 10 | -1.46 | 0.64 | -2.63 | -1.4% | 21.7% | 20.5% | 57.0% | 0/10 | 0/10 | 9/10 |
+| 1 | wheel † | 10 | 0.72 | 0.64 | 0.74 | 12.8% | 21.7% | 41.4% | 57.0% | 4/10 | 5/10 | 5/10 |
+| 2 | vol_target | 10 | 0.67 | 0.75 | 0.71 | 14.0% | 27.4% | 32.1% | 69.4% | 5/10 | 6/10 | 4/10 |
+| 3 | trend_ensemble | 10 | 0.64 | 0.75 | 0.67 | 14.1% | 27.4% | 33.7% | 69.4% | 4/10 | 6/10 | 3/10 |
+| 4 | cash_secured_put † | 10 | 0.64 | 0.64 | 0.84 | 10.0% | 21.7% | 33.5% | 57.0% | 5/10 | 4/10 | 5/10 |
+| 5 | golden_cross | 10 | 0.64 | 0.75 | 0.63 | 22.8% | 27.4% | 54.8% | 69.4% | 3/10 | 6/10 | 6/10 |
+| 6 | ibs_reversion | 10 | 0.61 | 0.75 | 0.65 | 13.2% | 27.4% | 40.6% | 69.4% | 2/10 | 5/10 | 3/10 |
+| 7 | kama_trend | 10 | 0.58 | 0.75 | 0.51 | 15.2% | 27.4% | 48.0% | 69.4% | 1/10 | 4/10 | 7/10 |
+| 8 | double_sevens | 10 | 0.51 | 0.75 | 0.52 | 10.1% | 27.4% | 48.4% | 69.4% | 1/10 | 3/10 | 4/10 |
+| 9 | covered_call † | 10 | 0.50 | 0.64 | 0.55 | 10.4% | 21.7% | 37.0% | 57.0% | 0/10 | 2/10 | 4/10 |
+| 10 | sell_in_may | 10 | 0.49 | 0.75 | 0.46 | 12.5% | 27.4% | 66.3% | 69.4% | 0/10 | 1/10 | 6/10 |
+| 11 | turn_of_month | 10 | 0.47 | 0.75 | 0.48 | 10.7% | 27.4% | 52.4% | 69.4% | 2/10 | 2/10 | 6/10 |
+| 12 | rsi2 | 10 | 0.44 | 0.75 | 0.37 | 7.5% | 27.4% | 40.2% | 69.4% | 1/10 | 2/10 | 5/10 |
+| 13 | macd | 10 | 0.43 | 0.75 | 0.46 | 11.3% | 27.4% | 48.9% | 69.4% | 2/10 | 3/10 | 3/10 |
+| 14 | donchian | 10 | 0.43 | 0.75 | 0.58 | 5.3% | 27.4% | 18.4% | 69.4% | 1/10 | 3/10 | 3/10 |
+| 15 | keltner_breakout | 10 | 0.42 | 0.75 | 0.38 | 9.4% | 27.4% | 36.4% | 69.4% | 1/10 | 1/10 | 3/10 |
+| 16 | protective_put † | 10 | 0.41 | 0.64 | 0.36 | 10.6% | 21.7% | 42.9% | 57.0% | 0/10 | 0/10 | 8/10 |
+| 17 | collar † | 10 | 0.33 | 0.64 | 0.29 | 7.3% | 21.7% | 33.8% | 57.0% | 0/10 | 1/10 | 5/10 |
+| 18 | long_straddle † | 10 | 0.29 | 0.64 | 0.32 | 3.6% | 21.7% | 6.8% | 57.0% | 0/10 | 5/10 | 4/10 |
+| 19 | leaps_trend_call † | 10 | 0.29 | 0.64 | 0.38 | 4.6% | 21.7% | 71.1% | 57.0% | 1/10 | 1/10 | 4/10 |
+| 20 | jade_lizard † | 10 | 0.27 | 0.64 | -0.04 | 5.5% | 21.7% | 38.0% | 57.0% | 1/10 | 3/10 | 9/10 |
+| 21 | bollinger | 10 | 0.24 | 0.75 | 0.28 | 4.2% | 27.4% | 27.4% | 69.4% | 0/10 | 1/10 | 5/10 |
+| 22 | pmcc † | 10 | -0.15 | 0.64 | -0.35 | 0.6% | 21.7% | 29.9% | 57.0% | 0/10 | 0/10 | 7/10 |
+| 23 | vol_regime_spreads † | 10 | -0.17 | 0.64 | -1.00 | 0.7% | 21.7% | 26.3% | 57.0% | 0/10 | 1/10 | 9/10 |
+| 24 | call_debit_spread † | 10 | -0.22 | 0.64 | -0.75 | -0.1% | 21.7% | 27.8% | 57.0% | 0/10 | 0/10 | 10/10 |
+| 25 | calendar_spread † | 10 | -0.34 | 0.64 | -1.68 | -0.0% | 21.7% | 27.9% | 57.0% | 0/10 | 0/10 | 9/10 |
+| 26 | trend_put_spread † | 10 | -0.74 | 0.64 | -2.07 | -0.1% | 21.7% | 18.7% | 57.0% | 0/10 | 0/10 | 10/10 |
+| 27 | bull_put_spread † | 10 | -0.93 | 0.64 | -2.69 | 0.2% | 21.7% | 9.7% | 57.0% | 0/10 | 1/10 | 9/10 |
+| 28 | filtered_iron_condor † | 10 | -1.00 | 0.64 | -1.60 | 0.2% | 21.7% | 17.0% | 57.0% | 0/10 | 0/10 | 8/10 |
+| 29 | broken_wing_butterfly † | 10 | -1.35 | 0.64 | -3.20 | -6.3% | 21.7% | 54.3% | 57.0% | 0/10 | 0/10 | 9/10 |
+| 30 | iron_fly † | 10 | -1.40 | 0.64 | -2.14 | -7.1% | 21.7% | 55.4% | 57.0% | 0/10 | 0/10 | 10/10 |
+| 31 | iron_condor † | 10 | -1.43 | 0.64 | -2.58 | -1.5% | 21.7% | 20.0% | 57.0% | 0/10 | 0/10 | 9/10 |
+| 32 | call_butterfly † | 10 | -1.63 | 0.64 | -2.05 | -9.3% | 21.7% | 75.9% | 57.0% | 0/10 | 0/10 | 10/10 |
 
 #### Best strategy/symbol pairs (selected on sharpe, at least 5 folds)
 
@@ -192,25 +424,29 @@ Symbols: AAPL, MSFT, NVDA, GOOGL, AMZN, META, TSLA, AMD, AVGO, NFLX
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | vol_target | AVGO | 12 | 37 | 1.19 | 1.08 | 21.6% | 44.1% | 21.7% | 48.3% | 1.00 | 0.91 | 16.7% | `band=0.25;lambda=0.94;target_vol=0.1` (50.0%) |
 | vol_target | AAPL | 22 | 37 | 1.05 | 0.95 | 18.0% | 31.0% | 29.7% | 60.9% | 0.61 | 0.51 | 18.2% | `band=0.1;lambda=0.9;target_vol=0.1` (13.6%) |
-| cash_secured_put † | AVGO | 7 | 21 | 1.01 | 0.96 | 22.0% | 43.3% | 44.1% | 48.3% | 0.50 | 0.90 | 28.6% | `delta=0.15;dte=30` (28.6%) |
+| cash_secured_put † | AVGO | 7 | 21 | 1.00 | 0.96 | 21.9% | 43.3% | 44.0% | 48.3% | 0.50 | 0.90 | 28.6% | `default` (28.6%) |
+| trend_ensemble | AAPL | 22 | 19 | 0.99 | 0.95 | 16.4% | 31.0% | 34.4% | 60.9% | 0.48 | 0.51 | 22.7% | `l1=21;l2=126;l3=252;target_vol=0.12` (18.2%) |
+| covered_call † | AVGO | 7 | 21 | 0.96 | 0.96 | 23.6% | 43.3% | 37.0% | 48.3% | 0.64 | 0.90 | 28.6% | `delta=0.7;dte=30` (42.9%) |
+| wheel † | AAPL | 12 | 55 | 0.96 | 0.82 | 15.6% | 23.9% | 23.8% | 38.5% | 0.65 | 0.62 | 33.3% | `above_basis=1;call_delta=0.3;dte=30;put_delta=0.15` (16.7%) |
 | macd | AAPL | 22 | 55 | 0.95 | 0.95 | 19.8% | 31.0% | 27.3% | 60.9% | 0.72 | 0.51 | 22.7% | `fast=16;signal=12;slow=35;trend_filter=0` (18.2%) |
-| cash_secured_put † | MSFT | 22 | 21 | 0.95 | 0.62 | 10.0% | 16.0% | 19.1% | 57.9% | 0.52 | 0.28 | 40.9% | `delta=0.15;dte=30` (50.0%) |
 | vol_target | NVDA | 22 | 37 | 0.94 | 0.82 | 20.1% | 35.0% | 34.3% | 85.1% | 0.59 | 0.41 | 31.8% | `band=0.25;lambda=0.9;target_vol=0.15` (13.6%) |
-| covered_call † | AVGO | 7 | 21 | 0.94 | 0.96 | 23.1% | 43.3% | 37.1% | 48.3% | 0.62 | 0.90 | 28.6% | `delta=0.7;dte=30` (42.9%) |
-| cash_secured_put † | AMZN | 10 | 21 | 0.93 | 0.67 | 10.6% | 20.8% | 20.2% | 56.1% | 0.52 | 0.37 | 20.0% | `delta=0.15;dte=30` (40.0%) |
 | golden_cross | AAPL | 22 | 21 | 0.93 | 0.95 | 25.4% | 31.0% | 45.4% | 60.9% | 0.56 | 0.51 | 45.5% | `fast=10;slow=150` (27.3%) |
-| golden_cross | NFLX | 20 | 21 | 0.91 | 0.76 | 33.2% | 30.6% | 54.0% | 82.0% | 0.62 | 0.37 | 20.0% | `fast=20;slow=150` (30.0%) |
+| cash_secured_put † | AMZN | 10 | 21 | 0.92 | 0.67 | 10.5% | 20.8% | 19.6% | 56.1% | 0.54 | 0.37 | 20.0% | `default` (40.0%) |
 
 #### Multi-asset baskets (selected on sharpe)
 
 | Strategy | Basket | Symbols | Folds | Configs | OOS Sharpe | 1/N Sharpe | OOS CAGR | 1/N CAGR | OOS MaxDD | 1/N MaxDD | Most-chosen config |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| sector_rotation | core | AAPL MSFT NVDA GOOGL AMZN META TSLA AMD AVGO NFLX | 10 | 17 | 1.12 | 1.04 | 47.9% | 34.1% | 53.5% | 46.6% | `default` |
-| tsmom | core | AAPL MSFT NVDA GOOGL AMZN META TSLA AMD AVGO NFLX | 10 | 5 | 1.07 | 1.04 | 26.8% | 34.1% | 31.8% | 46.6% | `lookback_months=6` |
-| equal_weight | core | AAPL MSFT NVDA GOOGL AMZN META TSLA AMD AVGO NFLX | 10 | 1 | 1.04 | 1.04 | 34.1% | 34.1% | 46.6% | 46.6% | `default` |
-| faber_gtaa | core | AAPL MSFT NVDA GOOGL AMZN META TSLA AMD AVGO NFLX | 10 | 5 | 1.01 | 1.04 | 25.4% | 34.1% | 30.0% | 46.6% | `lookback_months=12` |
-| risk_parity | core | AAPL MSFT NVDA GOOGL AMZN META TSLA AMD AVGO NFLX | 10 | 5 | 1.01 | 1.04 | 31.1% | 34.1% | 45.4% | 46.6% | `vol_window=20` |
+| sector_rotation | core | AAPL MSFT NVDA GOOGL AMZN META +4 | 10 | 17 | 1.12 | 1.04 | 47.9% | 34.1% | 53.5% | 46.6% | `default` |
+| tsmom | core | AAPL MSFT NVDA GOOGL AMZN META +4 | 10 | 5 | 1.07 | 1.04 | 26.8% | 34.1% | 31.8% | 46.6% | `lookback_months=6` |
+| equal_weight | core | AAPL MSFT NVDA GOOGL AMZN META +4 | 10 | 1 | 1.04 | 1.04 | 34.1% | 34.1% | 46.6% | 46.6% | `default` |
+| faber_gtaa | core | AAPL MSFT NVDA GOOGL AMZN META +4 | 10 | 5 | 1.01 | 1.04 | 25.4% | 34.1% | 30.0% | 46.6% | `lookback_months=12` |
+| risk_parity | core | AAPL MSFT NVDA GOOGL AMZN META +4 | 10 | 5 | 1.01 | 1.04 | 31.1% | 34.1% | 45.4% | 46.6% | `vol_window=20` |
 | dual_momentum | core | NVDA AMD AGG | 18 | 4 | 0.98 | 0.98 | 43.0% | 31.4% | 58.9% | 51.8% | `lookback_months=9` |
+| high52_momentum | core | AAPL MSFT NVDA GOOGL AMZN META +4 | 10 | 7 | 0.92 | 1.04 | 28.3% | 34.1% | 43.0% | 46.6% | `top_frac=0.3;window=126` |
+| xs_momentum | core | AAPL MSFT NVDA GOOGL AMZN META +4 | 10 | 19 | 0.91 | 1.04 | 35.2% | 34.1% | 51.1% | 46.6% | `lookback_months=6;skip_months=1;top_frac=0.2` |
+| low_vol_stocks | core | AAPL MSFT NVDA GOOGL AMZN META +4 | 10 | 10 | 0.89 | 1.04 | 25.1% | 34.1% | 37.8% | 46.6% | `top_frac=0.1;window=60` |
+| st_reversal | core | AAPL MSFT NVDA GOOGL AMZN META +4 | 10 | 49 | 0.51 | 1.04 | 16.1% | 34.1% | 75.5% | 46.6% | `hold=5;lookback=3;top_frac=0.1;trend_filter=0` |
 
 ### highrisk
 
@@ -220,21 +456,38 @@ Symbols: COIN, MSTR, PLTR, SMCI, MARA, RIOT, SOFI, RIVN, UPST, AFRM
 
 | # | Strategy | Symbols | OOS Sharpe | B&H Sharpe | Default-params Sharpe | OOS CAGR | B&H CAGR | OOS MaxDD | B&H MaxDD | Beats B&H Sharpe | Beats B&H Calmar | Beats defaults |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| 1 | cash_secured_put † | 9 | 0.77 | 0.57 | 0.55 | 24.5% | 17.9% | 28.6% | 64.3% | 6/9 | 8/9 | 6/9 |
+| 1 | cash_secured_put † | 9 | 0.77 | 0.57 | 0.77 | 24.5% | 17.9% | 28.6% | 64.3% | 6/9 | 8/9 | 4/9 |
 | 2 | vol_target | 10 | 0.57 | 0.57 | 0.45 | 13.0% | 15.3% | 22.6% | 69.6% | 4/10 | 7/10 | 7/10 |
-| 3 | macd | 10 | 0.44 | 0.57 | 0.54 | 11.9% | 15.3% | 55.9% | 69.6% | 2/10 | 3/10 | 4/10 |
-| 4 | covered_call † | 9 | 0.40 | 0.57 | 0.36 | 8.2% | 17.9% | 34.1% | 64.3% | 1/9 | 3/9 | 3/9 |
-| 5 | sell_in_may | 10 | 0.39 | 0.57 | 0.47 | 8.2% | 15.3% | 75.1% | 69.6% | 2/10 | 4/10 | 6/10 |
-| 6 | golden_cross | 10 | 0.36 | 0.57 | 0.34 | 6.9% | 15.3% | 76.6% | 69.6% | 0/10 | 3/10 | 6/10 |
-| 7 | protective_put † | 9 | 0.32 | 0.57 | 0.15 | 9.4% | 17.9% | 42.6% | 64.3% | 0/9 | 2/9 | 6/9 |
-| 8 | donchian | 10 | 0.29 | 0.57 | 0.28 | 6.3% | 15.3% | 17.0% | 69.6% | 1/10 | 8/10 | 6/10 |
-| 9 | rsi2 | 10 | 0.07 | 0.57 | 0.23 | 0.8% | 15.3% | 41.3% | 69.6% | 0/10 | 2/10 | 3/10 |
-| 10 | bollinger | 10 | 0.04 | 0.57 | -0.25 | 3.1% | 15.3% | 33.7% | 69.6% | 0/10 | 3/10 | 5/10 |
-| 11 | turn_of_month | 10 | 0.03 | 0.57 | 0.00 | -3.9% | 15.3% | 78.0% | 69.6% | 1/10 | 2/10 | 4/10 |
-| 12 | collar † | 9 | -0.36 | 0.57 | 0.02 | 0.2% | 17.9% | 21.0% | 64.3% | 0/9 | 2/9 | 3/9 |
-| 13 | long_straddle † | 9 | -0.38 | 0.57 | -0.24 | 1.7% | 17.9% | 5.1% | 64.3% | 1/9 | 6/9 | 6/9 |
-| 14 | bull_put_spread † | 9 | -1.16 | 0.57 | -1.85 | 1.4% | 17.9% | 5.4% | 64.3% | 0/9 | 4/9 | 6/9 |
-| 15 | iron_condor † | 9 | -1.70 | 0.57 | -2.23 | -2.0% | 17.9% | 10.7% | 64.3% | 0/9 | 3/9 | 7/9 |
+| 3 | wheel † | 9 | 0.57 | 0.57 | 0.82 | 22.7% | 17.9% | 39.2% | 64.3% | 4/9 | 6/9 | 3/9 |
+| 4 | macd | 10 | 0.44 | 0.57 | 0.54 | 11.9% | 15.3% | 55.9% | 69.6% | 2/10 | 3/10 | 4/10 |
+| 5 | trend_ensemble | 10 | 0.41 | 0.57 | 0.35 | 11.8% | 15.3% | 49.9% | 69.6% | 1/10 | 4/10 | 7/10 |
+| 6 | covered_call † | 9 | 0.40 | 0.57 | 0.36 | 8.2% | 17.9% | 34.1% | 64.3% | 1/9 | 3/9 | 3/9 |
+| 7 | sell_in_may | 10 | 0.39 | 0.57 | 0.47 | 8.2% | 15.3% | 75.1% | 69.6% | 2/10 | 4/10 | 6/10 |
+| 8 | keltner_breakout | 10 | 0.37 | 0.57 | 0.37 | 9.8% | 15.3% | 43.5% | 69.6% | 1/10 | 4/10 | 6/10 |
+| 9 | golden_cross | 10 | 0.36 | 0.57 | 0.34 | 6.9% | 15.3% | 76.6% | 69.6% | 0/10 | 3/10 | 6/10 |
+| 10 | protective_put † | 9 | 0.32 | 0.57 | 0.15 | 9.4% | 17.9% | 42.6% | 64.3% | 0/9 | 2/9 | 6/9 |
+| 11 | kama_trend | 10 | 0.32 | 0.57 | 0.26 | 1.5% | 15.3% | 64.8% | 69.6% | 1/10 | 1/10 | 3/10 |
+| 12 | donchian | 10 | 0.29 | 0.57 | 0.28 | 6.3% | 15.3% | 17.0% | 69.6% | 1/10 | 8/10 | 6/10 |
+| 13 | double_sevens | 10 | 0.08 | 0.57 | 0.36 | -2.3% | 15.3% | 52.0% | 69.6% | 0/10 | 1/10 | 5/10 |
+| 14 | rsi2 | 10 | 0.07 | 0.57 | 0.23 | 0.8% | 15.3% | 41.3% | 69.6% | 0/10 | 2/10 | 3/10 |
+| 15 | bollinger | 10 | 0.04 | 0.57 | -0.25 | 3.1% | 15.3% | 33.7% | 69.6% | 0/10 | 3/10 | 5/10 |
+| 16 | turn_of_month | 10 | 0.03 | 0.57 | 0.00 | -3.9% | 15.3% | 78.0% | 69.6% | 1/10 | 2/10 | 4/10 |
+| 17 | leaps_trend_call † | 9 | -0.14 | 0.57 | -0.24 | -13.9% | 17.9% | 78.0% | 64.3% | 0/9 | 0/9 | 5/9 |
+| 18 | jade_lizard † | 9 | -0.23 | 0.57 | -0.40 | -4.2% | 17.9% | 30.1% | 64.3% | 0/9 | 2/9 | 8/9 |
+| 19 | ibs_reversion | 10 | -0.23 | 0.57 | 0.10 | -8.8% | 15.3% | 61.2% | 69.6% | 0/10 | 2/10 | 4/10 |
+| 20 | pmcc † | 9 | -0.29 | 0.57 | -1.08 | 2.4% | 17.9% | 11.1% | 64.3% | 0/9 | 4/9 | 7/9 |
+| 21 | long_straddle † | 9 | -0.32 | 0.57 | -0.24 | 1.7% | 17.9% | 5.1% | 64.3% | 1/9 | 6/9 | 6/9 |
+| 22 | collar † | 9 | -0.36 | 0.57 | 0.02 | 0.2% | 17.9% | 21.0% | 64.3% | 0/9 | 2/9 | 3/9 |
+| 23 | call_debit_spread † | 9 | -1.01 | 0.57 | -1.51 | -5.8% | 17.9% | 26.5% | 64.3% | 0/9 | 0/9 | 8/9 |
+| 24 | bull_put_spread † | 9 | -1.05 | 0.57 | -1.85 | 1.4% | 17.9% | 5.4% | 64.3% | 0/9 | 4/9 | 6/9 |
+| 25 | calendar_spread † | 9 | -1.17 | 0.57 | -2.44 | -0.2% | 17.9% | 15.9% | 64.3% | 0/9 | 2/9 | 9/9 |
+| 26 | vol_regime_spreads † | 9 | -1.18 | 0.57 | -3.25 | -7.1% | 17.9% | 27.1% | 64.3% | 0/9 | 0/9 | 8/9 |
+| 27 | filtered_iron_condor † | 9 | -1.54 | 0.57 | -3.64 | -3.8% | 17.9% | 20.1% | 64.3% | 0/9 | 0/9 | 7/9 |
+| 28 | iron_condor † | 9 | -1.70 | 0.57 | -2.23 | -2.0% | 17.9% | 10.7% | 64.3% | 0/9 | 3/9 | 7/9 |
+| 29 | trend_put_spread † | 9 | -1.81 | 0.57 | -4.06 | -4.0% | 17.9% | 22.9% | 64.3% | 0/9 | 0/9 | 9/9 |
+| 30 | iron_fly † | 9 | -1.97 | 0.57 | -0.76 | -16.7% | 17.9% | 47.4% | 64.3% | 0/9 | 0/9 | 1/9 |
+| 31 | broken_wing_butterfly † | 9 | -2.01 | 0.57 | -3.48 | -23.6% | 17.9% | 61.4% | 64.3% | 0/9 | 0/9 | 9/9 |
+| 32 | call_butterfly † | 9 | -2.09 | 0.57 | -2.60 | -25.3% | 17.9% | 62.4% | 64.3% | 0/9 | 1/9 | 8/9 |
 
 #### Best strategy/symbol pairs (selected on sharpe, at least 5 folds)
 
@@ -243,30 +496,34 @@ Symbols: COIN, MSTR, PLTR, SMCI, MARA, RIOT, SOFI, RIVN, UPST, AFRM
 | macd | MSTR | 22 | 55 | 0.74 | 0.45 | 27.8% | 11.6% | 59.8% | 89.3% | 0.46 | 0.13 | 54.5% | `fast=16;signal=12;slow=35;trend_filter=0` (22.7%) |
 | turn_of_month | MARA | 10 | 21 | 0.68 | 0.57 | 31.1% | -5.3% | 80.0% | 98.5% | 0.39 | -0.05 | 80.0% | `days_after=2;days_before=6` (50.0%) |
 | sell_in_may | SMCI | 15 | 10 | 0.65 | 0.57 | 24.9% | 18.9% | 74.1% | 84.8% | 0.34 | 0.22 | 46.7% | `end_month=5;start_month=11` (46.7%) |
+| trend_ensemble | MARA | 10 | 19 | 0.64 | 0.57 | 29.3% | -5.3% | 83.0% | 98.5% | 0.35 | -0.05 | 70.0% | `l1=42;l2=63;l3=126;target_vol=0` (50.0%) |
 | macd | MARA | 10 | 55 | 0.55 | 0.57 | 17.9% | -5.3% | 89.1% | 98.5% | 0.20 | -0.05 | 70.0% | `fast=16;signal=9;slow=26;trend_filter=0` (30.0%) |
 | vol_target | SMCI | 15 | 37 | 0.55 | 0.57 | 11.6% | 18.9% | 38.3% | 84.8% | 0.30 | 0.22 | 60.0% | `band=0.25;lambda=0.94;target_vol=0.1` (33.3%) |
-| cash_secured_put † | MSTR | 12 | 21 | 0.53 | 0.55 | 13.3% | 17.9% | 54.1% | 89.3% | 0.25 | 0.20 | 50.0% | `delta=0.4;dte=30` (25.0%) |
+| keltner_breakout | MSTR | 22 | 19 | 0.55 | 0.45 | 14.9% | 11.6% | 73.2% | 89.3% | 0.20 | 0.13 | 31.8% | `atr_n=10;ema_n=40;mult=3` (22.7%) |
+| cash_secured_put † | MSTR | 12 | 21 | 0.53 | 0.55 | 13.2% | 17.9% | 53.7% | 89.3% | 0.25 | 0.20 | 50.0% | `delta=0.4;dte=30` (25.0%) |
 | donchian | MSTR | 22 | 91 | 0.52 | 0.45 | 8.7% | 11.6% | 47.5% | 89.3% | 0.18 | 0.13 | 40.9% | `atr_n=10;entry=20;exit=10;stop_atr=2` (13.6%) |
-| golden_cross | MARA | 10 | 21 | 0.46 | 0.57 | 4.8% | -5.3% | 95.3% | 98.5% | 0.05 | -0.05 | 40.0% | `fast=20;slow=100` (30.0%) |
-| golden_cross | MSTR | 22 | 21 | 0.45 | 0.45 | 12.5% | 11.6% | 90.8% | 89.3% | 0.14 | 0.13 | 45.5% | `fast=10;slow=100` (18.2%) |
-| sell_in_may | MSTR | 22 | 10 | 0.43 | 0.45 | 11.7% | 11.6% | 85.9% | 89.3% | 0.14 | 0.13 | 40.9% | `end_month=3;start_month=9` (22.7%) |
+| keltner_breakout | SMCI | 15 | 19 | 0.48 | 0.57 | 12.1% | 18.9% | 60.2% | 84.8% | 0.20 | 0.22 | 46.7% | `atr_n=20;ema_n=10;mult=3` (33.3%) |
 
 #### Multi-asset baskets (selected on sharpe)
 
 | Strategy | Basket | Symbols | Folds | Configs | OOS Sharpe | 1/N Sharpe | OOS CAGR | 1/N CAGR | OOS MaxDD | 1/N MaxDD | Most-chosen config |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | dual_momentum | all | PLTR MSTR AGG | 4 | 4 | 1.12 | 1.23 | 80.8% | 61.5% | 48.5% | 45.3% | `lookback_months=6` |
+| low_vol_stocks | all | COIN MSTR PLTR SMCI MARA RIOT +4 | 3 | 10 | 0.88 | 0.44 | 43.4% | 14.4% | 50.5% | 48.3% | `top_frac=0.2;window=60` |
 | sector_rotation | core | MSTR SMCI MARA | 10 | 13 | 0.77 | 0.74 | 42.0% | 36.2% | 71.0% | 76.4% | `lookback_months=3;top_n=2` |
 | faber_gtaa | core | MSTR SMCI MARA | 10 | 5 | 0.77 | 0.74 | 32.8% | 36.2% | 56.5% | 76.4% | `lookback_months=12` |
 | risk_parity | core | MSTR SMCI MARA | 10 | 5 | 0.75 | 0.74 | 34.8% | 36.2% | 70.8% | 76.4% | `vol_window=20` |
 | tsmom | core | MSTR SMCI MARA | 10 | 5 | 0.75 | 0.74 | 35.0% | 36.2% | 68.1% | 76.4% | `lookback_months=3` |
 | equal_weight | core | MSTR SMCI MARA | 10 | 1 | 0.74 | 0.74 | 36.2% | 36.2% | 76.4% | 76.4% | `default` |
 | dual_momentum | core | MSTR SMCI AGG | 15 | 4 | 0.61 | 0.64 | 22.4% | 19.6% | 75.6% | 53.1% | `lookback_months=6` |
-| risk_parity | all | COIN MSTR PLTR SMCI MARA RIOT SOFI RIVN UPST AFRM | 3 | 5 | 0.52 | 0.44 | 19.3% | 14.4% | 46.6% | 48.3% | `vol_window=126` |
-| equal_weight | all | COIN MSTR PLTR SMCI MARA RIOT SOFI RIVN UPST AFRM | 3 | 1 | 0.44 | 0.44 | 14.4% | 14.4% | 48.3% | 48.3% | `default` |
-| tsmom | all | COIN MSTR PLTR SMCI MARA RIOT SOFI RIVN UPST AFRM | 3 | 5 | 0.25 | 0.44 | 7.0% | 14.4% | 44.3% | 48.3% | `lookback_months=9` |
-| faber_gtaa | all | COIN MSTR PLTR SMCI MARA RIOT SOFI RIVN UPST AFRM | 3 | 5 | 0.23 | 0.44 | 6.7% | 14.4% | 38.0% | 48.3% | `default` |
-| sector_rotation | all | COIN MSTR PLTR SMCI MARA RIOT SOFI RIVN UPST AFRM | 3 | 17 | -0.03 | 0.44 | -17.4% | 14.4% | 73.3% | 48.3% | `default` |
+| high52_momentum | all | COIN MSTR PLTR SMCI MARA RIOT +4 | 3 | 7 | 0.58 | 0.44 | 23.0% | 14.4% | 47.3% | 48.3% | `top_frac=0.4;window=252` |
+| risk_parity | all | COIN MSTR PLTR SMCI MARA RIOT +4 | 3 | 5 | 0.52 | 0.44 | 19.3% | 14.4% | 46.6% | 48.3% | `vol_window=126` |
+| equal_weight | all | COIN MSTR PLTR SMCI MARA RIOT +4 | 3 | 1 | 0.44 | 0.44 | 14.4% | 14.4% | 48.3% | 48.3% | `default` |
+| tsmom | all | COIN MSTR PLTR SMCI MARA RIOT +4 | 3 | 5 | 0.25 | 0.44 | 7.0% | 14.4% | 44.3% | 48.3% | `lookback_months=9` |
+| faber_gtaa | all | COIN MSTR PLTR SMCI MARA RIOT +4 | 3 | 5 | 0.23 | 0.44 | 6.7% | 14.4% | 38.0% | 48.3% | `default` |
+| st_reversal | all | COIN MSTR PLTR SMCI MARA RIOT +4 | 3 | 49 | 0.08 | 0.44 | -13.5% | 14.4% | 84.6% | 48.3% | `hold=21;lookback=5;top_frac=0.1;trend_filter=0` |
+| sector_rotation | all | COIN MSTR PLTR SMCI MARA RIOT +4 | 3 | 17 | -0.03 | 0.44 | -17.4% | 14.4% | 73.3% | 48.3% | `default` |
+| xs_momentum | all | COIN MSTR PLTR SMCI MARA RIOT +4 | 3 | 19 | -0.20 | 0.44 | -23.3% | 14.4% | 77.6% | 48.3% | `lookback_months=6;skip_months=0;top_frac=0.3` |
 
 ### biotech
 
@@ -276,36 +533,53 @@ Symbols: XBI, IBB, MRNA, VRTX, REGN, BIIB, CRSP, NVAX, SRPT, BNTX
 
 | # | Strategy | Symbols | OOS Sharpe | B&H Sharpe | Default-params Sharpe | OOS CAGR | B&H CAGR | OOS MaxDD | B&H MaxDD | Beats B&H Sharpe | Beats B&H Calmar | Beats defaults |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| 1 | cash_secured_put † | 10 | 0.60 | 0.40 | 0.61 | 9.1% | 7.9% | 31.7% | 67.7% | 6/10 | 9/10 | 6/10 |
-| 2 | covered_call † | 10 | 0.39 | 0.40 | 0.33 | 6.2% | 7.9% | 42.7% | 67.7% | 3/10 | 7/10 | 5/10 |
-| 3 | vol_target | 10 | 0.34 | 0.40 | 0.37 | 7.5% | 7.9% | 38.5% | 67.7% | 3/10 | 6/10 | 3/10 |
-| 4 | golden_cross | 10 | 0.24 | 0.40 | 0.29 | 3.8% | 7.9% | 70.9% | 67.7% | 1/10 | 3/10 | 4/10 |
-| 5 | turn_of_month | 10 | 0.24 | 0.40 | 0.22 | 3.9% | 7.9% | 52.6% | 67.7% | 1/10 | 3/10 | 6/10 |
-| 6 | macd | 10 | 0.23 | 0.40 | 0.20 | 2.9% | 7.9% | 62.8% | 67.7% | 2/10 | 3/10 | 6/10 |
-| 7 | rsi2 | 10 | 0.13 | 0.40 | 0.30 | 2.7% | 7.9% | 29.0% | 67.7% | 0/10 | 5/10 | 2/10 |
-| 8 | sell_in_may | 10 | 0.12 | 0.40 | 0.19 | -4.4% | 7.9% | 69.5% | 67.7% | 0/10 | 0/10 | 2/10 |
-| 9 | protective_put † | 10 | 0.11 | 0.40 | 0.13 | 1.6% | 7.9% | 53.8% | 67.7% | 0/10 | 2/10 | 6/10 |
-| 10 | donchian | 10 | 0.09 | 0.40 | 0.14 | 2.1% | 7.9% | 22.3% | 67.7% | 0/10 | 6/10 | 3/10 |
-| 11 | collar † | 10 | 0.09 | 0.40 | 0.11 | 2.1% | 7.9% | 42.9% | 67.7% | 0/10 | 2/10 | 6/10 |
-| 12 | bollinger | 10 | 0.08 | 0.40 | 0.04 | 2.0% | 7.9% | 24.8% | 67.7% | 0/10 | 4/10 | 6/10 |
-| 13 | long_straddle † | 10 | 0.01 | 0.40 | 0.01 | 2.3% | 7.9% | 9.2% | 67.7% | 0/10 | 8/10 | 6/10 |
-| 14 | bull_put_spread † | 10 | -0.77 | 0.40 | -2.72 | 0.8% | 7.9% | 8.4% | 67.7% | 0/10 | 3/10 | 9/10 |
-| 15 | iron_condor † | 10 | -0.87 | 0.40 | -2.49 | 0.1% | 7.9% | 14.4% | 67.7% | 0/10 | 3/10 | 10/10 |
+| 1 | cash_secured_put † | 10 | 0.60 | 0.40 | 0.77 | 8.8% | 7.9% | 31.7% | 67.7% | 6/10 | 9/10 | 3/10 |
+| 2 | wheel † | 10 | 0.42 | 0.40 | 0.58 | 8.2% | 7.9% | 42.9% | 67.7% | 5/10 | 6/10 | 5/10 |
+| 3 | covered_call † | 10 | 0.39 | 0.40 | 0.33 | 6.1% | 7.9% | 42.7% | 67.7% | 2/10 | 6/10 | 5/10 |
+| 4 | double_sevens | 10 | 0.36 | 0.40 | 0.23 | 6.9% | 7.9% | 40.6% | 67.7% | 3/10 | 7/10 | 7/10 |
+| 5 | vol_target | 10 | 0.34 | 0.40 | 0.37 | 7.5% | 7.9% | 38.5% | 67.7% | 3/10 | 6/10 | 3/10 |
+| 6 | trend_ensemble | 10 | 0.27 | 0.40 | 0.33 | 4.8% | 7.9% | 40.8% | 67.7% | 1/10 | 5/10 | 4/10 |
+| 7 | kama_trend | 10 | 0.25 | 0.40 | 0.14 | -0.1% | 7.9% | 70.4% | 67.7% | 1/10 | 2/10 | 8/10 |
+| 8 | golden_cross | 10 | 0.24 | 0.40 | 0.29 | 3.8% | 7.9% | 70.9% | 67.7% | 1/10 | 3/10 | 4/10 |
+| 9 | turn_of_month | 10 | 0.24 | 0.40 | 0.22 | 3.9% | 7.9% | 52.6% | 67.7% | 1/10 | 3/10 | 6/10 |
+| 10 | macd | 10 | 0.23 | 0.40 | 0.20 | 2.9% | 7.9% | 62.8% | 67.7% | 2/10 | 3/10 | 6/10 |
+| 11 | jade_lizard † | 10 | 0.20 | 0.40 | -0.00 | 3.2% | 7.9% | 42.6% | 67.7% | 2/10 | 4/10 | 7/10 |
+| 12 | leaps_trend_call † | 10 | 0.18 | 0.40 | 0.14 | 1.0% | 7.9% | 90.3% | 67.7% | 0/10 | 1/10 | 5/10 |
+| 13 | ibs_reversion | 10 | 0.14 | 0.40 | 0.33 | 1.5% | 7.9% | 39.7% | 67.7% | 2/10 | 4/10 | 6/10 |
+| 14 | rsi2 | 10 | 0.13 | 0.40 | 0.30 | 2.7% | 7.9% | 29.0% | 67.7% | 0/10 | 5/10 | 2/10 |
+| 15 | sell_in_may | 10 | 0.12 | 0.40 | 0.19 | -4.4% | 7.9% | 69.5% | 67.7% | 0/10 | 0/10 | 2/10 |
+| 16 | collar † | 10 | 0.11 | 0.40 | 0.11 | 2.4% | 7.9% | 40.7% | 67.7% | 0/10 | 2/10 | 6/10 |
+| 17 | protective_put † | 10 | 0.10 | 0.40 | 0.14 | 1.5% | 7.9% | 55.6% | 67.7% | 0/10 | 2/10 | 6/10 |
+| 18 | donchian | 10 | 0.09 | 0.40 | 0.14 | 2.1% | 7.9% | 22.3% | 67.7% | 0/10 | 6/10 | 3/10 |
+| 19 | bollinger | 10 | 0.08 | 0.40 | 0.04 | 2.0% | 7.9% | 24.8% | 67.7% | 0/10 | 4/10 | 6/10 |
+| 20 | long_straddle † | 10 | 0.03 | 0.40 | 0.01 | 2.5% | 7.9% | 7.2% | 67.7% | 2/10 | 7/10 | 7/10 |
+| 21 | keltner_breakout | 10 | 0.03 | 0.40 | 0.04 | 0.5% | 7.9% | 55.1% | 67.7% | 1/10 | 2/10 | 5/10 |
+| 22 | pmcc † | 10 | -0.25 | 0.40 | -0.38 | -0.7% | 7.9% | 32.8% | 67.7% | 0/10 | 4/10 | 6/10 |
+| 23 | call_debit_spread † | 10 | -0.57 | 0.40 | -0.82 | -3.7% | 7.9% | 53.7% | 67.7% | 0/10 | 1/10 | 9/10 |
+| 24 | vol_regime_spreads † | 10 | -0.66 | 0.40 | -1.40 | -2.8% | 7.9% | 54.3% | 67.7% | 0/10 | 0/10 | 8/10 |
+| 25 | bull_put_spread † | 10 | -0.69 | 0.40 | -2.72 | 0.8% | 7.9% | 9.7% | 67.7% | 0/10 | 3/10 | 9/10 |
+| 26 | calendar_spread † | 10 | -0.77 | 0.40 | -1.47 | -0.3% | 7.9% | 38.7% | 67.7% | 0/10 | 4/10 | 10/10 |
+| 27 | iron_condor † | 10 | -0.92 | 0.40 | -2.49 | -0.3% | 7.9% | 17.9% | 67.7% | 0/10 | 3/10 | 10/10 |
+| 28 | iron_fly † | 10 | -0.93 | 0.40 | -1.51 | -1.8% | 7.9% | 40.8% | 67.7% | 0/10 | 2/10 | 8/10 |
+| 29 | trend_put_spread † | 10 | -1.02 | 0.40 | -2.35 | -0.9% | 7.9% | 29.7% | 67.7% | 0/10 | 2/10 | 9/10 |
+| 30 | call_butterfly † | 10 | -1.07 | 0.40 | -1.68 | -9.0% | 7.9% | 74.4% | 67.7% | 0/10 | 1/10 | 10/10 |
+| 31 | broken_wing_butterfly † | 10 | -1.10 | 0.40 | -2.58 | -3.8% | 7.9% | 46.6% | 67.7% | 0/10 | 2/10 | 9/10 |
+| 32 | filtered_iron_condor † | 10 | -1.15 | 0.40 | -1.89 | -0.7% | 7.9% | 21.4% | 67.7% | 0/10 | 3/10 | 8/10 |
 
 #### Best strategy/symbol pairs (selected on sharpe, at least 5 folds)
 
 | Strategy | Symbol | Folds | Configs | OOS Sharpe | B&H Sharpe | OOS CAGR | B&H CAGR | OOS MaxDD | B&H MaxDD | OOS Calmar | B&H Calmar | Beat B&H in folds | Most-chosen config (share of folds) |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| cash_secured_put † | IBB | 21 | 21 | 1.16 | 0.49 | 8.5% | 11.0% | 14.7% | 39.8% | 0.58 | 0.28 | 42.9% | `delta=0.15;dte=30` (33.3%) |
-| cash_secured_put † | VRTX | 22 | 21 | 0.94 | 0.58 | 13.3% | 19.8% | 23.0% | 67.7% | 0.58 | 0.29 | 40.9% | `delta=0.15;dte=14` (40.9%) |
+| cash_secured_put † | VRTX | 22 | 21 | 0.91 | 0.58 | 12.8% | 19.8% | 23.0% | 67.7% | 0.56 | 0.29 | 40.9% | `delta=0.15;dte=14` (36.4%) |
+| cash_secured_put † | IBB | 21 | 21 | 0.83 | 0.49 | 7.4% | 11.0% | 15.7% | 39.8% | 0.47 | 0.28 | 42.9% | `delta=0.15;dte=60` (47.6%) |
+| wheel † | VRTX | 22 | 55 | 0.77 | 0.58 | 17.2% | 19.8% | 60.8% | 67.7% | 0.28 | 0.29 | 50.0% | `above_basis=1;call_delta=0.4;dte=30;put_delta=0.15` (27.3%) |
 | vol_target | REGN | 22 | 37 | 0.71 | 0.67 | 14.5% | 24.3% | 30.0% | 59.7% | 0.48 | 0.41 | 27.3% | `band=0.25;lambda=0.9;target_vol=0.1` (13.6%) |
+| cash_secured_put † | XBI | 16 | 21 | 0.70 | 0.52 | 8.5% | 13.9% | 18.4% | 63.9% | 0.46 | 0.22 | 43.8% | `delta=0.15;dte=14` (37.5%) |
 | macd | REGN | 22 | 55 | 0.65 | 0.67 | 18.0% | 24.3% | 44.9% | 59.7% | 0.40 | 0.41 | 36.4% | `fast=8;signal=9;slow=21;trend_filter=0` (13.6%) |
-| cash_secured_put † | XBI | 16 | 21 | 0.64 | 0.52 | 7.6% | 13.9% | 18.6% | 63.9% | 0.41 | 0.22 | 37.5% | `delta=0.15;dte=14` (37.5%) |
 | cash_secured_put † | CRSP | 5 | 21 | 0.63 | 0.02 | 12.0% | -12.2% | 14.5% | 67.7% | 0.83 | -0.18 | 60.0% | `delta=0.15;dte=45` (60.0%) |
-| cash_secured_put † | REGN | 22 | 21 | 0.56 | 0.67 | 9.7% | 24.3% | 44.9% | 59.7% | 0.21 | 0.41 | 31.8% | `delta=0.15;dte=14` (22.7%) |
-| cash_secured_put † | BIIB | 22 | 21 | 0.54 | 0.33 | 9.7% | 7.1% | 41.2% | 76.2% | 0.24 | 0.09 | 59.1% | `delta=0.15;dte=14` (31.8%) |
-| covered_call † | VRTX | 22 | 21 | 0.51 | 0.58 | 10.9% | 19.8% | 55.1% | 67.7% | 0.20 | 0.29 | 45.5% | `delta=0.7;dte=60` (31.8%) |
-| covered_call † | IBB | 21 | 21 | 0.51 | 0.49 | 7.1% | 11.0% | 25.1% | 39.8% | 0.28 | 0.28 | 47.6% | `delta=0.7;dte=30` (19.0%) |
+| ibs_reversion | XBI | 16 | 37 | 0.59 | 0.52 | 12.1% | 13.9% | 37.7% | 63.9% | 0.32 | 0.22 | 43.8% | `ibs_entry=0.2;ibs_exit=0.8;max_days=5;trend=0` (25.0%) |
+| wheel † | IBB | 21 | 55 | 0.59 | 0.49 | 8.3% | 11.0% | 26.8% | 39.8% | 0.31 | 0.28 | 47.6% | `above_basis=0;call_delta=0.4;dte=30;put_delta=0.15` (19.0%) |
+| wheel † | REGN | 22 | 55 | 0.59 | 0.67 | 13.0% | 24.3% | 40.9% | 59.7% | 0.32 | 0.41 | 36.4% | `above_basis=1;call_delta=0.2;dte=45;put_delta=0.15` (22.7%) |
 
 #### Multi-asset baskets (selected on sharpe)
 
@@ -313,70 +587,103 @@ Symbols: XBI, IBB, MRNA, VRTX, REGN, BIIB, CRSP, NVAX, SRPT, BNTX
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | risk_parity | core | XBI IBB VRTX REGN BIIB NVAX SRPT | 16 | 5 | 0.73 | 0.71 | 19.8% | 22.2% | 42.4% | 46.5% | `default` |
 | equal_weight | core | XBI IBB VRTX REGN BIIB NVAX SRPT | 16 | 1 | 0.71 | 0.71 | 22.2% | 22.2% | 46.5% | 46.5% | `default` |
+| low_vol_stocks | all | XBI IBB MRNA VRTX REGN BIIB +4 | 3 | 10 | 0.64 | 0.46 | 16.8% | 15.6% | 27.8% | 46.2% | `top_frac=0.1;window=126` |
 | dual_momentum | core | XBI REGN AGG | 16 | 4 | 0.60 | 0.72 | 16.8% | 15.2% | 45.6% | 31.0% | `default` |
+| low_vol_stocks | core | XBI IBB VRTX REGN BIIB NVAX SRPT | 16 | 10 | 0.59 | 0.71 | 14.6% | 22.2% | 48.0% | 46.5% | `top_frac=0.2;window=60` |
 | tsmom | core | XBI IBB VRTX REGN BIIB NVAX SRPT | 16 | 5 | 0.55 | 0.71 | 13.0% | 22.2% | 46.9% | 46.5% | `lookback_months=6` |
 | faber_gtaa | core | XBI IBB VRTX REGN BIIB NVAX SRPT | 16 | 5 | 0.54 | 0.71 | 12.3% | 22.2% | 38.6% | 46.5% | `lookback_months=12` |
-| risk_parity | all | XBI IBB MRNA VRTX REGN BIIB CRSP NVAX SRPT BNTX | 3 | 5 | 0.49 | 0.46 | 15.3% | 15.6% | 38.3% | 46.2% | `vol_window=20` |
-| equal_weight | all | XBI IBB MRNA VRTX REGN BIIB CRSP NVAX SRPT BNTX | 3 | 1 | 0.46 | 0.46 | 15.6% | 15.6% | 46.2% | 46.2% | `default` |
+| xs_momentum | core | XBI IBB VRTX REGN BIIB NVAX SRPT | 16 | 19 | 0.53 | 0.71 | 16.9% | 22.2% | 68.7% | 46.5% | `lookback_months=9;skip_months=1;top_frac=0.2` |
+| high52_momentum | core | XBI IBB VRTX REGN BIIB NVAX SRPT | 16 | 7 | 0.50 | 0.71 | 13.3% | 22.2% | 68.3% | 46.5% | `top_frac=0.2;window=126` |
+| risk_parity | all | XBI IBB MRNA VRTX REGN BIIB +4 | 3 | 5 | 0.49 | 0.46 | 15.3% | 15.6% | 38.3% | 46.2% | `vol_window=20` |
+| equal_weight | all | XBI IBB MRNA VRTX REGN BIIB +4 | 3 | 1 | 0.46 | 0.46 | 15.6% | 15.6% | 46.2% | 46.2% | `default` |
 | dual_momentum | all | MRNA XBI AGG | 4 | 4 | 0.44 | 0.43 | 20.9% | 16.2% | 66.8% | 49.3% | `default` |
-| tsmom | all | XBI IBB MRNA VRTX REGN BIIB CRSP NVAX SRPT BNTX | 3 | 5 | 0.42 | 0.46 | 11.7% | 15.6% | 14.5% | 46.2% | `lookback_months=3` |
-| sector_rotation | all | XBI IBB MRNA VRTX REGN BIIB CRSP NVAX SRPT BNTX | 3 | 17 | 0.37 | 0.46 | 9.0% | 15.6% | 58.5% | 46.2% | `lookback_months=3;top_n=2` |
-| faber_gtaa | all | XBI IBB MRNA VRTX REGN BIIB CRSP NVAX SRPT BNTX | 3 | 5 | 0.31 | 0.46 | 9.0% | 15.6% | 19.5% | 46.2% | `lookback_months=12` |
+| tsmom | all | XBI IBB MRNA VRTX REGN BIIB +4 | 3 | 5 | 0.42 | 0.46 | 11.7% | 15.6% | 14.5% | 46.2% | `lookback_months=3` |
+| xs_momentum | all | XBI IBB MRNA VRTX REGN BIIB +4 | 3 | 19 | 0.42 | 0.46 | 16.0% | 15.6% | 59.9% | 46.2% | `default` |
+| sector_rotation | all | XBI IBB MRNA VRTX REGN BIIB +4 | 3 | 17 | 0.37 | 0.46 | 9.0% | 15.6% | 58.5% | 46.2% | `lookback_months=3;top_n=2` |
+| st_reversal | core | XBI IBB VRTX REGN BIIB NVAX SRPT | 16 | 49 | 0.31 | 0.71 | 5.2% | 22.2% | 70.7% | 46.5% | `hold=10;lookback=3;top_frac=0.2;trend_filter=0` |
+| faber_gtaa | all | XBI IBB MRNA VRTX REGN BIIB +4 | 3 | 5 | 0.31 | 0.46 | 9.0% | 15.6% | 19.5% | 46.2% | `lookback_months=12` |
 | sector_rotation | core | XBI IBB VRTX REGN BIIB NVAX SRPT | 16 | 17 | 0.30 | 0.71 | 0.2% | 22.2% | 94.4% | 46.5% | `lookback_months=3;top_n=1` |
+| high52_momentum | all | XBI IBB MRNA VRTX REGN BIIB +4 | 3 | 7 | 0.01 | 0.46 | 0.9% | 15.6% | 29.5% | 46.2% | `default` |
+| st_reversal | all | XBI IBB MRNA VRTX REGN BIIB +4 | 3 | 49 | -0.07 | 0.46 | -20.7% | 15.6% | 88.1% | 46.2% | `hold=10;lookback=5;top_frac=0.1;trend_filter=1` |
 
 ### highvol
 
-Symbols: SPY, NVDA, QQQ, MU, AMD, AAPL, TSLA, META, MSFT, AMZN, GOOGL, INTC, AVGO, IWM, VOO
+Symbols: SPY, NVDA, QQQ, MU, AMD, AAPL, TSLA, META, MSFT, AMZN, GOOGL, INTC, ... (15 symbols)
 
 #### Strategies by median out-of-sample result (selected on sharpe)
 
 | # | Strategy | Symbols | OOS Sharpe | B&H Sharpe | Default-params Sharpe | OOS CAGR | B&H CAGR | OOS MaxDD | B&H MaxDD | Beats B&H Sharpe | Beats B&H Calmar | Beats defaults |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| 1 | cash_secured_put † | 15 | 0.75 | 0.62 | 0.70 | 9.9% | 17.1% | 29.8% | 56.1% | 11/15 | 9/15 | 9/15 |
-| 2 | golden_cross | 15 | 0.61 | 0.65 | 0.55 | 13.3% | 17.1% | 45.4% | 60.9% | 5/15 | 9/15 | 8/15 |
-| 3 | vol_target | 15 | 0.59 | 0.65 | 0.68 | 10.8% | 17.1% | 30.4% | 60.9% | 7/15 | 10/15 | 6/15 |
-| 4 | rsi2 | 15 | 0.45 | 0.65 | 0.40 | 5.3% | 17.1% | 27.3% | 60.9% | 3/15 | 6/15 | 8/15 |
-| 5 | donchian | 15 | 0.42 | 0.65 | 0.49 | 5.1% | 17.1% | 15.0% | 60.9% | 1/15 | 7/15 | 6/15 |
-| 6 | turn_of_month | 15 | 0.42 | 0.65 | 0.43 | 8.2% | 17.1% | 48.9% | 60.9% | 2/15 | 5/15 | 9/15 |
-| 7 | covered_call † | 15 | 0.39 | 0.62 | 0.48 | 7.7% | 17.1% | 35.9% | 56.1% | 1/15 | 4/15 | 7/15 |
-| 8 | protective_put † | 15 | 0.39 | 0.62 | 0.36 | 7.5% | 17.1% | 42.5% | 56.1% | 0/15 | 2/15 | 10/15 |
-| 9 | sell_in_may | 15 | 0.39 | 0.65 | 0.42 | 8.9% | 17.1% | 61.2% | 60.9% | 1/15 | 2/15 | 8/15 |
-| 10 | macd | 15 | 0.31 | 0.65 | 0.43 | 5.5% | 17.1% | 48.1% | 60.9% | 2/15 | 3/15 | 2/15 |
-| 11 | collar † | 15 | 0.29 | 0.62 | 0.29 | 5.9% | 17.1% | 32.6% | 56.1% | 0/15 | 2/15 | 7/15 |
-| 12 | bollinger | 15 | 0.24 | 0.65 | 0.25 | 4.4% | 17.1% | 26.9% | 60.9% | 1/15 | 4/15 | 8/15 |
-| 13 | long_straddle † | 15 | 0.19 | 0.62 | 0.23 | 2.9% | 17.1% | 8.4% | 56.1% | 1/15 | 8/15 | 8/15 |
-| 14 | bull_put_spread † | 15 | -0.92 | 0.62 | -2.68 | 0.5% | 17.1% | 8.8% | 56.1% | 0/15 | 2/15 | 13/15 |
-| 15 | iron_condor † | 15 | -1.29 | 0.62 | -2.37 | -1.3% | 17.1% | 21.9% | 56.1% | 0/15 | 1/15 | 14/15 |
+| 1 | vix_term_structure | 3 | 0.68 | 0.80 | 0.68 | 9.6% | 14.5% | 36.8% | 35.1% | 0/3 | 0/3 | 2/3 |
+| 2 | ibs_reversion | 15 | 0.65 | 0.65 | 0.52 | 9.6% | 17.1% | 37.7% | 60.9% | 5/15 | 8/15 | 9/15 |
+| 3 | vrp_timing | 3 | 0.61 | 0.53 | 0.61 | 10.4% | 10.5% | 37.7% | 55.2% | 2/3 | 2/3 | 3/3 |
+| 4 | golden_cross | 15 | 0.61 | 0.65 | 0.55 | 13.3% | 17.1% | 45.4% | 60.9% | 5/15 | 9/15 | 8/15 |
+| 5 | wheel † | 15 | 0.60 | 0.62 | 0.59 | 9.1% | 17.1% | 38.8% | 56.1% | 5/15 | 8/15 | 9/15 |
+| 6 | vol_target | 15 | 0.59 | 0.65 | 0.68 | 10.8% | 17.1% | 30.4% | 60.9% | 7/15 | 10/15 | 6/15 |
+| 7 | trend_ensemble | 15 | 0.56 | 0.65 | 0.65 | 11.2% | 17.1% | 32.9% | 60.9% | 3/15 | 10/15 | 4/15 |
+| 8 | cash_secured_put † | 15 | 0.55 | 0.62 | 0.72 | 9.2% | 17.1% | 29.3% | 56.1% | 6/15 | 7/15 | 5/15 |
+| 9 | vrp_put_write † | 3 | 0.53 | 0.53 | 0.45 | 4.7% | 10.5% | 22.3% | 55.2% | 1/3 | 1/3 | 2/3 |
+| 10 | covered_call † | 15 | 0.49 | 0.62 | 0.48 | 8.5% | 17.1% | 35.9% | 56.1% | 1/15 | 5/15 | 8/15 |
+| 11 | kama_trend | 15 | 0.49 | 0.65 | 0.39 | 10.6% | 17.1% | 44.8% | 60.9% | 1/15 | 5/15 | 11/15 |
+| 12 | double_sevens | 15 | 0.46 | 0.65 | 0.51 | 7.7% | 17.1% | 43.2% | 60.9% | 2/15 | 3/15 | 6/15 |
+| 13 | rsi2 | 15 | 0.45 | 0.65 | 0.40 | 5.3% | 17.1% | 27.3% | 60.9% | 3/15 | 6/15 | 8/15 |
+| 14 | donchian | 15 | 0.42 | 0.65 | 0.49 | 5.1% | 17.1% | 15.0% | 60.9% | 1/15 | 7/15 | 6/15 |
+| 15 | turn_of_month | 15 | 0.42 | 0.65 | 0.43 | 8.2% | 17.1% | 48.9% | 60.9% | 2/15 | 5/15 | 9/15 |
+| 16 | protective_put † | 15 | 0.41 | 0.62 | 0.37 | 9.0% | 17.1% | 42.5% | 56.1% | 0/15 | 1/15 | 8/15 |
+| 17 | sell_in_may | 15 | 0.39 | 0.65 | 0.42 | 8.9% | 17.1% | 61.2% | 60.9% | 1/15 | 2/15 | 8/15 |
+| 18 | vix_spike_reversion | 3 | 0.36 | 0.53 | 0.18 | 4.5% | 10.5% | 17.7% | 55.2% | 0/3 | 1/3 | 2/3 |
+| 19 | keltner_breakout | 15 | 0.35 | 0.65 | 0.39 | 6.4% | 17.1% | 34.5% | 60.9% | 1/15 | 1/15 | 4/15 |
+| 20 | macd | 15 | 0.31 | 0.65 | 0.43 | 5.5% | 17.1% | 48.1% | 60.9% | 2/15 | 3/15 | 2/15 |
+| 21 | leaps_trend_call † | 15 | 0.30 | 0.62 | 0.38 | 4.7% | 17.1% | 71.7% | 56.1% | 1/15 | 1/15 | 9/15 |
+| 22 | collar † | 15 | 0.29 | 0.62 | 0.29 | 6.1% | 17.1% | 33.2% | 56.1% | 0/15 | 1/15 | 6/15 |
+| 23 | long_straddle † | 15 | 0.25 | 0.62 | 0.17 | 2.6% | 17.1% | 7.4% | 56.1% | 0/15 | 7/15 | 9/15 |
+| 24 | bollinger | 15 | 0.24 | 0.65 | 0.25 | 4.4% | 17.1% | 26.9% | 60.9% | 1/15 | 4/15 | 8/15 |
+| 25 | jade_lizard † | 15 | 0.17 | 0.62 | 0.05 | 3.0% | 17.1% | 37.7% | 56.1% | 1/15 | 3/15 | 12/15 |
+| 26 | call_debit_spread † | 15 | -0.07 | 0.62 | -0.63 | 1.6% | 17.1% | 27.2% | 56.1% | 0/15 | 0/15 | 15/15 |
+| 27 | pmcc † | 15 | -0.14 | 0.62 | -0.33 | 1.1% | 17.1% | 28.0% | 56.1% | 0/15 | 2/15 | 12/15 |
+| 28 | vol_regime_spreads † | 15 | -0.16 | 0.62 | -0.83 | 0.7% | 17.1% | 30.2% | 56.1% | 0/15 | 1/15 | 14/15 |
+| 29 | calendar_spread † | 15 | -0.32 | 0.62 | -1.63 | 0.3% | 17.1% | 26.3% | 56.1% | 0/15 | 1/15 | 15/15 |
+| 30 | trend_put_spread † | 15 | -0.59 | 0.62 | -2.31 | 0.3% | 17.1% | 18.0% | 56.1% | 0/15 | 1/15 | 15/15 |
+| 31 | bull_put_spread † | 15 | -0.88 | 0.62 | -1.95 | 0.4% | 17.1% | 7.5% | 56.1% | 0/15 | 4/15 | 13/15 |
+| 32 | filtered_iron_condor † | 15 | -0.96 | 0.62 | -1.38 | 0.3% | 17.1% | 16.0% | 56.1% | 1/15 | 2/15 | 11/15 |
+| 33 | iron_fly † | 15 | -1.07 | 0.62 | -2.01 | -3.6% | 17.1% | 55.8% | 56.1% | 0/15 | 0/15 | 15/15 |
+| 34 | call_butterfly † | 15 | -1.19 | 0.62 | -2.04 | -7.1% | 17.1% | 66.1% | 56.1% | 0/15 | 0/15 | 15/15 |
+| 35 | iron_condor † | 15 | -1.24 | 0.62 | -2.40 | -1.3% | 17.1% | 21.8% | 56.1% | 0/15 | 1/15 | 14/15 |
+| 36 | broken_wing_butterfly † | 15 | -1.30 | 0.62 | -3.00 | -4.6% | 17.1% | 54.6% | 56.1% | 0/15 | 0/15 | 14/15 |
 
 #### Best strategy/symbol pairs (selected on sharpe, at least 5 folds)
 
 | Strategy | Symbol | Folds | Configs | OOS Sharpe | B&H Sharpe | OOS CAGR | B&H CAGR | OOS MaxDD | B&H MaxDD | OOS Calmar | B&H Calmar | Beat B&H in folds | Most-chosen config (share of folds) |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| cash_secured_put † | VOO | 11 | 21 | 1.50 | 0.76 | 10.5% | 15.1% | 19.4% | 34.0% | 0.54 | 0.44 | 27.3% | `delta=0.15;dte=30` (72.7%) |
 | vol_target | AVGO | 12 | 37 | 1.19 | 1.08 | 21.6% | 44.1% | 21.7% | 48.3% | 1.00 | 0.91 | 16.7% | `band=0.25;lambda=0.94;target_vol=0.1` (50.0%) |
-| cash_secured_put † | QQQ | 22 | 21 | 1.10 | 0.65 | 9.7% | 14.5% | 22.2% | 53.4% | 0.44 | 0.27 | 40.9% | `delta=0.15;dte=14` (31.8%) |
-| long_straddle † | VOO | 11 | 55 | 1.09 | 0.76 | 6.0% | 15.1% | 3.0% | 34.0% | 1.98 | 0.44 | 9.1% | `close_dte=14;dte=60;profit_take=0.5;stop_mult=0.5` (27.3%) |
 | vol_target | AAPL | 22 | 37 | 1.05 | 0.95 | 18.0% | 31.0% | 29.7% | 60.9% | 0.61 | 0.51 | 18.2% | `band=0.1;lambda=0.9;target_vol=0.1` (13.6%) |
-| cash_secured_put † | AVGO | 7 | 21 | 1.01 | 0.96 | 22.0% | 43.3% | 44.1% | 48.3% | 0.50 | 0.90 | 28.6% | `delta=0.15;dte=30` (28.6%) |
+| cash_secured_put † | AVGO | 7 | 21 | 1.00 | 0.96 | 21.9% | 43.3% | 44.0% | 48.3% | 0.50 | 0.90 | 28.6% | `default` (28.6%) |
+| trend_ensemble | AAPL | 22 | 19 | 0.99 | 0.95 | 16.4% | 31.0% | 34.4% | 60.9% | 0.48 | 0.51 | 22.7% | `l1=21;l2=126;l3=252;target_vol=0.12` (18.2%) |
+| covered_call † | AVGO | 7 | 21 | 0.96 | 0.96 | 23.6% | 43.3% | 37.0% | 48.3% | 0.64 | 0.90 | 28.6% | `delta=0.7;dte=30` (42.9%) |
+| wheel † | AAPL | 12 | 55 | 0.96 | 0.82 | 15.6% | 23.9% | 23.8% | 38.5% | 0.65 | 0.62 | 33.3% | `above_basis=1;call_delta=0.3;dte=30;put_delta=0.15` (16.7%) |
 | macd | AAPL | 22 | 55 | 0.95 | 0.95 | 19.8% | 31.0% | 27.3% | 60.9% | 0.72 | 0.51 | 22.7% | `fast=16;signal=12;slow=35;trend_filter=0` (18.2%) |
-| cash_secured_put † | MSFT | 22 | 21 | 0.95 | 0.62 | 10.0% | 16.0% | 19.1% | 57.9% | 0.52 | 0.28 | 40.9% | `delta=0.15;dte=30` (50.0%) |
 | vol_target | NVDA | 22 | 37 | 0.94 | 0.82 | 20.1% | 35.0% | 34.3% | 85.1% | 0.59 | 0.41 | 31.8% | `band=0.25;lambda=0.9;target_vol=0.15` (13.6%) |
-| covered_call † | AVGO | 7 | 21 | 0.94 | 0.96 | 23.1% | 43.3% | 37.1% | 48.3% | 0.62 | 0.90 | 28.6% | `delta=0.7;dte=30` (42.9%) |
+| golden_cross | AAPL | 22 | 21 | 0.93 | 0.95 | 25.4% | 31.0% | 45.4% | 60.9% | 0.56 | 0.51 | 45.5% | `fast=10;slow=150` (27.3%) |
+| cash_secured_put † | AMZN | 10 | 21 | 0.92 | 0.67 | 10.5% | 20.8% | 19.6% | 56.1% | 0.54 | 0.37 | 20.0% | `default` (40.0%) |
 
 #### Multi-asset baskets (selected on sharpe)
 
 | Strategy | Basket | Symbols | Folds | Configs | OOS Sharpe | 1/N Sharpe | OOS CAGR | 1/N CAGR | OOS MaxDD | 1/N MaxDD | Most-chosen config |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| faber_gtaa | core | SPY NVDA QQQ MU AMD AAPL TSLA META MSFT AMZN GOOGL INTC AVGO IWM VOO | 10 | 5 | 1.02 | 0.99 | 22.6% | 29.7% | 27.9% | 41.1% | `lookback_months=12` |
-| equal_weight | core | SPY NVDA QQQ MU AMD AAPL TSLA META MSFT AMZN GOOGL INTC AVGO IWM VOO | 10 | 1 | 0.99 | 0.99 | 29.7% | 29.7% | 41.1% | 41.1% | `default` |
-| tsmom | core | SPY NVDA QQQ MU AMD AAPL TSLA META MSFT AMZN GOOGL INTC AVGO IWM VOO | 10 | 5 | 0.96 | 0.99 | 21.9% | 29.7% | 33.2% | 41.1% | `lookback_months=6` |
-| sector_rotation | core | SPY NVDA QQQ MU AMD AAPL TSLA META MSFT AMZN GOOGL INTC AVGO IWM VOO | 10 | 17 | 0.93 | 0.99 | 44.8% | 29.7% | 62.8% | 41.1% | `lookback_months=3;top_n=5` |
-| risk_parity | core | SPY NVDA QQQ MU AMD AAPL TSLA META MSFT AMZN GOOGL INTC AVGO IWM VOO | 10 | 5 | 0.91 | 0.99 | 24.3% | 29.7% | 37.1% | 41.1% | `vol_window=20` |
+| xs_momentum | core | SPY NVDA QQQ MU AMD AAPL +9 | 10 | 19 | 1.05 | 0.99 | 44.2% | 29.7% | 46.6% | 41.1% | `lookback_months=9;skip_months=0;top_frac=0.2` |
+| faber_gtaa | core | SPY NVDA QQQ MU AMD AAPL +9 | 10 | 5 | 1.02 | 0.99 | 22.6% | 29.7% | 27.9% | 41.1% | `lookback_months=12` |
+| equal_weight | core | SPY NVDA QQQ MU AMD AAPL +9 | 10 | 1 | 0.99 | 0.99 | 29.7% | 29.7% | 41.1% | 41.1% | `default` |
+| tsmom | core | SPY NVDA QQQ MU AMD AAPL +9 | 10 | 5 | 0.96 | 0.99 | 21.9% | 29.7% | 33.2% | 41.1% | `lookback_months=6` |
+| sector_rotation | core | SPY NVDA QQQ MU AMD AAPL +9 | 10 | 17 | 0.93 | 0.99 | 44.8% | 29.7% | 62.8% | 41.1% | `lookback_months=3;top_n=5` |
+| risk_parity | core | SPY NVDA QQQ MU AMD AAPL +9 | 10 | 5 | 0.91 | 0.99 | 24.3% | 29.7% | 37.1% | 41.1% | `vol_window=20` |
+| high52_momentum | core | SPY NVDA QQQ MU AMD AAPL +9 | 10 | 7 | 0.84 | 0.99 | 22.9% | 29.7% | 37.3% | 41.1% | `top_frac=0.3;window=126` |
 | dual_momentum | core | SPY NVDA AGG | 18 | 4 | 0.79 | 1.00 | 25.7% | 22.0% | 51.4% | 37.6% | `default` |
+| low_vol_stocks | core | SPY NVDA QQQ MU AMD AAPL +9 | 10 | 10 | 0.69 | 0.99 | 15.6% | 29.7% | 33.5% | 41.1% | `top_frac=0.3;window=60` |
+| st_reversal | core | SPY NVDA QQQ MU AMD AAPL +9 | 10 | 49 | 0.69 | 0.99 | 23.3% | 29.7% | 58.7% | 41.1% | `hold=5;lookback=3;top_frac=0.2;trend_filter=0` |
 
 ### assets
 
-Symbols: SPY, EFA, IEF, VNQ, GLD, VTI, DBC, AGG, TLT, SHY, XLB, XLE, XLF, XLI, XLK, XLP, XLU, XLV, XLY
+Symbols: SPY, EFA, IEF, VNQ, GLD, VTI, DBC, AGG, TLT, SHY, XLB, XLE, ... (19 symbols)
 
 #### Multi-asset baskets (selected on sharpe)
 
@@ -388,54 +695,101 @@ Symbols: SPY, EFA, IEF, VNQ, GLD, VTI, DBC, AGG, TLT, SHY, XLB, XLE, XLF, XLI, X
 | risk_parity | default | SPY TLT IEF GLD | 17 | 5 | 0.57 | 0.65 | 5.4% | 6.6% | 22.3% | 21.9% | `vol_window=20` |
 | tsmom | default | SPY EFA IEF TLT GLD | 17 | 5 | 0.50 | 0.64 | 4.5% | 6.7% | 8.1% | 22.9% | `lookback_months=3` |
 | dual_momentum | default | SPY EFA AGG | 18 | 4 | 0.41 | 0.54 | 6.7% | 8.0% | 37.4% | 28.8% | `default` |
-| sector_rotation | default | XLB XLE XLF XLI XLK XLP XLU XLV XLY | 22 | 17 | 0.40 | 0.54 | 7.6% | 10.4% | 33.0% | 53.5% | `lookback_months=9;top_n=1` |
+| sector_rotation | default | XLB XLE XLF XLI XLK XLP +3 | 22 | 17 | 0.40 | 0.54 | 7.6% | 10.4% | 33.0% | 53.5% | `lookback_months=9;top_n=1` |
 | faber_gtaa | default | VTI EFA IEF VNQ DBC | 16 | 5 | 0.36 | 0.47 | 4.0% | 6.6% | 14.3% | 26.5% | `lookback_months=6` |
 
+### largecap
+
+Symbols: AAPL, MSFT, AMZN, INTC, CSCO, ORCL, IBM, QCOM, TXN, ADBE, NVDA, JPM, ... (50 symbols)
+
+#### Multi-asset baskets (selected on sharpe)
+
+| Strategy | Basket | Symbols | Folds | Configs | OOS Sharpe | 1/N Sharpe | OOS CAGR | 1/N CAGR | OOS MaxDD | 1/N MaxDD | Most-chosen config |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| dual_momentum | core | NVDA AAPL AGG | 18 | 4 | 1.09 | 1.15 | 39.7% | 27.9% | 48.7% | 36.3% | `lookback_months=9` |
+| sector_rotation | core | AAPL MSFT AMZN INTC CSCO ORCL +44 | 22 | 17 | 0.84 | 0.66 | 29.1% | 15.2% | 60.3% | 60.5% | `lookback_months=3;top_n=1` |
+| faber_gtaa | core | AAPL MSFT AMZN INTC CSCO ORCL +44 | 22 | 5 | 0.75 | 0.66 | 10.5% | 15.2% | 22.6% | 60.5% | `lookback_months=12` |
+| high52_momentum | core | AAPL MSFT AMZN INTC CSCO ORCL +44 | 22 | 7 | 0.67 | 0.66 | 12.2% | 15.2% | 46.8% | 60.5% | `top_frac=0.4;window=126` |
+| equal_weight | core | AAPL MSFT AMZN INTC CSCO ORCL +44 | 22 | 1 | 0.66 | 0.66 | 15.2% | 15.2% | 60.5% | 60.5% | `default` |
+| xs_momentum | core | AAPL MSFT AMZN INTC CSCO ORCL +44 | 22 | 19 | 0.66 | 0.66 | 13.0% | 15.2% | 34.8% | 60.5% | `lookback_months=9;skip_months=0;top_frac=0.2` |
+| risk_parity | core | AAPL MSFT AMZN INTC CSCO ORCL +44 | 22 | 5 | 0.65 | 0.66 | 13.9% | 15.2% | 54.0% | 60.5% | `vol_window=20` |
+| tsmom | core | AAPL MSFT AMZN INTC CSCO ORCL +44 | 22 | 5 | 0.65 | 0.66 | 9.3% | 15.2% | 24.7% | 60.5% | `lookback_months=3` |
+| low_vol_stocks | core | AAPL MSFT AMZN INTC CSCO ORCL +44 | 22 | 10 | 0.57 | 0.66 | 9.3% | 15.2% | 35.6% | 60.5% | `top_frac=0.3;window=252` |
+| st_reversal | core | AAPL MSFT AMZN INTC CSCO ORCL +44 | 22 | 49 | 0.45 | 0.66 | 11.0% | 15.2% | 60.1% | 60.5% | `hold=5;lookback=3;top_frac=0.1;trend_filter=0` |
+
+### pairs
+
+Symbols: EWA, EWC, GLD, SLV, SPY, IWM, XLP, XLU, EFA, EEM, TLT, IEF
+
+#### Multi-asset baskets (selected on sharpe)
+
+| Strategy | Basket | Symbols | Folds | Configs | OOS Sharpe | 1/N Sharpe | OOS CAGR | 1/N CAGR | OOS MaxDD | 1/N MaxDD | Most-chosen config |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| pairs_ratio_reversion | pair | XLP XLU | 22 | 37 | 0.40 | 0.55 | 6.4% | 9.4% | 32.6% | 39.4% | `entry_z=2.5;exit_z=0;stop_z=0;window=60` |
+| pairs_ratio_reversion | pair | SPY IWM | 22 | 37 | 0.33 | 0.47 | 6.1% | 9.8% | 42.7% | 56.7% | `entry_z=2.5;exit_z=0;stop_z=0;window=60` |
+| pairs_ratio_reversion | pair | EWA EWC | 22 | 37 | 0.30 | 0.36 | 5.3% | 7.6% | 34.0% | 63.2% | `entry_z=1.5;exit_z=0;stop_z=0;window=120` |
+| pairs_ratio_reversion | pair | GLD SLV | 16 | 37 | 0.28 | 0.17 | 5.3% | 2.7% | 42.5% | 58.3% | `default` |
+| pairs_ratio_reversion | pair | EFA EEM | 19 | 37 | 0.20 | 0.24 | 3.5% | 4.3% | 44.9% | 59.2% | `entry_z=2.5;exit_z=0;stop_z=0;window=30` |
+| pairs_ratio_reversion | pair | TLT IEF | 19 | 37 | 0.15 | 0.20 | 2.3% | 3.1% | 21.9% | 37.1% | `entry_z=1.5;exit_z=0.5;stop_z=0;window=30` |
 
 ## Robust pairs
 
-Strategy / symbol pairs that clear every gate (8+ folds, 30+ OOS trades, OOS Sharpe and Calmar both above B&H, 60%+ profitable folds), ranked by Sharpe advantage. Output of `bm-lab`, top of `docs/lab/summary.md`. Most are † put-writing on liquid names. Among real-price equity strategies, the ones that pass are mean-reversion or trend on the index ETFs and a few high-beta names, and they give up CAGR for lower drawdown. **None of these is a recommendation**: each pair is the best of hundreds, and an equal-weight pile of survivors would have done better than most.
-
+Strategy / symbol pairs that clear every gate (8+ folds, 30+ OOS trades, OOS Sharpe and Calmar both above B&H, 60%+ profitable folds), ranked by Sharpe advantage. Output of `bm-lab`, bottom of `docs/lab/summary.md`. 40 pairs pass. 15 are † put-writing (plain 7, wheel 7, VRP-gated 1) on liquid names, and one is the SPY `filtered_iron_condor` (2.5% CAGR, 4.8% max drawdown). Among real-price strategies, the ones that pass are mean-reversion or trend on the index ETFs and a few high-beta names (new this round: `ibs_reversion` on SPY, BIIB, INTC, MU; `double_sevens` on META; `kama_trend` on TSLA; `keltner_breakout` on MSTR; `vrp_timing` on QQQ and DIA), and they give up CAGR for lower drawdown. **None of these is a recommendation**: each pair is the best of hundreds, and an equal-weight pile of survivors would have done better than most.
 
 | Strategy | Symbol | Folds | OOS trades | OOS Sharpe | B&H Sharpe | OOS CAGR | B&H CAGR | OOS MaxDD | B&H MaxDD | Profitable folds | Beat B&H in folds | Most-chosen config (share) |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| cash_secured_put † | DIA | 22 | 265 | 1.42 | 0.51 | 10.1% | 9.7% | 23.1% | 51.9% | 90.9% | 45.5% | `delta=0.15;dte=14` (36.4%) |
-| cash_secured_put † | VOO | 11 | 126 | 1.50 | 0.76 | 10.5% | 15.1% | 19.4% | 34.0% | 90.9% | 27.3% | `delta=0.15;dte=30` (72.7%) |
-| cash_secured_put † | IBB | 21 | 173 | 1.16 | 0.49 | 8.5% | 11.0% | 14.7% | 39.8% | 90.5% | 42.9% | `delta=0.15;dte=30` (33.3%) |
-| cash_secured_put † | QQQ | 22 | 242 | 1.10 | 0.65 | 9.7% | 14.5% | 22.2% | 53.4% | 90.9% | 40.9% | `delta=0.15;dte=14` (31.8%) |
-| long_straddle † | DIA | 22 | 269 | 0.88 | 0.51 | 5.3% | 9.7% | 6.3% | 51.9% | 95.5% | 27.3% | `close_dte=14;dte=60;profit_take=0.5;stop_mult=0.5` (27.3%) |
-| cash_secured_put † | VRTX | 22 | 262 | 0.94 | 0.58 | 13.3% | 19.8% | 23.0% | 67.7% | 95.5% | 40.9% | `delta=0.15;dte=14` (40.9%) |
-| cash_secured_put † | IWM | 22 | 227 | 0.75 | 0.39 | 9.7% | 8.6% | 31.8% | 58.6% | 86.4% | 40.9% | `delta=0.15;dte=14` (27.3%) |
-| long_straddle † | VOO | 11 | 100 | 1.09 | 0.76 | 6.0% | 15.1% | 3.0% | 34.0% | 90.9% | 9.1% | `close_dte=14;dte=60;profit_take=0.5;stop_mult=0.5` (27.3%) |
-| cash_secured_put † | MSFT | 22 | 226 | 0.95 | 0.62 | 10.0% | 16.0% | 19.1% | 57.9% | 90.9% | 40.9% | `delta=0.15;dte=30` (50.0%) |
+| cash_secured_put † | IBB | 21 | 153 | 0.83 | 0.49 | 7.4% | 11.0% | 15.7% | 39.8% | 90.5% | 42.9% | `delta=0.15;dte=60` (47.6%) |
+| double_sevens | META | 10 | 63 | 0.87 | 0.53 | 17.3% | 17.1% | 16.7% | 76.7% | 90.0% | 50.0% | `n=10;trend=100` (60.0%) |
+| cash_secured_put † | VRTX | 22 | 255 | 0.91 | 0.58 | 12.8% | 19.8% | 23.0% | 67.7% | 95.5% | 40.9% | `delta=0.15;dte=14` (36.4%) |
 | macd | MSTR | 22 | 183 | 0.74 | 0.45 | 27.8% | 11.6% | 59.8% | 89.3% | 63.6% | 54.5% | `fast=16;signal=12;slow=35;trend_filter=0` (22.7%) |
-| cash_secured_put † | AMZN | 10 | 125 | 0.93 | 0.67 | 10.6% | 20.8% | 20.2% | 56.1% | 90.0% | 20.0% | `delta=0.15;dte=30` (40.0%) |
+| cash_secured_put † | MSFT | 22 | 243 | 0.88 | 0.62 | 9.5% | 16.0% | 19.2% | 57.9% | 90.9% | 36.4% | `default` (45.5%) |
+| cash_secured_put † | AMZN | 10 | 125 | 0.92 | 0.67 | 10.5% | 20.8% | 19.6% | 56.1% | 90.0% | 20.0% | `default` (40.0%) |
 | turn_of_month | META | 10 | 115 | 0.78 | 0.53 | 22.8% | 17.1% | 56.4% | 76.7% | 80.0% | 60.0% | `days_after=3;days_before=5` (30.0%) |
-| cash_secured_put † | SPY | 22 | 235 | 0.77 | 0.53 | 7.7% | 10.5% | 29.8% | 55.2% | 86.4% | 40.9% | `delta=0.15;dte=30` (40.9%) |
 | bollinger | IWM | 22 | 75 | 0.62 | 0.39 | 5.4% | 8.6% | 13.0% | 58.6% | 86.4% | 50.0% | `k=1.5;max_days=10;period=10;trend=100` (13.6%) |
-| cash_secured_put † | BIIB | 22 | 259 | 0.54 | 0.33 | 9.7% | 7.1% | 41.2% | 76.2% | 90.9% | 59.1% | `delta=0.15;dte=14` (31.8%) |
-| cash_secured_put † | META | 10 | 102 | 0.69 | 0.53 | 13.6% | 17.1% | 43.8% | 76.7% | 90.0% | 30.0% | `delta=0.15;dte=14` (40.0%) |
-| cash_secured_put † | XBI | 16 | 186 | 0.64 | 0.52 | 7.6% | 13.9% | 18.6% | 63.9% | 87.5% | 37.5% | `delta=0.15;dte=14` (37.5%) |
+| wheel † | IWM | 22 | 216 | 0.60 | 0.39 | 9.1% | 8.6% | 37.2% | 58.6% | 86.4% | 50.0% | `above_basis=0;call_delta=0.3;dte=45;put_delta=0.15` (18.2%) |
+| ibs_reversion | BIIB | 22 | 532 | 0.53 | 0.33 | 11.4% | 7.1% | 41.8% | 76.2% | 86.4% | 45.5% | `ibs_entry=0.1;ibs_exit=0.8;max_days=5;trend=0` (22.7%) |
+| vrp_put_write † | SPY | 22 | 269 | 0.72 | 0.53 | 6.4% | 10.5% | 22.3% | 55.2% | 95.5% | 27.3% | `delta=0.15;dte=14;min_vrp=2` (22.7%) |
+| cash_secured_put † | XBI | 16 | 181 | 0.70 | 0.52 | 8.5% | 13.9% | 18.4% | 63.9% | 93.8% | 43.8% | `delta=0.15;dte=14` (37.5%) |
+| cash_secured_put † | BIIB | 22 | 254 | 0.50 | 0.33 | 9.0% | 7.1% | 41.2% | 76.2% | 86.4% | 59.1% | `delta=0.15;dte=14` (31.8%) |
+| ibs_reversion | INTC | 22 | 544 | 0.47 | 0.32 | 10.1% | 6.7% | 37.7% | 70.8% | 68.2% | 45.5% | `ibs_entry=0.1;ibs_exit=0.8;max_days=10;trend=0` (27.3%) |
+| filtered_iron_condor † | SPY | 22 | 294 | 0.67 | 0.53 | 2.5% | 10.5% | 4.8% | 55.2% | 90.9% | 18.2% | `delta=0.07;dte=30;max_vol_rank=1;min_vol_rank=0;profit_take=0.75;width_pct=0.08` (18.2%) |
+| wheel † | AAPL | 12 | 120 | 0.96 | 0.82 | 15.6% | 23.9% | 23.8% | 38.5% | 91.7% | 33.3% | `above_basis=1;call_delta=0.3;dte=30;put_delta=0.15` (16.7%) |
+| cash_secured_put † | IWM | 22 | 214 | 0.53 | 0.39 | 7.1% | 8.6% | 29.7% | 58.6% | 81.8% | 40.9% | `delta=0.15;dte=45` (36.4%) |
+| ibs_reversion | SPY | 22 | 465 | 0.67 | 0.53 | 7.2% | 10.5% | 15.7% | 55.2% | 86.4% | 18.2% | `ibs_entry=0.1;ibs_exit=0.6;max_days=5;trend=100` (13.6%) |
+| wheel † | TSLA | 10 | 88 | 0.91 | 0.79 | 28.7% | 37.3% | 48.6% | 73.6% | 100.0% | 60.0% | `above_basis=1;call_delta=0.4;dte=45;put_delta=0.2` (30.0%) |
+| wheel † | DIA | 22 | 246 | 0.62 | 0.51 | 7.1% | 9.7% | 29.7% | 51.9% | 90.9% | 40.9% | `above_basis=0;call_delta=0.3;dte=45;put_delta=0.15` (18.2%) |
+| cash_secured_put † | META | 10 | 102 | 0.64 | 0.53 | 13.0% | 17.1% | 46.9% | 76.7% | 90.0% | 30.0% | `delta=0.15;dte=14` (40.0%) |
+| ibs_reversion | MU | 22 | 483 | 0.69 | 0.58 | 16.7% | 20.2% | 49.5% | 90.9% | 68.2% | 50.0% | `ibs_entry=0.2;ibs_exit=0.8;max_days=5;trend=200` (22.7%) |
+| kama_trend | TSLA | 11 | 134 | 0.85 | 0.75 | 32.1% | 33.2% | 53.8% | 73.6% | 63.6% | 45.5% | `band=0;er_n=10;fast=2;slow=60` (27.3%) |
+| wheel † | GOOGL | 16 | 156 | 0.92 | 0.82 | 11.6% | 22.6% | 21.9% | 44.3% | 93.8% | 25.0% | `above_basis=1;call_delta=0.3;dte=45;put_delta=0.15` (31.2%) |
+| wheel † | IBB | 21 | 210 | 0.59 | 0.49 | 8.3% | 11.0% | 26.8% | 39.8% | 81.0% | 47.6% | `above_basis=0;call_delta=0.4;dte=30;put_delta=0.15` (19.0%) |
 | rsi2 | SPY | 22 | 216 | 0.63 | 0.53 | 5.9% | 10.5% | 10.8% | 55.2% | 90.9% | 27.3% | `exit_sma=5;rsi_entry=15;trend=100` (18.2%) |
+| keltner_breakout | MSTR | 22 | 39 | 0.55 | 0.45 | 14.9% | 11.6% | 73.2% | 89.3% | 68.2% | 31.8% | `atr_n=10;ema_n=40;mult=3` (22.7%) |
+| wheel † | BIIB | 22 | 308 | 0.42 | 0.33 | 8.0% | 7.1% | 41.6% | 76.2% | 77.3% | 59.1% | `above_basis=0;call_delta=0.4;dte=14;put_delta=0.15` (27.3%) |
+| vrp_timing | QQQ | 22 | 131 | 0.74 | 0.65 | 13.4% | 14.5% | 20.2% | 53.4% | 90.9% | 31.8% | `rv_window=10;smooth=1;w_low=0` (22.7%) |
+| vrp_timing | DIA | 22 | 60 | 0.59 | 0.51 | 10.0% | 9.7% | 49.5% | 51.9% | 86.4% | 40.9% | `rv_window=10;smooth=5;w_low=0` (31.8%) |
+| trend_ensemble | NVDA | 22 | 79 | 0.90 | 0.82 | 23.5% | 35.0% | 35.1% | 85.1% | 72.7% | 31.8% | `l1=21;l2=63;l3=126;target_vol=0.18` (18.2%) |
+| trend_ensemble | NFLX | 20 | 47 | 0.84 | 0.76 | 22.4% | 30.6% | 39.0% | 82.0% | 80.0% | 25.0% | `l1=21;l2=126;l3=252;target_vol=0` (25.0%) |
+| vrp_timing | SPY | 22 | 84 | 0.61 | 0.53 | 10.4% | 10.5% | 37.7% | 55.2% | 90.9% | 31.8% | `rv_window=21;smooth=1;w_low=0` (27.3%) |
 | rsi2 | IWM | 22 | 114 | 0.46 | 0.39 | 4.5% | 8.6% | 10.7% | 58.6% | 81.8% | 45.5% | `exit_sma=10;rsi_entry=5;trend=150` (18.2%) |
+| ibs_reversion | DIA | 22 | 545 | 0.58 | 0.51 | 7.2% | 9.7% | 18.0% | 51.9% | 81.8% | 31.8% | `ibs_entry=0.2;ibs_exit=0.8;max_days=10;trend=0` (22.7%) |
+| ibs_reversion | XBI | 16 | 504 | 0.59 | 0.52 | 12.1% | 13.9% | 37.7% | 63.9% | 68.8% | 43.8% | `ibs_entry=0.2;ibs_exit=0.8;max_days=5;trend=0` (25.0%) |
 | donchian | MSTR | 22 | 62 | 0.52 | 0.45 | 8.7% | 11.6% | 47.5% | 89.3% | 72.7% | 40.9% | `atr_n=10;entry=20;exit=10;stop_atr=2` (13.6%) |
-| turn_of_month | NFLX | 20 | 235 | 0.80 | 0.76 | 20.6% | 30.6% | 41.7% | 82.0% | 90.0% | 45.0% | `days_after=1;days_before=5` (15.0%) |
-| turn_of_month | MU | 22 | 263 | 0.61 | 0.58 | 16.8% | 20.2% | 54.7% | 90.9% | 63.6% | 45.5% | `days_after=3;days_before=3` (18.2%) |
-| covered_call † | MSFT | 22 | 270 | 0.64 | 0.62 | 8.7% | 16.0% | 24.7% | 57.9% | 86.4% | 27.3% | `delta=0.7;dte=30` (40.9%) |
-| covered_call † | IBB | 21 | 190 | 0.51 | 0.49 | 7.1% | 11.0% | 25.1% | 39.8% | 85.7% | 47.6% | `delta=0.7;dte=30` (19.0%) |
-| rsi2 | AMZN | 22 | 227 | 0.72 | 0.72 | 11.0% | 24.2% | 19.6% | 65.3% | 90.9% | 36.4% | `exit_sma=3;rsi_entry=10;trend=300` (18.2%) |
-| cash_secured_put † | INTC | 22 | 243 | 0.32 | 0.32 | 5.7% | 6.7% | 51.6% | 70.8% | 77.3% | 50.0% | `delta=0.15;dte=14` (31.8%) |
-| macd | AAPL | 22 | 195 | 0.95 | 0.95 | 19.8% | 31.0% | 27.3% | 60.9% | 100.0% | 22.7% | `fast=16;signal=12;slow=35;trend_filter=0` (18.2%) |
+| trend_ensemble | MARA | 10 | 62 | 0.64 | 0.57 | 29.3% | -5.3% | 83.0% | 98.5% | 60.0% | 70.0% | `l1=42;l2=63;l3=126;target_vol=0` (50.0%) |
+| ibs_reversion | MSFT | 22 | 631 | 0.67 | 0.62 | 12.4% | 16.0% | 26.5% | 57.9% | 77.3% | 27.3% | `ibs_entry=0.2;ibs_exit=0.8;max_days=10;trend=0` (27.3%) |
+| double_sevens | SPY | 22 | 257 | 0.57 | 0.53 | 7.3% | 10.5% | 30.8% | 55.2% | 81.8% | 27.3% | `n=5;trend=100` (36.4%) |
 
 ## What failed
 
-- **Credit spreads and condors** (`iron_condor`, `bull_put_spread` †): 0/36 symbols beat B&H on Sharpe, median CAGR -0.6% and +0.7%, no better than cash (average yield about 2%). The model's per-leg half-spread, $0.65 per contract and the 2%-of-equity sizing eat the credit; the stop-loss variants help little. In-sample they also look negative, so this is a cost problem, not overfitting.
+- **Credit spreads and condors** (`iron_condor`, `bull_put_spread` †, and in round three `trend_put_spread`, `filtered_iron_condor`, `iron_fly`, `broken_wing_butterfly`): 0 to 1 of 36 symbols beat B&H on Sharpe, median Sharpe -0.9 to -1.3, median CAGR near zero, no better than cash (average yield about 2%). The model's per-leg half-spread, $0.65 per contract and the small risk sizing eat the credit; trend filters, a vol-rank cap and wider wings did not change the sign.
 - **Defined-risk stock hedges** (`collar`, `protective_put` †): 0/36 beat B&H Sharpe; the put premium costs more than the drawdown it removes on these names.
 - **Mean reversion on single stocks** (`bollinger` Sharpe 0.13, `rsi2` 0.29 vs B&H 0.57): small positive on SPY/IWM/AMZN, negative or flat on the speculative names (highrisk `rsi2` 0.07, `bollinger` 0.04).
 - **Seasonality**: `sell_in_may` 3/37 and `turn_of_month` 5/37 beat B&H Sharpe; `turn_of_month` is negative on highrisk (-3.9% CAGR).
 - **Trend on biotech**: `golden_cross` has a 70.9% median drawdown there (B&H 67.7%): whipsaw plus gap-downs on trial readouts. `macd` and `donchian` are no better on Sharpe.
 - **Parameter tuning**: see finding 4. The optimum moves almost every year (`distinct_cfgs` is typically 8 to 12 of 22 folds) and is usually not better than the default.
 - **Multi-asset tilts**: `dual_momentum`, `sector_rotation`, `tsmom` and `faber_gtaa` match or trail plain 1/N rebalancing on Sharpe almost everywhere; the exceptions cut drawdown (`faber_gtaa` index: max DD 18.7% vs 54.1%; tech: 30.0% vs 46.6%) at the cost of CAGR. In `assets` every tilt trails 1/N except 60/40 and the permanent portfolio, which tie it. `sector_rotation` with `top_n=1` on biotech: 94% drawdown.
+- **Round two failures**: `st_reversal` (Sharpe 0.45 vs 0.66 on 50 large caps; negative CAGR on the young-ticker highrisk and biotech baskets), `pairs_ratio_reversion` (1 of 6 pairs beat 50/50), `keltner_breakout` (SPY Sharpe 0.04), `kama_trend` and `double_sevens` (median 0.37 and 0.35 vs 0.57), `vix_term_structure` and `vix_spike_reversion` (0 of 4 index ETFs beat B&H Sharpe). `xs_momentum` on the speculative names is negative (highrisk Sharpe -0.20, 3 folds) and below 1/N on biotech. Published stock-factor premia (momentum, 52-week high, low volatility, reversal) show up here as drawdown reduction, not as extra Sharpe, in a 50-name survivor universe, which matches McLean and Pontiff's finding that anomaly returns fall by more than half after publication.
+- **Round three failures** (S51-S61): `call_butterfly` (-1.29), `broken_wing_butterfly` (-1.33), `calendar_spread` (-0.65), `call_debit_spread` (-0.30), `vol_regime_spreads` (-0.54), `pmcc` (-0.17): negative median out-of-sample Sharpe on 36 symbols, 0 to 11 of 36 beat B&H Calmar. `jade_lizard` (0.14) and `leaps_trend_call` (0.21) are positive but below the plain put-write and B&H, and `leaps_trend_call` has an 82.6% median drawdown. See the round-three section for why (thin modelled premium, costs, no edge on debit structures).
 - **Young tickers** (COIN, RIVN, AFRM, UPST, SOFI, HOOD, PLTR...) have 3 to 4 folds. Their numbers are shown but carry little weight.
 
 ## What to give the agents as defaults
@@ -447,18 +801,24 @@ Only things with real-price evidence, plus one clearly labelled hypothesis.
 | Default risk overlay for any long equity idea | `vol_target`, catalog defaults (target 12% vol, EWMA 0.94, 10% band) | Median max DD 30% vs 66%, Calmar 0.30 vs 0.22 on 37 symbols; tuned parameters did not beat the defaults (median Sharpe 0.55 both) | Lower CAGR than B&H; long-only, never levers up |
 | Drawdown-first trend following on high-beta names | `donchian` defaults (20/10, 2 ATR stop) | DD 16% vs 66% median; wins Calmar on 22/37 | Sharpe and CAGR below B&H; best on MSTR/MARA-style names, weak on biotech |
 | Index trend filter | `golden_cross` 50/200 default | Median DD 55.6% vs 66.4%, but Sharpe 0.43 vs 0.57 and the default beats the tuned pick | Marginal; only as a regime flag |
-| Hypothesis to verify on the live chain | † `cash_secured_put`, 15-delta, 30 DTE, liquid large caps or index ETFs, size within the 5% position limit | Best OOS Sharpe and Calmar in the model on 24/36 and 27/36 symbols | Synthetic prices with a built-in premium; check real IV, spread and assignment before trusting it. Tail risk is the stock's gap |
+| Hypothesis to verify on the live chain | † `cash_secured_put`, 15-delta, 30 DTE (the default), liquid large caps or index ETFs, size within the 5% position limit | Median Sharpe 0.59 vs 0.54 and max drawdown 28.9% vs 61.8% in the model, 19/36 and 25/36 symbols beat B&H on Sharpe and Calmar; default parameters 0.71 | Synthetic prices with a built-in premium (the prior version of this row read 0.71 and 24/36 before the smile fix); check real IV, spread and assignment before trusting any of it |
 | Baskets | `equal_weight` as the null; `faber_gtaa` (10 months) only as a defensive tilt | Nothing beats 1/N on Sharpe; Faber halves drawdown for lower CAGR | Do not rank agents' picks against SPY alone: use 1/N of the same names |
+| Defensive trend overlay (round two) | `trend_ensemble`, defaults (1/3/12-month votes, 12% vol cap) | Median max DD 38.8% vs 66.4%, beats B&H Calmar on 21/37; default 0.45 vs tuned 0.47 Sharpe | Median Sharpe 0.47 < B&H 0.57; a drawdown tool like `vol_target`, not a return engine |
+| Momentum basket with smaller drawdowns (round two) | `xs_momentum` defaults (12-1, top 30%) on a diversified list | 50 large caps: Sharpe equal to 1/N, drawdown 34.8% vs 60.5% | Negative on speculative names; no Sharpe edge; survivors |
+
+Do not give the agents (round three): all eleven defined-risk spread structures (`trend_put_spread`, `call_debit_spread`, `filtered_iron_condor`, `iron_fly`, `call_butterfly`, `broken_wing_butterfly`, `jade_lizard`, `pmcc`, `calendar_spread`, `vol_regime_spreads`, `leaps_trend_call`): none beat B&H, and nine lose money out of sample.
+
+Do not give the agents (round two): `st_reversal`, `pairs_ratio_reversion`, `keltner_breakout`, `kama_trend`, `double_sevens`, `vix_term_structure`, `vix_spike_reversion`. `vrp_put_write` and `wheel` carry the same synthetic-price warning as `cash_secured_put`, and neither beats it.
 
 Do not give the agents: `iron_condor`, `bull_put_spread`, `collar`, `protective_put`, `sell_in_may`, `bollinger`, `macd`, or any "optimised" parameter set from this lab. If an agent proposes a trade from one of these, `bm-risk` still has the final say; the lab only says the idea has not paid in the model.
 
 ## Caveats
 
 1. **Survivorship and selection bias.** All tickers are alive and large today. Equal-weight B&H of the ten mega-cap tech names returns 34% a year with a 1.04 Sharpe over the 2017-2026 OOS window because we picked the winners in hindsight. The high-volume 15 were chosen by recent volume. No delisted names (LEH, SIVB, BBBY...) are included, which flatters everything long-only, trend filters included.
-2. **Options are modelled, not observed.** Black-Scholes European prices; vol is 0.9 x VIX for SPY and 1.1 x 20-day realised vol for every other symbol (a fixed premium to realised that real markets do not guarantee); a fixed skew; no early exercise; constant 1.5% dividend yield; no earnings or event IV; assumed half-spreads. Cash-settled short options. Put-writing results depend directly on the volatility-risk-premium assumption.
+2. **Options are modelled, not observed.** Black-Scholes European prices; vol is 0.9 x VIX for SPY and 1.1 x 20-day realised vol for every other symbol (a fixed premium to realised that real markets do not guarantee); a fixed skew (scaled down below 20% ATM vol, see finding 11; arbitrage-free for verticals, not for butterflies in 3-sigma gaps); no early exercise; constant 1.5% dividend yield; no earnings or event IV; assumed half-spreads. Cash-settled short options. Put-writing results depend directly on the volatility-risk-premium assumption.
 3. **Single path.** 2005-2026 contains two large bull markets, a financial crisis, a COVID crash and a 2022 bear. 22 annual folds is one realisation, and consecutive folds share the same macro regime.
 4. **No transition costs between folds.** The chosen config's state at a fold boundary is the one it would have had running continuously; re-positioning when the optimiser switches configs is not charged.
-5. **Multiple comparisons.** About 28,500 backtests over 600 jobs. The best-pair tables and the robust list are maxima; only the breadth table (medians and counts over all symbols) is reasonably safe from selection.
+5. **Multiple comparisons.** About 121,000 backtests over 1,286 jobs. The best-pair tables and the robust list are maxima; only the breadth table (medians and counts over all symbols) is reasonably safe from selection.
 6. **Single-symbol, fully invested sizing.** Strategies hold 100% of equity in one symbol (as the engine defines them). Real use would be 5% positions under `bm-risk`, which changes the dollar drawdown but not the relative results.
 7. **Adjusted prices.** Dividend-adjusted history lowers old prices, so early strikes and the $15 price floor are on adjusted levels.
 8. **Costs are assumptions.** Tier slippage and option spreads are round numbers; the 10 bp tier probably flatters COIN/MARA/RIOT in 2021 and 2022.
@@ -474,6 +834,7 @@ Do not give the agents: `iron_condor`, `bull_put_spread`, `collar`, `protective_
 | `docs/lab/<universe>.csv` | One row per strategy x symbol (x scorer): OOS, B&H and default-parameter statistics, configs tried, folds, modal config |
 | `docs/lab/<universe>_folds.csv` | Every fold of the Sharpe-selected run: chosen config, in-sample score, OOS and B&H returns |
 | `docs/lab/tables_<universe>.md`, `summary.md` | The generated tables used above (Sharpe- and Calmar-selected) |
+| `docs/lab/index_check.md` | Synthetic put-write vs the real Cboe PUT index |
 | `docs/lab/data_summary.csv`, `data_gaps.csv`, `highvol_selection.csv`, `skipped.csv` | Data coverage, failures, high-volume ranking, skipped jobs |
 | `crates/bm-lab/` | The library (grid, walk-forward, stats, reports); `crates/bm-app/src/bin/bm-lab.rs` is the thin binary |
 

@@ -163,7 +163,7 @@ pub fn evaluate(
         .symbols
         .iter()
         .map(String::as_str)
-        .chain(["^VIX", "^IRX"])
+        .chain(["^VIX", "^VIX3M", "^IRX"])
     {
         if let Some(b) = all.get(s) {
             data.insert(s.to_string(), b.clone());
@@ -201,6 +201,13 @@ pub fn evaluate(
         match ok {
             Some(b) => start = b.t,
             None => return Err(format!("price never >= ${}", set.min_option_price)),
+        }
+    }
+    // A strategy that reads ^VIX3M cannot trade before that series exists (Yahoo: July 2006).
+    if job.strategy.optional_symbols.iter().any(|s| s == "^VIX3M") {
+        match data.get("^VIX3M").and_then(|b| b.first()) {
+            Some(b) => start = start.max(b.t + (0.1 * YEAR) as i64),
+            None => return Err("no ^VIX3M data".into()),
         }
     }
     let px: Vec<f64> = data[sym0]

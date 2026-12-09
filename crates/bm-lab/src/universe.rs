@@ -10,6 +10,27 @@ pub const HIGHRISK: &[&str] = &[
 pub const BIOTECH: &[&str] = &[
     "XBI", "IBB", "MRNA", "VRTX", "REGN", "BIIB", "CRSP", "NVAX", "SRPT", "BNTX",
 ];
+/// Liquid US large caps with Yahoo history from before 2005, for the cross-sectional factor
+/// strategies (momentum, 52-week high, low volatility, reversal). Today's survivors: every
+/// long-only result on this list is biased upward, which the null (1/N of the same names) shares.
+pub const LARGECAP: &[&str] = &[
+    "AAPL", "MSFT", "AMZN", "INTC", "CSCO", "ORCL", "IBM", "QCOM", "TXN", "ADBE", "NVDA", "JPM",
+    "BAC", "WFC", "C", "GS", "AXP", "JNJ", "PFE", "MRK", "ABT", "AMGN", "UNH", "LLY", "XOM", "CVX",
+    "COP", "PG", "KO", "PEP", "WMT", "COST", "MCD", "NKE", "HD", "LOW", "CAT", "BA", "GE", "HON",
+    "MMM", "UPS", "T", "VZ", "DIS", "CMCSA", "NEE", "DUK", "SO", "TGT",
+];
+/// Related ETF pairs for `pairs_ratio_reversion`.
+pub const PAIRS: &[(&str, &str)] = &[
+    ("EWA", "EWC"),
+    ("GLD", "SLV"),
+    ("SPY", "IWM"),
+    ("XLP", "XLU"),
+    ("EFA", "EEM"),
+    ("TLT", "IEF"),
+];
+/// Index ETFs: strategies that read the S&P 500 volatility index (`^VIX`) only make sense here.
+pub const VIX_SYMBOLS: &[&str] = INDEX;
+
 /// The ETFs the catalog's multi-asset strategies were designed for (their default symbols).
 pub const ASSETS: &[&str] = &[
     "SPY", "EFA", "IEF", "VNQ", "GLD", "VTI", "DBC", "AGG", "TLT", "SHY", "XLB", "XLE", "XLF",
