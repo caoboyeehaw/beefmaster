@@ -53,6 +53,34 @@ const tabs = {
   },
   trade: async () => {
     await must(T("quote-box"));
+    // Iron condor ticket with its risk graph.
+    await page.click(T("mode-condor"));
+    await must(T("ticket-legs") + " tbody tr td.r");
+    // ~30 days out, short strikes ~5% OTM, 10-wide wings, 1 contract.
+    const exps = await page.$$eval(T("expiry") + " option", (os) => os.map((o) => Number(o.value)));
+    const exp = exps.find((e) => e > Date.now() / 1000 + 25 * 86400) ?? exps[exps.length - 1];
+    await page.selectOption(T("expiry"), String(exp));
+    await page.waitForTimeout(2000);
+    await must(T("ticket-legs") + " tbody tr td.r");
+    const atm = Number(await page.inputValue(T("strike-1")));
+    const ks = await page.$$eval(T("strike-0") + " option", (os) => os.map((o) => Number(o.value)));
+    const near = (x) => ks.reduce((a, b) => (Math.abs(b - x) < Math.abs(a - x) ? b : a));
+    const legsK = [near(atm * 0.95 - 10), near(atm * 0.95), near(atm * 1.05), near(atm * 1.05 + 10)];
+    for (const [i, k] of legsK.entries()) await page.selectOption(T(`strike-${i}`), String(k));
+    await page.fill(T("qty"), "1");
+    await page.waitForTimeout(2500); // let the dry-run risk check catch up
+    await must(T("risk-chart-trade") + " polyline");
+    await page.waitForTimeout(500);
+    await shot("trade-iron-condor");
+    // Short stock: the risk engine (bm-risk) rejects it before submit.
+    await page.click(T("mode-stock"));
+    await page.selectOption(T("side"), "sell");
+    await page.fill(T("qty"), "50");
+    await must(T("risk-check") + ".bad");
+    await page.waitForTimeout(300);
+    await shot("trade-risk-reject");
+    await page.selectOption(T("side"), "buy");
+    await page.fill(T("qty"), "1");
     await page.click(T("mode-vertical"));
     await must(T("ticket-legs") + " tbody tr td.r");
     await must(T("risk-chart-trade") + " polyline");
@@ -60,15 +88,28 @@ const tabs = {
   },
   analyze: async () => {
     await must(T("chain-grid") + " tbody tr td.clk");
-    const asks = page.locator(T("chain-grid") + " tbody td.clk");
-    const n = await asks.count();
-    // two legs near the money: buy one call ask, sell a further call bid
-    await asks.nth(Math.floor(n / 4) * 1 + 1).click();
-    await asks.nth(Math.floor(n / 4) * 1 + 8).click();
+    // ~30 days out; bull call spread: buy the ATM call, sell one ~5% higher.
+    const exps = await page.$$eval(T("chain-expiry") + " option", (os) => os.map((o) => Number(o.value)));
+    const exp = exps.find((e) => e > Date.now() / 1000 + 25 * 86400) ?? exps[exps.length - 1];
+    await page.selectOption(T("chain-expiry"), String(exp));
+    await page.waitForTimeout(2500);
+    await must(T("chain-grid") + " tbody tr td.clk");
+    await page.click(T("clear-legs"));
+    const spot = Number((await page.textContent("span.dim >> text=spot")).split("spot ")[1].replace(/,/g, ""));
+    const calls = page.locator(`${T("chain-grid")} td[data-testid^="ask-"][data-testid*="C"]`);
+    const ids = await calls.evaluateAll((els) => els.map((e) => e.dataset.testid));
+    const strikeOf = (id) => Number(id.slice(-8)) / 1000;
+    const pick = (x) => ids.reduce((a, b) => (Math.abs(strikeOf(b) - x) < Math.abs(strikeOf(a) - x) ? b : a));
+    const buy = pick(spot), sell = pick(spot * 1.05).replace("ask-", "bid-");
+    await page.locator(T(buy)).scrollIntoViewIfNeeded();
+    await page.click(T(buy));
+    await page.click(T(sell));
+    await page.locator(T(buy)).scrollIntoViewIfNeeded();
     await must(T("risk-chart") + " polyline");
     await must(T("risk-stats"));
     await page.click(T("calc-run"));
     await must(T("calc-out"));
+    await page.locator(T("calculator")).screenshot({ path: `${OUT}/analyze-calculator.png` });
   },
   charts: async () => {
     await must(T("candles") + " canvas");

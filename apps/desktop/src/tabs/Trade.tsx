@@ -63,13 +63,18 @@ export function Trade() {
   createEffect(() => { if (mode() !== "custom") setLegs(built()); });
 
   // Risk profile + risk-engine pre-check refresh whenever the ticket changes.
+  // `gen` drops responses that land after a newer ticket change (else stale legs win).
+  let gen = 0;
   createEffect(on(built, async (ls) => {
+    const g = ++gen;
     setResult(null);
     if (!ls.length || !spot()) { setProfile(null); setReasons(null); return; }
-    try { setProfile(await call<RiskProfile>("risk_profile", { legs: ls.map(toOptLeg), spot: spot(), rate: RATE, div: DIV, days_forward: 0 })); }
-    catch { setProfile(null); }
-    try { setReasons(await call<string[]>("check_order", { request: request() })); }
-    catch { setReasons(null); }
+    const req = request();
+    const profile = await call<RiskProfile>("risk_profile", { legs: ls.map(toOptLeg), spot: spot(), rate: RATE, div: DIV, days_forward: 0 }).catch(() => null);
+    if (g !== gen) return;
+    setProfile(profile);
+    const reasons = await call<string[]>("check_order", { request: req }).catch(() => null);
+    if (g === gen) setReasons(reasons);
   }));
 
   const request = (): OrderRequest => ({ account: accountId(), legs: toOrderLegs(built(), symbol()), source: "user", rationale: `manual ${mode()} ticket` });

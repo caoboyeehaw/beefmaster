@@ -19,6 +19,21 @@ rules as [Anthro²](https://github.com/caoboyeehaw/anthro-bit).
 | **Trade** | **Charts** | **Research** |
 | ![](docs/screenshots/trade.png) | ![](docs/screenshots/charts.png) | ![](docs/screenshots/research.png) |
 
+### Features
+
+| Iron condor ticket: legs, credit, max loss, POP, risk graph | Risk engine rejects a short-stock order before it is sent |
+|---|---|
+| ![](docs/screenshots/trade-iron-condor.png) | ![](docs/screenshots/trade-risk-reject.png) |
+| **Backtest: golden cross on SPY** | **Backtest: dual momentum** |
+| ![](docs/screenshots/backtest-golden_cross.png) | ![](docs/screenshots/backtest-dual_momentum.png) |
+
+Options calculator (BSM / American, Greeks per day, per vol point, per 1% rate):
+
+![Options calculator](docs/screenshots/analyze-calculator.png)
+
+The Monitor shot shows the journal after paper orders: stock buys and a bull put spread fill;
+a naked short call and a short stock order are rejected by `bm-risk`.
+
 ## What it does
 
 - **Paper broker** (`bm-broker`): accounts, multi-leg atomic fills (buy at ask, sell at bid,
