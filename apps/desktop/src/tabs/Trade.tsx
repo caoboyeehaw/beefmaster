@@ -4,7 +4,8 @@ import { RiskChart } from "../components/SvgCharts";
 import { call } from "../lib/backend";
 import { dateStr, num, pct, pnlClass, signed, usd } from "../lib/fmt";
 import { DIV, RATE, atmIndex, findQuote, netCash, optionLeg, stockLeg, strikesOf, toOptLeg, toOrderLegs } from "../lib/legs";
-import { accountId, legs, setLegs, setSymbol, symbol } from "../lib/store";
+import { account, accountId, agents, legs, poolLabel, setLegs, setSymbol, symbol } from "../lib/store";
+import { PoolSelect } from "../components/PoolSelect";
 import type { OptionChain, Order, OrderRequest, Quote, RiskProfile, TicketLeg } from "../lib/types";
 
 type Mode = "stock" | "vertical" | "condor" | "covered" | "custom";
@@ -81,7 +82,7 @@ export function Trade() {
   const request = (): OrderRequest => ({ account: accountId(), legs: toOrderLegs(built(), symbol()), source: "user", rationale: `manual ${mode()} ticket` });
   const submit = async () => {
     const net = netCash(built());
-    if (settings().confirmOrders && !window.confirm(`Submit PAPER order to ${accountId()}? Net ${net >= 0 ? "credit" : "debit"} ${usd(Math.abs(net))}`)) return;
+    if (settings().confirmOrders && !window.confirm(`Submit PAPER order to ${poolLabel(accountId())}? Net ${net >= 0 ? "credit" : "debit"} ${usd(Math.abs(net))}`)) return;
     setBusy(true);
     try { setResult(await call<Order>("submit_order", { request: request() })); } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     setBusy(false);
@@ -117,7 +118,11 @@ export function Trade() {
       </section>
 
       <section class="pane ticket">
-        <h3>Order ticket <span class="dim">→ {accountId()} (paper)</span></h3>
+        <h3>Order ticket <span class="dim">(paper)</span></h3>
+        <div class="ticket-pool">
+          <PoolSelect label="Pool" testid="ticket-pool" equity />
+          <Show when={account()}>{(a) => <span class="dim">cash {usd(a().cash, 0)} · {agents().filter((g) => g.pool === a().id).map((g) => g.name).join(", ") || "no agents"}</span>}</Show>
+        </div>
         <div class="seg" data-testid="mode-picker">
           <For each={MODES}>{([m, label]) => <button classList={{ on: mode() === m }} data-testid={`mode-${m}`} onClick={() => setMode(m)}>{label}</button>}</For>
         </div>

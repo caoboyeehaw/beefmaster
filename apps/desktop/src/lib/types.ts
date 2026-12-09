@@ -60,6 +60,8 @@ export interface OptionChain {
 export interface AgentInfo {
   id: string; name: string; role: string; model: string; status: AgentStatus;
   context_tokens: number; tokens_today: number; rotations: number; last_message: string;
+  /** Pool (paper account id) its orders go to; several agents may share one. */
+  focus: string; pool: string; animal: string; colors: string[]; chair: boolean;
   /** Not in bm-core yet; UI falls back to DEFAULT_TOKEN_BUDGET. */
   token_budget?: number;
 }

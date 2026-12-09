@@ -25,7 +25,11 @@ export interface HiveAgent {
   id: string;
   nickname: string;
   activity: "working" | "idle" | "sleeping" | "alert";
+  /** Species id and color overrides (roster); empty = the default for the id. */
+  animal?: string;
+  colors?: string[];
 }
+const lookKey = (a: HiveAgent) => `${a.nickname}|${a.animal ?? ""}|${(a.colors ?? []).join(",")}`;
 
 export interface HiveDeps {
   crew(): HiveAgent[];
@@ -40,6 +44,7 @@ const DOOR = { x: 156, y: 258 };
 
 type Ent = {
   id: string;
+  key: string;
   root: Container;
   tag: Container; // HUD name tag, follows root
   body: Sprite;
@@ -113,7 +118,7 @@ export async function createHive(host: HTMLElement, deps: HiveDeps) {
 
   const spawn = (a: HiveAgent): Ent => {
     const root = new Container();
-    const body = new Sprite(animalTexture(a.id));
+    const body = new Sprite(animalTexture(a.id, a.animal, a.colors));
     const tag = hud.chip(a.nickname, C.cream, C.ink);
     tags.addChild(tag);
     const bub = new Sprite(bubbles.dots);
@@ -122,7 +127,7 @@ export async function createHive(host: HTMLElement, deps: HiveDeps) {
     root.addChild(body, bub);
     actors.addChild(root);
     const start = DOOR;
-    return { id: a.id, root, tag, body, bubble: bub, x: start.x, y: start.y, tx: start.x, ty: start.y, tick: 0, wanderAt: 0 };
+    return { id: a.id, key: lookKey(a), root, tag, body, bubble: bub, x: start.x, y: start.y, tx: start.x, ty: start.y, tick: 0, wanderAt: 0 };
   };
 
   const targetFor = (a: HiveAgent, e: Ent, crew: HiveAgent[], now: number) => {
@@ -169,6 +174,14 @@ export async function createHive(host: HTMLElement, deps: HiveDeps) {
     const alive = new Set(crew.map((a) => a.id));
     for (const a of crew) {
       let e = ents.get(a.id);
+      if (e && e.key !== lookKey(a)) {
+        // Renamed or recolored: respawn in place.
+        const { x, y } = e;
+        kill(e);
+        e = spawn(a);
+        e.x = x; e.y = y;
+        ents.set(a.id, e);
+      }
       if (!e) {
         e = spawn(a);
         ents.set(a.id, e);

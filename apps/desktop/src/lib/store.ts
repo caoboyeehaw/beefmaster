@@ -1,6 +1,6 @@
 import { createSignal } from "solid-js";
 import { call, online } from "./backend";
-import type { Account, Quote, SchedulerStatus, TicketLeg } from "./types";
+import type { Account, AgentInfo, Quote, SchedulerStatus, TicketLeg } from "./types";
 
 export const TABS = ["News", "Monitor", "Trade", "Analyze", "Charts", "Backtest", "Research", "Agents", "Lab", "Profiles", "Education", "Code"] as const;
 export type Tab = (typeof TABS)[number];
@@ -14,7 +14,7 @@ export const TAB_TIPS: Record<Tab, string> = {
   Charts: "Price charts with indicators",
   Backtest: "Run any catalog strategy over history and compare it with buy-and-hold",
   Research: "The strategy catalog: what each one is, its sources, and what the lab found",
-  Agents: "The five Haiku trading agents, their blackboard and the Hive",
+  Agents: "The Haiku trading agents (add, customize, assign to pools), their blackboard and the Hive",
   Lab: "Research crew and the Library of rated performance sheets",
   Profiles: "Every agent's profile: skills, track record and contributions",
   Education: "Lessons on options, volatility, sizing and backtesting",
@@ -28,6 +28,10 @@ export const [popup, setPopup] = createSignal<"settings" | "scheduler" | "limite
 export const [chatWith, setChatWith] = createSignal<string | null>(null);
 export const [accounts, setAccounts] = createSignal<Account[]>([]);
 export const [accountId, setAccountId] = createSignal("ensemble");
+/** Trading roster (names, pools, looks); refreshed with the accounts. */
+export const [agents, setAgents] = createSignal<AgentInfo[]>([]);
+/** Pool label for an account id ("Pool 3"), falling back to the id. */
+export const poolLabel = (id: string) => accounts().find((a) => a.id === id)?.label || id;
 export const [killOn, setKillOn] = createSignal(false);
 export const [scheduler, setScheduler] = createSignal<SchedulerStatus | null>(null);
 export const [marketQuote, setMarketQuote] = createSignal<Quote | null>(null);
@@ -46,13 +50,19 @@ export const viewCode = (id: string) => { setCodeTarget(id); setTab("Code"); };
 export const account = () => accounts().find((a) => a.id === accountId());
 
 export async function refresh() {
-  const [acc, kill, sch, q] = await Promise.allSettled([
+  const [acc, kill, sch, q, ag] = await Promise.allSettled([
     call<Account[]>("accounts"),
     call<{ on: boolean }>("kill_switch", {}),
     call<SchedulerStatus>("scheduler", {}),
     call<Quote[]>("quotes", { symbols: ["SPY"] }),
+    call<AgentInfo[]>("agents"),
   ]);
-  if (acc.status === "fulfilled") setAccounts(acc.value);
+  if (acc.status === "fulfilled") {
+    setAccounts(acc.value);
+    // The selected pool was deleted: fall back to the first one.
+    if (acc.value.length && !acc.value.some((a) => a.id === accountId())) setAccountId(acc.value[0].id);
+  }
+  if (ag.status === "fulfilled") setAgents(ag.value);
   if (kill.status === "fulfilled") setKillOn(kill.value.on);
   if (sch.status === "fulfilled") setScheduler(sch.value);
   if (q.status === "fulfilled") setMarketQuote(q.value[0] ?? null);

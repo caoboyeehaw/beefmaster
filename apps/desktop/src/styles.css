@@ -233,6 +233,48 @@ table.grid { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); fo
 /* Monitor */
 .monitor { display: grid; grid-template-columns: 1fr 1fr; grid-template-areas: "conn conn" "accts accts" "pos ord" "jrn jrn"; gap: 8px; align-items: start; }
 .acct-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
+/* Pools share the row equally, however many there are; past ~8 the row scrolls. */
+.pool-row { display: flex; gap: 8px; overflow-x: auto; }
+.pool-row > .pool { flex: 1 1 0; min-width: 170px; cursor: pointer; display: flex; flex-direction: column; }
+.pool .acct-h { gap: 6px; }
+.pool-del { width: 22px; height: 22px; }
+.pool-rename { width: 100%; font-weight: 600; }
+.pool-crew { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); font-size: var(--fs-xs); min-height: 30px; align-items: center; }
+.pool-agent { display: inline-flex; align-items: center; gap: 4px; }
+.agent-ed { width: 640px; max-width: calc(100vw - 40px); max-height: calc(100vh - 60px); overflow: auto; background: var(--panel); border: 1px solid var(--line); padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+.agent-ed-h { display: flex; gap: 12px; align-items: center; }
+.agent-ed-who { display: flex; flex-direction: column; gap: 2px; }
+.agent-ed-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px; }
+.agent-ed-grid label { display: flex; flex-direction: column; gap: 3px; color: var(--dim); font-size: var(--fs-sm); }
+.agent-ed-grid label.wide { grid-column: 1 / -1; }
+.agent-ed-grid label.chk { flex-direction: row; align-items: center; gap: 6px; }
+.agent-ed-color { display: flex; gap: 6px; align-items: center; }
+.agent-ed-color input[type=color] { width: 56px; height: 26px; padding: 0 2px; background: var(--ink); border: 1px solid var(--line); }
+.agent-ed-role { display: flex; gap: 6px; }
+.agent-ed-role select { width: 150px; }
+.agent-ed-role input { flex: 1; }
+.agent-ed-zoo-h { display: flex; gap: 8px; align-items: center; }
+.agent-ed-zoo { display: grid; grid-template-columns: repeat(auto-fill, minmax(40px, 1fr)); gap: 4px; max-height: 210px; overflow: auto; padding: 4px; background: var(--ink); border: 1px solid var(--line); }
+.zoo-cell { display: grid; place-items: center; padding: 2px; border: 1px solid transparent; }
+.zoo-cell:hover { background: var(--panel-2); }
+.zoo-cell.on { border-color: var(--coral); background: var(--panel-2); }
+.agent .row .grow { flex: 1; }
+.agent-pool { max-width: 120px; }
+.ticket-pool { display: flex; flex-direction: column; gap: 3px; margin-bottom: 8px; }
+.ticket-pool .dim { font-size: var(--fs-xs); }
+.pool-sel { display: flex; gap: 8px; align-items: center; color: var(--dim); font-size: var(--fs-sm); }
+.pool-sel select { flex: 1; }
+.pool-new { display: flex; gap: 12px; align-items: center; margin-bottom: 8px; font-size: var(--fs-sm); }
+.pool-new input { margin-left: 4px; }
+.pool-new input[type=number] { width: 110px; }
+.pool-h { display: flex; align-items: center; gap: 8px; }
+.pool-h .grow { flex: 1; }
+.pool-h .dim { text-transform: none; letter-spacing: 0; font-weight: 400; }
+.confirm { width: 420px; max-width: calc(100vw - 40px); background: var(--panel); border: 1px solid var(--line); padding: 16px 18px; display: flex; flex-direction: column; gap: 8px; }
+.confirm p { margin: 0; color: var(--dim); line-height: 1.45; }
+.confirm-btns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+.confirm-bg { z-index: 80; }
+.btn.danger { background: var(--red); color: var(--on-accent); border-color: var(--red); }
 .acct { text-align: left; padding: 8px; border: 1px solid var(--line); background: var(--ink); }
 .acct:hover { background: var(--panel-2); }
 .acct.sel { border-color: var(--coral); }

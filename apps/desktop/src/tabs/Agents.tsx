@@ -1,16 +1,21 @@
 import { For, Show, createSignal } from "solid-js";
+import { AgentEditor, type RolePreset } from "../components/AgentEditor";
 import { AgentSprite } from "../components/AgentSprite";
+import { ask } from "../components/Confirm";
 import { Md, PostBody } from "../components/PostBody";
 import { HiveView } from "../hive/HiveView";
+import { speciesOf } from "../lib/animals";
 import type { HiveAgent } from "../hive/scene";
 import { call } from "../lib/backend";
 import { compact, timeStr } from "../lib/fmt";
 import { createPoll } from "../lib/poll";
-import { chatWith, refresh, scheduler, setAccountId, setChatWith } from "../lib/store";
+import { accounts, chatWith, poolLabel, refresh, scheduler, setAccountId, setChatWith } from "../lib/store";
 import type { AgentInfo, BlackboardPost, CycleReport, SchedulerStatus } from "../lib/types";
 
 const CONTEXT_CAP = 50_000;
 const DEFAULT_TOKEN_BUDGET = 400_000; // crew-wide daily budget (bm-agents DEFAULT_DAILY_BUDGET)
+
+const speciesName = (a: AgentInfo) => speciesOf(a.id, a.animal).name.toLowerCase();
 
 const activity = (a: AgentInfo): HiveAgent["activity"] =>
   a.status === "thinking" ? "working" : a.status === "error" ? "alert" : a.status === "paused" ? "sleeping" : "idle";
@@ -21,6 +26,19 @@ export function Agents() {
   const [busy, setBusy] = createSignal(false);
   const [report, setReport] = createSignal<CycleReport | null>(null);
   const [error, setError] = createSignal("");
+  const [editing, setEditing] = createSignal<AgentInfo | "new" | null>(null);
+  const [crewCfg, setCrewCfg] = createSignal<{ ensemble_pool: string; role_presets: RolePreset[] }>({ ensemble_pool: "", role_presets: [] });
+  const loadCfg = () => call<{ ensemble_pool: string; role_presets: RolePreset[] }>("crew_settings").then(setCrewCfg, () => {});
+  void loadCfg();
+  const reloadAll = () => { void agents.reload(); void refresh(); void loadCfg(); };
+  const act = async (f: () => Promise<unknown>) => {
+    try { await f(); setError(""); } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    reloadAll();
+  };
+  const remove = async (a: AgentInfo) => {
+    if (!(await ask(`Delete ${a.name}?`, `${a.name} the ${speciesName(a)} leaves the crew. Its blackboard posts stay, and its pool (${poolLabel(a.pool)}) keeps its money and positions.`))) return;
+    await act(() => call("delete_agent", { id: a.id }));
+  };
 
   const runCycle = async () => {
     setBusy(true); setError("");
@@ -30,7 +48,7 @@ export function Agents() {
   };
   const runSolo = async () => {
     setBusy(true); setError("");
-    try { setReport(await call<CycleReport>("run_solo", { agent: "agent-1" })); } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    try { setReport(await call<CycleReport>("run_solo", { agent: agents.data()?.[0]?.id })); } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     setBusy(false);
     void agents.reload(); void board.reload(); void refresh();
   };
@@ -38,7 +56,7 @@ export function Agents() {
     try { await call<SchedulerStatus>("scheduler", { enabled: !scheduler()?.enabled }); } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     void refresh();
   };
-  const crew = (): HiveAgent[] => (agents.data() ?? []).map((a) => ({ id: a.id, nickname: a.name, activity: activity(a) }));
+  const crew = (): HiveAgent[] => (agents.data() ?? []).map((a) => ({ id: a.id, nickname: a.name, activity: activity(a), animal: a.animal, colors: a.colors }));
   const newest = () => [...(board.data() ?? [])].reverse();
   const nameOf = (id: string) => agents.data()?.find((a) => a.id === id)?.name ?? id;
   const terminal = () => (board.data() ?? []).slice(-6).map((p) => `${nameOf(p.author)}: ${p.text.replace(/\*\*/g, "").replace(/\s+/g, " ")}`);
@@ -46,8 +64,14 @@ export function Agents() {
   return (
     <div class="tab agents" data-testid="view-agents">
       <div class="toolbar">
-        <button class="btn primary" data-testid="run-cycle" disabled={busy()} onClick={runCycle} data-tip="All five agents take one turn now: ideas, backtests, proposals, votes">{busy() ? "Cycle running…" : "Run cycle now"}</button>
-        <button class="btn" data-testid="run-solo" disabled={busy()} onClick={runSolo} title="One Haiku (agent-1), one turn: one simple stock trade on its paper account">One Haiku trade</button>
+        <button class="btn primary" data-testid="run-cycle" disabled={busy()} onClick={runCycle} data-tip="Every agent takes one turn now: ideas, backtests, proposals, votes">{busy() ? "Cycle running…" : "Run cycle now"}</button>
+        <button class="btn" data-testid="run-solo" disabled={busy()} onClick={runSolo} title="The first agent, one turn: one simple stock trade in its pool">One Haiku trade</button>
+        <button class="btn" data-testid="agent-add" onClick={() => setEditing("new")} data-tip="Add a trading agent: pick an animal, colors, role and pool">+ Add agent</button>
+        <label class="chk" data-tip="Pool the chair's ensemble orders go to">Ensemble pool
+          <select data-testid="ensemble-pool" value={crewCfg().ensemble_pool} onChange={(e) => { const pool = e.currentTarget.value; void act(() => call("set_ensemble_pool", { pool })); }}>
+            <For each={accounts()}>{(p) => <option value={p.id} selected={p.id === crewCfg().ensemble_pool}>{p.label}</option>}</For>
+          </select>
+        </label>
         <label class="chk" data-tip="Run a crew cycle automatically during US market hours (interval in the top-bar scheduler)"><input type="checkbox" data-testid="scheduler-toggle" checked={!!scheduler()?.enabled} onChange={toggleScheduler} />Scheduler ({scheduler()?.cycle_minutes ?? 15} min, market hours)</label>
         <Show when={report()}>{(r) => <span class="dim">last cycle: {r().proposals.length} proposals, {r().posts.length} posts, {r().errors.length} errors</span>}</Show>
         <Show when={error() || agents.error()}><span class="err inline">{error() || agents.error()}</span></Show>
@@ -61,7 +85,7 @@ export function Agents() {
                 return (
                   <article class="card agent" classList={{ chatting: chatWith() === a.id }} data-testid={`agent-${a.id}`}>
                     <div class="card-h">
-                      <span class="who"><AgentSprite id={a.id} size={48} /><span><b>{a.name}</b><span class="dim">{a.role} · {a.model}</span></span></span>
+                      <span class="who"><AgentSprite id={a.id} size={48} /><span><b>{a.name}{a.chair ? " · chair" : ""}</b><span class="dim">{speciesName(a)} · {a.role} · {a.model}</span></span></span>
                       <span class={`badge st-${a.status}`} data-tip="idle, thinking (in a turn), paused (budget used up) or error">{a.status}</span>
                     </div>
                     <div class="meter-l"><span>Context</span><span>{compact(a.context_tokens)} / 50K</span></div>
@@ -72,7 +96,13 @@ export function Agents() {
                     <div class="last" title={a.last_message || ""}>{a.last_message ? <Md text={a.last_message} /> : "—"}</div>
                     <div class="row">
                       <button class="btn" onClick={() => setChatWith(a.id)} data-testid={`chat-${a.id}`} data-tip={`Open a chat window with ${a.name}`}>Chat</button>
-                      <button class="btn" onClick={() => setAccountId(a.id)} data-tip="Show this agent's paper account in the top bar and Monitor">Select account</button>
+                      <select class="agent-pool" value={a.pool} data-testid={`agent-pool-${a.id}`} data-tip="Pool this agent trades in" onChange={(e) => { const pool = e.currentTarget.value; void act(() => call("update_agent", { id: a.id, patch: { pool } })); }}>
+                        <For each={accounts()}>{(p) => <option value={p.id} selected={p.id === a.pool}>{p.label}</option>}</For>
+                      </select>
+                      <button class="btn" onClick={() => setAccountId(a.pool)} data-tip="Show this agent's pool in the top bar and Monitor">View pool</button>
+                      <div class="grow" />
+                      <button class="btn" onClick={() => setEditing(a)} data-testid={`edit-${a.id}`} data-tip="Rename, pick another animal or colors, change role">Customize</button>
+                      <button class="btn" onClick={() => void remove(a)} data-testid={`delete-${a.id}`} data-tip={`Remove ${a.name} from the crew`}>Delete</button>
                     </div>
                   </article>
                 );
@@ -93,6 +123,9 @@ export function Agents() {
             </div>
           </section>
         </div>
+        <Show when={editing()}>
+          {(ed) => <AgentEditor agent={ed() === "new" ? undefined : (ed() as AgentInfo)} presets={crewCfg().role_presets} onClose={(saved) => { setEditing(null); if (saved) reloadAll(); }} />}
+        </Show>
         <section class="pane agents-hive" data-testid="agents-hive">
           <div class="hive-h"><h3>Hive</h3><span class="dim">click an animal to chat with it</span></div>
           <HiveView crew={crew} terminal={terminal} onAgentClick={(id) => setChatWith(id)} />

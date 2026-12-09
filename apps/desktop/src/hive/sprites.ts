@@ -1,7 +1,7 @@
 // Pixel art drawn procedurally from rows of palette keys; '.' is transparent.
 // Agents are 8-bit animals (one per agent, lib/animals.ts) in Claude orange.
 import { Texture } from "pixi.js";
-import { SPRITE_SIZE, spriteRows } from "../lib/animals";
+import { SPRITE_SIZE, lookOf } from "../lib/animals";
 import { C } from "./palette";
 
 type Pal = Record<string, number>;
@@ -26,10 +26,11 @@ export function texture(rows: string[], pal: Pal, scale = 1): Texture {
   return t;
 }
 
-/** The agent's 8-bit animal (lib/animals.ts) in the current sprite palette. */
-export function animalTexture(agentId: string, scale = 1): Texture {
-  const pal: Pal = { X: C.spriteBody, a: C.spriteShade, l: C.spriteLight, d: C.spriteDark, g: C.spriteGold };
-  return texture(spriteRows(agentId), pal, scale);
+/** The agent's 8-bit animal in its species colors (lib/animals.ts lookOf). */
+export function animalTexture(agentId: string, animal?: string, colors?: string[], scale = 1): Texture {
+  const look = lookOf(agentId, animal, colors);
+  const pal: Pal = Object.fromEntries(Object.entries(look.pal).map(([k, v]) => [k, parseInt(v.slice(1), 16)]));
+  return texture(look.rows, pal, scale);
 }
 export const ANIMAL_W = SPRITE_SIZE;
 export const ANIMAL_H = SPRITE_SIZE;

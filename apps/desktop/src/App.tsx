@@ -1,6 +1,8 @@
 import { For, Match, Show, Switch, createEffect, on, onCleanup, onMount } from "solid-js";
 import { Settings } from "./components/Settings";
 import { SchedulerPopup } from "./components/SchedulerPopup";
+import { PoolSelect } from "./components/PoolSelect";
+import { ConfirmHost } from "./components/Confirm";
 import { LimiterPopup, actionLimits, loadActionLimits } from "./components/LimiterPopup";
 import { Tooltips } from "./components/Tooltips";
 import { Helper, HelperSprite } from "./components/Helper";
@@ -9,7 +11,7 @@ import { WindowControls } from "./components/WindowControls";
 import { backendKind, inTauri, online } from "./lib/backend";
 import { settings } from "./lib/settings";
 import { pnlClass, signed, timeStr, usd } from "./lib/fmt";
-import { TABS, TAB_TIPS, type Tab, account, accountId, accounts, killOn, marketQuote, chatWith, popup, scheduler, setAccountId, setChatWith, setPopup, setTab, startPolling, tab, toggleKill } from "./lib/store";
+import { TABS, TAB_TIPS, type Tab, account, killOn, marketQuote, chatWith, popup, scheduler, setAccountId, setChatWith, setPopup, setTab, startPolling, tab, toggleKill } from "./lib/store";
 import { Agents } from "./tabs/Agents";
 import { Analyze } from "./tabs/Analyze";
 import { Backtest } from "./tabs/Backtest";
@@ -47,11 +49,7 @@ export function App() {
     <div class="app">
       <header class="topbar" classList={{ framed }} data-testid="topbar" data-tauri-drag-region>
         <div class="logo" data-tauri-drag-region data-testid="logo"><span class="logo-mark"><HelperSprite size={22} /></span>Beefmaster <span class="paper" data-tauri-drag-region>PAPER</span></div>
-        <label class="acct-sel">Account
-          <select data-testid="account-select" value={accountId()} onChange={(e) => setAccountId(e.currentTarget.value)}>
-            <For each={accounts().length ? accounts().map((a) => a.id) : [accountId()]}>{(id) => <option value={id} selected={id === accountId()}>{id}</option>}</For>
-          </select>
-        </label>
+        <PoolSelect class="acct-sel" label="Pool" testid="account-select" />
         <div class="stat" data-tauri-drag-region data-tip="Paper account value: cash plus positions at the latest marks"><span data-tauri-drag-region>Equity</span><b data-testid="equity">{account() ? usd(account()!.equity) : "—"}</b></div>
         <div class="stat" data-tauri-drag-region data-tip="Change in equity since today's open"><span data-tauri-drag-region>Day P&L</span><b data-testid="day-pnl" class={pnlClass(day())}>{account() ? signed(day()) : "—"}</b></div>
         <div class="stat" data-tauri-drag-region data-tip="Paper cash not tied up in positions or collateral"><span data-tauri-drag-region>Cash</span><b>{account() ? usd(account()!.cash, 0) : "—"}</b></div>
@@ -106,6 +104,7 @@ export function App() {
       <Show when={popup() === "settings"}><Settings onClose={() => setPopup(null)} /></Show>
       <Show when={chatWith()}>{(id) => <ChatWindow agent={id()} onClose={() => setChatWith(null)} />}</Show>
       <Show when={settings().helper}><Helper /></Show>
+      <ConfirmHost />
       <Tooltips />
     </div>
   );
