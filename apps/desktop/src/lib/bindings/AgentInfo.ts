@@ -3,13 +3,29 @@ import type { AgentStatus } from "./AgentStatus";
 
 export type AgentInfo = { 
 /**
- * "agent-1".."agent-5"; equals its paper account id.
+ * "agent-N", never reused.
  */
 id: string, name: string, 
 /**
  * Role in the crew, e.g. "momentum researcher", "options strategist".
  */
-role: string, model: string, status: AgentStatus, 
+role: string, focus: string, 
+/**
+ * Pool (paper account id) its orders go to; several agents may share one.
+ */
+pool: string, 
+/**
+ * Species id from the UI's animal catalog; empty = the default for the id.
+ */
+animal: string, 
+/**
+ * Color overrides `[body, belly]` (`#rrggbb`); empty = the species colors.
+ */
+colors: Array<string>, 
+/**
+ * Runs the ensemble vote into the ensemble pool.
+ */
+chair: boolean, model: string, status: AgentStatus, 
 /**
  * Tokens in the current context window (cap 50_000, then rotate).
  */

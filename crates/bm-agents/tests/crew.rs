@@ -104,8 +104,9 @@ fn full_cycle_with_fake_cli() {
         assert_eq!(p.account, format!("agent-{}", i + 1));
         assert_eq!(p.source, p.account);
     }
+    // The chair's ensemble order goes to the ensemble pool; the chair is its source.
     assert_eq!(rep.proposals[5].account, "ensemble");
-    assert_eq!(rep.proposals[5].source, "ensemble");
+    assert_eq!(rep.proposals[5].source, "agent-5");
     // 4 backtests ran and were posted with results.
     let bts: Vec<_> = rep.posts.iter().filter(|p| p.kind == "backtest").collect();
     assert_eq!(bts.len(), 4);

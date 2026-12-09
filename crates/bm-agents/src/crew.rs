@@ -1,4 +1,6 @@
-//! The five-agent crew: roles, token accounting, rotation, budget and the 3-phase cycle.
+//! The trading crew: a user-editable roster (names, roles, pools, looks), token accounting,
+//! rotation, budget and the 3-phase cycle. Agents trade in pools (paper accounts); several
+//! agents may share one pool. The chair runs the ensemble vote into the ensemble pool.
 
 use std::path::PathBuf;
 
@@ -15,7 +17,6 @@ pub const CONTEXT_CAP: u64 = 50_000;
 pub const DEFAULT_DAILY_BUDGET: u64 = 400_000;
 const BOARD_WINDOW: usize = 20;
 const MAX_BACKTESTS_PER_AGENT: usize = 3;
-const CHAIR: usize = 4;
 
 /// What the crew needs from the app: run a backtest, list the strategy catalog.
 pub trait CrewTools {
@@ -31,58 +32,95 @@ pub struct CycleReport {
     pub errors: Vec<String>,
 }
 
-struct AgentSpec {
-    id: &'static str,
-    name: &'static str,
-    role: &'static str,
-    focus: &'static str,
+/// One trading agent of the roster (`<state_dir>/roster.json`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgentSpec {
+    pub id: String,
+    pub name: String,
+    pub role: String,
+    pub focus: String,
+    /// Pool (paper account id) its orders go to.
+    pub pool: String,
+    /// Species id from the UI's animal catalog; empty = the UI default for the id.
+    pub animal: String,
+    /// Color overrides `[body, belly]` as `#rrggbb`; empty = the species colors.
+    pub colors: Vec<String>,
+    /// The chair also runs the ensemble vote (phase 3). At most one.
+    pub chair: bool,
 }
 
-/// (name, role) of a trading agent.
-pub(crate) fn spec_persona(id: &str) -> Option<(String, String)> {
-    SPECS
-        .iter()
-        .find(|s| s.id == id)
-        .map(|s| (s.name.to_string(), s.role.to_string()))
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Roster {
+    agents: Vec<AgentSpec>,
+    /// Pool the chair's ensemble orders go to.
+    ensemble_pool: String,
+    /// Next `agent-N` number; ids are never reused, so old posts keep their author.
+    next_id: u32,
 }
 
-const SPECS: [AgentSpec; 5] = [
-    AgentSpec {
-        id: "agent-1",
-        name: "Mo",
-        role: "momentum and trend researcher",
-        focus: "trend following, breakouts, relative strength, moving-average systems",
-    },
-    AgentSpec {
-        id: "agent-2",
-        name: "Rev",
-        role: "mean-reversion researcher",
-        focus: "oversold/overbought setups, RSI and Bollinger reversion, pairs and spreads",
-    },
-    AgentSpec {
-        id: "agent-3",
-        name: "Vega",
-        role: "options strategist",
-        focus: "defined-risk option structures: verticals, iron condors, covered calls, volatility premium",
-    },
-    AgentSpec {
-        id: "agent-4",
-        name: "Maya",
-        role: "macro and regime analyst",
-        focus: "volatility regime, rates, breadth, sector rotation; says which strategies suit the regime",
-    },
-    AgentSpec {
-        id: "agent-5",
-        name: "Chair",
-        role: "risk-minded chair",
-        focus: "sizing, drawdown control and skepticism; weighs the other agents and runs the ensemble account",
-    },
+/// Fields of a new agent or of an edit; `None` keeps the current value.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(default)]
+pub struct RosterPatch {
+    pub name: Option<String>,
+    pub role: Option<String>,
+    pub focus: Option<String>,
+    pub pool: Option<String>,
+    pub animal: Option<String>,
+    pub colors: Option<Vec<String>>,
+    pub chair: Option<bool>,
+}
+
+/// Role presets for new agents: (role, focus).
+pub const ROLE_PRESETS: [(&str, &str); 5] = [
+    ("momentum and trend researcher", "trend following, breakouts, relative strength, moving-average systems"),
+    ("mean-reversion researcher", "oversold/overbought setups, RSI and Bollinger reversion, pairs and spreads"),
+    ("options strategist", "defined-risk option structures: verticals, iron condors, covered calls, volatility premium"),
+    ("macro and regime analyst", "volatility regime, rates, breadth, sector rotation; says which strategies suit the regime"),
+    ("risk-minded chair", "sizing, drawdown control and skepticism; weighs the other agents and runs the ensemble pool"),
 ];
 
+fn default_roster() -> Roster {
+    let names = ["Mo", "Rev", "Vega", "Maya", "Chair"];
+    let animals = ["fox", "rabbit", "octopus", "turtle", "bear"];
+    Roster {
+        agents: (0..5)
+            .map(|i| AgentSpec {
+                id: format!("agent-{}", i + 1),
+                name: names[i].into(),
+                role: ROLE_PRESETS[i].0.into(),
+                focus: ROLE_PRESETS[i].1.into(),
+                pool: format!("agent-{}", i + 1),
+                animal: animals[i].into(),
+                colors: vec![],
+                chair: i == 4,
+            })
+            .collect(),
+        ensemble_pool: "ensemble".into(),
+        next_id: 6,
+    }
+}
+
+/// (name, role) of a default trading agent (tests and fallbacks).
+pub(crate) fn spec_persona(id: &str) -> Option<(String, String)> {
+    default_roster()
+        .agents
+        .into_iter()
+        .find(|s| s.id == id)
+        .map(|s| (s.name, s.role))
+}
+
+fn valid_color(c: &str) -> bool {
+    c.len() == 7 && c.starts_with('#') && c[1..].chars().all(|x| x.is_ascii_hexdigit())
+}
+
 /// Single-line, shell-safe system prompt (no quotes or cmd metacharacters).
-fn system_prompt(s: &AgentSpec) -> String {
+fn system_prompt(s: &AgentSpec, crew_size: usize) -> String {
     format!(
-        "You are {name}, the {role} on a five-agent paper-trading research crew. Focus: {focus}. \
+        "You are {name}, the {role} on a {crew_size}-agent paper-trading research crew. Focus: {focus}. \
          Paper money only; you have no tools, answer in plain text. Keep prose under 300 words. \
          Prefer defined-risk trades, small sizes, liquid US tickers. Always end with the single \
          json block the user message specifies.",
@@ -114,6 +152,8 @@ fn local_today() -> String {
 pub struct Crew {
     state_dir: PathBuf,
     runner: Box<dyn Runner>,
+    roster: Roster,
+    /// Parallel to `roster.agents`.
     states: Vec<AgentState>,
     board: Blackboard,
     daily_budget: u64,
@@ -131,23 +171,25 @@ impl Crew {
     /// Crew with an injected runner (tests, alternative backends).
     pub fn with_runner(state_dir: PathBuf, runner: Box<dyn Runner>) -> Self {
         let _ = std::fs::create_dir_all(&state_dir);
-        let mut states: Vec<AgentState> = std::fs::read_to_string(state_dir.join("agents.json"))
+        let roster: Roster = std::fs::read_to_string(state_dir.join("roster.json"))
             .ok()
-            .and_then(|s| {
-                serde_json::from_str::<std::collections::HashMap<String, AgentState>>(&s).ok()
-            })
-            .map(|mut m| {
-                SPECS
-                    .iter()
-                    .map(|s| m.remove(s.id).unwrap_or_default())
-                    .collect()
-            })
-            .unwrap_or_default();
-        states.resize_with(SPECS.len(), AgentState::default);
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_else(default_roster);
+        let mut saved: std::collections::HashMap<String, AgentState> =
+            std::fs::read_to_string(state_dir.join("agents.json"))
+                .ok()
+                .and_then(|s| serde_json::from_str(&s).ok())
+                .unwrap_or_default();
+        let states = roster
+            .agents
+            .iter()
+            .map(|s| saved.remove(&s.id).unwrap_or_default())
+            .collect();
         let board = Blackboard::open(state_dir.join("blackboard.jsonl"));
         Self {
             state_dir,
             runner,
+            roster,
             states,
             board,
             daily_budget: DEFAULT_DAILY_BUDGET,
@@ -197,13 +239,19 @@ impl Crew {
 
     pub fn agents(&self) -> Vec<AgentInfo> {
         let paused = self.budget_exhausted();
-        SPECS
+        self.roster
+            .agents
             .iter()
             .zip(&self.states)
             .map(|(s, st)| AgentInfo {
-                id: s.id.into(),
-                name: s.name.into(),
-                role: s.role.into(),
+                id: s.id.clone(),
+                name: s.name.clone(),
+                role: s.role.clone(),
+                focus: s.focus.clone(),
+                pool: s.pool.clone(),
+                animal: s.animal.clone(),
+                colors: s.colors.clone(),
+                chair: s.chair,
                 model: "haiku".into(),
                 status: if paused {
                     AgentStatus::Paused
@@ -224,9 +272,155 @@ impl Crew {
         self.board.recent(limit)
     }
 
+    pub fn ensemble_pool(&self) -> &str {
+        &self.roster.ensemble_pool
+    }
+
+    pub fn set_ensemble_pool(&mut self, pool: &str) {
+        self.roster.ensemble_pool = pool.into();
+        self.save_roster();
+    }
+
+    /// Validate and apply a patch to a spec (shared by add and update).
+    fn apply(s: &mut AgentSpec, p: RosterPatch) -> Result<(), String> {
+        if let Some(n) = p.name {
+            let n = n.trim();
+            if n.is_empty() || n.chars().count() > 30 {
+                return Err("name must be 1 to 30 characters".into());
+            }
+            s.name = n.into();
+        }
+        if let Some(r) = p.role {
+            let r = r.trim();
+            if r.is_empty() || r.chars().count() > 80 {
+                return Err("role must be 1 to 80 characters".into());
+            }
+            s.role = r.into();
+        }
+        if let Some(f) = p.focus {
+            if f.chars().count() > 300 {
+                return Err("focus must be at most 300 characters".into());
+            }
+            s.focus = f.trim().into();
+        }
+        if let Some(pool) = p.pool {
+            if pool.trim().is_empty() {
+                return Err("pick a pool".into());
+            }
+            s.pool = pool.trim().into();
+        }
+        if let Some(a) = p.animal {
+            if a.chars().count() > 40 {
+                return Err("animal id too long".into());
+            }
+            s.animal = a;
+        }
+        if let Some(c) = p.colors {
+            if c.len() > 2 || !c.iter().all(|x| valid_color(x)) {
+                return Err("colors must be up to two #rrggbb values".into());
+            }
+            s.colors = c;
+        }
+        if let Some(c) = p.chair {
+            s.chair = c;
+        }
+        Ok(())
+    }
+
+    /// Add an agent. Name and pool are required; role and focus default to the first preset.
+    pub fn add_agent(&mut self, p: RosterPatch) -> Result<AgentInfo, String> {
+        if p.name.is_none() || p.pool.is_none() {
+            return Err("a new agent needs a name and a pool".into());
+        }
+        let n = self.roster.next_id.max(1);
+        let mut s = AgentSpec {
+            id: format!("agent-{n}"),
+            role: ROLE_PRESETS[0].0.into(),
+            focus: ROLE_PRESETS[0].1.into(),
+            ..Default::default()
+        };
+        Self::apply(&mut s, p)?;
+        if s.chair {
+            self.roster.agents.iter_mut().for_each(|a| a.chair = false);
+        }
+        self.roster.next_id = n + 1;
+        self.roster.agents.push(s);
+        self.states.push(AgentState::default());
+        self.save_roster();
+        self.save();
+        Ok(self.agents().pop().expect("just added"))
+    }
+
+    pub fn update_agent(&mut self, id: &str, p: RosterPatch) -> Result<AgentInfo, String> {
+        let i = self.index(id)?;
+        let mut s = self.roster.agents[i].clone();
+        let chair = p.chair == Some(true);
+        Self::apply(&mut s, p)?;
+        if chair {
+            self.roster.agents.iter_mut().for_each(|a| a.chair = false);
+        }
+        // A changed role or focus changes the system prompt: start a fresh session.
+        if s.role != self.roster.agents[i].role || s.focus != self.roster.agents[i].focus {
+            self.states[i].session_id = None;
+        }
+        self.roster.agents[i] = s;
+        self.save_roster();
+        self.save();
+        Ok(self.agents().swap_remove(i))
+    }
+
+    /// Remove an agent from the roster. Its posts stay on the blackboard; its pool stays.
+    pub fn delete_agent(&mut self, id: &str) -> Result<(), String> {
+        let i = self.index(id)?;
+        self.roster.agents.remove(i);
+        self.states.remove(i);
+        self.save_roster();
+        self.save();
+        Ok(())
+    }
+
+    /// Move every agent (and the ensemble) out of a deleted pool. Returns who moved.
+    pub fn reassign_pool(&mut self, from: &str, to: &str) -> Vec<String> {
+        let mut moved = Vec::new();
+        for a in &mut self.roster.agents {
+            if a.pool == from {
+                a.pool = to.into();
+                moved.push(a.name.clone());
+            }
+        }
+        if self.roster.ensemble_pool == from {
+            self.roster.ensemble_pool = to.into();
+        }
+        self.save_roster();
+        moved
+    }
+
+    fn index(&self, id: &str) -> Result<usize, String> {
+        self.roster
+            .agents
+            .iter()
+            .position(|s| s.id == id)
+            .ok_or_else(|| format!("unknown agent {id}"))
+    }
+
+    fn chair(&self) -> Option<usize> {
+        self.roster.agents.iter().position(|s| s.chair)
+    }
+
+    fn save_roster(&self) {
+        if let Ok(j) = serde_json::to_string_pretty(&self.roster) {
+            let _ = std::fs::write(self.state_dir.join("roster.json"), j);
+        }
+    }
+
     fn save(&self) {
-        let map: std::collections::BTreeMap<&str, &AgentState> =
-            SPECS.iter().map(|s| s.id).zip(&self.states).collect();
+        let map: std::collections::BTreeMap<&str, &AgentState> = self
+            .roster
+            .agents
+            .iter()
+            .map(|s| s.id.as_str())
+            .zip(&self.states)
+            .collect();
         if let Ok(j) = serde_json::to_string_pretty(&map) {
             let _ = std::fs::write(self.state_dir.join("agents.json"), j);
         }
@@ -238,6 +432,8 @@ impl Crew {
         let exhausted = self.budget_exhausted();
         let cap = self.context_cap;
         let runner: &dyn Runner = &*self.runner;
+        let specs = &self.roster.agents;
+        let size = specs.len();
         let mut results = Vec::new();
         std::thread::scope(|sc| {
             let mut handles = Vec::new();
@@ -254,7 +450,7 @@ impl Crew {
                 }
                 handles.push((
                     i,
-                    sc.spawn(move || agent_turn(runner, &SPECS[i], st, prompt, cap)),
+                    sc.spawn(move || agent_turn(runner, &specs[i], size, st, prompt, cap)),
                 ));
             }
             for (i, h) in handles {
@@ -273,8 +469,10 @@ impl Crew {
         let mut rep = CycleReport::default();
         let catalog = summarize_catalog(&tools.catalog());
 
-        // Phase 1: researchers post ideas and request backtests.
-        let jobs = (0..CHAIR)
+        let chair = self.chair();
+        // Phase 1: researchers (everyone but the chair) post ideas and request backtests.
+        let jobs = (0..self.roster.agents.len())
+            .filter(|i| Some(*i) != chair)
             .map(|i| {
                 let task = "PHASE 1 - RESEARCH. Post 1-3 concrete ideas for the current market. \
                     Request up to 3 backtests of catalog strategies to test them (strategy id, symbols, params, start, end). \
@@ -291,7 +489,7 @@ impl Crew {
                 let result = tools.backtest(req.clone());
                 let text = backtest_summary(&req, &result);
                 let p = self.board.append(
-                    SPECS[i].id,
+                    &self.roster.agents[i].id,
                     "backtest",
                     &text,
                     json!({"request": req, "result": result}),
@@ -300,11 +498,12 @@ impl Crew {
             }
         }
 
-        // Phase 2: every agent proposes for its own account.
-        let jobs = (0..SPECS.len())
+        // Phase 2: every agent proposes for its pool.
+        let jobs = (0..self.roster.agents.len())
             .map(|i| {
-                let task = "PHASE 2 - PROPOSE. Using the board and backtest results, propose 0-2 orders for YOUR paper account \
-                    only (omit orders if nothing is compelling). Each order needs a rationale.";
+                let task = "PHASE 2 - PROPOSE. Using the board and backtest results, propose 0-2 orders for YOUR pool \
+                    only (omit orders if nothing is compelling; other agents may share the pool, so size modestly). \
+                    Each order needs a rationale.";
                 (i, self.prompt(i, task, market_context, &catalog))
             })
             .collect();
@@ -315,10 +514,11 @@ impl Crew {
             };
             self.post_reply_posts(i, &reply, &mut rep);
             for o in reply.orders {
+                let a = &self.roster.agents[i];
                 let p = self.board.append(
-                    SPECS[i].id,
+                    &a.id,
                     "proposal",
-                    &format!("{}: {}", SPECS[i].name, clip(&o.rationale, 300)),
+                    &format!("{}: {}", a.name, clip(&o.rationale, 300)),
                     serde_json::to_value(&o).unwrap_or(Value::Null),
                 );
                 rep.posts.push(p);
@@ -328,26 +528,33 @@ impl Crew {
         rep.proposals
             .extend(proposed.iter().map(|(_, o)| o.clone()));
 
-        // Phase 3: chair reads the votes and proposes for the ensemble account.
+        // Phase 3: the chair reads the votes and proposes for the ensemble pool.
+        let Some(chair) = chair else {
+            return rep;
+        };
         let summary: Vec<Value> = proposed
             .iter()
-            .map(|(i, o)| json!({"agent": SPECS[*i].id, "name": SPECS[*i].name, "order": o}))
+            .map(|(i, o)| {
+                let a = &self.roster.agents[*i];
+                json!({"agent": a.id, "name": a.name, "pool": a.pool, "order": o})
+            })
             .collect();
         let task = format!(
             "PHASE 3 - ENSEMBLE. Below are this cycle's agent proposals. Post a vote or verdict on each, \
-             then propose 0-2 orders for the shared ensemble account: only trades with real agreement or strong \
+             then propose 0-2 orders for the shared ensemble pool: only trades with real agreement or strong \
              evidence, sized conservatively. Proposals: {}",
             clip(&Value::Array(summary).to_string(), 6000)
         );
-        let prompt = self.prompt(CHAIR, &task, market_context, &catalog);
-        for (i, res) in self.run_phase(vec![(CHAIR, prompt)]) {
-            let Some(reply) = self.take_reply(i, res, Some("ensemble"), &mut rep) else {
+        let prompt = self.prompt(chair, &task, market_context, &catalog);
+        let ensemble = self.roster.ensemble_pool.clone();
+        for (i, res) in self.run_phase(vec![(chair, prompt)]) {
+            let Some(reply) = self.take_reply(i, res, Some(&ensemble), &mut rep) else {
                 continue;
             };
             self.post_reply_posts(i, &reply, &mut rep);
             for o in reply.orders {
                 let p = self.board.append(
-                    SPECS[i].id,
+                    &self.roster.agents[i].id,
                     "proposal",
                     &format!("ensemble: {}", clip(&o.rationale, 300)),
                     serde_json::to_value(&o).unwrap_or(Value::Null),
@@ -380,9 +587,12 @@ impl Crew {
         tools: &dyn CrewTools,
     ) -> CycleReport {
         let mut rep = CycleReport::default();
-        let Some(idx) = SPECS.iter().position(|s| s.id == agent_id) else {
-            rep.errors.push(format!("unknown agent {agent_id}"));
-            return rep;
+        let idx = match self.index(agent_id) {
+            Ok(i) => i,
+            Err(e) => {
+                rep.errors.push(e);
+                return rep;
+            }
         };
         let catalog = summarize_catalog(&tools.catalog());
         let prompt = self.prompt(idx, task, market_context, &catalog);
@@ -392,10 +602,11 @@ impl Crew {
             };
             self.post_reply_posts(i, &reply, &mut rep);
             for o in reply.orders {
+                let a = &self.roster.agents[i];
                 let p = self.board.append(
-                    SPECS[i].id,
+                    &a.id,
                     "proposal",
-                    &format!("{}: {}", SPECS[i].name, clip(&o.rationale, 300)),
+                    &format!("{}: {}", a.name, clip(&o.rationale, 300)),
                     serde_json::to_value(&o).unwrap_or(Value::Null),
                 );
                 rep.posts.push(p);
@@ -405,8 +616,8 @@ impl Crew {
         rep
     }
 
-    /// Parse a turn result into a validated reply; failures become error posts.
-    /// `account` overrides the agent id as order account and source (ensemble orders).
+    /// Parse a turn result into a validated reply; failures become error posts. Orders go to
+    /// the agent's pool unless `account` overrides it (ensemble orders); the source is the agent.
     fn take_reply(
         &mut self,
         i: usize,
@@ -414,17 +625,18 @@ impl Crew {
         account: Option<&str>,
         rep: &mut CycleReport,
     ) -> Option<AgentReply> {
-        let account = account.unwrap_or(SPECS[i].id);
-        let parsed = res.and_then(|text| parse_reply(&text, account, account));
+        let a = self.roster.agents[i].clone();
+        let account = account.unwrap_or(&a.pool);
+        let parsed = res.and_then(|text| parse_reply(&text, account, &a.id));
         match parsed {
             Ok(mut r) => {
                 for w in std::mem::take(&mut r.warnings) {
-                    self.error(&format!("{}: {w}", SPECS[i].id), rep);
+                    self.error(&format!("{}: {w}", a.id), rep);
                 }
                 Some(r)
             }
             Err(e) => {
-                self.error(&format!("{}: {e}", SPECS[i].id), rep);
+                self.error(&format!("{}: {e}", a.id), rep);
                 None
             }
         }
@@ -442,18 +654,32 @@ impl Crew {
         for p in &reply.posts {
             let post = self
                 .board
-                .append(SPECS[i].id, &p.kind, &p.text, Value::Null);
+                .append(&self.roster.agents[i].id, &p.kind, &p.text, Value::Null);
             rep.posts.push(post);
         }
     }
 
     fn prompt(&self, i: usize, task: &str, ctx: &Value, catalog: &str) -> String {
-        let id = SPECS[i].id;
+        let me = &self.roster.agents[i];
+        let id = me.pool.as_str();
         let mut ctx = ctx.clone();
         let accounts = ctx.as_object_mut().and_then(|m| m.remove("accounts"));
+        let mates: Vec<&str> = self
+            .roster
+            .agents
+            .iter()
+            .filter(|a| a.pool == me.pool && a.id != me.id)
+            .map(|a| a.name.as_str())
+            .collect();
         let mut acct = vec![account_summary(accounts.as_ref(), id)];
-        if i == CHAIR {
-            acct.push(account_summary(accounts.as_ref(), "ensemble"));
+        if !mates.is_empty() {
+            acct.push(format!("Shared with: {}", mates.join(", ")));
+        }
+        if me.chair {
+            acct.push(format!(
+                "Ensemble pool: {}",
+                account_summary(accounts.as_ref(), &self.roster.ensemble_pool)
+            ));
         }
         let board: Vec<Value> = self
             .board
@@ -463,7 +689,7 @@ impl Crew {
             .collect();
         format!(
             "{task}\n\n== MARKET CONTEXT ==\n{ctx}\n\n== STRATEGY CATALOG ==\n{catalog}\n\n\
-             == YOUR ACCOUNT ({id}) ==\n{acct}\n\n== BLACKBOARD (last {n}) ==\n{board}\n\n{CONTRACT_PROMPT}",
+             == YOUR POOL ({id}) ==\n{acct}\n\n== BLACKBOARD (last {n}) ==\n{board}\n\n{CONTRACT_PROMPT}",
             ctx = clip(&ctx.to_string(), 8000),
             acct = acct.join("\n"),
             n = board.len(),
@@ -476,11 +702,12 @@ impl Crew {
 fn agent_turn(
     runner: &dyn Runner,
     spec: &AgentSpec,
+    crew_size: usize,
     st: &mut AgentState,
     prompt: &str,
     cap: u64,
 ) -> Result<String, String> {
-    let system = system_prompt(spec);
+    let system = system_prompt(spec, crew_size);
     let seed = if st.session_id.is_none() {
         st.pending_summary.clone()
     } else {
@@ -488,7 +715,7 @@ fn agent_turn(
     };
     // A fresh session (first turn or after a rotation) opens with the agent's skill file.
     let skill = if st.session_id.is_none() {
-        crate::skills::preamble(spec.id)
+        crate::skills::preamble(&spec.id)
     } else {
         String::new()
     };

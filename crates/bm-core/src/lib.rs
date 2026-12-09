@@ -11,7 +11,8 @@ use ts_rs::TS;
 /// Contract multiplier for US equity options.
 pub const OPTION_MULTIPLIER: f64 = 100.0;
 
-/// Paper account ids: one per agent plus the shared ensemble account.
+/// Default pools (paper accounts) of a new database: one per default agent plus the shared
+/// ensemble pool. Users add, rename and delete pools; these are only the starting set.
 pub const ACCOUNT_IDS: [&str; 6] = [
     "agent-1", "agent-2", "agent-3", "agent-4", "agent-5", "ensemble",
 ];
@@ -278,11 +279,20 @@ pub enum AgentStatus {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct AgentInfo {
-    /// "agent-1".."agent-5"; equals its paper account id.
+    /// "agent-N", never reused.
     pub id: String,
     pub name: String,
     /// Role in the crew, e.g. "momentum researcher", "options strategist".
     pub role: String,
+    pub focus: String,
+    /// Pool (paper account id) its orders go to; several agents may share one.
+    pub pool: String,
+    /// Species id from the UI's animal catalog; empty = the default for the id.
+    pub animal: String,
+    /// Color overrides `[body, belly]` (`#rrggbb`); empty = the species colors.
+    pub colors: Vec<String>,
+    /// Runs the ensemble vote into the ensemble pool.
+    pub chair: bool,
     pub model: String,
     pub status: AgentStatus,
     /// Tokens in the current context window (cap 50_000, then rotate).

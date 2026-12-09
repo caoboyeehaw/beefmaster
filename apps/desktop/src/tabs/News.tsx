@@ -6,7 +6,7 @@ import { call } from "../lib/backend";
 import { createPoll } from "../lib/poll";
 import { themeKey } from "../lib/settings";
 import type { NewsFeed, NewsItem } from "../lib/types";
-import { type Country, type Proj, countries, countryAt, fit, mapColors, paintBase, paintHighlight, project, unproject } from "../news/worldmap";
+import { type Country, type Proj, clampProj, countries, countryAt, fit, mapColors, paintBase, paintHighlight, project, unproject, zoomAt } from "../news/worldmap";
 
 // Module-level so the selection survives switching tabs.
 const [country, setCountry] = createSignal<string>("");
@@ -62,14 +62,39 @@ function WorldMap(props: { items: NewsItem[]; onItem: (i: NewsItem) => void }) {
     return m;
   });
 
+  // Zoom and pan: `proj` is the live view, `world` the whole-world fit, `painted` the view the
+  // textured base canvas was last drawn at. Between repaints the base is CSS-scaled to the
+  // live view, so wheel and drag stay smooth; it repaints sharp once the view settles.
+  let world = fit(800, 400);
+  let painted = world;
+  let repaint: number | undefined;
+  const zoomed = () => proj().k > world.k * 1.001;
+  const paintBaseNow = () => {
+    const p = proj();
+    paintBase(base, p, mapColors(box), window.devicePixelRatio || 1);
+    painted = p;
+    base.style.transform = "";
+  };
+  const setView = (p: Proj) => {
+    setProj(p);
+    const s = p.k / painted.k;
+    base.style.transform = `translate(${p.ox - painted.ox * s}px, ${p.oy - painted.oy * s}px) scale(${s})`;
+    drawOverlay();
+    window.clearTimeout(repaint);
+    repaint = window.setTimeout(paintBaseNow, 160);
+  };
+  const resetView = () => setView(world);
+  const zoomBy = (f: number, x = proj().w / 2, y = proj().h / 2) => setView(zoomAt(proj(), world, x, y, f));
   const paint = () => {
     const w = box.clientWidth, h = box.clientHeight;
     if (!w || !h) return;
     const dpr = window.devicePixelRatio || 1;
-    const p = fit(w, h);
+    const prev = proj(), wasZoomed = zoomed();
+    world = fit(w, h);
     for (const c of [base, over]) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); c.style.width = `${w}px`; c.style.height = `${h}px`; }
-    paintBase(base, p, mapColors(box), dpr);
-    setProj(p);
+    // Keep the zoom across resizes and theme changes, re-clamped to the new box.
+    setProj(wasZoomed ? clampProj({ ...prev, w, h }, world) : world);
+    paintBaseNow();
     drawOverlay();
   };
   const drawOverlay = () => {
@@ -90,7 +115,15 @@ function WorldMap(props: { items: NewsItem[]; onItem: (i: NewsItem) => void }) {
     let t: number | undefined;
     const ro = new ResizeObserver(() => { window.clearTimeout(t); t = window.setTimeout(paint, 120); });
     ro.observe(box);
-    onCleanup(() => { ro.disconnect(); window.clearTimeout(t); });
+    onCleanup(() => { ro.disconnect(); window.clearTimeout(t); window.clearTimeout(repaint); });
+    // Wheel zooms about the cursor (non-passive, so the page does not scroll).
+    const wheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const r = box.getBoundingClientRect();
+      zoomBy(Math.exp(-e.deltaY * 0.0015), e.clientX - r.left, e.clientY - r.top);
+    };
+    box.addEventListener("wheel", wheel, { passive: false });
+    onCleanup(() => box.removeEventListener("wheel", wheel));
     // Pop-ups: the feed's newest geo headlines, one every few seconds, each for ~14 s.
     let next = 0;
     let seen = new Set<string>();
@@ -125,8 +158,30 @@ function WorldMap(props: { items: NewsItem[]; onItem: (i: NewsItem) => void }) {
   createEffect(on(themeKey, () => paint(), { defer: true }));
   createEffect(on([country, hover], drawOverlay, { defer: true }));
 
+  // Drag pans a zoomed map; a drag never counts as a click on a country.
+  let drag: { x: number; y: number; p: Proj; moved: boolean } | null = null;
+  let dragged = false;
+  const onDown = (e: PointerEvent) => {
+    if (e.button !== 0 || (e.target as HTMLElement).closest("button")) return;
+    drag = { x: e.clientX, y: e.clientY, p: proj(), moved: false };
+    dragged = false;
+  };
+  const onDrag = (e: PointerEvent) => {
+    if (!drag) return;
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+    if (!drag.moved) { drag.moved = true; box.setPointerCapture(e.pointerId); box.classList.add("panning"); setHover(null); }
+    setView(clampProj({ ...drag.p, ox: drag.p.ox + dx, oy: drag.p.oy + dy }, world));
+  };
+  const onUp = () => {
+    if (drag?.moved) dragged = true;
+    drag = null;
+    box.classList.remove("panning");
+  };
+
   let raf = 0;
   const onMove = (e: MouseEvent) => {
+    if (drag?.moved) return;
     const r = box.getBoundingClientRect();
     const x = e.clientX - r.left, y = e.clientY - r.top;
     cancelAnimationFrame(raf);
@@ -146,17 +201,33 @@ function WorldMap(props: { items: NewsItem[]; onItem: (i: NewsItem) => void }) {
       class="worldmap"
       ref={box}
       data-testid="world-map"
+      classList={{ zoomed: zoomed() }}
       onMouseMove={onMove}
       onMouseLeave={() => setHover(null)}
+      onPointerDown={onDown}
+      onPointerMove={onDrag}
+      onPointerUp={onUp}
+      onPointerCancel={onUp}
+      onDblClick={(e) => {
+        const r = box.getBoundingClientRect();
+        zoomBy(2, e.clientX - r.left, e.clientY - r.top);
+      }}
       onClick={(e) => {
+        if (dragged) { dragged = false; return; }
         const r = box.getBoundingClientRect();
         const [lon, lat] = unproject(proj(), e.clientX - r.left, e.clientY - r.top);
         const c = countryAt(lon, lat);
         if (c) { setCountry(c.id); setItemId(""); }
       }}
     >
-      <canvas ref={base} />
+      <canvas ref={base} class="map-base" />
       <canvas ref={over} />
+      <div class="map-zoom" onClick={(e) => e.stopPropagation()} onDblClick={(e) => e.stopPropagation()}>
+        <button class="btn" classList={{ on: !zoomed() }} onClick={resetView} data-testid="map-world" data-tip="Whole world: reset the zoom">World</button>
+        <button class="btn" onClick={() => zoomBy(1.6)} data-testid="map-zoom-in" data-tip="Zoom in (or scroll, or double-click the map)">+</button>
+        <button class="btn" onClick={() => zoomBy(1 / 1.6)} data-testid="map-zoom-out" data-tip="Zoom out">−</button>
+        <Show when={zoomed()}><span class="dim">{(proj().k / world.k).toFixed(1)}×</span></Show>
+      </div>
       <For each={[...counts().entries()]}>
         {([id, n]) => {
           const p = () => pos(id);

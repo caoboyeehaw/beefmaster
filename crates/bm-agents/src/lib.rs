@@ -19,7 +19,10 @@ mod stream;
 
 pub use blackboard::Blackboard;
 pub use contract::{parse_reply, AgentPost, AgentReply, CONTRACT_PROMPT};
-pub use crew::{backtest_summary, Crew, CrewTools, CycleReport, CONTEXT_CAP, DEFAULT_DAILY_BUDGET};
+pub use crew::{
+    backtest_summary, AgentSpec, Crew, CrewTools, CycleReport, RosterPatch, CONTEXT_CAP,
+    DEFAULT_DAILY_BUDGET, ROLE_PRESETS,
+};
 pub use doc::{ratings, valid_id, viability, DocMetrics, DocSummary, Library, ResearchDoc};
 pub use research::{
     AgentPatch, Limits, LogLine, ResearchAgent, ResearchCrew, ResearchTools, RoundStatus, EFFORTS,

@@ -125,19 +125,38 @@ fn warn(what: &str, e: &Error) {
     eprintln!("bm-broker: {what} failed: {e}");
 }
 
+/// Label of a default pool (`ACCOUNT_IDS`): "Pool 1".."Pool 5", "Ensemble pool".
 fn label(id: &str) -> String {
     match id.strip_prefix("agent-") {
-        Some(n) => format!("Agent {n}"),
-        None => "Ensemble".into(),
+        Some(n) => format!("Pool {n}"),
+        None => "Ensemble pool".into(),
     }
 }
 
+/// Every pool id, oldest first.
+fn account_ids(conn: &Connection) -> Result<Vec<String>> {
+    let mut st = conn.prepare("SELECT id FROM accounts ORDER BY rowid")?;
+    let ids = st
+        .query_map([], |r| r.get::<_, String>(0))?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    Ok(ids)
+}
+
+/// Starting cash allowed for a new pool.
+pub const MIN_POOL_CASH: f64 = 1_000.0;
+pub const MAX_POOL_CASH: f64 = 10_000_000.0;
+
 impl PaperBroker {
-    /// Open (or create) the database. Seeds the six accounts if they do not exist.
+    /// Open (or create) the database. A new database gets the default pools; older ones
+    /// keep theirs, with the old per-agent labels renamed to pool labels.
     pub fn open(db_path: &Path) -> Result<Self> {
         let conn = Connection::open(db_path)?;
         conn.execute_batch(SCHEMA)?;
         seed_accounts(&conn)?;
+        conn.execute_batch(
+            "UPDATE accounts SET label = 'Pool ' || substr(label, 7) WHERE label GLOB 'Agent [0-9]*';
+             UPDATE accounts SET label = 'Ensemble pool' WHERE label = 'Ensemble';",
+        )?;
         Ok(Self {
             conn,
             daily_loss_pct: RiskLimits::default().max_daily_loss_pct,
@@ -159,11 +178,91 @@ impl PaperBroker {
         }
     }
 
+    /// Every pool (paper account), oldest first.
     pub fn accounts(&self) -> Vec<Account> {
-        ACCOUNT_IDS
-            .iter()
-            .filter_map(|id| self.account(id))
-            .collect()
+        match account_ids(&self.conn) {
+            Ok(ids) => ids.iter().filter_map(|id| self.account(id)).collect(),
+            Err(e) => {
+                warn("accounts", &e);
+                vec![]
+            }
+        }
+    }
+
+    /// A new pool of paper money: id `pool-N`, the given label and starting cash.
+    pub fn create_pool(&mut self, label: &str, cash: f64) -> std::result::Result<Account, String> {
+        let label = label.trim();
+        if label.is_empty() || label.chars().count() > 40 {
+            return Err("pool name must be 1 to 40 characters".into());
+        }
+        if !(MIN_POOL_CASH..=MAX_POOL_CASH).contains(&cash) {
+            return Err(format!(
+                "starting cash must be between {MIN_POOL_CASH} and {MAX_POOL_CASH}"
+            ));
+        }
+        let ids = account_ids(&self.conn).map_err(|e| e.to_string())?;
+        let n = (1..)
+            .find(|n| !ids.contains(&format!("pool-{n}")))
+            .unwrap_or(1);
+        let id = format!("pool-{n}");
+        self.conn
+            .execute(
+                "INSERT INTO accounts(id,label,cash,starting_cash,day_start_equity,realized,equity,halted)
+                 VALUES(?1,?2,?3,?3,?3,0,?3,0)",
+                params![id, label, cash],
+            )
+            .map_err(|e| e.to_string())?;
+        self.log(
+            "system",
+            Some(&id),
+            &format!("pool created: {label} with ${cash:.0}"),
+            Value::Null,
+        );
+        self.account(&id).ok_or_else(|| "pool not saved".into())
+    }
+
+    pub fn rename_pool(&mut self, id: &str, label: &str) -> std::result::Result<Account, String> {
+        let label = label.trim();
+        if label.is_empty() || label.chars().count() > 40 {
+            return Err("pool name must be 1 to 40 characters".into());
+        }
+        let n = self
+            .conn
+            .execute(
+                "UPDATE accounts SET label=?2 WHERE id=?1",
+                params![id, label],
+            )
+            .map_err(|e| e.to_string())?;
+        if n == 0 {
+            return Err(format!("no pool `{id}`"));
+        }
+        self.account(id).ok_or_else(|| format!("no pool `{id}`"))
+    }
+
+    /// Delete a pool and its open positions (paper money). Its orders and journal stay as
+    /// history. The last pool cannot be deleted.
+    pub fn delete_pool(&mut self, id: &str) -> std::result::Result<(), String> {
+        let ids = account_ids(&self.conn).map_err(|e| e.to_string())?;
+        if !ids.iter().any(|x| x == id) {
+            return Err(format!("no pool `{id}`"));
+        }
+        if ids.len() == 1 {
+            return Err("cannot delete the last pool".into());
+        }
+        let label = self.account(id).map(|a| a.label).unwrap_or_default();
+        let tx = self.conn.transaction().map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM positions WHERE account=?1", params![id])
+            .map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM accounts WHERE id=?1", params![id])
+            .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
+        self.log(
+            "system",
+            Some(id),
+            &format!("pool deleted: {label}"),
+            Value::Null,
+        );
+        Ok(())
     }
 
     pub fn account(&self, id: &str) -> Option<Account> {
@@ -404,8 +503,8 @@ impl PaperBroker {
         let now = at_ms / 1000;
         let pct = self.daily_loss_pct;
         let tx = self.conn.transaction()?;
-        for id in ACCOUNT_IDS {
-            let Some(mut a) = load_account(&tx, id)? else {
+        for id in account_ids(&tx)? {
+            let Some(mut a) = load_account(&tx, &id)? else {
                 continue;
             };
             for p in &mut a.positions {
@@ -451,7 +550,7 @@ impl PaperBroker {
                     &tx,
                     at_ms,
                     "system",
-                    Some(id),
+                    Some(id.as_str()),
                     &format!("{sym} expired: settled {qty} at intrinsic {intrinsic:.2}"),
                     &json!({ "symbol": sym, "qty": qty, "intrinsic": intrinsic }),
                 )?;
@@ -463,7 +562,7 @@ impl PaperBroker {
                     &tx,
                     at_ms,
                     "system",
-                    Some(id),
+                    Some(id.as_str()),
                     &format!(
                         "daily loss halt: equity {:.2} below {:.2}",
                         a.equity,
@@ -557,12 +656,17 @@ impl PaperBroker {
         }
     }
 
-    /// Fresh accounts and no orders. The journal is kept; the kill switch is unchanged.
+    /// Every pool back to its starting cash, no positions or orders. Pools themselves stay.
+    /// The journal is kept; the kill switch is unchanged.
     pub fn reset(&mut self) {
         let at_ms = self.now_ms();
         let res = (|| -> Result<()> {
             let tx = self.conn.transaction()?;
-            tx.execute_batch("DELETE FROM positions; DELETE FROM orders; DELETE FROM accounts;")?;
+            tx.execute_batch(
+                "DELETE FROM positions; DELETE FROM orders;
+                 UPDATE accounts SET cash=starting_cash, day_start_equity=starting_cash,
+                   realized=0, equity=starting_cash, halted=0;",
+            )?;
             seed_accounts(&tx)?;
             insert_journal(&tx, at_ms, "system", None, "accounts reset", &Value::Null)?;
             tx.commit()?;
@@ -578,7 +682,11 @@ impl PaperBroker {
     }
 }
 
+/// The default pools, only into an empty database.
 fn seed_accounts(conn: &Connection) -> Result<()> {
+    if !account_ids(conn)?.is_empty() {
+        return Ok(());
+    }
     for id in ACCOUNT_IDS {
         conn.execute(
             "INSERT OR IGNORE INTO accounts(id,label,cash,starting_cash,day_start_equity,realized,equity,halted)
@@ -876,9 +984,67 @@ mod tests {
         assert!(accts
             .iter()
             .all(|a| a.cash == STARTING_CASH && a.equity == STARTING_CASH));
-        assert_eq!(b.account("ensemble").unwrap().label, "Ensemble");
-        assert_eq!(b.account("agent-3").unwrap().label, "Agent 3");
+        assert_eq!(b.account("ensemble").unwrap().label, "Ensemble pool");
+        assert_eq!(b.account("agent-3").unwrap().label, "Pool 3");
         assert!(b.account("nope").is_none());
+    }
+
+    #[test]
+    fn pools_can_be_created_renamed_and_deleted_and_survive_reopen_and_reset() {
+        let db = TmpDb::new();
+        let mut b = db.open();
+        let p = b.create_pool("Growth pot", 25_000.0).unwrap();
+        assert_eq!(
+            (p.id.as_str(), p.label.as_str(), p.cash),
+            ("pool-1", "Growth pot", 25_000.0)
+        );
+        assert!(b.create_pool("  ", 25_000.0).is_err());
+        assert!(b.create_pool("Tiny", 10.0).is_err());
+        assert_eq!(b.rename_pool("pool-1", "Growth").unwrap().label, "Growth");
+        assert!(b.rename_pool("nope", "x").is_err());
+        let ok = b.submit(
+            order("pool-1", vec![(stock_inst("SPY"), Side::Buy, 2.0)]),
+            &quotes(500.0),
+            &limits(),
+        );
+        assert_eq!(ok.status, OrderStatus::Filled, "{:?}", ok.reject_reasons);
+        assert_eq!(b.accounts().len(), 7);
+        drop(b);
+        let mut b = db.open();
+        assert_eq!(b.accounts().last().unwrap().id, "pool-1");
+        b.reset();
+        let p = b.account("pool-1").unwrap();
+        assert_eq!((p.cash, p.positions.len()), (25_000.0, 0));
+        b.delete_pool("pool-1").unwrap();
+        assert!(b.account("pool-1").is_none());
+        assert_eq!(b.accounts().len(), 6);
+        assert!(b.delete_pool("pool-1").is_err());
+        for id in ["agent-1", "agent-2", "agent-3", "agent-4", "agent-5"] {
+            b.delete_pool(id).unwrap();
+        }
+        assert_eq!(
+            b.delete_pool("ensemble").unwrap_err(),
+            "cannot delete the last pool"
+        );
+    }
+
+    #[test]
+    fn old_agent_labels_become_pool_labels() {
+        let db = TmpDb::new();
+        let b = db.open();
+        b.conn
+            .execute("UPDATE accounts SET label='Agent 2' WHERE id='agent-2'", [])
+            .unwrap();
+        b.conn
+            .execute(
+                "UPDATE accounts SET label='Ensemble' WHERE id='ensemble'",
+                [],
+            )
+            .unwrap();
+        drop(b);
+        let b = db.open();
+        assert_eq!(b.account("agent-2").unwrap().label, "Pool 2");
+        assert_eq!(b.account("ensemble").unwrap().label, "Ensemble pool");
     }
 
     #[test]

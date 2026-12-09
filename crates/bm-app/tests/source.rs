@@ -253,3 +253,113 @@ fn helper_defaults_to_sonnet_medium_and_sees_the_ui_snapshot() {
         (Some("opus"), Some(true))
     );
 }
+
+#[test]
+fn pools_and_roster_add_rename_share_and_delete() {
+    let app = AppService::open(&home().join("pools")).unwrap();
+    let pool = app
+        .dispatch(
+            "create_pool",
+            json!({ "label": "Growth pot", "cash": 50000 }),
+        )
+        .unwrap();
+    let pid = pool["id"].as_str().unwrap().to_string();
+    assert_eq!(
+        (pool["label"].as_str(), pool["cash"].as_f64()),
+        (Some("Growth pot"), Some(50000.0))
+    );
+    // Two agents share the new pool.
+    let a = app
+        .dispatch("add_agent", json!({ "agent": { "name": "Ziggy", "pool": pid, "animal": "zebra", "colors": ["#ffffff", "#111111"] } }))
+        .unwrap();
+    assert_eq!(
+        (a["id"].as_str(), a["pool"].as_str(), a["animal"].as_str()),
+        (Some("agent-6"), Some(pid.as_str()), Some("zebra"))
+    );
+    app.dispatch(
+        "update_agent",
+        json!({ "id": "agent-1", "patch": { "pool": pid, "name": "Momo" } }),
+    )
+    .unwrap();
+    let agents = app.dispatch("agents", json!({})).unwrap();
+    let in_pool: Vec<&str> = agents
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|x| x["pool"] == pid.as_str())
+        .map(|x| x["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(in_pool, ["Momo", "Ziggy"]);
+    // Chat uses the live roster name.
+    assert_eq!(
+        app.dispatch("agent_chat", json!({ "agent": "agent-1" }))
+            .unwrap()["name"],
+        "Momo"
+    );
+    // Bad input is refused.
+    assert!(app
+        .dispatch(
+            "add_agent",
+            json!({ "agent": { "name": "X", "pool": "nope" } })
+        )
+        .is_err());
+    assert!(app
+        .dispatch(
+            "update_agent",
+            json!({ "id": "agent-1", "patch": { "colors": ["red"] } })
+        )
+        .is_err());
+    // Deleting the pool moves its agents to the first remaining pool.
+    let d = app.dispatch("delete_pool", json!({ "id": pid })).unwrap();
+    assert_eq!(d["moved"].as_array().unwrap().len(), 2);
+    let to = d["moved_to"].as_str().unwrap();
+    let agents = app.dispatch("agents", json!({})).unwrap();
+    assert!(agents
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|x| x["name"] == "Ziggy" || x["name"] == "Momo")
+        .all(|x| x["pool"] == to));
+    // Delete an agent; ids are not reused.
+    app.dispatch("delete_agent", json!({ "id": "agent-6" }))
+        .unwrap();
+    let b = app
+        .dispatch(
+            "add_agent",
+            json!({ "agent": { "name": "Bo", "pool": to } }),
+        )
+        .unwrap();
+    assert_eq!(b["id"], "agent-7");
+    let s = app
+        .dispatch("set_ensemble_pool", json!({ "pool": to }))
+        .unwrap();
+    assert_eq!(s["ensemble_pool"].as_str(), Some(to));
+}
+
+#[test]
+fn action_limiter_validates_persists_and_tightens_risk() {
+    let dir = home().join("limiter");
+    let app = AppService::open(&dir).unwrap();
+    let mut l = app.dispatch("action_limits", json!({})).unwrap();
+    assert_eq!(l["agents_can_trade"], true);
+    l["risk"]["max_position_pct"] = json!(0.9);
+    assert!(
+        app.dispatch("set_action_limits", json!({ "limits": l }))
+            .is_err(),
+        "above the ceiling"
+    );
+    l["risk"]["max_position_pct"] = json!(0.01);
+    l["agents_can_trade"] = json!(false);
+    app.dispatch("set_action_limits", json!({ "limits": l }))
+        .unwrap();
+    drop(app);
+    let app = AppService::open(&dir).unwrap();
+    let l = app.dispatch("action_limits", json!({})).unwrap();
+    assert_eq!(
+        (
+            l["risk"]["max_position_pct"].as_f64(),
+            l["agents_can_trade"].as_bool()
+        ),
+        (Some(0.01), Some(false))
+    );
+}

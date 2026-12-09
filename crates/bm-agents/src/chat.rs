@@ -63,17 +63,27 @@ pub struct Persona {
     pub cwd: Option<PathBuf>,
 }
 
-/// The persona of any agent in either crew.
+/// The persona of a research agent, or of a default trading agent (the app passes live
+/// roster names through `trading_persona`).
 pub fn persona(id: &str) -> Option<Persona> {
     let (name, role, model, effort) = crate::crew::spec_persona(id)
         .map(|(n, r)| (n, r, "haiku".to_string(), String::new()))
         .or_else(|| crate::research::spec_persona(id))?;
+    Some(build(id, name, role, model, effort))
+}
+
+/// A trading agent as the roster has it now (user-chosen name and role).
+pub fn trading_persona(id: &str, name: &str, role: &str) -> Persona {
+    build(id, name.into(), role.into(), "haiku".into(), String::new())
+}
+
+fn build(id: &str, name: String, role: String, model: String, effort: String) -> Persona {
     let system = format!(
         "You are {name}, the {role} in Beefmaster, a paper-trading app. The user is chatting with you directly. \
          Answer conversationally and concisely in plain text. You cannot place, change or cancel orders from this chat, \
          and all money here is paper money; if asked to trade, explain what you would propose in your next crew cycle."
     );
-    Some(Persona {
+    Persona {
         id: id.into(),
         preamble: crate::skills::preamble(id),
         name,
@@ -83,7 +93,7 @@ pub fn persona(id: &str) -> Option<Persona> {
         system,
         tools: String::new(),
         cwd: None,
-    })
+    }
 }
 
 /// The app helper: guides the user around the UI and drives it with action tags the UI
@@ -105,8 +115,8 @@ pub fn helper_persona(model: &str, effort: &str, code_dir: Option<PathBuf>) -> P
          (paper money only; it never trades real money). Help the user find their way around the UI, explain what they see \
          and do tasks in the app for them. Be brief and friendly, plain text. You can drive the UI by writing action tags on \
          their own line, which the app runs and hides: [[tab:NAME]] switches tab, [[point:TESTID]] walks you over to an \
-         element and points at it (use data-testid values from the UI snapshot), [[open:scheduler]] or [[open:settings]] \
-         opens that popup, [[chat:AGENT_ID]] opens an agent's chat window. Point at things whenever it helps. You cannot \
+         element and points at it (use data-testid values from the UI snapshot), [[open:scheduler]] (info scheduler), [[open:limiter]] \
+         (action limiter: risk limits and what agents may do) or [[open:settings]] opens that popup, [[chat:AGENT_ID]] opens an agent's chat window. Point at things whenever it helps. You cannot \
          place orders; tell the user where to do it instead. {code}"
     );
     Persona {

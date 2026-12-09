@@ -10,9 +10,12 @@ pub mod chat;
 pub mod clock;
 pub mod connections;
 pub mod feeds;
+mod limits;
 pub mod market;
 pub mod profiles;
 mod research;
+mod roster;
+pub use limits::ActionLimits;
 pub mod surface;
 
 use std::collections::HashMap;
@@ -26,7 +29,6 @@ use bm_backtest::{BacktestRequest, BacktestResult, StrategyInfo};
 use bm_broker::PaperBroker;
 use bm_core::{AgentInfo, AgentStatus, Order, OrderRequest, OrderStatus};
 use bm_data::Yahoo;
-use bm_risk::RiskLimits;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -71,7 +73,7 @@ pub struct AppService {
     research: bm_agents::ResearchCrew,
     board_path: PathBuf,
     mirror: Mirror,
-    limits: RiskLimits,
+    limits: Mutex<ActionLimits>,
     sched: Mutex<Sched>,
     home: PathBuf,
     /// `claude auth status`, cached (unix secs, facts): spawning the CLI takes a second.
@@ -114,6 +116,9 @@ impl AppService {
     pub fn with_crew(home: &Path, crew: Crew) -> Result<Self, String> {
         std::fs::create_dir_all(home).map_err(|e| e.to_string())?;
         let broker = PaperBroker::open(&home.join("beefmaster.db")).map_err(|e| e.to_string())?;
+        let limits = limits::load(home);
+        let mut crew = crew;
+        crew.set_daily_budget(limits.daily_token_budget);
         let agents = crew.agents();
         let board_path = crew.blackboard_path();
         let (news, news_fetch) = feeds::new_state();
@@ -127,7 +132,7 @@ impl AppService {
             ),
             board_path,
             mirror: Mirror::from_env(),
-            limits: RiskLimits::default(),
+            limits: Mutex::new(limits),
             sched: Mutex::new(Sched {
                 on: true,
                 agents,
@@ -169,6 +174,25 @@ impl AppService {
             "status" => Ok(self.status()),
             "connections" => to_value(self.connections(a["refresh"].as_bool().unwrap_or(false))),
             "accounts" => to_value(self.broker().accounts()),
+            "action_limits" => to_value(self.action_limits()),
+            "set_action_limits" => to_value(self.set_action_limits(arg(a, "limits")?)?),
+            "create_pool" => {
+                to_value(self.create_pool(&arg::<String>(a, "label")?, arg(a, "cash")?)?)
+            }
+            "rename_pool" => {
+                to_value(self.rename_pool(&arg::<String>(a, "id")?, &arg::<String>(a, "label")?)?)
+            }
+            "delete_pool" => self.delete_pool(&arg::<String>(a, "id")?),
+            "add_agent" => to_value(self.add_agent(arg(a, "agent")?)?),
+            "update_agent" => {
+                to_value(self.update_agent(&arg::<String>(a, "id")?, arg(a, "patch")?)?)
+            }
+            "delete_agent" => {
+                self.delete_agent(&arg::<String>(a, "id")?)?;
+                Ok(Value::Null)
+            }
+            "crew_settings" => Ok(self.crew_settings()),
+            "set_ensemble_pool" => self.set_ensemble_pool(&arg::<String>(a, "pool")?),
             "refresh_marks" => {
                 self.mark_all();
                 to_value(self.broker().accounts())
@@ -206,7 +230,10 @@ impl AppService {
                 let req: OrderRequest = arg(a, "request")?;
                 let marks =
                     market::mark_source(&self.yahoo, req.legs.iter().map(|l| &l.instrument));
-                to_value(self.broker().check(&req, &marks, &self.limits))
+                to_value(
+                    self.broker()
+                        .check(&req, &marks, &self.action_limits().risk),
+                )
             }
             "reset" => {
                 self.broker().reset();
@@ -320,7 +347,14 @@ impl AppService {
             }
             "run_cycle" => self.run_cycle(),
             "run_solo" => {
-                let agent: String = opt_arg(a, "agent")?.unwrap_or_else(|| "agent-1".into());
+                let agent: String = match opt_arg(a, "agent")? {
+                    Some(x) => x,
+                    None => self
+                        .agents()
+                        .first()
+                        .map(|x| x.id.clone())
+                        .ok_or("no agents in the roster")?,
+                };
                 let task: Option<String> = opt_arg(a, "task")?;
                 self.run_solo(&agent, task.as_deref())
             }
@@ -583,7 +617,8 @@ impl AppService {
     /// when configured.
     pub fn submit(&self, req: OrderRequest) -> Order {
         let marks = market::mark_source(&self.yahoo, req.legs.iter().map(|l| &l.instrument));
-        let order = self.broker().submit(req, &marks, &self.limits);
+        let risk = self.action_limits().risk;
+        let order = self.broker().submit(req, &marks, &risk);
         if order.status == OrderStatus::Filled && self.mirror.enabled() {
             let r = self.mirror.mirror(&order);
             let summary = match &r {
@@ -699,7 +734,25 @@ impl AppService {
     /// Submit proposals, report each outcome to the journal and the blackboard.
     fn execute(&self, report: &CycleReport, crew: &mut Crew) -> Vec<Order> {
         let mut orders = Vec::new();
-        for p in &report.proposals {
+        let lim = self.action_limits();
+        for (n, p) in report.proposals.iter().enumerate() {
+            let held = if !lim.agents_can_trade {
+                Some("agent trading is off in the Action limiter".to_string())
+            } else if n as u32 >= lim.max_agent_orders_per_cycle {
+                Some(format!(
+                    "over the Action limiter's {} agent orders per cycle",
+                    lim.max_agent_orders_per_cycle
+                ))
+            } else {
+                None
+            };
+            if let Some(why) = held {
+                let text = format!("HELD for {}: {} — {why}", p.account, legs_text(p));
+                crew.post("system", "verdict", &text, Value::Null);
+                self.broker()
+                    .log("limiter", Some(&p.account), &text, Value::Null);
+                continue;
+            }
             let o = self.submit(p.clone());
             let text = match o.status {
                 OrderStatus::Filled => format!(
@@ -754,6 +807,7 @@ impl AppService {
         let out = (|| {
             let ctx = self.context();
             let mut crew = self.crew.lock().map_err(|e| e.to_string())?;
+            crew.set_daily_budget(self.action_limits().daily_token_budget);
             let report = crew.run_cycle(&ctx, &Tools { app: self });
             let orders = self.execute(&report, &mut crew);
             self.sched().agents = crew.agents();
@@ -776,6 +830,7 @@ impl AppService {
                  with a one-sentence rationale grounded in the market context numbers. No options, no backtests.",
             );
             let mut crew = self.crew.lock().map_err(|e| e.to_string())?;
+            crew.set_daily_budget(self.action_limits().daily_token_budget);
             let report = crew.run_solo(agent, task, &ctx, &Tools { app: self });
             let orders = self.execute(&report, &mut crew);
             self.sched().agents = crew.agents();

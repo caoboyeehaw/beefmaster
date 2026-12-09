@@ -1,6 +1,7 @@
 import { For, Match, Show, Switch, createEffect, on, onCleanup, onMount } from "solid-js";
 import { Settings } from "./components/Settings";
 import { SchedulerPopup } from "./components/SchedulerPopup";
+import { LimiterPopup, actionLimits, loadActionLimits } from "./components/LimiterPopup";
 import { Tooltips } from "./components/Tooltips";
 import { Helper, HelperSprite } from "./components/Helper";
 import { ChatWindow } from "./components/ChatWindow";
@@ -25,6 +26,7 @@ import { Trade } from "./tabs/Trade";
 export function App() {
   const framed = inTauri();
   onMount(() => {
+    void loadActionLimits();
     const s = settings();
     setAccountId(s.defaultAccount);
     if ((TABS as readonly string[]).includes(s.startTab)) setTab(s.startTab as Tab);
@@ -37,8 +39,8 @@ export function App() {
   const day = () => { const a = account(); return a ? a.equity - a.day_start_equity : 0; };
   const sched = () => {
     const s = scheduler();
-    if (!s) return "scheduler: —";
-    return s.running ? "scheduler: cycle running" : s.enabled ? "scheduler: on" : "scheduler: off";
+    if (!s) return "info scheduler: —";
+    return s.running ? "info scheduler: cycle running" : s.enabled ? "info scheduler: on" : "info scheduler: off";
   };
 
   return (
@@ -54,15 +56,21 @@ export function App() {
         <div class="stat" data-tauri-drag-region data-tip="Change in equity since today's open"><span data-tauri-drag-region>Day P&L</span><b data-testid="day-pnl" class={pnlClass(day())}>{account() ? signed(day()) : "—"}</b></div>
         <div class="stat" data-tauri-drag-region data-tip="Paper cash not tied up in positions or collateral"><span data-tauri-drag-region>Cash</span><b>{account() ? usd(account()!.cash, 0) : "—"}</b></div>
         <div class="grow" data-tauri-drag-region />
-        <button class="sched" data-testid="scheduler-status" classList={{ on: !!scheduler()?.enabled, open: popup() === "scheduler" }} data-tip="Feed scheduler: how often news, quotes and agent cycles come in" onClick={() => setPopup(popup() === "scheduler" ? null : "scheduler")}>{sched()} ▾</button>
+        <button class="sched" data-testid="scheduler-status" classList={{ on: !!scheduler()?.enabled, open: popup() === "scheduler" }} data-tip="Info scheduler: how often news, quotes and agent cycles come in" onClick={() => setPopup(popup() === "scheduler" ? null : "scheduler")}>{sched()} ▾</button>
         <Show when={popup() === "scheduler"}><SchedulerPopup onClose={() => setPopup(null)} /></Show>
-        <button class="icon-btn" title="Settings (Ctrl+,)" data-testid="open-settings" onClick={() => setPopup("settings")}>
-          <svg viewBox="0 0 14 14"><circle cx="7" cy="7" r="2" /><path d="M7 1v2M7 11v2M1 7h2M11 7h2M2.8 2.8l1.4 1.4M9.8 9.8l1.4 1.4M2.8 11.2l1.4-1.4M9.8 4.2l1.4-1.4" /></svg>
+        <button class="sched" data-testid="limiter-status" classList={{ on: actionLimits()?.agents_can_trade === true, off: actionLimits()?.agents_can_trade === false, open: popup() === "limiter" }} data-tip="Action limiter: risk limits and what the agents may do" onClick={() => setPopup(popup() === "limiter" ? null : "limiter")}>
+          {actionLimits() ? `action limiter: agents ${actionLimits()!.agents_can_trade ? "on" : "off"}` : "action limiter"} ▾
         </button>
+        <Show when={popup() === "limiter"}><LimiterPopup onClose={() => setPopup(null)} /></Show>
         <button class="kill" data-tip="Halts all new paper orders until released" classList={{ engaged: killOn() }} data-testid="kill-switch" disabled={online() === false} onClick={() => void toggleKill()}>
           {killOn() ? "KILL SWITCH ENGAGED: RELEASE" : "KILL SWITCH"}
         </button>
-        <Show when={framed}><WindowControls /></Show>
+        <div class="topbar-end">
+          <button class="winctl gear" classList={{ open: popup() === "settings" }} data-tip="Settings (Ctrl+,)" data-testid="open-settings" onClick={() => setPopup(popup() === "settings" ? null : "settings")}>
+            <svg viewBox="0 0 16 16"><path d="M12.78 6.52 L14.90 6.82 L14.90 9.18 L12.78 9.48 L12.42 10.33 L13.72 12.04 L12.04 13.72 L10.33 12.42 L9.48 12.78 L9.18 14.90 L6.82 14.90 L6.52 12.78 L5.67 12.42 L3.96 13.72 L2.28 12.04 L3.58 10.33 L3.22 9.48 L1.10 9.18 L1.10 6.82 L3.22 6.52 L3.58 5.67 L2.28 3.96 L3.96 2.28 L5.67 3.58 L6.52 3.22 L6.82 1.10 L9.18 1.10 L9.48 3.22 L10.33 3.58 L12.04 2.28 L13.72 3.96 L12.42 5.67Z" /><circle cx="8" cy="8" r="2.2" /></svg>
+          </button>
+          <Show when={framed}><WindowControls /></Show>
+        </div>
       </header>
       <nav class="tabs" data-testid="tabs">
         <For each={TABS}>{(t) => <button class="tab" classList={{ active: tab() === t }} data-testid={`tab-${t.toLowerCase()}`} data-tip={TAB_TIPS[t]} onClick={() => setTab(t)}>{t}</button>}</For>

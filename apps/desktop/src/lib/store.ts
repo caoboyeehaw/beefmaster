@@ -23,7 +23,7 @@ export const TAB_TIPS: Record<Tab, string> = {
 
 export const [tab, setTab] = createSignal<Tab>("Monitor");
 /** The top-bar popup that is open (the helper can open these too). */
-export const [popup, setPopup] = createSignal<"settings" | "scheduler" | null>(null);
+export const [popup, setPopup] = createSignal<"settings" | "scheduler" | "limiter" | null>(null);
 /** Agent whose chat window is open over the Hive (module-level: survives tab switches). */
 export const [chatWith, setChatWith] = createSignal<string | null>(null);
 export const [accounts, setAccounts] = createSignal<Account[]>([]);

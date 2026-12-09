@@ -31,4 +31,9 @@ tickers: Array<string>,
 /**
  * ISO 3166-1 numeric codes of countries the headline names, e.g. "840".
  */
-countries: Array<string>, };
+countries: Array<string>, 
+/**
+ * 0 (routine) to 10 (critical), scored by rules from the text and how many sources
+ * carry the story (`bm_data::news::severity`); no model involved.
+ */
+severity: number, };

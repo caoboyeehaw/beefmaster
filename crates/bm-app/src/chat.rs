@@ -103,7 +103,12 @@ impl AppService {
             let dir = h.code_dir.map(PathBuf::from).filter(|p| p.is_dir());
             return Ok(chat::helper_persona(&h.model, &h.effort, dir));
         }
-        chat::persona(agent).ok_or_else(|| format!("unknown agent `{agent}`"))
+        if let Some(a) = self.agents().into_iter().find(|a| a.id == agent) {
+            return Ok(chat::trading_persona(&a.id, &a.name, &a.role));
+        }
+        chat::persona(agent)
+            .filter(|_| agent.starts_with("research-"))
+            .ok_or_else(|| format!("unknown agent `{agent}`"))
     }
 
     pub fn chat_thread(&self, agent: &str) -> Result<ChatThread, String> {

@@ -227,7 +227,7 @@ export function Helper() {
       if (kind === "tab") {
         const t = TABS.find((x) => x.toLowerCase() === v.toLowerCase());
         if (t) { setTab(t); await sleep(450); }
-      } else if (kind === "open" && (v === "scheduler" || v === "settings")) {
+      } else if (kind === "open" && (v === "scheduler" || v === "limiter" || v === "settings")) {
         setPopup(v);
         await sleep(350);
       } else if (kind === "chat") {

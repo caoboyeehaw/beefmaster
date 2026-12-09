@@ -46,6 +46,53 @@ impl Default for RiskLimits {
     }
 }
 
+/// Loosest limits a user may set (Action limiter). Code-enforced; no prompt can raise them.
+pub const CEILING: RiskLimits = RiskLimits {
+    max_position_pct: 0.50,
+    max_open_positions: 100,
+    max_daily_loss_pct: 0.20,
+    max_order_notional_pct: 0.50,
+    allowed_symbols: None,
+};
+
+impl RiskLimits {
+    /// Every limit positive and no looser than `CEILING`.
+    pub fn validate(&self) -> Result<(), String> {
+        let pct = |name: &str, v: f64, max: f64| {
+            if v.is_finite() && v > 0.0 && v <= max + EPS {
+                Ok(())
+            } else {
+                Err(format!(
+                    "{name} must be above 0% and at most {:.0}%",
+                    max * 100.0
+                ))
+            }
+        };
+        pct(
+            "max position",
+            self.max_position_pct,
+            CEILING.max_position_pct,
+        )?;
+        pct(
+            "max order size",
+            self.max_order_notional_pct,
+            CEILING.max_order_notional_pct,
+        )?;
+        pct(
+            "daily loss halt",
+            self.max_daily_loss_pct,
+            CEILING.max_daily_loss_pct,
+        )?;
+        if self.max_open_positions == 0 || self.max_open_positions > CEILING.max_open_positions {
+            return Err(format!(
+                "max open positions must be 1 to {}",
+                CEILING.max_open_positions
+            ));
+        }
+        Ok(())
+    }
+}
+
 pub struct RiskContext<'a> {
     pub account: &'a Account,
     /// symbol -> price per share / per contract. Must hold every symbol the order trades;

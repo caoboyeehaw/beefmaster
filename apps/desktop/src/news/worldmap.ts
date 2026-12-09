@@ -83,6 +83,21 @@ export function fit(w: number, h: number): Proj {
   const k = Math.min(w / 360, h / (LAT_TOP - LAT_BOTTOM));
   return { k, ox: (w - 360 * k) / 2, oy: (h - (LAT_TOP - LAT_BOTTOM) * k) / 2, w, h };
 }
+/** Most zoom the map allows, as a multiple of the whole-world fit. */
+export const MAX_ZOOM = 16;
+/** Keep a zoomed map covering the box (or centered when smaller). */
+export function clampProj(p: Proj, world: Proj): Proj {
+  const k = Math.min(world.k * MAX_ZOOM, Math.max(world.k, p.k));
+  const W = 360 * k, H = (LAT_TOP - LAT_BOTTOM) * k;
+  const fitAxis = (o: number, size: number, box: number) => (size <= box ? (box - size) / 2 : Math.min(0, Math.max(box - size, o)));
+  return { ...p, k, ox: fitAxis(p.ox, W, p.w), oy: fitAxis(p.oy, H, p.h) };
+}
+/** Zoom by `f` about the box point (x, y). */
+export function zoomAt(p: Proj, world: Proj, x: number, y: number, f: number): Proj {
+  const k = Math.min(world.k * MAX_ZOOM, Math.max(world.k, p.k * f));
+  const g = k / p.k;
+  return clampProj({ ...p, k, ox: x - (x - p.ox) * g, oy: y - (y - p.oy) * g }, world);
+}
 export const project = (p: Proj, lon: number, lat: number): [number, number] => [p.ox + (lon + 180) * p.k, p.oy + (LAT_TOP - lat) * p.k];
 export const unproject = (p: Proj, x: number, y: number): [number, number] => [(x - p.ox) / p.k - 180, LAT_TOP - (y - p.oy) / p.k];
 
