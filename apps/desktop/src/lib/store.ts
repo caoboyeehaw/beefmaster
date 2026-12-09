@@ -2,7 +2,7 @@ import { createSignal } from "solid-js";
 import { call, online } from "./backend";
 import type { Account, AgentInfo, Quote, SchedulerStatus, TicketLeg } from "./types";
 
-export const TABS = ["News", "Monitor", "Trade", "Analyze", "Watchlist", "Charts", "Backtest", "Research", "Agents", "Lab", "Profiles", "Education", "Code"] as const;
+export const TABS = ["News", "Monitor", "Trade", "Analyze", "Watchlist", "Charts", "Backtest", "Research", "Agents", "Lab", "Profiles", "Education", "Code", "System"] as const;
 export type Tab = (typeof TABS)[number];
 
 /** One-line explanation of each tab (hover bubble). */
@@ -20,6 +20,7 @@ export const TAB_TIPS: Record<Tab, string> = {
   Profiles: "Every agent's profile: skills, track record and contributions",
   Education: "Lessons on options, volatility, sizing and backtesting",
   Code: "Read the source of each strategy",
+  System: "How Beefmaster is wired and what is connected: broker, database, Claude, agents, market data, Alpaca paper",
 };
 
 export const [tab, setTab] = createSignal<Tab>("Monitor");

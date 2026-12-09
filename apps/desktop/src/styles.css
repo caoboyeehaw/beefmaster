@@ -233,7 +233,7 @@ table.grid { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); fo
 .chain-grid td.strike { background: var(--panel-2); font-weight: 600; }
 
 /* Monitor */
-.monitor { display: grid; grid-template-columns: 1fr 1fr; grid-template-areas: "conn conn" "accts accts" "pos ord" "jrn jrn"; gap: 8px; align-items: start; }
+.monitor { display: grid; grid-template-columns: 1fr 1fr; grid-template-areas: "accts accts" "pos ord" "jrn jrn"; gap: 8px; align-items: start; }
 .acct-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
 /* Pools share the row equally, however many there are; past ~8 the row scrolls. */
 .pool-row { display: flex; gap: 8px; overflow-x: auto; }
@@ -464,6 +464,7 @@ table.grid { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); fo
 /* Connection web (Monitor) */
 .conn h3 { display: flex; align-items: center; gap: 6px; }
 .conn-body { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 8px; }
+.system .conn-web { height: calc(100vh - 200px); min-height: 360px; }
 .conn-web { width: 100%; height: 300px; display: block; background: var(--ink); border: 1px solid var(--line); }
 .web-ring, .web-spoke { fill: none; stroke: var(--line); stroke-width: 1; opacity: 0.55; }
 .edge { stroke-width: 1.6; }

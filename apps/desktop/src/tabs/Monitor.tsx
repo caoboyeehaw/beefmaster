@@ -1,7 +1,6 @@
 import { For, Show, createSignal } from "solid-js";
 import { AgentSprite } from "../components/AgentSprite";
 import { ask } from "../components/Confirm";
-import { ConnectionsWeb } from "../components/ConnectionsWeb";
 import { call } from "../lib/backend";
 import { dateStr, instLabel, num, pnlClass, signed, timeStr, usd } from "../lib/fmt";
 import { createPoll } from "../lib/poll";
@@ -15,7 +14,6 @@ export function Monitor() {
 
   return (
     <div class="tab monitor" data-testid="view-monitor">
-      <ConnectionsWeb />
       <Pools />
 
       <section class="pane" style={{ "grid-area": "pos" }}>

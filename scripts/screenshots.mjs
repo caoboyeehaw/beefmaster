@@ -173,6 +173,11 @@ const tabs = {
     await must(T("calc-out"));
     await page.locator(T("calculator")).screenshot({ path: `${OUT}/analyze-calculator.png` });
   },
+  system: async () => {
+    await must(T("connections-web"));
+    await must(T("connections") + " .conn-item");
+    await page.waitForTimeout(800);
+  },
   watchlist: async () => {
     await must(T("tile-AAPL"), 20000);
     const n = await page.locator(T("heatmap") + " .heat-tile").count();
@@ -433,7 +438,7 @@ await shot("settings");
 console.log("captured settings");
 await page.click(T("set-theme-light"));
 await page.click(T("settings-close"));
-for (const name of ["news", "monitor", "trade", "analyze", "watchlist", "charts", "agents", "lab", "profiles", "research", "code"]) {
+for (const name of ["news", "monitor", "trade", "analyze", "watchlist", "charts", "agents", "lab", "profiles", "research", "code", "system"]) {
   await page.click(T(`tab-${name}`));
   await must(T(`tab-${name}`) + ".active");
   await page.waitForTimeout(name === "agents" ? 2500 : name === "charts" ? 1500 : 800);

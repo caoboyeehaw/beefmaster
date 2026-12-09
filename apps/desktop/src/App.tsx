@@ -15,6 +15,7 @@ import { TABS, TAB_TIPS, type Tab, account, killOn, marketQuote, chatBanner, cha
 import { Agents } from "./tabs/Agents";
 import { Analyze } from "./tabs/Analyze";
 import { Backtest } from "./tabs/Backtest";
+import { System } from "./tabs/System";
 import { Watchlist } from "./tabs/Watchlist";
 import { Charts } from "./tabs/Charts";
 import { Code } from "./tabs/Code";
@@ -94,6 +95,7 @@ export function App() {
           <Match when={tab() === "Profiles"}><Profiles /></Match>
           <Match when={tab() === "Education"}><Education /></Match>
           <Match when={tab() === "Code"}><Code /></Match>
+          <Match when={tab() === "System"}><System /></Match>
         </Switch>
       </main>
       <footer class="statusbar" data-testid="statusbar">
