@@ -1,0 +1,122 @@
+// Settings: appearance, trading, data, about. Values live in lib/settings.ts (localStorage).
+import { For, Show, createSignal, onCleanup, onMount, type JSX } from "solid-js";
+import { backendKind } from "../lib/backend";
+import { type Accent, DEFAULTS, type Settings as S, resetSettings, setSetting, settings } from "../lib/settings";
+import { TABS, accounts } from "../lib/store";
+
+const SECTIONS = ["Appearance", "Trading", "Data", "About"] as const;
+type Section = (typeof SECTIONS)[number];
+
+const ACCENTS: [Accent, string, string][] = [
+  ["coral", "Coral", "#d97757"],
+  ["teal", "Teal", "#3fa7a0"],
+  ["blue", "Blue", "#4d8fe0"],
+  ["violet", "Violet", "#9b7fe0"],
+  ["gold", "Gold", "#d9a93f"],
+];
+
+function Seg<T extends string>(props: { value: T; options: [T, string][]; onChange: (v: T) => void; testid: string }) {
+  return (
+    <div class="seg" data-testid={props.testid}>
+      <For each={props.options}>
+        {([v, label]) => <button classList={{ on: props.value === v }} data-testid={`${props.testid}-${v}`} onClick={() => props.onChange(v)}>{label}</button>}
+      </For>
+    </div>
+  );
+}
+
+function Row(props: { title: string; hint?: string; children: JSX.Element }) {
+  return (
+    <div class="set-row">
+      <b>{props.title}</b>
+      <Show when={props.hint}><p>{props.hint}</p></Show>
+      <div>{props.children}</div>
+    </div>
+  );
+}
+
+export function Settings(props: { onClose: () => void }) {
+  const [section, setSection] = createSignal<Section>("Appearance");
+  const s = settings;
+  const set = <K extends keyof S>(k: K) => (v: S[K]) => setSetting(k, v);
+
+  onMount(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") props.onClose(); };
+    window.addEventListener("keydown", onKey);
+    onCleanup(() => window.removeEventListener("keydown", onKey));
+  });
+
+  return (
+    <div class="modal-bg" onClick={(e) => e.target === e.currentTarget && props.onClose()}>
+      <div class="settings" role="dialog" aria-label="Settings" data-testid="settings">
+        <div class="settings-h">
+          <span>Settings</span>
+          <button class="icon-btn" title="Close (Esc)" data-testid="settings-close" onClick={() => props.onClose()}>
+            <svg viewBox="0 0 14 14"><path d="M3 3l8 8M11 3l-8 8" /></svg>
+          </button>
+        </div>
+        <nav>
+          <For each={SECTIONS}>{(x) => <button classList={{ on: section() === x }} data-testid={`settings-${x.toLowerCase()}`} onClick={() => setSection(x)}>{x}</button>}</For>
+        </nav>
+        <section>
+          <Show when={section() === "Appearance"}>
+            <Row title="Theme" hint="System follows Windows light/dark mode.">
+              <Seg testid="set-theme" value={s().theme} onChange={set("theme")} options={[["dark", "Dark"], ["light", "Light"], ["system", "System"]]} />
+            </Row>
+            <Row title="Accent color" hint="Buttons, focus and selection.">
+              <div class="swatches" data-testid="set-accent">
+                <For each={ACCENTS}>
+                  {([id, label, hex]) => <button class="swatch" classList={{ on: s().accent === id }} title={label} data-testid={`set-accent-${id}`} style={{ background: hex }} onClick={() => setSetting("accent", id)} />}
+                </For>
+              </div>
+            </Row>
+            <Row title="Font" hint="VS Code's font stacks, or ALPHAZEFA (squared terminal mono).">
+              <Seg testid="set-font" value={s().font} onChange={set("font")} options={[["vscode", "VS Code"], ["alphazefa", "ALPHAZEFA"]]} />
+            </Row>
+            <Row title="Text size">
+              <Seg testid="set-size" value={s().textSize} onChange={set("textSize")} options={[["small", "Small"], ["medium", "Medium"], ["large", "Large"]]} />
+            </Row>
+            <p class="font-sample">The quick brown fox: SPY 724.36 +0.45% · Δ 0.5215 Θ -1.93</p>
+          </Show>
+          <Show when={section() === "Trading"}>
+            <Row title="Confirm manual orders" hint="Ask before a ticket is sent. The risk engine checks every order either way.">
+              <input type="checkbox" data-testid="set-confirm" checked={s().confirmOrders} onChange={(e) => setSetting("confirmOrders", e.currentTarget.checked)} />
+            </Row>
+            <Row title="Default account" hint="Selected when the app starts.">
+              <select data-testid="set-account" value={s().defaultAccount} onChange={(e) => setSetting("defaultAccount", e.currentTarget.value)}>
+                <For each={accounts().length ? accounts().map((a) => a.id) : [s().defaultAccount]}>{(id) => <option value={id} selected={id === s().defaultAccount}>{id}</option>}</For>
+              </select>
+            </Row>
+            <Row title="Start tab">
+              <select data-testid="set-tab" value={s().startTab} onChange={(e) => setSetting("startTab", e.currentTarget.value)}>
+                <For each={[...TABS]}>{(t) => <option value={t} selected={t === s().startTab}>{t}</option>}</For>
+              </select>
+            </Row>
+          </Show>
+          <Show when={section() === "Data"}>
+            <Row title="Refresh interval" hint="Accounts, kill switch, scheduler and market quote.">
+              <Seg testid="set-refresh" value={String(s().refreshSecs)} onChange={(v) => setSetting("refreshSecs", Number(v))} options={[["2", "2 s"], ["5", "5 s"], ["15", "15 s"], ["30", "30 s"]]} />
+            </Row>
+            <Row title="Market data" hint="Yahoo Finance, keyless, about 15 minutes delayed. Cached on disk.">
+              <span class="dim small">Yahoo</span>
+            </Row>
+          </Show>
+          <Show when={section() === "About"}>
+            <Row title="Beefmaster" hint="Paper trading, backtesting and a five-Haiku research crew. Paper money only: there is no real-money order path.">
+              <span class="dim small">v0.1.0</span>
+            </Row>
+            <Row title="Backend" hint={backendKind() === "tauri" ? "In-process (desktop app)." : "bm-server on 127.0.0.1:1421."}>
+              <span class="dim small">{backendKind()}</span>
+            </Row>
+            <Row title="Fonts" hint="ALPHAZEFA: Source Code Pro and Noto Sans Mono derived, SIL Open Font License 1.1.">
+              <span />
+            </Row>
+          </Show>
+          <div class="row" style={{ "margin-top": "16px" }}>
+            <button class="btn" data-testid="settings-reset" disabled={JSON.stringify(s()) === JSON.stringify(DEFAULTS)} onClick={resetSettings}>Reset to defaults</button>
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+}

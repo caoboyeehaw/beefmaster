@@ -1,7 +1,10 @@
-import { For, Match, Show, Switch, onCleanup, onMount } from "solid-js";
-import { backendKind, online } from "./lib/backend";
+import { For, Match, Show, Switch, createEffect, createSignal, on, onCleanup, onMount } from "solid-js";
+import { Settings } from "./components/Settings";
+import { WindowControls } from "./components/WindowControls";
+import { backendKind, inTauri, online } from "./lib/backend";
+import { settings } from "./lib/settings";
 import { pnlClass, signed, timeStr, usd } from "./lib/fmt";
-import { TABS, account, accountId, accounts, killOn, marketQuote, scheduler, setAccountId, setTab, startPolling, tab, toggleKill } from "./lib/store";
+import { TABS, type Tab, account, accountId, accounts, killOn, marketQuote, scheduler, setAccountId, setTab, startPolling, tab, toggleKill } from "./lib/store";
 import { Agents } from "./tabs/Agents";
 import { Analyze } from "./tabs/Analyze";
 import { Backtest } from "./tabs/Backtest";
@@ -11,7 +14,18 @@ import { Research } from "./tabs/Research";
 import { Trade } from "./tabs/Trade";
 
 export function App() {
-  onMount(() => onCleanup(startPolling()));
+  const [showSettings, setShowSettings] = createSignal(false);
+  const framed = inTauri();
+  onMount(() => {
+    const s = settings();
+    setAccountId(s.defaultAccount);
+    if ((TABS as readonly string[]).includes(s.startTab)) setTab(s.startTab as Tab);
+    const onKey = (e: KeyboardEvent) => { if (e.ctrlKey && e.key === ",") { e.preventDefault(); setShowSettings((v) => !v); } };
+    window.addEventListener("keydown", onKey);
+    onCleanup(() => window.removeEventListener("keydown", onKey));
+  });
+  // Restart polling when the refresh interval changes.
+  createEffect(on(() => settings().refreshSecs, (secs) => onCleanup(startPolling(secs * 1000))));
   const day = () => { const a = account(); return a ? a.equity - a.day_start_equity : 0; };
   const sched = () => {
     const s = scheduler();
@@ -21,21 +35,25 @@ export function App() {
 
   return (
     <div class="app">
-      <header class="topbar" data-testid="topbar">
-        <div class="logo">Beefmaster <span class="paper">PAPER</span></div>
+      <header class="topbar" classList={{ framed }} data-testid="topbar" data-tauri-drag-region>
+        <div class="logo" data-tauri-drag-region>Beefmaster <span class="paper" data-tauri-drag-region>PAPER</span></div>
         <label class="acct-sel">Account
           <select data-testid="account-select" value={accountId()} onChange={(e) => setAccountId(e.currentTarget.value)}>
             <For each={accounts().length ? accounts().map((a) => a.id) : [accountId()]}>{(id) => <option value={id} selected={id === accountId()}>{id}</option>}</For>
           </select>
         </label>
-        <div class="stat"><span>Equity</span><b data-testid="equity">{account() ? usd(account()!.equity) : "—"}</b></div>
-        <div class="stat"><span>Day P&L</span><b data-testid="day-pnl" class={pnlClass(day())}>{account() ? signed(day()) : "—"}</b></div>
-        <div class="stat"><span>Cash</span><b>{account() ? usd(account()!.cash, 0) : "—"}</b></div>
-        <div class="grow" />
-        <div class="sched" data-testid="scheduler-status" classList={{ on: !!scheduler()?.enabled }}>{sched()}</div>
+        <div class="stat" data-tauri-drag-region><span data-tauri-drag-region>Equity</span><b data-testid="equity">{account() ? usd(account()!.equity) : "—"}</b></div>
+        <div class="stat" data-tauri-drag-region><span data-tauri-drag-region>Day P&L</span><b data-testid="day-pnl" class={pnlClass(day())}>{account() ? signed(day()) : "—"}</b></div>
+        <div class="stat" data-tauri-drag-region><span data-tauri-drag-region>Cash</span><b>{account() ? usd(account()!.cash, 0) : "—"}</b></div>
+        <div class="grow" data-tauri-drag-region />
+        <div class="sched" data-tauri-drag-region data-testid="scheduler-status" classList={{ on: !!scheduler()?.enabled }}>{sched()}</div>
+        <button class="icon-btn" title="Settings (Ctrl+,)" data-testid="open-settings" onClick={() => setShowSettings(true)}>
+          <svg viewBox="0 0 14 14"><circle cx="7" cy="7" r="2" /><path d="M7 1v2M7 11v2M1 7h2M11 7h2M2.8 2.8l1.4 1.4M9.8 9.8l1.4 1.4M2.8 11.2l1.4-1.4M9.8 4.2l1.4-1.4" /></svg>
+        </button>
         <button class="kill" classList={{ engaged: killOn() }} data-testid="kill-switch" disabled={online() === false} onClick={() => void toggleKill()}>
           {killOn() ? "KILL SWITCH ENGAGED: RELEASE" : "KILL SWITCH"}
         </button>
+        <Show when={framed}><WindowControls /></Show>
       </header>
       <nav class="tabs" data-testid="tabs">
         <For each={TABS}>{(t) => <button class="tab" classList={{ active: tab() === t }} data-testid={`tab-${t.toLowerCase()}`} onClick={() => setTab(t)}>{t}</button>}</For>
@@ -63,6 +81,7 @@ export function App() {
         <span class="grow" />
         <span>{timeStr(Date.now())}</span>
       </footer>
+      <Show when={showSettings()}><Settings onClose={() => setShowSettings(false)} /></Show>
     </div>
   );
 }

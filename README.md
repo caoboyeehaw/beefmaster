@@ -31,6 +31,20 @@ Options calculator (BSM / American, Greeks per day, per vol point, per 1% rate):
 
 ![Options calculator](docs/screenshots/analyze-calculator.png)
 
+### Settings, light mode, fonts
+
+Settings (gear in the title bar, or Ctrl+,): dark / light / system theme, five accent colors,
+VS Code fonts or **ALPHAZEFA** (the squared interface font from *Ashes Unto Shadows*, SIL OFL 1.1),
+text size, order confirmation, default account, start tab and refresh interval. Saved locally.
+The desktop window is frameless: the top bar is the title bar (drag to move, double-click to
+maximize).
+
+| Settings | Light theme | ALPHAZEFA font |
+|---|---|---|
+| ![](docs/screenshots/settings.png) | ![](docs/screenshots/agents-light.png) | ![](docs/screenshots/monitor-alphazefa.png) |
+| **Trade (light)** | **Analyze (light)** | **Charts (light)** |
+| ![](docs/screenshots/trade-light.png) | ![](docs/screenshots/analyze-light.png) | ![](docs/screenshots/charts-light.png) |
+
 The Monitor shot shows the journal after paper orders: stock buys and a bull put spread fill;
 a naked short call and a short stock order are rejected by `bm-risk`.
 

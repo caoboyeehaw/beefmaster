@@ -13,6 +13,6 @@ mod stream;
 
 pub use blackboard::Blackboard;
 pub use contract::{parse_reply, AgentPost, AgentReply, CONTRACT_PROMPT};
-pub use crew::{Crew, CrewTools, CycleReport, CONTEXT_CAP, DEFAULT_DAILY_BUDGET};
+pub use crew::{backtest_summary, Crew, CrewTools, CycleReport, CONTEXT_CAP, DEFAULT_DAILY_BUDGET};
 pub use runner::{CliRunner, Runner, TurnRequest};
 pub use stream::{parse_stream, TurnOutput, Usage};

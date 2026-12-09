@@ -281,12 +281,7 @@ impl Crew {
             self.post_reply_posts(i, &reply, &mut rep);
             for req in reply.backtests.into_iter().take(MAX_BACKTESTS_PER_AGENT) {
                 let result = tools.backtest(req.clone());
-                let text = format!(
-                    "Backtest {} {}: {}",
-                    req["strategy"].as_str().unwrap_or("?"),
-                    req["symbols"],
-                    clip(&result.to_string(), 700)
-                );
+                let text = backtest_summary(&req, &result);
                 let p = self.board.append(
                     SPECS[i].id,
                     "backtest",
@@ -600,4 +595,41 @@ pub(crate) fn clip(s: &str, n: usize) -> String {
         t.push('…');
         t
     }
+}
+
+/// One readable line for a backtest result (the full JSON stays in the post's `data`).
+/// Agents read this text on the board, so it is short and numeric.
+pub fn backtest_summary(req: &Value, result: &Value) -> String {
+    let strategy = req["strategy"].as_str().unwrap_or("?");
+    let symbols = req["symbols"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(",")
+        })
+        .unwrap_or_default();
+    if let Some(e) = result["error"].as_str() {
+        return format!("Backtest {strategy} [{symbols}] failed: {}", clip(e, 300));
+    }
+    let (m, b) = (&result["metrics"], &result["benchmark_metrics"]);
+    let pct = |v: &Value| {
+        v.as_f64()
+            .map_or("n/a".into(), |x| format!("{:.1}%", x * 100.0))
+    };
+    let num = |v: &Value| v.as_f64().map_or("n/a".into(), |x| format!("{x:.2}"));
+    format!(
+        "Backtest {strategy} [{symbols}]: CAGR {} (B&H {}), Sharpe {} ({}), max DD {} ({}), Calmar {} ({}), {} trades, win {}",
+        pct(&m["cagr"]),
+        pct(&b["cagr"]),
+        num(&m["sharpe"]),
+        num(&b["sharpe"]),
+        pct(&m["max_drawdown"]),
+        pct(&b["max_drawdown"]),
+        num(&m["calmar"]),
+        num(&b["calmar"]),
+        m["trades"].as_u64().map_or("n/a".into(), |t| t.to_string()),
+        pct(&m["win_rate"]),
+    )
 }

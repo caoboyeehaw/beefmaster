@@ -8,8 +8,10 @@
 // Layout (internal pixels):
 //   x 0..144   blackboard terminal (the crew's latest posts)
 //   x 144..480 the floor: five desks (thinking), lounge (idle/paused), alert bubble (error).
+// Tauri CSP forbids eval; this swaps Pixi's generated shader code for static versions.
+import "pixi.js/unsafe-eval";
 import { Application, Container, Graphics, RenderTexture, Sprite, Texture } from "pixi.js";
-import { C } from "./palette";
+import { C, syncPalette } from "./palette";
 import { Hud } from "./hud";
 import { bubble, CLAWD_H, CLAWD_W, clawdFrames } from "./sprites";
 
@@ -52,6 +54,7 @@ type Ent = {
 };
 
 export async function createHive(host: HTMLElement, deps: HiveDeps) {
+  syncPalette();
   const app = new Application();
   await app.init({ width: W, height: H, background: C.ink, antialias: false, resolution: 1, roundPixels: true });
   app.ticker.maxFPS = 30;

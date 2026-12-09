@@ -155,6 +155,32 @@ for (const [name, ready] of Object.entries(tabs)) {
   console.log("captured", name);
 }
 
+// Settings dialog, then light theme and the ALPHAZEFA font on a few tabs.
+const setTheme = async (opts) => {
+  await page.click(T("open-settings"));
+  await must(T("settings"));
+  for (const id of opts) await page.click(T(id));
+};
+await setTheme([]);
+await page.waitForTimeout(300);
+await shot("settings");
+console.log("captured settings");
+await page.click(T("set-theme-light"));
+await page.click(T("settings-close"));
+for (const name of ["monitor", "trade", "analyze", "charts", "agents"]) {
+  await page.click(T(`tab-${name}`));
+  await must(T(`tab-${name}`) + ".active");
+  await page.waitForTimeout(name === "agents" ? 2500 : name === "charts" ? 1500 : 800);
+  await shot(`${name}-light`);
+  console.log("captured", `${name}-light`);
+}
+await setTheme(["set-theme-dark", "set-font-alphazefa"]);
+await page.click(T("settings-close"));
+await page.click(T("tab-monitor"));
+await page.waitForTimeout(800);
+await shot("monitor-alphazefa");
+console.log("captured monitor-alphazefa");
+
 if (errors.length) fail(`console/page errors:\n  ${[...new Set(errors)].join("\n  ")}`);
 await browser.close();
 if (failed) process.exit(1);

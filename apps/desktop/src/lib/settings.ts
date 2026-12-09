@@ -1,0 +1,85 @@
+// User preferences: persisted in localStorage, applied to <html> as data attributes and CSS
+// variables (styles.css owns the actual palettes and font stacks).
+import { createEffect, createRoot, createSignal } from "solid-js";
+
+export type Theme = "dark" | "light" | "system";
+export type Accent = "coral" | "teal" | "blue" | "violet" | "gold";
+export type UiFont = "vscode" | "alphazefa";
+export type TextSize = "small" | "medium" | "large";
+
+export interface Settings {
+  theme: Theme;
+  accent: Accent;
+  font: UiFont;
+  textSize: TextSize;
+  /** Ask before a manual ticket is sent (agents never see this; the risk engine still applies). */
+  confirmOrders: boolean;
+  /** Account selected at startup. */
+  defaultAccount: string;
+  /** Tab shown at startup. */
+  startTab: string;
+  /** Header/account refresh, seconds. */
+  refreshSecs: number;
+}
+
+export const DEFAULTS: Settings = {
+  theme: "dark",
+  accent: "coral",
+  font: "vscode",
+  textSize: "medium",
+  confirmOrders: true,
+  defaultAccount: "ensemble",
+  startTab: "Monitor",
+  refreshSecs: 5,
+};
+
+const KEY = "beefmaster.settings.v1";
+
+function load(): Settings {
+  try {
+    const raw = localStorage.getItem(KEY);
+    return raw ? { ...DEFAULTS, ...(JSON.parse(raw) as Partial<Settings>) } : { ...DEFAULTS };
+  } catch {
+    return { ...DEFAULTS };
+  }
+}
+
+const [settings, setAll] = createSignal<Settings>(load());
+export { settings };
+
+export function setSetting<K extends keyof Settings>(key: K, value: Settings[K]) {
+  setAll({ ...settings(), [key]: value });
+}
+export function resetSettings() {
+  setAll({ ...DEFAULTS });
+}
+
+const darkQuery = typeof window !== "undefined" ? window.matchMedia("(prefers-color-scheme: dark)") : undefined;
+const [systemDark, setSystemDark] = createSignal(darkQuery?.matches ?? true);
+darkQuery?.addEventListener("change", (e) => setSystemDark(e.matches));
+
+/** The palette actually shown ("system" resolved). */
+export const resolvedTheme = () => {
+  const t = settings().theme;
+  return t === "system" ? (systemDark() ? "dark" : "light") : t;
+};
+
+/** Changes whenever anything that affects canvas colors or fonts changes (charts re-read CSS). */
+export const themeKey = () => `${resolvedTheme()}|${settings().accent}|${settings().font}|${settings().textSize}`;
+
+const SIZES: Record<TextSize, [number, number, number]> = { small: [12, 11, 10], medium: [13, 12, 11], large: [14, 13, 12] };
+
+createRoot(() => {
+  createEffect(() => {
+    const s = settings();
+    try { localStorage.setItem(KEY, JSON.stringify(s)); } catch { /* private mode: keep in memory */ }
+    const root = document.documentElement;
+    root.dataset.theme = resolvedTheme();
+    root.dataset.accent = s.accent;
+    root.dataset.font = s.font;
+    const [fs, sm, xs] = SIZES[s.textSize];
+    root.style.setProperty("--fs", `${fs}px`);
+    root.style.setProperty("--fs-sm", `${sm}px`);
+    root.style.setProperty("--fs-xs", `${xs}px`);
+  });
+});

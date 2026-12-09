@@ -5,3 +5,4 @@ dist/
 .DS_Store
 .beefmaster/
 apps/desktop/src-tauri/gen/
+dist-installer/

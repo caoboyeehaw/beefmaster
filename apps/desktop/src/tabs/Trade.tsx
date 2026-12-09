@@ -1,3 +1,4 @@
+import { settings } from "../lib/settings";
 import { For, Show, createEffect, createMemo, createResource, createSignal, on } from "solid-js";
 import { RiskChart } from "../components/SvgCharts";
 import { call } from "../lib/backend";
@@ -80,7 +81,7 @@ export function Trade() {
   const request = (): OrderRequest => ({ account: accountId(), legs: toOrderLegs(built(), symbol()), source: "user", rationale: `manual ${mode()} ticket` });
   const submit = async () => {
     const net = netCash(built());
-    if (!window.confirm(`Submit PAPER order to ${accountId()}? Net ${net >= 0 ? "credit" : "debit"} ${usd(Math.abs(net))}`)) return;
+    if (settings().confirmOrders && !window.confirm(`Submit PAPER order to ${accountId()}? Net ${net >= 0 ? "credit" : "debit"} ${usd(Math.abs(net))}`)) return;
     setBusy(true);
     try { setResult(await call<Order>("submit_order", { request: request() })); } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     setBusy(false);

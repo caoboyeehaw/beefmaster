@@ -289,3 +289,22 @@ fn solo_turn_proposes_for_own_account_only() {
     assert_eq!(fake.seen.lock().unwrap().len(), 1, "exactly one Haiku turn");
     assert!(crew.run_solo("agent-9", "x", &json!({}), &Tools).errors[0].contains("unknown"));
 }
+
+#[test]
+fn backtest_post_is_a_readable_summary() {
+    use bm_agents::backtest_summary;
+    use serde_json::json;
+    let req = json!({"strategy": "golden_cross", "symbols": ["SPY"]});
+    let res = json!({
+        "metrics": {"cagr": 0.0848, "sharpe": 0.53, "max_drawdown": 0.337, "calmar": 0.25, "trades": 9, "win_rate": 0.667},
+        "benchmark_metrics": {"cagr": 0.136, "sharpe": 0.75, "max_drawdown": 0.337, "calmar": 0.40}
+    });
+    let t = backtest_summary(&req, &res);
+    assert_eq!(
+        t,
+        "Backtest golden_cross [SPY]: CAGR 8.5% (B&H 13.6%), Sharpe 0.53 (0.75), max DD 33.7% (33.7%), Calmar 0.25 (0.40), 9 trades, win 66.7%"
+    );
+    assert!(!t.contains('{'));
+    let err = backtest_summary(&req, &json!({"error": "no data"}));
+    assert_eq!(err, "Backtest golden_cross [SPY] failed: no data");
+}

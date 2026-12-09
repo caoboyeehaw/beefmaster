@@ -1,4 +1,5 @@
 import { For, Show, createSignal } from "solid-js";
+import { Md, PostBody } from "../components/PostBody";
 import { HiveView } from "../hive/HiveView";
 import type { HiveAgent } from "../hive/scene";
 import { call } from "../lib/backend";
@@ -38,7 +39,8 @@ export function Agents() {
   };
   const crew = (): HiveAgent[] => (agents.data() ?? []).map((a) => ({ id: a.id, nickname: a.name, activity: activity(a) }));
   const newest = () => [...(board.data() ?? [])].reverse();
-  const terminal = () => (board.data() ?? []).slice(-6).map((p) => `${p.author}: ${p.text.replace(/\s+/g, " ")}`);
+  const nameOf = (id: string) => agents.data()?.find((a) => a.id === id)?.name ?? id;
+  const terminal = () => (board.data() ?? []).slice(-6).map((p) => `${nameOf(p.author)}: ${p.text.replace(/\*\*/g, "").replace(/\s+/g, " ")}`);
 
   return (
     <div class="tab agents" data-testid="view-agents">
@@ -64,7 +66,7 @@ export function Agents() {
                     <div class="meter-l"><span>Tokens today</span><span>{compact(a.tokens_today)} / {compact(budget)}</span></div>
                     <div class="meter"><i style={{ width: `${Math.min(100, (a.tokens_today / budget) * 100)}%` }} /></div>
                     <div class="dim">rotations {a.rotations}</div>
-                    <div class="last">{a.last_message || "—"}</div>
+                    <div class="last" title={a.last_message || ""}>{a.last_message ? <Md text={a.last_message} /> : "—"}</div>
                     <button class="btn" onClick={() => setAccountId(a.id)}>Select account</button>
                   </article>
                 );
@@ -82,8 +84,8 @@ export function Agents() {
             <For each={newest()} fallback={<div class="empty">blackboard empty</div>}>
               {(p) => (
                 <div class="post">
-                  <div class="post-h"><b>{p.author}</b><span class={`kind k-${p.kind}`}>{p.kind}</span><span class="dim">{timeStr(p.at_ms)}</span></div>
-                  <div class="post-t">{p.text}</div>
+                  <div class="post-h"><b>{nameOf(p.author)}</b><span class="dim">{p.author}</span><span class={`kind k-${p.kind}`}>{p.kind}</span><span class="dim">{timeStr(Number(p.at_ms))}</span></div>
+                  <PostBody post={p} />
                 </div>
               )}
             </For>

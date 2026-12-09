@@ -1,6 +1,7 @@
 // Candles + volume + SMA/Bollinger overlays on lightweight-charts (flat, square theme).
 import { CandlestickSeries, ColorType, HistogramSeries, LineSeries, createChart, type UTCTimestamp } from "lightweight-charts";
-import { createEffect, onCleanup, onMount } from "solid-js";
+import { Show, createEffect, onCleanup, onMount } from "solid-js";
+import { themeKey } from "../lib/settings";
 import type { Bar } from "../lib/types";
 
 export interface Overlays { sma20: boolean; sma50: boolean; bb: boolean }
@@ -14,7 +15,12 @@ const stdev = (xs: number[], n: number) =>
     return Math.sqrt(w.reduce((a, b) => a + (b - m) ** 2, 0) / n);
   });
 
+/** Rebuilt when the theme changes (lightweight-charts takes colors at creation). */
 export function Candles(props: { bars: Bar[]; overlays: Overlays }) {
+  return <Show when={themeKey()} keyed>{(_key: string) => <CandlesInner {...props} />}</Show>;
+}
+
+function CandlesInner(props: { bars: Bar[]; overlays: Overlays }) {
   let host!: HTMLDivElement;
   let dispose: (() => void) | undefined;
   let redraw: (() => void) | undefined;

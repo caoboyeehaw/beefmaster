@@ -5,10 +5,14 @@
 // rasterized at the screen scale (`resolution = s`), so it stays sharp at any size.
 import { Container, Graphics, Text } from "pixi.js";
 
+/** The DOM's current font stacks (Settings can switch to ALPHAZEFA); fall back to VS Code's. */
+const cssFont = (name: string, fallback: string) =>
+  (typeof document !== "undefined" && getComputedStyle(document.documentElement).getPropertyValue(name).trim()) || fallback;
+
 /** VS Code's workbench (UI) font stack. Mirrors `--font-ui` in styles.css. */
-export const UI_FONT = '-apple-system, BlinkMacSystemFont, "Segoe WPC", "Segoe UI", system-ui, Ubuntu, "Droid Sans", sans-serif';
+export const UI_FONT_DEFAULT = '-apple-system, BlinkMacSystemFont, "Segoe WPC", "Segoe UI", system-ui, Ubuntu, "Droid Sans", sans-serif';
 /** VS Code's default editor font stack. Mirrors `--font-mono` in styles.css. */
-export const MONO_FONT = 'Consolas, "Courier New", Menlo, Monaco, "Droid Sans Mono", monospace';
+export const MONO_FONT_DEFAULT = 'Consolas, "Courier New", Menlo, Monaco, "Droid Sans Mono", monospace';
 
 type TextOpts = { color: number; size?: number; mono?: boolean; weight?: "400" | "600"; spacing?: number };
 
@@ -29,7 +33,7 @@ export class Hud {
       text: str,
       resolution: this.res,
       style: {
-        fontFamily: o.mono ? MONO_FONT : UI_FONT,
+        fontFamily: o.mono ? cssFont("--font-mono", MONO_FONT_DEFAULT) : cssFont("--font-ui", UI_FONT_DEFAULT),
         fontSize: o.size ?? 5,
         fontWeight: o.weight ?? "400",
         letterSpacing: o.spacing ?? 0,
