@@ -135,7 +135,29 @@ const tabs = {
     }
   },
   research: async () => {
-    await must(T("catalog-cards") + " article");
+    // Catalog: searchable list on the left, the selected strategy's about page on the right.
+    await must(T("catalog-list") + " .cat-item");
+    const n = await page.locator(T("catalog-list") + " .cat-item").count();
+    if (n < 50) fail(`research: expected the whole catalog in the list, got ${n}`);
+    await page.click(T("card-ibs_reversion"));
+    await must(T("about-ibs_reversion") + " " + T("about-conclusions") + " li");
+    await must(T("about-sources") + " " + T("about-source"));
+    await must(T("about-entry") + " h4");
+    await shot("research-ibs_reversion");
+    // Search and filters narrow the list.
+    await page.fill(T("catalog-search"), "condor");
+    await page.selectOption(T("filter-category"), "options");
+    await must(T("card-iron_condor"));
+    const all = await page.locator(T("catalog-list") + " .cat-item").count();
+    const first = await page.locator(T("catalog-list") + " .cat-item").first().getAttribute("data-testid");
+    if (all >= n || !/condor/.test(first ?? "")) fail(`research: search "condor" should list condors first and narrow the list, got ${first} of ${all}`);
+    await page.click(T("card-iron_condor"));
+    await must(T("about-iron_condor") + " " + T("about-conclusions") + " li");
+    await shot("research-search");
+    await page.fill(T("catalog-search"), "");
+    await page.selectOption(T("filter-category"), "");
+    await page.click(T("card-cash_secured_put"));
+    await must(T("about-cash_secured_put") + " " + T("about-sheets"));
   },
   code: async () => {
     await must(T("code-view") + " .cl");
@@ -288,7 +310,7 @@ await shot("settings");
 console.log("captured settings");
 await page.click(T("set-theme-light"));
 await page.click(T("settings-close"));
-for (const name of ["monitor", "trade", "analyze", "charts", "agents", "lab", "profiles", "code"]) {
+for (const name of ["monitor", "trade", "analyze", "charts", "agents", "lab", "profiles", "research", "code"]) {
   await page.click(T(`tab-${name}`));
   await must(T(`tab-${name}`) + ".active");
   await page.waitForTimeout(name === "agents" ? 2500 : name === "charts" ? 1500 : 800);

@@ -56,7 +56,7 @@ impl AppService {
                 let id: String = arg(a, "id")?;
                 let path = self.research.library().pdf_path(&id);
                 self.research.library().get(&id)?; // validates the id
-                open_with_os(&path)?;
+                open_with_os(path.as_os_str())?;
                 Ok(json!({ "path": path.to_string_lossy() }))
             }
             other => Err(format!("unknown command `{other}`")),
@@ -226,32 +226,38 @@ fn base64(data: &[u8]) -> String {
 
 /// Open a file with the OS default app (the PDF viewer). Both the Tauri app and `bm-server`
 /// run on the user's machine, so this is the same in both.
-fn open_with_os(path: &std::path::Path) -> Result<(), String> {
-    if !path.is_file() {
-        return Err(format!("{} does not exist", path.display()));
+/// Open a file or an `https://` URL with the OS default handler. On Windows this goes through
+/// `rundll32 url.dll,FileProtocolHandler`, which takes the target as one argument (no shell
+/// parsing, so `&` or `^` in a URL cannot run anything).
+pub(crate) fn open_with_os(target: &std::ffi::OsStr) -> Result<(), String> {
+    let is_url = target
+        .to_str()
+        .is_some_and(|s| s.starts_with("https://") || s.starts_with("http://"));
+    if !is_url && !std::path::Path::new(target).is_file() {
+        return Err(format!("{} does not exist", target.to_string_lossy()));
     }
     let mut cmd;
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        cmd = std::process::Command::new("cmd");
-        cmd.args(["/C", "start", ""])
-            .arg(path)
+        cmd = std::process::Command::new("rundll32");
+        cmd.arg("url.dll,FileProtocolHandler")
+            .arg(target)
             .creation_flags(0x0800_0000);
     }
     #[cfg(target_os = "macos")]
     {
         cmd = std::process::Command::new("open");
-        cmd.arg(path);
+        cmd.arg(target);
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
         cmd = std::process::Command::new("xdg-open");
-        cmd.arg(path);
+        cmd.arg(target);
     }
     cmd.spawn()
         .map(|_| ())
-        .map_err(|e| format!("cannot open the PDF viewer: {e}"))
+        .map_err(|e| format!("cannot open {}: {e}", target.to_string_lossy()))
 }
 
 #[cfg(test)]

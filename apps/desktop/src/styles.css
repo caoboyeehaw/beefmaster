@@ -422,3 +422,30 @@ table.grid { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); fo
 .prof-page .feed { max-height: 520px; font: var(--fs-sm) var(--font-ui); }
 .contrib { display: flex; flex-direction: column; gap: 2px; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .k-review { color: var(--green); }
+/* Research catalog: searchable list on the left, the strategy's about page on the right. */
+.cat { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 8px; align-items: start; }
+.cat-list { display: flex; flex-direction: column; gap: 6px; background: var(--panel); border: 1px solid var(--line); padding: 8px; position: sticky; top: 0; max-height: calc(100vh - 120px); }
+.cat-search { width: 100%; }
+.cat-filters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+.cat-count { font-size: var(--fs-xs); }
+.cat-items { display: flex; flex-direction: column; gap: 2px; overflow: auto; min-height: 0; }
+.cat-item { display: flex; align-items: center; gap: 8px; width: 100%; padding: 4px 6px; background: transparent; border: 1px solid transparent; color: var(--cream); text-align: left; cursor: pointer; }
+.cat-item:hover { background: var(--panel-2); }
+.cat-item.on { background: var(--panel-3); border-color: var(--line); }
+.cat-item .txt { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.cat-item .txt b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
+.cat-item .txt .dim { font-size: var(--fs-xs); }
+.cat-item .tags { display: flex; gap: 4px; align-items: center; flex: none; }
+.cat-item .num { font-size: var(--fs-xs); min-width: 34px; text-align: right; font-variant-numeric: tabular-nums; }
+.cat-page { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.cat-page h3 { margin: 0 0 6px; }
+.cat-head h2 { margin: 0 0 4px; }
+.cat-head .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 6px 0; }
+.cat-head p { margin: 6px 0; color: var(--cream); line-height: 1.5; }
+.cat-points, .cat-sources { margin: 6px 0 0; padding-left: 18px; line-height: 1.5; font-size: var(--fs-sm); }
+.cat-points li, .cat-sources li { margin-bottom: 4px; }
+.cat-sources .url { margin-left: 6px; font-size: var(--fs-xs); }
+.linkish { background: none; border: none; padding: 0; color: var(--link); cursor: pointer; text-align: left; font: inherit; }
+.linkish:hover { text-decoration: underline; }
+.cat-sheet { display: flex; align-items: center; gap: 8px; width: 100%; padding: 4px; background: transparent; border: 1px solid transparent; color: var(--cream); text-align: left; cursor: pointer; }
+.cat-sheet:hover { background: var(--panel-2); }

@@ -70,3 +70,20 @@ at-the-money vol ratio has a median of 0.94 for SPY (VIX), 0.99 for QQQ (VXN), 0
 and if anything slightly cheap (conservative for sellers) on equity indexes. Yahoo has no
 Russell 2000 vol index (^RVX), so IWM could not be checked directly. The skew remains the
 unverified part, which is why TLT and GLD are flagged.
+
+## Cash-secured puts by period (why five-year sheets look so good)
+
+The research crew tests 2021-12 to 2026-12 by default. Over that window a 15-delta, 30-day
+cash-secured put shows Sharpe 1.6 to 2.4 with drawdowns of 3% to 7%. The same rule over other
+windows (each benchmarked against its own ETF):
+
+| ETF | 2006-2026 | 2006-2012 | 2013-2019 | 2020-2021 | 2021-2026 |
+|---|---|---|---|---|---|
+| SPY | 0.71 (DD 23%) | 0.42 (23%) | 1.44 (5%) | 0.27 (17%) | 1.62 (3%) |
+| XLV | 0.75 (20%) | 0.16 (20%) | 2.22 (4%) | 0.78 (9%) | 2.41 (3%) |
+| EFA | 0.51 (26%) | 0.22 (26%) | 1.22 (5%) | 0.03 (22%) | 1.67 (5%) |
+| XRT | 0.79 (24%) | 0.44 (24%) | 1.50 (6%) | 0.32 (22%) | 1.82 (7%) |
+
+Put selling earns steadily in calm markets and gives a large share back in a crash (2008, 2020).
+The last five years held no crash, so every five-year put sheet overstates the edge. Plan on
+Sharpe 0.5 to 0.8 and a 20% to 26% drawdown over a full cycle, not 2.

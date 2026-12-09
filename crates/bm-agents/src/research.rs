@@ -37,8 +37,9 @@ impl Default for Limits {
         Self {
             max_backtests_per_researcher: 3,
             max_findings_per_researcher: 2,
-            max_docs: 4,
-            round_token_budget: 300_000,
+            // Five researchers (two findings each) feed one lead review.
+            max_docs: 6,
+            round_token_budget: 400_000,
             max_curve_points: 240,
         }
     }

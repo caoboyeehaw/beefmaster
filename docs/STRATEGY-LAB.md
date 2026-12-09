@@ -919,3 +919,13 @@ their full histories with `--universe custom`. Over 2005-2026, IWM's wheel score
 on Sharpe in 21 and 23 funds (median 0.51 and 0.52 vs 0.42); covered calls lose. Untuned
 15-delta defaults beat tuning. TLT and GLD put results are model artifacts (equity skew).
 Details: [lab/wheel-etfs.md](lab/wheel-etfs.md).
+
+## Spreads across 30 ETFs
+
+Six defined-risk spreads (bull put spread, iron condor, filtered iron condor, jade lizard, collar,
+calendar) were run walk-forward on the same 30 ETFs. None beats buy-and-hold on Sharpe in more
+than 3 of 30; the median out-of-sample Sharpe ranges from 0.06 (collar) to -1.06 (filtered
+condor). A bull put spread at 2%, 10% and 20% risk per trade loses more as size grows, so the
+problem is the wing's cost, not small size. Cash-secured puts keep their edge only because nothing
+is bought below them. Write-up: [lab/spreads-etfs.md](lab/spreads-etfs.md). The Research tab now
+shows these conclusions, with each strategy's sources, on its about page.

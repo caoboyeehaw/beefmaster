@@ -79,7 +79,7 @@ function Crew(props: {
         <input data-testid="research-goal" placeholder="Research goal" value={goal()} onInput={(e) => setGoal(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === "Enter" && !running()) void run(); }} />
         <button class="btn primary" data-testid="run-research" disabled={running() || !goal().trim() || lead()?.enabled === false} onClick={() => void run()}>{running() ? "Round running…" : "Run research"}</button>
       </div>
-      <div class="lab-note">On demand only: a round spends your Claude subscription usage (about {compact(st()?.token_budget || 300_000)} tokens at most). Backtests only: these agents never trade and never see credentials.</div>
+      <div class="lab-note">On demand only: a round spends your Claude subscription usage (about {compact(st()?.token_budget || 400_000)} tokens at most). Backtests only: these agents never trade and never see credentials.</div>
       <Show when={error() || props.agents.error()}><div class="err">{error() || props.agents.error()}</div></Show>
       <div class="cards" data-testid="research-agents">
         <For each={props.agents.data() ?? []} fallback={<div class="empty">{props.agents.error() ? "research agents unavailable" : "loading research agents…"}</div>}>
@@ -106,8 +106,8 @@ function Crew(props: {
               <div class="last" title={a.last_message}>{a.last_message ? <Md text={a.last_message} /> : <span class="dim">no turns yet</span>}</div>
               <div class="meter-l"><span>Context (latest turn)</span><span>{compact(a.context_tokens)} / {compact(RESEARCH_CONTEXT)}</span></div>
               <div class="meter" data-testid={`rctx-${a.id}`}><i classList={{ hot: a.context_tokens > RESEARCH_CONTEXT * 0.8 }} style={{ width: `${Math.min(100, (a.context_tokens / RESEARCH_CONTEXT) * 100)}%` }} /></div>
-              <div class="meter-l"><span>Tokens last round</span><span>{compact(a.round_tokens)} / {compact(props.status.data()?.token_budget || 300_000)}</span></div>
-              <div class="meter"><i style={{ width: `${Math.min(100, (a.round_tokens / (props.status.data()?.token_budget || 300_000)) * 100)}%` }} /></div>
+              <div class="meter-l"><span>Tokens last round</span><span>{compact(a.round_tokens)} / {compact(props.status.data()?.token_budget || 400_000)}</span></div>
+              <div class="meter"><i style={{ width: `${Math.min(100, (a.round_tokens / (props.status.data()?.token_budget || 400_000)) * 100)}%` }} /></div>
               <div class="dim">{a.last_run_at ? `last turn ${timeStr(a.last_run_at * 1000)}` : "never ran"} · {a.turns} turns · {compact(a.total_tokens)} tokens lifetime</div>
             </article>
           )}

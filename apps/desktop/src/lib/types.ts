@@ -161,3 +161,13 @@ export interface AgentProfile {
   context_tokens: number; context_cap: number; tokens_label: string; tokens: number;
   stats: ProfileStat[]; contributions: Contribution[];
 }
+export interface SourceLink { label: string; url: string }
+export interface LabRow {
+  symbols: number; oos_sharpe: number; bh_sharpe: number; default_sharpe: number;
+  oos_maxdd: string; bh_maxdd: string; beats_bh: string;
+}
+export interface Study { title: string; path: string }
+export interface StrategyAbout {
+  id: string; entry: string; evidence: string; sources: SourceLink[]; conclusions: string[];
+  lab: LabRow | null; studies: Study[]; sheets: DocSummary[];
+}

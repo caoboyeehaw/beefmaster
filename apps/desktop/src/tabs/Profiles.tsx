@@ -112,7 +112,7 @@ function Page(props: { p: AgentProfile }) {
 }
 
 /** The skill file's markdown: headings, bullets and paragraphs (inline bold/code via Md). */
-function SkillDoc(props: { text: string }) {
+export function SkillDoc(props: { text: string }) {
   const blocks = () => props.text.split("\n").filter((l) => l.trim() !== "");
   return (
     <For each={blocks()}>

@@ -5,6 +5,7 @@
 //! Paper only: orders fill in the in-app `PaperBroker`; the optional mirror copies fills to
 //! an Alpaca *paper* account. No code path reaches real money.
 
+pub mod about;
 pub mod clock;
 pub mod connections;
 pub mod market;
@@ -253,6 +254,16 @@ impl AppService {
             }
             "agents" => to_value(self.agents()),
             "agent_profiles" => to_value(self.profiles()),
+            "strategy_about" => to_value(self.strategy_about()),
+            "open_url" => {
+                let url: String = arg(a, "url")?;
+                // Only the catalog's own cited sources: never an arbitrary URL from the UI.
+                if !about::known_urls().contains(&url) {
+                    return Err("open_url: not one of the catalog's sources".into());
+                }
+                research::open_with_os(std::ffi::OsStr::new(&url))?;
+                Ok(serde_json::json!({ "opened": url }))
+            }
             "blackboard" => {
                 let limit: Option<usize> = opt_arg(a, "limit")?;
                 to_value(

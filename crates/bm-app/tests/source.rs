@@ -97,3 +97,25 @@ fn agent_profiles_list_both_crews_with_skills() {
         .iter()
         .any(|s| s["label"] == "Paper equity"));
 }
+
+#[test]
+fn strategy_about_covers_the_catalog_and_open_url_only_opens_its_sources() {
+    let app = AppService::open(&home().join("about")).unwrap();
+    let a = app.dispatch("strategy_about", json!({})).unwrap();
+    let a = a.as_array().unwrap();
+    let catalog = app.dispatch("catalog", json!({})).unwrap();
+    assert_eq!(a.len(), catalog.as_array().unwrap().len());
+    assert!(a.iter().all(|x| !x["entry"].as_str().unwrap().is_empty()));
+    let ibs = a.iter().find(|x| x["id"] == "ibs_reversion").unwrap();
+    assert!(ibs["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|s| s["url"] == "https://arxiv.org/abs/2306.12434"));
+    assert!(!ibs["conclusions"].as_array().unwrap().is_empty());
+    // Never an arbitrary URL from the UI (rejected before anything is launched).
+    let err = app
+        .dispatch("open_url", json!({ "url": "https://example.com/&calc" }))
+        .unwrap_err();
+    assert!(err.contains("not one of the catalog's sources"), "{err}");
+}
