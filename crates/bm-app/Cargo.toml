@@ -16,7 +16,12 @@ bm-broker.workspace = true
 bm-backtest.workspace = true
 bm-agents.workspace = true
 bm-alpaca.workspace = true
+bm-lab = { path = "../bm-lab" }
 
 [[bin]]
 name = "bm-server"
 path = "src/bin/bm-server.rs"
+
+[[bin]]
+name = "bm-lab"
+path = "src/bin/bm-lab.rs"

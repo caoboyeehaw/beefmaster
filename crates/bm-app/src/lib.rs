@@ -7,6 +7,7 @@
 
 pub mod clock;
 pub mod market;
+pub mod surface;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -215,6 +216,11 @@ impl AppService {
                 let div: f64 = opt_arg(a, "div")?.unwrap_or(0.0);
                 let days: f64 = opt_arg(a, "days_forward")?.unwrap_or(0.0);
                 to_value(bm_options::risk_profile(&legs, spot, rate, div, days))
+            }
+            "option_surface" => {
+                let req: surface::SurfaceRequest = serde_json::from_value(a.clone())
+                    .map_err(|e| format!("option_surface: {e}"))?;
+                to_value(surface::surface(&req)?)
             }
             "catalog" => to_value(bm_backtest::catalog()),
             "backtest" => {

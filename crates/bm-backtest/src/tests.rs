@@ -518,3 +518,44 @@ fn vix_series_changes_option_pricing() {
     let without = run(&req("covered_call"), &no_vix).unwrap();
     assert_ne!(with.equity.last(), without.equity.last());
 }
+
+/// A stock that triples then collapses: the cash-settled short calls lose all the way up. The
+/// account has no margin, so cash may never stay negative and equity must stay positive.
+#[test]
+fn covered_call_and_collar_never_run_negative_cash_or_equity() {
+    let n = 700;
+    let mut px = 100.0;
+    let bars: Vec<Bar> = weekday_stamps(n)
+        .into_iter()
+        .enumerate()
+        .map(|(k, t)| {
+            px *= if k < 350 { 1.0032 } else { 0.984 };
+            Bar {
+                t,
+                open: px,
+                high: px,
+                low: px,
+                close: px,
+                adj_close: px,
+                volume: 1e6,
+            }
+        })
+        .collect();
+    let mut data = HashMap::from([("XYZ".to_string(), bars)]);
+    data.insert("^VIX".into(), index_series(7, n, 25.0, 0.5));
+    for id in ["covered_call", "collar", "protective_put"] {
+        let mut r = req(id);
+        r.symbols = vec!["XYZ".into()];
+        let res = run(&r, &data).unwrap();
+        let low = res.equity.iter().cloned().fold(f64::MAX, f64::min);
+        assert!(low > 0.0, "{id}: equity fell to {low}");
+        assert!(
+            res.metrics.max_drawdown < 1.0,
+            "{id}: drawdown {}",
+            res.metrics.max_drawdown
+        );
+        for t in res.trades.iter().filter(|t| t.label != "long") {
+            assert!(t.ret.abs() < 1e3, "{id}: trade return {} (risk ~ 0)", t.ret);
+        }
+    }
+}

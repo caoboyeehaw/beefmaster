@@ -48,6 +48,28 @@ maximize).
 The Monitor shot shows the journal after paper orders: stock buys and a bull put spread fill;
 a naked short call and a short stock order are rejected by `bm-risk`.
 
+### Education
+
+The **Education** tab teaches every part of the market Beefmaster touches in twelve short
+lessons: stocks and orders (bid/ask, spread, slippage), indexes and ETFs, volatility and the VIX,
+options basics, the Greeks, implied vs realized volatility, ten option strategies, position sizing
+and drawdown, defined vs undefined risk and why there is no margin, backtesting traps (overfitting,
+walk-forward, survivorship bias, costs) and five portfolio strategies. Each card has an **Expand**
+button that opens a full page with original, interactive diagrams (sliders, order book, payoff
+curves, drawdown). Option numbers come from `bm-options` through the `option_surface` command, never
+from TypeScript; stock-market illustrations use seeded made-up data.
+
+The **3D options visualizer** (last card) draws a rotatable surface of a strategy's P&L, value or any
+Greek over stock price x days to expiry: drag to rotate, wheel to zoom, hover for exact values, with
+sliders for strikes, volatility and rate. It is a small canvas renderer (no WebGL, no extra
+dependency), so it works under the strict Tauri CSP and follows the dark/light theme.
+
+| Lessons | Orders: walk the book | Strategies: iron condor |
+|---|---|---|
+| ![](docs/screenshots/education-home.png) | ![](docs/screenshots/education-orders.png) | ![](docs/screenshots/education-strategies.png) |
+| **3D surface (dark)** | **3D surface, theta (dark)** | **3D surface (light)** |
+| ![](docs/screenshots/education-surface3d.png) | ![](docs/screenshots/education-surface3d-theta.png) | ![](docs/screenshots/education-surface3d-light.png) |
+
 ## What it does
 
 - **Paper broker** (`bm-broker`): accounts, multi-leg atomic fills (buy at ask, sell at bid,

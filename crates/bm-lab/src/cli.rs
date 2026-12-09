@@ -1,0 +1,521 @@
+//! Command line: load data, build jobs, run them on a thread pool, write `docs/lab/*`.
+
+use std::collections::{BTreeSet, HashMap};
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
+use std::time::Duration;
+
+use bm_backtest::{catalog, StrategyCategory, StrategyInfo};
+use bm_core::Bar;
+use bm_data::Yahoo;
+
+use crate::lab::{evaluate, FoldRow, Job, Output, Row, Settings};
+use crate::report::{
+    basket_table, breadth_table, folds_csv, robust_pairs, rows_csv, strategy_table, top_pairs, ymd,
+};
+use crate::stats::Score;
+use crate::universe::{ADV_DAYS, ASSETS, BIOTECH, HIGHRISK, HIGHVOL_N, HIGHVOL_POOL, INDEX, TECH};
+
+const UNIVERSES: [&str; 6] = ["index", "tech", "highrisk", "biotech", "highvol", "assets"];
+/// Basket members with bars from before this date form the "core" basket (full history).
+const CORE_CUTOFF: i64 = 1_451_606_400; // 2016-01-01
+const EQUITY_SINGLE: [&str; 8] = [
+    "golden_cross",
+    "macd",
+    "donchian",
+    "rsi2",
+    "bollinger",
+    "vol_target",
+    "turn_of_month",
+    "sell_in_may",
+];
+const BASKET: [&str; 5] = [
+    "equal_weight",
+    "tsmom",
+    "faber_gtaa",
+    "risk_parity",
+    "sector_rotation",
+];
+const ASSET_STRATEGIES: [&str; 8] = [
+    "equal_weight",
+    "faber_gtaa",
+    "dual_momentum",
+    "risk_parity",
+    "tsmom",
+    "sector_rotation",
+    "sixty_forty",
+    "permanent_portfolio",
+];
+
+struct Opts {
+    universes: Vec<String>,
+    out: PathBuf,
+    from: i64,
+    strategies: Option<Vec<String>>,
+    symbols: Option<Vec<String>>,
+    threads: usize,
+    settings: Settings,
+}
+
+const USAGE: &str =
+    "usage: bm-lab [--universe index|tech|highrisk|biotech|highvol|assets|all[,..]] \
+[--out docs/lab] [--from 2000-01-01] [--strategies a,b] [--symbols A,B] [--threads N] \
+[--score sharpe|calmar|both] [--is-years 3] [--oos-years 1]";
+
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+fn parse_date(s: &str) -> Result<i64, String> {
+    let p: Vec<i64> = s.split('-').filter_map(|x| x.parse().ok()).collect();
+    match p[..] {
+        [y, m, d] if (1..=12).contains(&m) && (1..=31).contains(&d) => {
+            Ok(days_from_civil(y, m, d) * 86_400)
+        }
+        _ => Err(format!("bad date '{s}', want YYYY-MM-DD")),
+    }
+}
+
+fn parse(args: &[String]) -> Result<Opts, String> {
+    let mut o = Opts {
+        universes: Vec::new(),
+        out: PathBuf::from("docs/lab"),
+        from: parse_date("2000-01-01")?,
+        strategies: None,
+        symbols: None,
+        threads: std::thread::available_parallelism().map_or(4, |n| n.get()),
+        settings: Settings::default(),
+    };
+    let list = |v: &str| -> Vec<String> {
+        v.split(',')
+            .map(|x| x.trim().to_string())
+            .filter(|x| !x.is_empty())
+            .collect()
+    };
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let mut val = || it.next().ok_or_else(|| format!("{a} needs a value"));
+        match a.as_str() {
+            "--universe" => o.universes = list(val()?),
+            "--out" => o.out = PathBuf::from(val()?),
+            "--from" => o.from = parse_date(val()?)?,
+            "--strategies" => o.strategies = Some(list(val()?)),
+            "--symbols" => o.symbols = Some(list(val()?)),
+            "--threads" => o.threads = val()?.parse().map_err(|_| "bad --threads")?,
+            "--is-years" => o.settings.is_years = val()?.parse().map_err(|_| "bad --is-years")?,
+            "--oos-years" => {
+                o.settings.oos_years = val()?.parse().map_err(|_| "bad --oos-years")?
+            }
+            "--score" => {
+                o.settings.scores = match val()?.as_str() {
+                    "sharpe" => vec![Score::Sharpe],
+                    "calmar" => vec![Score::Calmar],
+                    "both" => vec![Score::Sharpe, Score::Calmar],
+                    x => return Err(format!("bad --score '{x}'")),
+                }
+            }
+            "-h" | "--help" => return Err(String::new()),
+            x => return Err(format!("unknown argument '{x}'")),
+        }
+    }
+    if o.universes.iter().any(|u| u == "all") {
+        o.universes = UNIVERSES.iter().map(|s| s.to_string()).collect();
+    }
+    if o.universes.is_empty() {
+        return Err("--universe is required".into());
+    }
+    if let Some(u) = o
+        .universes
+        .iter()
+        .find(|u| !UNIVERSES.contains(&u.as_str()))
+    {
+        return Err(format!("unknown universe '{u}'"));
+    }
+    Ok(o)
+}
+
+fn cache_dir() -> PathBuf {
+    match std::env::var("BEEFMASTER_HOME") {
+        Ok(h) => Path::new(&h).join("cache"),
+        Err(_) => PathBuf::from(".beefmaster/cache"),
+    }
+}
+
+/// Mean close x volume over the last `ADV_DAYS` sessions.
+fn adv(bars: &[Bar]) -> f64 {
+    let tail = &bars[bars.len().saturating_sub(ADV_DAYS)..];
+    if tail.is_empty() {
+        return 0.0;
+    }
+    tail.iter().map(|b| b.close * b.volume).sum::<f64>() / tail.len() as f64
+}
+
+fn fetch(y: &Yahoo, sym: &str, from: i64, to: i64) -> Result<Vec<Bar>, String> {
+    let mut last = String::new();
+    for attempt in 0..3 {
+        match y.history(sym, from, to, "1d") {
+            Ok(b) if b.len() >= 2 => return Ok(b),
+            Ok(_) => return Err("no bars".into()),
+            Err(e) => {
+                last = e.to_string();
+                std::thread::sleep(Duration::from_millis(800 * (attempt + 1)));
+            }
+        }
+    }
+    Err(last)
+}
+
+fn universe_symbols(name: &str, highvol: &[String]) -> Vec<String> {
+    let s = |l: &[&str]| l.iter().map(|x| x.to_string()).collect();
+    match name {
+        "index" => s(INDEX),
+        "tech" => s(TECH),
+        "highrisk" => s(HIGHRISK),
+        "biotech" => s(BIOTECH),
+        "highvol" => highvol.to_vec(),
+        "assets" => s(ASSETS),
+        _ => Vec::new(),
+    }
+}
+
+fn pick<'a>(infos: &'a [StrategyInfo], id: &str) -> Option<&'a StrategyInfo> {
+    infos.iter().find(|i| i.id == id)
+}
+
+fn basket_jobs(
+    group: &str,
+    syms: &[String],
+    all: &HashMap<String, Vec<Bar>>,
+    infos: &[StrategyInfo],
+) -> Vec<Job> {
+    let core: Vec<String> = syms
+        .iter()
+        .filter(|s| {
+            all.get(*s)
+                .and_then(|b| b.first())
+                .is_some_and(|b| b.t <= CORE_CUTOFF)
+        })
+        .cloned()
+        .collect();
+    let mut sets = vec![("core", core.clone())];
+    if syms.len() > core.len() {
+        sets.push(("all", syms.to_vec()));
+    }
+    let mut jobs = Vec::new();
+    for (label, set) in sets {
+        if set.len() < 2 {
+            continue;
+        }
+        for id in BASKET {
+            if let Some(info) = pick(infos, id) {
+                jobs.push(Job {
+                    group: group.into(),
+                    basket: label.into(),
+                    strategy: info.clone(),
+                    symbols: set.clone(),
+                });
+            }
+        }
+        // Dual momentum needs (stock A, stock B, bonds): the basket's two most-traded names.
+        let mut by_adv = set.clone();
+        by_adv.sort_by(|a, b| adv(&all[b]).total_cmp(&adv(&all[a])));
+        if let (Some(info), true) = (pick(infos, "dual_momentum"), all.contains_key("AGG")) {
+            let mut sy: Vec<String> = by_adv.into_iter().take(2).collect();
+            sy.push("AGG".into());
+            jobs.push(Job {
+                group: group.into(),
+                basket: label.into(),
+                strategy: info.clone(),
+                symbols: sy,
+            });
+        }
+    }
+    jobs
+}
+
+fn run_jobs(
+    jobs: Vec<Job>,
+    all: &HashMap<String, Vec<Bar>>,
+    o: &Opts,
+) -> Vec<(Job, Result<Output, String>)> {
+    let next = AtomicUsize::new(0);
+    let done = AtomicUsize::new(0);
+    let out = Mutex::new(Vec::with_capacity(jobs.len()));
+    let total = jobs.len();
+    std::thread::scope(|sc| {
+        for _ in 0..o.threads.max(1) {
+            sc.spawn(|| loop {
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                let Some(job) = jobs.get(i) else { break };
+                let res = evaluate(job, all, &o.settings);
+                out.lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push((job.clone(), res));
+                let d = done.fetch_add(1, Ordering::Relaxed) + 1;
+                if d.is_multiple_of(25) || d == total {
+                    eprintln!("  {d}/{total} jobs");
+                }
+            });
+        }
+    });
+    let mut v = out.into_inner().unwrap_or_else(|e| e.into_inner());
+    v.sort_by(|a, b| {
+        (&a.0.group, &a.0.basket, &a.0.strategy.id, &a.0.symbols).cmp(&(
+            &b.0.group,
+            &b.0.basket,
+            &b.0.strategy.id,
+            &b.0.symbols,
+        ))
+    });
+    v
+}
+
+fn write(path: &Path, text: &str) -> Result<(), String> {
+    std::fs::write(path, text).map_err(|e| format!("write {}: {e}", path.display()))
+}
+
+pub fn main(args: Vec<String>) -> i32 {
+    match real_main(&args) {
+        Ok(()) => 0,
+        Err(e) => {
+            if e.is_empty() {
+                println!("{USAGE}");
+                return 0;
+            }
+            eprintln!("bm-lab: {e}\n{USAGE}");
+            1
+        }
+    }
+}
+
+fn real_main(args: &[String]) -> Result<(), String> {
+    let o = parse(args)?;
+    std::fs::create_dir_all(&o.out).map_err(|e| e.to_string())?;
+    let yahoo = Yahoo::new(cache_dir());
+    let now = bm_data::now();
+    let infos = catalog();
+
+    // ---- symbols to fetch
+    let want_hv = o.universes.iter().any(|u| u == "highvol");
+    let mut need: BTreeSet<String> = ["^VIX", "^IRX", "AGG"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    for u in &o.universes {
+        if u != "highvol" {
+            need.extend(universe_symbols(u, &[]));
+        }
+    }
+    if want_hv {
+        need.extend(HIGHVOL_POOL.iter().map(|s| s.to_string()));
+    }
+    if let Some(f) = &o.symbols {
+        need.retain(|s| s.starts_with('^') || s == "AGG" || f.contains(s));
+    }
+
+    // ---- load
+    let mut all: HashMap<String, Vec<Bar>> = HashMap::new();
+    let mut gaps = String::from("symbol,reason\n");
+    eprintln!(
+        "loading {} symbols from Yahoo (cache: {})",
+        need.len(),
+        cache_dir().display()
+    );
+    for s in &need {
+        match fetch(&yahoo, s, o.from, now) {
+            Ok(b) => {
+                all.insert(s.clone(), b);
+            }
+            Err(e) => {
+                eprintln!("  {s}: {e}");
+                let _ = writeln!(gaps, "{s},{}", e.replace(',', ";"));
+            }
+        }
+    }
+
+    // ---- data summary
+    let mut summary = String::from("symbol,first_bar,last_bar,bars,avg_dollar_volume_60d\n");
+    let mut syms: Vec<&String> = all.keys().collect();
+    syms.sort();
+    for s in syms {
+        let b = &all[s];
+        let _ = writeln!(
+            summary,
+            "{s},{},{},{},{:.0}",
+            ymd(b[0].t),
+            ymd(b[b.len() - 1].t),
+            b.len(),
+            adv(b)
+        );
+    }
+    write(&o.out.join("data_summary.csv"), &summary)?;
+    write(&o.out.join("data_gaps.csv"), &gaps)?;
+
+    // ---- high-volume selection
+    let mut highvol: Vec<String> = Vec::new();
+    if want_hv {
+        let mut ranked: Vec<(String, f64)> = HIGHVOL_POOL
+            .iter()
+            .filter_map(|s| all.get(*s).map(|b| (s.to_string(), adv(b))))
+            .collect();
+        ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let mut csv = String::from("rank,symbol,avg_dollar_volume_60d,selected\n");
+        for (i, (s, v)) in ranked.iter().enumerate() {
+            let _ = writeln!(csv, "{},{s},{v:.0},{}", i + 1, i < HIGHVOL_N);
+        }
+        write(&o.out.join("highvol_selection.csv"), &csv)?;
+        highvol = ranked.iter().take(HIGHVOL_N).map(|x| x.0.clone()).collect();
+        eprintln!("highvol top {HIGHVOL_N}: {}", highvol.join(" "));
+    }
+
+    // ---- jobs
+    let ok_strategy = |id: &str| {
+        o.strategies
+            .as_ref()
+            .is_none_or(|l| l.iter().any(|x| x == id))
+    };
+    let mut uni: Vec<(String, Vec<String>)> = Vec::new();
+    for u in &o.universes {
+        let mut s = universe_symbols(u, &highvol);
+        s.retain(|x| all.contains_key(x));
+        if let Some(f) = &o.symbols {
+            s.retain(|x| f.contains(x));
+        }
+        uni.push((u.clone(), s));
+    }
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut jobs: Vec<Job> = Vec::new();
+    for (u, syms) in &uni {
+        if u != "assets" {
+            for s in syms {
+                if !seen.insert(s.clone()) {
+                    continue;
+                }
+                for info in &infos {
+                    let single = EQUITY_SINGLE.contains(&info.id.as_str())
+                        || info.category == StrategyCategory::Options;
+                    if single && ok_strategy(&info.id) {
+                        jobs.push(Job {
+                            group: String::new(),
+                            basket: "single".into(),
+                            strategy: info.clone(),
+                            symbols: vec![s.clone()],
+                        });
+                    }
+                }
+            }
+            jobs.extend(
+                basket_jobs(u, syms, &all, &infos)
+                    .into_iter()
+                    .filter(|j| ok_strategy(&j.strategy.id)),
+            );
+        } else {
+            for id in ASSET_STRATEGIES {
+                let Some(info) = pick(&infos, id) else {
+                    continue;
+                };
+                let sy = info.required_symbols.clone();
+                if ok_strategy(id) && sy.iter().all(|s| all.contains_key(s)) {
+                    jobs.push(Job {
+                        group: "assets".into(),
+                        basket: "default".into(),
+                        strategy: info.clone(),
+                        symbols: sy,
+                    });
+                }
+            }
+        }
+    }
+    eprintln!("{} jobs on {} threads", jobs.len(), o.threads);
+    let results = run_jobs(jobs, &all, &o);
+
+    let mut rows: Vec<Row> = Vec::new();
+    let mut folds: Vec<FoldRow> = Vec::new();
+    let mut skipped = String::from("group,basket,strategy,symbols,reason\n");
+    for (job, res) in results {
+        match res {
+            Ok(out) => {
+                rows.extend(out.rows);
+                folds.extend(out.folds);
+            }
+            Err(e) => {
+                let _ = writeln!(
+                    skipped,
+                    "{},{},{},{},{}",
+                    job.group,
+                    job.basket,
+                    job.strategy.id,
+                    job.symbols.join("+"),
+                    e.replace(',', ";")
+                );
+            }
+        }
+    }
+    write(&o.out.join("skipped.csv"), &skipped)?;
+
+    // ---- per-universe outputs
+    for (u, syms) in &uni {
+        let mine = |r: &Row| {
+            if r.basket == "single" {
+                u != "assets" && syms.contains(&r.symbols)
+            } else {
+                r.group == *u
+            }
+        };
+        let rs: Vec<&Row> = rows.iter().filter(|r| mine(r)).collect();
+        let fs: Vec<&FoldRow> = folds
+            .iter()
+            .filter(|f| {
+                f.score == "sharpe"
+                    && if f.group.is_empty() {
+                        u != "assets" && syms.contains(&f.symbols)
+                    } else {
+                        f.group == *u
+                    }
+            })
+            .collect();
+        write(&o.out.join(format!("{u}.csv")), &rows_csv(&rs))?;
+        write(&o.out.join(format!("{u}_folds.csv")), &folds_csv(&fs))?;
+        let mut md = format!("### {u}\n\nSymbols: {}\n\n", syms.join(", "));
+        for sc in ["sharpe", "calmar"] {
+            if !rs.iter().any(|r| r.score == sc) {
+                continue;
+            }
+            if rs.iter().any(|r| r.basket == "single") {
+                let _ = write!(
+                    md,
+                    "#### Strategies by median out-of-sample result (selected on {sc})\n\n{}\n\
+                     #### Best strategy/symbol pairs (selected on {sc}, at least 5 folds)\n\n{}\n",
+                    strategy_table(&rs, sc),
+                    top_pairs(&rs, sc, 5, 10),
+                );
+            }
+            let _ = write!(
+                md,
+                "#### Multi-asset baskets (selected on {sc})\n\n{}\n",
+                basket_table(&rs, sc)
+            );
+        }
+        write(&o.out.join(format!("tables_{u}.md")), &md)?;
+        eprintln!(
+            "{u}: {} rows -> {}",
+            rs.len(),
+            o.out.join(format!("{u}.csv")).display()
+        );
+    }
+    let everyone: Vec<&Row> = rows.iter().collect();
+    let summary = format!(
+        "#### Every strategy across every symbol tested\n\n{}\n#### Pairs that pass every robustness gate (selected on sharpe)\n\n{}",
+        breadth_table(&everyone),
+        robust_pairs(&everyone, "sharpe", 40)
+    );
+    write(&o.out.join("summary.md"), &summary)?;
+    Ok(())
+}

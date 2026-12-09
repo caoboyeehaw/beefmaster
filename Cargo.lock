@@ -209,6 +209,7 @@ dependencies = [
  "bm-broker",
  "bm-core",
  "bm-data",
+ "bm-lab",
  "bm-options",
  "bm-risk",
  "serde",
@@ -256,6 +257,15 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "ureq",
+]
+
+[[package]]
+name = "bm-lab"
+version = "0.1.0"
+dependencies = [
+ "bm-backtest",
+ "bm-core",
+ "bm-data",
 ]
 
 [[package]]

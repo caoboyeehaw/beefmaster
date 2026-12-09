@@ -504,6 +504,7 @@ impl Sim<'_> {
             let equity = self.equity_open(m, i);
             self.open_combo(m, i, o, equity);
         }
+        self.cover_cash(m, i, false);
     }
 
     fn rebalance(&mut self, m: &Market, i: usize, weights: &BTreeMap<String, f64>) {
@@ -531,17 +532,7 @@ impl Sim<'_> {
             let left = cur - qty;
             if left.abs() < EPS || target <= EPS {
                 self.pf.shares.remove(sym);
-                if let Some(tr) = self.stock_trades.remove(sym) {
-                    self.trades.push(TradeRecord {
-                        symbol: sym.clone(),
-                        label: "long".into(),
-                        entry_t: tr.entry_t,
-                        exit_t: t,
-                        pnl: tr.proceeds - tr.cost,
-                        ret: (tr.proceeds - tr.cost) / tr.cost.max(EPS),
-                        open: false,
-                    });
-                }
+                self.finish_stock_trade(sym, t);
             } else {
                 self.pf.shares.insert(sym.clone(), left);
             }
@@ -575,6 +566,53 @@ impl Sim<'_> {
                 proceeds: 0.0,
             });
             tr.cost += cost;
+        }
+    }
+
+    fn finish_stock_trade(&mut self, sym: &str, t: i64) {
+        if let Some(tr) = self.stock_trades.remove(sym) {
+            self.trades.push(TradeRecord {
+                symbol: sym.to_string(),
+                label: "long".into(),
+                entry_t: tr.entry_t,
+                exit_t: t,
+                pnl: tr.proceeds - tr.cost,
+                ret: (tr.proceeds - tr.cost) / tr.cost.max(EPS),
+                open: false,
+            });
+        }
+    }
+
+    /// No margin: option debits, closing costs and cash settlement of short options can leave
+    /// cash negative while shares are held (a cash-settled short call keeps the shares that a
+    /// real assignment would deliver). Sell shares at the open or close of bar `i` to bring
+    /// cash back to zero, which is what assignment followed by re-buying would leave.
+    fn cover_cash(&mut self, m: &Market, i: usize, at_close: bool) {
+        if self.pf.cash >= -EPS {
+            return;
+        }
+        let t = m.cal[i];
+        let keep = (1.0 - self.req.slippage_bps / 1e4) * (1.0 - self.req.commission_bps / 1e4);
+        let held: Vec<String> = self.pf.shares.keys().cloned().collect();
+        for sym in held {
+            if self.pf.cash >= -EPS {
+                break;
+            }
+            let s = &m.series[&sym];
+            let px = if at_close { s.c[i] } else { s.o[i] };
+            let have = self.pf.shares[&sym];
+            let qty = (-self.pf.cash / (px * keep)).min(have);
+            let net = qty * px * keep;
+            self.pf.cash += net;
+            if let Some(tr) = self.stock_trades.get_mut(&sym) {
+                tr.proceeds += net;
+            }
+            if have - qty <= EPS {
+                self.pf.shares.remove(&sym);
+                self.finish_stock_trade(&sym, t);
+            } else {
+                self.pf.shares.insert(sym, have - qty);
+            }
         }
     }
 
@@ -657,7 +695,9 @@ impl Sim<'_> {
         let entry_cash = units * (unit_cash - unit_commission);
         self.pf.cash += entry_cash;
         let risk = match o.sizing {
-            Sizing::CoveredShares => (-entry_cash).max(units * max_loss_unit.unwrap_or(0.0)),
+            Sizing::CoveredShares => {
+                (-entry_cash).max(units * max_loss_unit.unwrap_or(OPTION_MULTIPLIER * spot))
+            }
             Sizing::MaxLossPct(_) => units * max_loss_unit.unwrap_or(0.0),
         };
         self.next_id += 1;
@@ -779,6 +819,7 @@ pub(crate) fn execute(
             sim.fill(&m, i, orders);
         }
         sim.settle(&m, i);
+        sim.cover_cash(&m, i, true);
         let eq = sim.equity_close(&m, i);
         ts.push(m.cal[i]);
         equity.push(eq);

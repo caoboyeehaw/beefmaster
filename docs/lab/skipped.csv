@@ -1,0 +1,8 @@
+group,basket,strategy,symbols,reason
+,single,bull_put_spread,SMCI,history too short for walk-forward (1 folds)
+,single,cash_secured_put,SMCI,history too short for walk-forward (1 folds)
+,single,collar,SMCI,history too short for walk-forward (1 folds)
+,single,covered_call,SMCI,history too short for walk-forward (1 folds)
+,single,iron_condor,SMCI,history too short for walk-forward (1 folds)
+,single,long_straddle,SMCI,history too short for walk-forward (1 folds)
+,single,protective_put,SMCI,history too short for walk-forward (1 folds)

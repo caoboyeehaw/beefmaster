@@ -1,0 +1,11 @@
+[package]
+name = "bm-lab"
+description = "Strategy research lab: walk-forward grid search of the backtest catalog across universes."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+bm-core.workspace = true
+bm-data.workspace = true
+bm-backtest.workspace = true

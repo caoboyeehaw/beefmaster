@@ -2,7 +2,7 @@ import { createSignal } from "solid-js";
 import { call, online } from "./backend";
 import type { Account, Quote, SchedulerStatus, TicketLeg } from "./types";
 
-export const TABS = ["Monitor", "Trade", "Analyze", "Charts", "Backtest", "Research", "Agents"] as const;
+export const TABS = ["Monitor", "Trade", "Analyze", "Charts", "Backtest", "Research", "Agents", "Education"] as const;
 export type Tab = (typeof TABS)[number];
 
 export const [tab, setTab] = createSignal<Tab>("Monitor");

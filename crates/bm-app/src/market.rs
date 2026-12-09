@@ -135,6 +135,10 @@ fn account_view(a: &Account) -> Value {
 }
 
 /// The JSON every agent sees: time, market state, watchlist quotes and stats, VIX, accounts.
+/// Out-of-sample strategy lab results the agents should lean on (regenerate with `bm-lab`,
+/// then update this note from `docs/STRATEGY-LAB.md`).
+pub const LAB_FINDINGS: &str = include_str!("../../../docs/lab/AGENT-NOTES.md");
+
 pub fn market_context(y: &Yahoo, accounts: &[Account], now: i64) -> Value {
     let quotes: HashMap<String, bm_core::Quote> = y
         .quotes(
@@ -179,12 +183,23 @@ pub fn market_context(y: &Yahoo, accounts: &[Account], now: i64) -> Value {
                   short calls only covered (shares or long call), short puts only cash-secured, \
                   max position 5% of equity, max order notional 10% of equity, max 10 positions, \
                   2% daily loss halts the account, kill switch rejects all. Quotes are Yahoo and may be delayed.",
+        "lab_findings": LAB_FINDINGS,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lab_findings_reach_the_agents() {
+        assert!(LAB_FINDINGS.contains("cash_secured_put"));
+        assert!(LAB_FINDINGS.contains("out-of-sample"));
+        assert!(
+            LAB_FINDINGS.len() < 2_500,
+            "keep the note short: it is in every agent prompt"
+        );
+    }
 
     #[test]
     fn dates() {

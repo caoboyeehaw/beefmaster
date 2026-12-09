@@ -140,7 +140,8 @@ fn cash_secured_put_info() -> StrategyInfo {
             citation: "Cboe S&P 500 PutWrite Index (PUT) methodology",
             description: "Sell a put at the chosen delta each cycle, fully collateralised by cash (strike x 100 per contract). Held to expiry and cash-settled; assignment is modelled as settlement at intrinsic value, never as share ownership.",
         },
-        vec![p("delta", "Put delta", 0.3, 0.1, 0.6), p("dte", "Days to expiry", 30.0, 7.0, 90.0)],
+        // 15 delta: the strategy lab's most robust out-of-sample choice (docs/STRATEGY-LAB.md).
+        vec![p("delta", "Put delta", 0.15, 0.1, 0.6), p("dte", "Days to expiry", 30.0, 7.0, 90.0)],
     )
 }
 

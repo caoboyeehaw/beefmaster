@@ -146,6 +146,11 @@ const tabs = {
     }
     await page.waitForTimeout(2500); // let the Clawds walk to their spots
   },
+  education: async () => {
+    await must(T("edu-cards") + " article");
+    const n = await page.locator(T("edu-cards") + " article").count();
+    if (n < 12) fail(`education: expected 12 concept cards, got ${n}`);
+  },
 };
 
 for (const [name, ready] of Object.entries(tabs)) {
@@ -155,6 +160,54 @@ for (const [name, ready] of Object.entries(tabs)) {
   await shot(name);
   console.log("captured", name);
 }
+
+// Education: expand every concept page; drive the 3D surface (hover, rotate, zoom, switch Greek).
+const pages = ["orders", "indexes", "volatility", "options", "greeks", "iv-rv", "strategies", "sizing", "defined-risk", "backtesting", "portfolio", "surface3d"];
+for (const id of pages) {
+  await page.click(T("edu-back")).catch(() => {});
+  await page.click(T(`edu-expand-${id}`));
+  await must(T(`edu-page-${id}`));
+  // Every demo must draw something (an SVG with shapes, or the 3D canvas), not just mount.
+  await must(T(`edu-page-${id}`) + " svg path, " + T(`edu-page-${id}`) + " svg rect, " + T(`edu-page-${id}`) + " canvas", 20000, "attached");
+  if (id !== "surface3d") await page.waitForTimeout(700);
+  if (id === "surface3d") {
+    const c = T("surface-canvas");
+    await must(c);
+    await page.waitForTimeout(1500);
+    const box = await page.locator(c).boundingBox();
+    const mid = { x: box.x + box.width * 0.5, y: box.y + box.height * 0.55 };
+    await page.mouse.move(mid.x, mid.y);
+    await must(T("surface-tip"), 5000);
+    console.log("3D hover:", (await page.textContent(T("surface-tip"))).replace(/\s+/g, " "));
+    // rotate, zoom
+    await page.mouse.move(box.x + 120, box.y + 250);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 260, box.y + 280, { steps: 8 });
+    await page.mouse.up();
+    await page.mouse.move(mid.x, mid.y);
+    await page.mouse.wheel(0, -300);
+    await page.waitForTimeout(300);
+    // park the pointer on the surface so the shot shows the hover marker and tooltip
+    for (const [fx, fy] of [[0.5, 0.6], [0.55, 0.5], [0.45, 0.55], [0.6, 0.62], [0.4, 0.5]]) {
+      await page.mouse.move(box.x + box.width * fx, box.y + box.height * fy);
+      await page.waitForTimeout(150);
+      if (await page.isVisible(T("surface-tip"))) break;
+    }
+    await shot("education-surface3d");
+    await page.selectOption(T("s3d-strategy"), "straddle");
+    await page.selectOption(T("s3d-metric"), "theta");
+    await page.waitForTimeout(1200);
+    await shot("education-surface3d-theta");
+    await page.selectOption(T("s3d-strategy"), "condor");
+    await page.selectOption(T("s3d-metric"), "pnl");
+    await page.click(T("s3d-reset"));
+    await page.waitForTimeout(800);
+  }
+  await shot(`education-${id}`);
+  console.log("captured", `education-${id}`);
+}
+await page.click(T("edu-back"));
+await shot("education-home");
 
 // Settings dialog, then light theme and the ALPHAZEFA font on a few tabs.
 const setTheme = async (opts) => {
@@ -174,6 +227,18 @@ for (const name of ["monitor", "trade", "analyze", "charts", "agents"]) {
   await page.waitForTimeout(name === "agents" ? 2500 : name === "charts" ? 1500 : 800);
   await shot(`${name}-light`);
   console.log("captured", `${name}-light`);
+}
+// Education in light theme: the 3D canvas must re-read its colors.
+await page.click(T("tab-education"));
+await must(T("edu-home"));
+await shot("education-home-light");
+for (const id of ["surface3d", "strategies"]) {
+  await page.click(T(`edu-expand-${id}`));
+  await must(T(`edu-page-${id}`));
+  await page.waitForTimeout(id === "surface3d" ? 1500 : 800);
+  await shot(`education-${id}-light`);
+  console.log("captured", `education-${id}-light`);
+  await page.click(T("edu-back"));
 }
 await setTheme(["set-theme-dark", "set-font-alphazefa"]);
 await page.click(T("settings-close"));
