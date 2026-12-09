@@ -7,7 +7,7 @@ import type { HiveAgent } from "../hive/scene";
 import { call } from "../lib/backend";
 import { compact, timeStr } from "../lib/fmt";
 import { createPoll } from "../lib/poll";
-import { refresh, scheduler, setAccountId } from "../lib/store";
+import { chatWith, refresh, scheduler, setAccountId, setChatWith } from "../lib/store";
 import type { AgentInfo, BlackboardPost, CycleReport, SchedulerStatus } from "../lib/types";
 
 const CONTEXT_CAP = 50_000;
@@ -15,9 +15,6 @@ const DEFAULT_TOKEN_BUDGET = 400_000; // crew-wide daily budget (bm-agents DEFAU
 
 const activity = (a: AgentInfo): HiveAgent["activity"] =>
   a.status === "thinking" ? "working" : a.status === "error" ? "alert" : a.status === "paused" ? "sleeping" : "idle";
-
-// Module-level so an open chat survives switching tabs.
-const [chatWith, setChatWith] = createSignal<string | null>(null);
 
 export function Agents() {
   const agents = createPoll(() => call<AgentInfo[]>("agents"), 3000);

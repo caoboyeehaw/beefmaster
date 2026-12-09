@@ -6,7 +6,7 @@
 //! an Alpaca *paper* account. No code path reaches real money.
 
 pub mod about;
-mod chat;
+pub mod chat;
 pub mod clock;
 pub mod connections;
 pub mod feeds;
@@ -282,8 +282,11 @@ impl AppService {
             "agent_chat_send" => {
                 let agent: String = arg(a, "agent")?;
                 let message: String = arg(a, "message")?;
-                to_value(self.chat_send(&agent, &message)?)
+                let ui = a["ui"].as_str().unwrap_or_default();
+                to_value(self.chat_send(&agent, &message, ui)?)
             }
+            "helper_settings" => to_value(self.helper_settings()),
+            "set_helper_settings" => to_value(self.set_helper_settings(arg(a, "settings")?)?),
             "agent_chat_clear" => to_value(self.chat_clear(&arg::<String>(a, "agent")?)?),
             "schedule" => to_value(self.schedule()),
             "set_schedule" => {

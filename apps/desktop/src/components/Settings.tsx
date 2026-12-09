@@ -1,10 +1,12 @@
 // Settings: appearance, trading, data, about. Values live in lib/settings.ts (localStorage).
 import { For, Show, createSignal, onCleanup, onMount, type JSX } from "solid-js";
-import { backendKind } from "../lib/backend";
+import { backendKind, call } from "../lib/backend";
+import type { HelperSettings } from "../lib/types";
+import { HelperSprite } from "./Helper";
 import { type Accent, DEFAULTS, type Settings as S, resetSettings, setSetting, settings } from "../lib/settings";
 import { TABS, accounts } from "../lib/store";
 
-const SECTIONS = ["Appearance", "Trading", "Data", "About"] as const;
+const SECTIONS = ["Appearance", "Trading", "Data", "Helper", "About"] as const;
 type Section = (typeof SECTIONS)[number];
 
 const ACCENTS: [Accent, string, string][] = [
@@ -101,6 +103,9 @@ export function Settings(props: { onClose: () => void }) {
               <span class="dim small">Yahoo</span>
             </Row>
           </Show>
+          <Show when={section() === "Helper"}>
+            <HelperSection />
+          </Show>
           <Show when={section() === "About"}>
             <Row title="Beefmaster" hint="Paper trading, backtesting and a five-Haiku research crew. Paper money only: there is no real-money order path.">
               <span class="dim small">v0.1.0</span>
@@ -118,5 +123,51 @@ export function Settings(props: { onClose: () => void }) {
         </section>
       </div>
     </div>
+  );
+}
+
+/** The helper's model, effort and (opt-in) code folder live in the backend (helper.json). */
+function HelperSection() {
+  const [h, setH] = createSignal<HelperSettings | null>(null);
+  const [dir, setDir] = createSignal("");
+  const [msg, setMsg] = createSignal("");
+  onMount(() => call<HelperSettings>("helper_settings").then((x) => { setH(x); setDir(x.code_dir ?? ""); }, (e) => setMsg(String(e))));
+  const save = async (patch: Partial<HelperSettings>) => {
+    const cur = h();
+    if (!cur) return;
+    try {
+      const x = await call<HelperSettings>("set_helper_settings", { settings: { ...cur, ...patch } });
+      setH(x);
+      setDir(x.code_dir ?? "");
+      setMsg("Saved. New messages use these settings.");
+    } catch (e) {
+      setMsg(String(e));
+    }
+  };
+  return (
+    <>
+      <Row title="Show the helper" hint="Claude, in the bottom-right corner. Click it to chat.">
+        <span class="row"><HelperSprite size={32} /><input type="checkbox" data-testid="set-helper" checked={settings().helper} onChange={(e) => setSetting("helper", e.currentTarget.checked)} /></span>
+      </Row>
+      <Show when={h()}>
+        {(x) => (
+          <>
+            <Row title="Model" hint="Runs through your own claude login. Default: Sonnet.">
+              <Seg testid="set-helper-model" value={x().model} onChange={(v) => void save({ model: v })} options={[["haiku", "Haiku"], ["sonnet", "Sonnet"], ["opus", "Opus"]]} />
+            </Row>
+            <Row title="Effort" hint="Default: medium.">
+              <Seg testid="set-helper-effort" value={x().effort} onChange={(v) => void save({ effort: v })} options={[["low", "Low"], ["medium", "Medium"], ["high", "High"], ["xhigh", "X-high"], ["max", "Max"]]} />
+            </Row>
+            <Row title="Code folder" hint="Optional. The app's source folder: lets the helper read files and, only when you insist, edit them (no shell). Empty = no code access.">
+              <span class="row">
+                <input class="grow" data-testid="set-helper-dir" placeholder="C:\path\to\beefmaster" value={dir()} onInput={(e) => setDir(e.currentTarget.value)} />
+                <button class="btn" data-testid="set-helper-dir-save" onClick={() => void save({ code_dir: dir().trim() || null })}>Save</button>
+              </span>
+            </Row>
+          </>
+        )}
+      </Show>
+      <Show when={msg()}><p class="dim small" data-testid="set-helper-msg">{msg()}</p></Show>
+    </>
   );
 }

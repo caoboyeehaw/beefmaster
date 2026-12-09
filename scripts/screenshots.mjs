@@ -281,6 +281,16 @@ for (const [name, ready] of Object.entries(tabs)) {
   console.log("captured", name);
 }
 
+// Helper: bottom-right buddy; its chat opens floating over the app (opening only, no CLI turn).
+await page.click(T("tab-monitor"));
+await must(T("helper"));
+await page.click(T("helper"));
+await must(".chatwin.float " + T("chat-input"));
+await page.waitForTimeout(400);
+await shot("helper");
+await page.click(T("helper"));
+await page.click(T("tab-education"));
+
 // Education: expand every concept page; drive the 3D surface (hover, rotate, zoom, switch Greek).
 const pages = ["orders", "indexes", "volatility", "options", "greeks", "iv-rv", "strategies", "sizing", "defined-risk", "backtesting", "portfolio", "surface3d"];
 for (const id of pages) {

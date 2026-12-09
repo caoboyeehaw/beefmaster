@@ -1,13 +1,40 @@
-//! The Hive's chat windows: talk to any agent directly. Text only (see `bm_agents::chat`):
-//! nothing said here becomes an order.
+//! Chat windows: talk to any agent directly (the Hive) or to the app helper (bottom right).
+//! Nothing said here becomes an order (see `bm_agents::chat`). The helper's model, effort and
+//! optional code folder are user settings in `<home>/helper.json`.
 
 use std::collections::HashSet;
+use std::path::PathBuf;
 use std::sync::Mutex;
 
-use bm_agents::chat::{self, ChatThread};
+use bm_agents::chat::{self, ChatThread, Persona, HELPER_ID};
 use bm_agents::{CliRunner, Runner};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 use crate::{now, AppService};
+
+pub const HELPER_MODELS: [&str; 3] = ["haiku", "sonnet", "opus"];
+pub const HELPER_EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+
+/// The helper's settings. Default: Sonnet at medium effort, no code access.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct HelperSettings {
+    pub model: String,
+    pub effort: String,
+    /// The app's source folder. Set = the helper may read and (reluctantly) edit files there.
+    pub code_dir: Option<String>,
+}
+
+impl Default for HelperSettings {
+    fn default() -> Self {
+        Self {
+            model: "sonnet".into(),
+            effort: "medium".into(),
+            code_dir: None,
+        }
+    }
+}
 
 pub(crate) struct ChatState {
     runner: Box<dyn Runner>,
@@ -32,16 +59,59 @@ impl ChatState {
 }
 
 impl AppService {
-    fn chat_dir(&self) -> std::path::PathBuf {
+    fn chat_dir(&self) -> PathBuf {
         self.home.join("agents").join("chats")
     }
 
+    pub fn helper_settings(&self) -> HelperSettings {
+        std::fs::read_to_string(self.home.join("helper.json"))
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn set_helper_settings(&self, mut h: HelperSettings) -> Result<HelperSettings, String> {
+        if !HELPER_MODELS.contains(&h.model.as_str()) {
+            return Err(format!("model must be one of {}", HELPER_MODELS.join(", ")));
+        }
+        if !HELPER_EFFORTS.contains(&h.effort.as_str()) {
+            return Err(format!(
+                "effort must be one of {}",
+                HELPER_EFFORTS.join(", ")
+            ));
+        }
+        h.code_dir = h
+            .code_dir
+            .map(|d| d.trim().to_string())
+            .filter(|d| !d.is_empty());
+        if let Some(d) = &h.code_dir {
+            let p = PathBuf::from(d);
+            if !p.is_absolute() || !p.is_dir() {
+                return Err(format!(
+                    "code folder `{d}` is not an existing absolute folder"
+                ));
+            }
+        }
+        let text = serde_json::to_string_pretty(&h).map_err(|e| e.to_string())?;
+        std::fs::write(self.home.join("helper.json"), text).map_err(|e| e.to_string())?;
+        Ok(h)
+    }
+
+    fn persona(&self, agent: &str) -> Result<Persona, String> {
+        if agent == HELPER_ID {
+            let h = self.helper_settings();
+            let dir = h.code_dir.map(PathBuf::from).filter(|p| p.is_dir());
+            return Ok(chat::helper_persona(&h.model, &h.effort, dir));
+        }
+        chat::persona(agent).ok_or_else(|| format!("unknown agent `{agent}`"))
+    }
+
     pub fn chat_thread(&self, agent: &str) -> Result<ChatThread, String> {
-        chat::thread(&self.chat_dir(), agent)
+        Ok(chat::thread(&self.chat_dir(), &self.persona(agent)?))
     }
 
     pub fn chat_clear(&self, agent: &str) -> Result<ChatThread, String> {
-        chat::clear(&self.chat_dir(), agent)
+        Ok(chat::clear(&self.chat_dir(), &self.persona(agent)?))
     }
 
     /// Test hook: chat through a fake runner.
@@ -49,18 +119,24 @@ impl AppService {
         self.chat = ChatState::with_runner(runner);
     }
 
-    pub fn chat_send(&self, agent: &str, message: &str) -> Result<ChatThread, String> {
+    /// `ui` is the helper's snapshot of the screen (tab, visible elements); ignored for agents.
+    pub fn chat_send(&self, agent: &str, message: &str, ui: &str) -> Result<ChatThread, String> {
+        let persona = self.persona(agent)?;
         {
             let mut busy = self.chat.busy.lock().unwrap_or_else(|p| p.into_inner());
             if !busy.insert(agent.to_string()) {
                 return Err("still answering your last message".into());
             }
         }
-        let ctx = self.chat_context(agent);
+        let ctx = if agent == HELPER_ID {
+            self.helper_context(ui)
+        } else {
+            self.chat_context(agent)
+        };
         let r = chat::send(
             self.chat.runner.as_ref(),
             &self.chat_dir(),
-            agent,
+            &persona,
             message,
             &ctx,
             now(),
@@ -71,6 +147,40 @@ impl AppService {
             .unwrap_or_else(|p| p.into_inner())
             .remove(agent);
         r
+    }
+
+    /// The helper sees the app's state and what is on screen.
+    fn helper_context(&self, ui: &str) -> String {
+        let accounts: Vec<String> = self
+            .broker()
+            .accounts()
+            .into_iter()
+            .map(|a| {
+                format!(
+                    "{} ({}): equity ${:.0}, cash ${:.0}, {} position(s){}",
+                    a.id,
+                    a.label,
+                    a.equity,
+                    a.cash,
+                    a.positions.len(),
+                    if a.halted { ", halted" } else { "" }
+                )
+            })
+            .collect();
+        let ui: String = ui.chars().take(8000).collect();
+        format!(
+            "Paper accounts:
+{}
+Crew cycle every {} min during US market hours.
+== UI SNAPSHOT ==
+{}",
+            accounts.join(
+                "
+"
+            ),
+            self.cycle_minutes(),
+            ui.trim()
+        )
     }
 
     /// Fresh facts for the agent: its paper account and recent posts (trading agents), or

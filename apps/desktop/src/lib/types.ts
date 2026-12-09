@@ -184,6 +184,7 @@ export interface FeedSetting {
 }
 export interface ChatMessage { role: "user" | "agent" | string; text: string; at: number }
 export interface ChatThread {
-  agent: string; name: string; role: string; model: string; messages: ChatMessage[];
-  context_tokens: number; context_cap: number;
+  agent: string; name: string; role: string; model: string; effort: string; messages: ChatMessage[];
+  context_tokens: number; context_cap: number; can_edit: boolean;
 }
+export interface HelperSettings { model: string; effort: string; code_dir: string | null }

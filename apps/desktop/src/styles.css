@@ -6,6 +6,7 @@
 @font-face { font-family: "ALPHAZEFA"; src: url("./fonts/alphazefa/alphazefa-semibold.woff2") format("woff2"); font-weight: 600; font-display: swap; }
 @font-face { font-family: "ALPHAZEFA"; src: url("./fonts/alphazefa/alphazefa-bold.woff2") format("woff2"); font-weight: 700; font-display: swap; }
 :root {
+  --helper-body: #d97757; --helper-shade: #a9553a; --helper-eye: #fff6ec; --helper-ink: #1f1a17; --helper-cheek: #f2a07b;
   --ink: #1f1e1d;      /* main background */
   --panel: #1a1918;    /* bars */
   --panel-2: #2a2927;  /* raised: hover, inputs */
@@ -565,3 +566,18 @@ button.chip { cursor: pointer; }
 .tipbubble { position: fixed; z-index: 1000; max-width: 300px; padding: 5px 8px; background: var(--tip-bg); color: var(--tip-fg); font-size: var(--fs-xs); line-height: 1.4; pointer-events: none; white-space: pre-line; }
 .tipbubble::after { content: ""; position: absolute; left: var(--ax, 12px); top: -5px; width: 8px; height: 8px; background: var(--tip-bg); transform: rotate(45deg); }
 .tipbubble.up::after { top: auto; bottom: -5px; }
+
+/* The helper (bottom right): walks with left/top transitions, points with an arrow and a ring. */
+.helper { position: fixed; z-index: 70; width: 48px; height: 48px; padding: 0; border: 0; background: transparent; cursor: pointer; transition-property: left, top; transition-timing-function: linear; }
+.helper svg { display: block; }
+.helper.flip svg { transform: scaleX(-1); }
+.helper.hop svg { animation: helper-hop 0.45s ease-out; }
+.helper:hover svg, .helper.open svg { filter: brightness(1.12); }
+@keyframes helper-hop { 0%, 100% { translate: 0 0; } 40% { translate: 0 -10px; } 70% { translate: 0 0; } 85% { translate: 0 -3px; } }
+.helper-arrow { position: absolute; left: 50%; margin-left: -7px; width: 0; height: 0; border: 7px solid transparent; animation: helper-nudge 0.8s ease-in-out infinite; }
+.helper-arrow.up { top: -14px; border-bottom-color: var(--helper-body); }
+.helper-arrow.down { bottom: -14px; border-top-color: var(--helper-body); }
+@keyframes helper-nudge { 0%, 100% { translate: 0 0; } 50% { translate: 0 -3px; } }
+.helper-ring { position: fixed; z-index: 69; pointer-events: none; border: 2px dashed var(--helper-body); animation: helper-ring 1s ease-in-out infinite; }
+@keyframes helper-ring { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+.chatwin.float { position: fixed; right: 14px; bottom: 82px; width: 390px; height: min(540px, calc(100vh - 150px)); z-index: 68; }

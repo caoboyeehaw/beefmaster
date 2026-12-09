@@ -1,5 +1,6 @@
-// A small Claude-style chat window with one agent (opened from the Hive or an agent card).
-// Text only: the agent cannot trade from here (see bm-agents chat).
+// A small Claude-style chat window with one agent (opened from the Hive or an agent card) or
+// with the helper (floating, bottom right). Nothing said here places an order (bm-agents chat).
+import type { JSX } from "solid-js";
 import { For, Show, createEffect, createSignal, on, onCleanup, onMount } from "solid-js";
 import { call } from "../lib/backend";
 import { compact } from "../lib/fmt";
@@ -7,7 +8,24 @@ import type { ChatThread } from "../lib/types";
 import { AgentSprite } from "./AgentSprite";
 import { Md } from "./PostBody";
 
-export function ChatWindow(props: { agent: string; onClose: () => void }) {
+export interface ChatWindowProps {
+  agent: string;
+  onClose: () => void;
+  /** Fixed over the whole app (the helper) instead of inside its pane. */
+  floating?: boolean;
+  /** Extra arguments sent with each message (the helper's UI snapshot). */
+  extra?: () => Record<string, unknown>;
+  /** Called with the reply text after each answer. */
+  onReply?: (text: string) => void;
+  /** Display transform for replies (strips the helper's action tags). */
+  clean?: (text: string) => string;
+  /** Shown while the thread is empty. */
+  intro?: JSX.Element;
+  /** Replaces the portrait (the helper's own sprite). */
+  avatar?: (size: number) => JSX.Element;
+}
+
+export function ChatWindow(props: ChatWindowProps) {
   const [thread, setThread] = createSignal<ChatThread | null>(null);
   const [draft, setDraft] = createSignal("");
   const [pending, setPending] = createSignal<string | null>(null);
@@ -31,7 +49,10 @@ export function ChatWindow(props: { agent: string; onClose: () => void }) {
     setDraft("");
     setError("");
     try {
-      setThread(await call<ChatThread>("agent_chat_send", { agent: props.agent, message: text }));
+      const t = await call<ChatThread>("agent_chat_send", { agent: props.agent, message: text, ...props.extra?.() });
+      setThread(t);
+      const last = t.messages[t.messages.length - 1];
+      if (last?.role === "agent") props.onReply?.(last.text);
     } catch (e) {
       setError(String(e));
       setDraft(text);
@@ -51,12 +72,12 @@ export function ChatWindow(props: { agent: string; onClose: () => void }) {
 
   const name = () => thread()?.name ?? props.agent;
   return (
-    <div class="chatwin" role="dialog" aria-label={`Chat with ${name()}`} data-testid="chat-window">
+    <div class="chatwin" classList={{ float: !!props.floating }} role="dialog" aria-label={`Chat with ${name()}`} data-testid="chat-window">
       <div class="chatwin-h">
-        <AgentSprite id={props.agent} size={32} />
+        {props.avatar ? props.avatar(32) : <AgentSprite id={props.agent} size={32} />}
         <div class="who">
           <b>{name()}</b>
-          <span class="dim">{thread()?.role ?? ""}{thread() ? ` · ${thread()!.model}` : ""}</span>
+          <span class="dim">{thread()?.role ?? ""}{thread() ? ` · ${thread()!.model}${thread()!.effort ? ` ${thread()!.effort}` : ""}` : ""}{thread()?.can_edit ? " · can edit code" : ""}</span>
         </div>
         <div class="grow" />
         <Show when={thread()}>
@@ -77,15 +98,19 @@ export function ChatWindow(props: { agent: string; onClose: () => void }) {
       <div class="chatwin-body" ref={list} data-testid="chat-messages">
         <Show when={thread() && !thread()!.messages.length && !pending()}>
           <div class="chat-empty">
-            <AgentSprite id={props.agent} size={64} />
-            <p>Ask {name()} about the market, its strategy or its paper account.</p>
-            <p class="dim">Text only: nothing said here places an order.</p>
+            {props.avatar ? props.avatar(64) : <AgentSprite id={props.agent} size={64} />}
+            {props.intro ?? (
+              <>
+                <p>Ask {name()} about the market, its strategy or its paper account.</p>
+                <p class="dim">Text only: nothing said here places an order.</p>
+              </>
+            )}
           </div>
         </Show>
         <For each={thread()?.messages ?? []}>
           {(m) => (
             <div class="msg" classList={{ me: m.role === "user" }}>
-              <Show when={m.role === "user"} fallback={<div class="bubble"><Md text={m.text} /></div>}>
+              <Show when={m.role === "user"} fallback={<div class="bubble"><Md text={props.clean ? props.clean(m.text) : m.text} /></div>}>
                 <div class="bubble">{m.text}</div>
               </Show>
             </div>

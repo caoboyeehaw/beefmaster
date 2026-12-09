@@ -18,6 +18,11 @@ pub struct TurnRequest {
     pub model: Option<String>,
     /// Per-turn `--effort` (`low`/`medium`/`high`/`xhigh`/`max`); `None` = the CLI default.
     pub effort: Option<String>,
+    /// Comma-separated built-in tools (`--tools`); empty = text only (every crew turn).
+    /// Non-empty runs with `--permission-mode acceptEdits` inside `cwd`.
+    pub tools: String,
+    /// Working dir for this turn; `None` = the runner's empty work dir.
+    pub cwd: Option<PathBuf>,
 }
 
 /// Runs one turn. The crew only talks to this trait, so tests inject a fake.
@@ -58,14 +63,18 @@ impl CliRunner {
             "--output-format",
             "stream-json",
             "--verbose",
-            // Haiku answers in text only: no built-in tools, skills or MCP servers.
+            // Text only unless the turn names tools; never skills or MCP servers.
             "--tools",
-            "",
+            req.tools.as_str(),
             "--disable-slash-commands",
             "--strict-mcp-config",
         ]
         .map(String::from)
         .to_vec();
+        if !req.tools.is_empty() {
+            a.push("--permission-mode".into());
+            a.push("acceptEdits".into());
+        }
         if let Some(e) = req.effort.as_deref().filter(|e| !e.is_empty()) {
             a.push("--effort".into());
             a.push(e.to_string());
@@ -81,10 +90,15 @@ impl CliRunner {
         a
     }
 
-    fn spawn(&self, program: &str, args: &[String]) -> std::io::Result<std::process::Child> {
+    fn spawn(
+        &self,
+        program: &str,
+        args: &[String],
+        cwd: &std::path::Path,
+    ) -> std::io::Result<std::process::Child> {
         let mut cmd = Command::new(program);
         cmd.args(args)
-            .current_dir(&self.work_dir)
+            .current_dir(cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -121,11 +135,12 @@ impl Runner for CliRunner {
     fn run(&self, req: &TurnRequest) -> Result<TurnOutput, String> {
         std::fs::create_dir_all(&self.work_dir).map_err(|e| format!("work dir: {e}"))?;
         let args = self.args(req);
-        let mut child = match self.spawn(&self.program, &args) {
+        let cwd = req.cwd.clone().unwrap_or_else(|| self.work_dir.clone());
+        let mut child = match self.spawn(&self.program, &args, &cwd) {
             Ok(c) => c,
             // Windows npm install ships `claude.cmd`; CreateProcess won't find it as `claude`.
             Err(e) if e.kind() == std::io::ErrorKind::NotFound && cfg!(windows) => self
-                .spawn(&format!("{}.cmd", self.program), &args)
+                .spawn(&format!("{}.cmd", self.program), &args, &cwd)
                 .map_err(|e2| format!("cannot start `{}`: {e} / {e2}", self.program))?,
             Err(e) => return Err(format!("cannot start `{}`: {e}", self.program)),
         };
@@ -214,7 +229,15 @@ mod tests {
                 "sid-1",
             ]
         );
-        assert!(!a.iter().any(|s| s == "--bare"));
+        assert!(!a.iter().any(|s| s == "--bare" || s == "--permission-mode"));
+        let tools = r.args(&TurnRequest {
+            tools: "Read,Edit".into(),
+            ..Default::default()
+        });
+        assert!(tools.windows(2).any(|w| w == ["--tools", "Read,Edit"]));
+        assert!(tools
+            .windows(2)
+            .any(|w| w == ["--permission-mode", "acceptEdits"]));
     }
 
     #[test]

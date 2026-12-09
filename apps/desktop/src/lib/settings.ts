@@ -20,6 +20,8 @@ export interface Settings {
   startTab: string;
   /** Header/account refresh, seconds. */
   refreshSecs: number;
+  /** Show the helper in the bottom-right corner. */
+  helper: boolean;
 }
 
 export const DEFAULTS: Settings = {
@@ -31,6 +33,7 @@ export const DEFAULTS: Settings = {
   defaultAccount: "ensemble",
   startTab: "Monitor",
   refreshSecs: 5,
+  helper: true,
 };
 
 const KEY = "beefmaster.settings.v1";

@@ -1,12 +1,13 @@
-import { For, Match, Show, Switch, createEffect, createSignal, on, onCleanup, onMount } from "solid-js";
+import { For, Match, Show, Switch, createEffect, on, onCleanup, onMount } from "solid-js";
 import { Settings } from "./components/Settings";
 import { SchedulerPopup } from "./components/SchedulerPopup";
 import { Tooltips } from "./components/Tooltips";
+import { Helper } from "./components/Helper";
 import { WindowControls } from "./components/WindowControls";
 import { backendKind, inTauri, online } from "./lib/backend";
 import { settings } from "./lib/settings";
 import { pnlClass, signed, timeStr, usd } from "./lib/fmt";
-import { TABS, TAB_TIPS, type Tab, account, accountId, accounts, killOn, marketQuote, scheduler, setAccountId, setTab, startPolling, tab, toggleKill } from "./lib/store";
+import { TABS, TAB_TIPS, type Tab, account, accountId, accounts, killOn, marketQuote, popup, scheduler, setAccountId, setPopup, setTab, startPolling, tab, toggleKill } from "./lib/store";
 import { Agents } from "./tabs/Agents";
 import { Analyze } from "./tabs/Analyze";
 import { Backtest } from "./tabs/Backtest";
@@ -21,14 +22,12 @@ import { Research } from "./tabs/Research";
 import { Trade } from "./tabs/Trade";
 
 export function App() {
-  const [showSettings, setShowSettings] = createSignal(false);
-  const [showSched, setShowSched] = createSignal(false);
   const framed = inTauri();
   onMount(() => {
     const s = settings();
     setAccountId(s.defaultAccount);
     if ((TABS as readonly string[]).includes(s.startTab)) setTab(s.startTab as Tab);
-    const onKey = (e: KeyboardEvent) => { if (e.ctrlKey && e.key === ",") { e.preventDefault(); setShowSettings((v) => !v); } };
+    const onKey = (e: KeyboardEvent) => { if (e.ctrlKey && e.key === ",") { e.preventDefault(); setPopup(popup() === "settings" ? null : "settings"); } };
     window.addEventListener("keydown", onKey);
     onCleanup(() => window.removeEventListener("keydown", onKey));
   });
@@ -54,9 +53,9 @@ export function App() {
         <div class="stat" data-tauri-drag-region data-tip="Change in equity since today's open"><span data-tauri-drag-region>Day P&L</span><b data-testid="day-pnl" class={pnlClass(day())}>{account() ? signed(day()) : "—"}</b></div>
         <div class="stat" data-tauri-drag-region data-tip="Paper cash not tied up in positions or collateral"><span data-tauri-drag-region>Cash</span><b>{account() ? usd(account()!.cash, 0) : "—"}</b></div>
         <div class="grow" data-tauri-drag-region />
-        <button class="sched" data-testid="scheduler-status" classList={{ on: !!scheduler()?.enabled, open: showSched() }} data-tip="Feed scheduler: how often news, quotes and agent cycles come in" onClick={() => setShowSched((v) => !v)}>{sched()} ▾</button>
-        <Show when={showSched()}><SchedulerPopup onClose={() => setShowSched(false)} /></Show>
-        <button class="icon-btn" title="Settings (Ctrl+,)" data-testid="open-settings" onClick={() => setShowSettings(true)}>
+        <button class="sched" data-testid="scheduler-status" classList={{ on: !!scheduler()?.enabled, open: popup() === "scheduler" }} data-tip="Feed scheduler: how often news, quotes and agent cycles come in" onClick={() => setPopup(popup() === "scheduler" ? null : "scheduler")}>{sched()} ▾</button>
+        <Show when={popup() === "scheduler"}><SchedulerPopup onClose={() => setPopup(null)} /></Show>
+        <button class="icon-btn" title="Settings (Ctrl+,)" data-testid="open-settings" onClick={() => setPopup("settings")}>
           <svg viewBox="0 0 14 14"><circle cx="7" cy="7" r="2" /><path d="M7 1v2M7 11v2M1 7h2M11 7h2M2.8 2.8l1.4 1.4M9.8 9.8l1.4 1.4M2.8 11.2l1.4-1.4M9.8 4.2l1.4-1.4" /></svg>
         </button>
         <button class="kill" data-tip="Halts all new paper orders until released" classList={{ engaged: killOn() }} data-testid="kill-switch" disabled={online() === false} onClick={() => void toggleKill()}>
@@ -95,7 +94,8 @@ export function App() {
         <span class="grow" />
         <span>{timeStr(Date.now())}</span>
       </footer>
-      <Show when={showSettings()}><Settings onClose={() => setShowSettings(false)} /></Show>
+      <Show when={popup() === "settings"}><Settings onClose={() => setPopup(null)} /></Show>
+      <Show when={settings().helper}><Helper /></Show>
       <Tooltips />
     </div>
   );

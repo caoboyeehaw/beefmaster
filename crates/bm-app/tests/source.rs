@@ -203,3 +203,53 @@ fn agent_chat_sends_account_context_and_keeps_the_thread() {
         .unwrap();
     assert!(cleared["messages"].as_array().unwrap().is_empty());
 }
+
+#[test]
+fn helper_defaults_to_sonnet_medium_and_sees_the_ui_snapshot() {
+    let mut app = AppService::open(&home().join("helper")).unwrap();
+    let runner = std::sync::Arc::new(EchoRunner(std::sync::Mutex::new(Vec::new())));
+    struct Shared(std::sync::Arc<EchoRunner>);
+    impl bm_agents::Runner for Shared {
+        fn run(&self, req: &bm_agents::TurnRequest) -> Result<bm_agents::TurnOutput, String> {
+            self.0.run(req)
+        }
+    }
+    app.set_chat_runner(Box::new(Shared(runner.clone())));
+    let s = app.dispatch("helper_settings", json!({})).unwrap();
+    assert_eq!(
+        (s["model"].as_str(), s["effort"].as_str()),
+        (Some("sonnet"), Some("medium"))
+    );
+    assert!(s["code_dir"].is_null());
+    let t = app
+        .dispatch(
+            "agent_chat_send",
+            json!({ "agent": "helper", "message": "Where do I set feed intervals?", "ui": "tab: News\nscheduler-status: Feed scheduler" }),
+        )
+        .unwrap();
+    assert_eq!(
+        (
+            t["name"].as_str(),
+            t["model"].as_str(),
+            t["can_edit"].as_bool()
+        ),
+        (Some("Claude"), Some("sonnet"), Some(false))
+    );
+    let prompt = runner.0.lock().unwrap()[0].clone();
+    assert!(prompt.contains("== UI SNAPSHOT ==\ntab: News") && prompt.contains("Paper accounts:"));
+    let bad = json!({ "settings": { "model": "gpt", "effort": "medium", "code_dir": null } });
+    assert!(app.dispatch("set_helper_settings", bad).is_err());
+    let missing = json!({ "settings": { "model": "opus", "effort": "high", "code_dir": "Z:/no/such/folder" } });
+    assert!(app.dispatch("set_helper_settings", missing).is_err());
+    let dir = home().join("helper-code");
+    std::fs::create_dir_all(&dir).unwrap();
+    let ok = json!({ "settings": { "model": "opus", "effort": "high", "code_dir": dir.to_string_lossy() } });
+    app.dispatch("set_helper_settings", ok).unwrap();
+    let t = app
+        .dispatch("agent_chat", json!({ "agent": "helper" }))
+        .unwrap();
+    assert_eq!(
+        (t["model"].as_str(), t["can_edit"].as_bool()),
+        (Some("opus"), Some(true))
+    );
+}

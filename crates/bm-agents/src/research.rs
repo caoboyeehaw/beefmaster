@@ -408,6 +408,7 @@ impl ResearchCrew {
             resume: None,
             model: Some(a.model.clone()),
             effort: Some(a.effort.clone()),
+            ..Default::default()
         };
         let res = self.runner.run(&req);
         let out = match res {
