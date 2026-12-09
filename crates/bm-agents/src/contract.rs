@@ -33,7 +33,7 @@ pub const CONTRACT_PROMPT: &str = r#"OUTPUT CONTRACT (strict). Reply with brief 
 Option leg instrument: {"kind":"option","symbol":"<OCC>","underlying":"SPY","right":"call|put","strike":600,"expiry":<unix seconds>}. side is "buy" or "sell"; qty is positive shares/contracts. Omit account and source. Any list may be empty. Paper trading only; a risk engine may reject orders. No spread = no naked short options."#;
 
 /// Last fenced block that parses as JSON.
-fn extract_json(text: &str) -> Option<Value> {
+pub(crate) fn extract_json(text: &str) -> Option<Value> {
     let mut found = None;
     let mut rest = text;
     while let Some(i) = rest.find("```") {

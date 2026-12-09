@@ -214,6 +214,7 @@ dependencies = [
  "bm-risk",
  "serde",
  "serde_json",
+ "ts-rs",
 ]
 
 [[package]]

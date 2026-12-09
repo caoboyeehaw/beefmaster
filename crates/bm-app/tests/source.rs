@@ -34,3 +34,33 @@ fn code_viewer_serves_strategy_source() {
         .unwrap_err();
     assert!(err.contains("unknown strategy"), "{err}");
 }
+
+#[test]
+fn connections_web_lists_every_link_without_secrets() {
+    let app = AppService::open(&home().join("conn")).unwrap();
+    let v = app.dispatch("connections", json!({})).unwrap();
+    let ids: Vec<&str> = v
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l["id"].as_str().unwrap())
+        .collect();
+    for want in [
+        "app",
+        "broker",
+        "database",
+        "alpaca",
+        "market_data",
+        "agents",
+        "scheduler",
+        "claude_cli",
+        "claude_account",
+    ] {
+        assert!(ids.contains(&want), "missing {want}: {ids:?}");
+    }
+    let text = v.to_string();
+    // An email has a word character right before '@' (npm's "@scope/pkg" does not).
+    let b = text.as_bytes();
+    let email = (1..b.len()).any(|i| b[i] == b'@' && b[i - 1].is_ascii_alphanumeric());
+    assert!(!email, "no account email in the web: {text}");
+}

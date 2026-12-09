@@ -489,6 +489,7 @@ fn agent_turn(
             prompt: full.clone(),
             system: system.clone(),
             resume: resume.clone(),
+            ..Default::default()
         };
         let t = runner.run(&req);
         match t {
@@ -535,6 +536,7 @@ fn rotate(runner: &dyn Runner, system: &str, st: &mut AgentState) {
             prompt: ask.into(),
             system: system.into(),
             resume: st.session_id.clone(),
+            ..Default::default()
         })
         .ok()
         .filter(|t| !t.is_error && !t.text.trim().is_empty())

@@ -1,4 +1,5 @@
 import { For, Show } from "solid-js";
+import { ConnectionsWeb } from "../components/ConnectionsWeb";
 import { call } from "../lib/backend";
 import { dateStr, instLabel, num, pnlClass, signed, timeStr, usd } from "../lib/fmt";
 import { createPoll } from "../lib/poll";
@@ -12,6 +13,7 @@ export function Monitor() {
 
   return (
     <div class="tab monitor" data-testid="view-monitor">
+      <ConnectionsWeb />
       <section class="pane" style={{ "grid-area": "accts" }}>
         <h3>Accounts</h3>
         <div class="acct-grid" data-testid="accounts-grid">

@@ -8,11 +8,21 @@
 mod blackboard;
 mod contract;
 mod crew;
+mod doc;
+mod pdf;
+mod research;
 mod runner;
+mod sheet;
 mod stream;
 
 pub use blackboard::Blackboard;
 pub use contract::{parse_reply, AgentPost, AgentReply, CONTRACT_PROMPT};
 pub use crew::{backtest_summary, Crew, CrewTools, CycleReport, CONTEXT_CAP, DEFAULT_DAILY_BUDGET};
+pub use doc::{valid_id, DocMetrics, DocSummary, Library, ResearchDoc};
+pub use research::{
+    AgentPatch, Limits, LogLine, ResearchAgent, ResearchCrew, ResearchTools, RoundStatus, EFFORTS,
+    MODELS,
+};
 pub use runner::{CliRunner, Runner, TurnRequest};
+pub use sheet::render_pdf;
 pub use stream::{parse_stream, TurnOutput, Usage};

@@ -1,0 +1,294 @@
+// Lab: the research crew (Opus lead + Sonnet researchers) and the Library of the strategy
+// performance sheets they publish. Research runs only when you press Run (it spends your
+// Claude subscription usage); it is backtest-only and never touches the broker.
+import { For, Show, createMemo, createSignal } from "solid-js";
+import { Md } from "../components/PostBody";
+import { LineChart } from "../components/SvgCharts";
+import { call } from "../lib/backend";
+import { compact, dateStr, num, pct, timeStr, usd } from "../lib/fmt";
+import { createPoll } from "../lib/poll";
+import type { DocMetrics, DocSummary, ResearchAgent, ResearchDoc, RoundStatus } from "../lib/types";
+
+const MODELS = ["opus", "sonnet", "haiku"];
+const EFFORTS = ["low", "medium", "high"];
+const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+type View = "crew" | "library";
+// Module-level so the open document survives switching tabs.
+const [view, setView] = createSignal<View>("crew");
+const [openDoc, setOpenDoc] = createSignal<string | null>(null);
+const showDoc = (id: string) => { setOpenDoc(id); setView("library"); };
+
+export function Lab() {
+  const agents = createPoll(() => call<ResearchAgent[]>("research_agents"), 3000);
+  const status = createPoll(() => call<RoundStatus>("research_status"), 1500);
+  const docs = createPoll(() => call<DocSummary[]>("research_docs"), 4000);
+  const nameOf = (id: string) => agents.data()?.find((a) => a.id === id)?.name ?? id;
+  return (
+    <div class="tab lab" data-testid="view-lab">
+      <div class="toolbar" data-testid="lab-subnav">
+        <div class="seg">
+          <button classList={{ on: view() === "crew" }} data-testid="lab-view-crew" onClick={() => setView("crew")}>Research agents</button>
+          <button classList={{ on: view() === "library" }} data-testid="lab-view-library" onClick={() => setView("library")}>Library ({docs.data()?.length ?? 0})</button>
+        </div>
+        <Show when={status.data()?.running}><span class="badge st-working">round running: {status.data()?.phase}</span></Show>
+      </div>
+      <Show when={view() === "crew"} fallback={<Library docs={docs.data() ?? []} error={docs.error()} nameOf={nameOf} />}>
+        <Crew agents={agents} status={status} docs={docs} nameOf={nameOf} />
+      </Show>
+    </div>
+  );
+}
+
+function Crew(props: {
+  agents: ReturnType<typeof createPoll<ResearchAgent[]>>;
+  status: ReturnType<typeof createPoll<RoundStatus>>;
+  docs: ReturnType<typeof createPoll<DocSummary[]>>;
+  nameOf: (id: string) => string;
+}) {
+  const [goal, setGoal] = createSignal("Find robust trend or mean-reversion strategies on liquid US ETFs and document how they compare with buy-and-hold.");
+  const [error, setError] = createSignal("");
+  const [starting, setStarting] = createSignal(false);
+  const st = () => props.status.data();
+  const running = () => starting() || !!st()?.running;
+  const lead = () => props.agents.data()?.find((a) => a.lead);
+
+  const run = async () => {
+    if (!goal().trim()) return;
+    setError(""); setStarting(true);
+    try { await call<RoundStatus>("run_research", { goal: goal() }); } catch (e) { setError(msg(e)); }
+    setStarting(false);
+    void props.agents.reload(); void props.status.reload(); void props.docs.reload();
+  };
+  const patch = async (id: string, p: { enabled?: boolean; model?: string; effort?: string }) => {
+    setError("");
+    try { await call<ResearchAgent[]>("set_research_agent", { id, ...p }); } catch (e) { setError(msg(e)); }
+    void props.agents.reload();
+  };
+  const log = () => [...(st()?.lines ?? [])].reverse();
+
+  return (
+    <>
+      <div class="lab-run">
+        <input data-testid="research-goal" placeholder="Research goal" value={goal()} onInput={(e) => setGoal(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === "Enter" && !running()) void run(); }} />
+        <button class="btn primary" data-testid="run-research" disabled={running() || !goal().trim() || lead()?.enabled === false} onClick={() => void run()}>{running() ? "Round running…" : "Run research"}</button>
+      </div>
+      <div class="lab-note">On demand only: a round spends your Claude subscription usage (about {compact(st()?.token_budget || 300_000)} tokens at most). Backtests only: these agents never trade and never see credentials.</div>
+      <Show when={error() || props.agents.error()}><div class="err">{error() || props.agents.error()}</div></Show>
+      <div class="cards" data-testid="research-agents">
+        <For each={props.agents.data() ?? []} fallback={<div class="empty">{props.agents.error() ? "research agents unavailable" : "loading research agents…"}</div>}>
+          {(a) => (
+            <article class="card ragent" classList={{ off: !a.enabled }} data-testid={`ragent-${a.id}`}>
+              <div class="card-h">
+                <span><b>{a.name}</b> <Show when={a.lead}><span class="badge lead">lead</span></Show></span>
+                <span class={`badge st-${a.status}`}>{a.status}</span>
+              </div>
+              <div class="dim">{a.role}</div>
+              <div class="ctl">
+                <label class="chk"><input type="checkbox" data-testid={`ragent-enabled-${a.id}`} checked={a.enabled} onChange={(e) => void patch(a.id, { enabled: e.currentTarget.checked })} />enabled</label>
+                <label>model
+                  <select data-testid={`ragent-model-${a.id}`} value={a.model} onChange={(e) => void patch(a.id, { model: e.currentTarget.value })}>
+                    <For each={MODELS}>{(m) => <option value={m} selected={m === a.model}>{m}</option>}</For>
+                  </select>
+                </label>
+                <label>effort
+                  <select data-testid={`ragent-effort-${a.id}`} value={a.effort} onChange={(e) => void patch(a.id, { effort: e.currentTarget.value })}>
+                    <For each={EFFORTS}>{(m) => <option value={m} selected={m === a.effort}>{m}</option>}</For>
+                  </select>
+                </label>
+              </div>
+              <Show when={a.last_error}><div class="errbox" data-testid={`ragent-error-${a.id}`}>{a.last_error}</div></Show>
+              <div class="last" title={a.last_message}>{a.last_message ? <Md text={a.last_message} /> : <span class="dim">no turns yet</span>}</div>
+              <div class="dim">{a.last_run_at ? `last turn ${timeStr(a.last_run_at * 1000)}` : "never ran"} · {compact(a.round_tokens)} tokens last round</div>
+            </article>
+          )}
+        </For>
+      </div>
+
+      <section class="pane lab-round" data-testid="research-round">
+        <h3>Round</h3>
+        <Show when={st()?.goal} fallback={<div class="empty">no round yet: set a goal and press Run research</div>}>
+          <div class="dim">{st()!.goal}</div>
+          <div class="meter-l"><span>{st()!.running ? `phase: ${st()!.phase}` : st()!.error ? "ended with an error" : "finished"}</span><span>{compact(st()!.tokens)} / {compact(st()!.token_budget)} tokens</span></div>
+          <div class="meter"><i classList={{ hot: st()!.tokens > st()!.token_budget * 0.8 }} style={{ width: `${Math.min(100, (st()!.tokens / (st()!.token_budget || 1)) * 100)}%` }} /></div>
+          <Show when={st()!.error}><div class="err" data-testid="round-error">{st()!.error}</div></Show>
+          <Show when={st()!.docs.length}>
+            <div class="row">
+              <span class="dim">published:</span>
+              <For each={st()!.docs}>{(id) => <button class="doc-link" data-testid={`round-doc-${id}`} onClick={() => showDoc(id)}>{props.docs.data()?.find((d) => d.id === id)?.title ?? id}</button>}</For>
+            </div>
+          </Show>
+          <div class="feed" data-testid="research-log">
+            <For each={log()}>
+              {(l) => (
+                <div class="rl-row">
+                  <span class="dim">{timeStr(l.at * 1000)}</span>
+                  <b>{props.nameOf(l.agent)}</b>
+                  <span class={`kind k-${l.kind}`}>{l.kind}</span>
+                  <span class="txt">{l.text}</span>
+                </div>
+              )}
+            </For>
+          </div>
+        </Show>
+      </section>
+    </>
+  );
+}
+
+type SortKey = "date" | "sharpe" | "cagr";
+
+function Library(props: { docs: DocSummary[]; error: string; nameOf: (id: string) => string }) {
+  const [agent, setAgent] = createSignal("all");
+  const [strategy, setStrategy] = createSignal("all");
+  const [sort, setSort] = createSignal<SortKey>("date");
+  const authors = createMemo(() => [...new Set(props.docs.map((d) => d.author))].sort());
+  const strategies = createMemo(() => [...new Map(props.docs.map((d) => [d.strategy, d.strategy_name])).entries()].sort((a, b) => a[1].localeCompare(b[1])));
+  const rows = createMemo(() => {
+    const k = sort();
+    return props.docs
+      .filter((d) => (agent() === "all" || d.author === agent()) && (strategy() === "all" || d.strategy === strategy()))
+      .sort((a, b) => (k === "date" ? b.created_at - a.created_at : k === "sharpe" ? b.sharpe - a.sharpe : b.cagr - a.cagr));
+  });
+  return (
+    <Show when={openDoc()} fallback={
+      <>
+        <div class="lab-filters">
+          <label>Agent
+            <select data-testid="lib-agent" value={agent()} onChange={(e) => setAgent(e.currentTarget.value)}>
+              <option value="all">all</option>
+              <For each={authors()}>{(a) => <option value={a}>{props.nameOf(a)}</option>}</For>
+            </select>
+          </label>
+          <label>Strategy
+            <select data-testid="lib-strategy" value={strategy()} onChange={(e) => setStrategy(e.currentTarget.value)}>
+              <option value="all">all</option>
+              <For each={strategies()}>{([id, name]) => <option value={id}>{name}</option>}</For>
+            </select>
+          </label>
+          <label>Sort by
+            <select data-testid="lib-sort" value={sort()} onChange={(e) => setSort(e.currentTarget.value as SortKey)}>
+              <option value="date">newest</option>
+              <option value="sharpe">Sharpe</option>
+              <option value="cagr">CAGR</option>
+            </select>
+          </label>
+          <span class="dim">{rows().length} of {props.docs.length} documents</span>
+        </div>
+        <Show when={props.error}><div class="err">{props.error}</div></Show>
+        <section class="pane">
+          <table class="grid" data-testid="library-list">
+            <thead><tr><th>Document</th><th>Author</th><th>Strategy</th><th>Symbols</th><th>Period</th><th class="r">CAGR</th><th class="r">B&amp;H CAGR</th><th class="r">Sharpe</th><th class="r">Max DD</th><th class="r">Trades</th><th>Date</th></tr></thead>
+            <tbody>
+              <For each={rows()} fallback={<tr><td colSpan={11} class="empty">no documents yet: run a research round on the Research agents view</td></tr>}>
+                {(d) => (
+                  <tr data-testid={`doc-row-${d.id}`}>
+                    <td><button class="doc-link" onClick={() => setOpenDoc(d.id)}>{d.title}</button></td>
+                    <td>{d.author_name}</td>
+                    <td>{d.strategy_name}</td>
+                    <td>{d.symbols.join(", ")}</td>
+                    <td>{d.start} to {d.end}</td>
+                    <td class="r" classList={{ up: d.cagr >= d.benchmark_cagr, down: d.cagr < d.benchmark_cagr }}>{pct(d.cagr, 1)}</td>
+                    <td class="r">{pct(d.benchmark_cagr, 1)}</td>
+                    <td class="r">{num(d.sharpe)}</td>
+                    <td class="r">-{pct(d.max_drawdown, 1)}</td>
+                    <td class="r">{d.trades}</td>
+                    <td>{dateStr(d.created_at)}</td>
+                  </tr>
+                )}
+              </For>
+            </tbody>
+          </table>
+        </section>
+      </>
+    }>
+      <Sheet id={openDoc()!} onBack={() => setOpenDoc(null)} />
+    </Show>
+  );
+}
+
+const METRIC_ROWS: [string, (m: DocMetrics) => string][] = [
+  ["CAGR", (m) => pct(m.cagr, 1)],
+  ["Total return", (m) => pct(m.total_return, 1)],
+  ["Sharpe", (m) => num(m.sharpe)],
+  ["Sortino", (m) => num(m.sortino)],
+  ["Max drawdown", (m) => `-${pct(m.max_drawdown, 1)}`],
+  ["Calmar", (m) => num(m.calmar)],
+  ["Volatility", (m) => pct(m.vol, 1)],
+  ["Trades", (m) => String(m.trades)],
+  ["Win rate", (m) => (m.win_rate == null ? "n/a" : pct(m.win_rate, 1))],
+];
+
+/** Save the PDF through a Blob download: works under the Tauri CSP (no inline viewer needed). */
+async function savePdf(id: string) {
+  const r = await call<{ name: string; base64: string }>("research_pdf", { id });
+  const bytes = Uint8Array.from(atob(r.base64), (c) => c.charCodeAt(0));
+  const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+  const a = document.createElement("a");
+  a.href = url; a.download = r.name;
+  document.body.append(a); a.click(); a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+function Sheet(props: { id: string; onBack: () => void }) {
+  const doc = createPoll(() => call<ResearchDoc>("research_doc", { id: props.id }), 600_000);
+  const [info, setInfo] = createSignal("");
+  const act = async (f: () => Promise<unknown>, ok: string) => {
+    setInfo("");
+    try { await f(); setInfo(ok); } catch (e) { setInfo(msg(e)); }
+  };
+  return (
+    <>
+      <div class="doc-bar">
+        <button class="btn" data-testid="doc-back" onClick={props.onBack}>Back to Library</button>
+        <button class="btn" data-testid="doc-open-pdf" onClick={() => void act(() => call("research_open_pdf", { id: props.id }), "opened in your PDF viewer")}>Open PDF</button>
+        <button class="btn" data-testid="doc-save-pdf" onClick={() => void act(() => savePdf(props.id), "PDF saved to your downloads")}>Save PDF</button>
+        <span class="pdf-msg" data-testid="pdf-msg">{info()}</span>
+      </div>
+      <Show when={doc.data()} fallback={<div class="empty">{doc.error() || "loading document…"}</div>}>
+        {(d) => {
+          const edge = () => d().metrics.cagr - d().benchmark_metrics.cagr;
+          const cols = () => {
+            const c: [string, DocMetrics][] = [["Strategy", d().metrics], [`Buy & hold ${d().benchmark_symbol}`, d().benchmark_metrics]];
+            if (d().is_metrics && d().oos_metrics) c.push(["In-sample", d().is_metrics!], ["Out-of-sample", d().oos_metrics!]);
+            return c;
+          };
+          const caveats = () => [...d().caveats, ...(d().synthetic_options ? ["Option legs are priced with a model (no free historical option chains), not historical quotes."] : [])];
+          return (
+            <article class="pane sheet" data-testid="doc-sheet">
+              <h2>{d().title}</h2>
+              <div class="meta">{d().author_name} ({d().author_model}) · {new Date(d().created_at * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC{d().review ? " · reviewed by the lead" : ""}</div>
+              <Show when={d().goal}><div class="meta">Round goal: {d().goal}</div></Show>
+              <h4>Setup</h4>
+              <div class="setup">
+                <span>Strategy</span><div>{d().strategy_name} ({d().strategy})</div>
+                <span>Symbols</span><div>{d().symbols.join(", ")}</div>
+                <span>Period</span><div>{d().start} to {d().end}</div>
+                <span>Parameters</span><div>{Object.entries(d().params).map(([k, v]) => `${k}=${v}`).join(", ") || "strategy defaults"}</div>
+              </div>
+              <h4>Performance vs buy-and-hold</h4>
+              <table class="grid" data-testid="doc-metrics">
+                <thead><tr><th>Metric</th><For each={cols()}>{(c) => <th class="r">{c[0]}</th>}</For></tr></thead>
+                <tbody>
+                  <For each={METRIC_ROWS}>{([label, f]) => <tr><td class="dim">{label}</td><For each={cols()}>{(c) => <td class="r">{f(c[1])}</td>}</For></tr>}</For>
+                </tbody>
+              </table>
+              <div class="edge-line" classList={{ up: edge() >= 0, down: edge() < 0 }}><b>{edge() >= 0 ? "Beats" : "Trails"} buy-and-hold by {Math.abs(edge() * 100).toFixed(1)} CAGR points</b></div>
+              <Show when={d().split_date}><div class="meta">In-sample / out-of-sample split at {d().split_date}: same parameters on both halves, not a refit walk-forward.</div></Show>
+              <h4>Equity curve</h4>
+              <LineChart testid="doc-chart" yfmt={(v) => usd(v, 0)} series={[
+                { name: "Strategy", color: "var(--coral)", xs: d().t, ys: d().equity },
+                ...(d().benchmark.length ? [{ name: "Buy & hold", color: "var(--dim)", dash: "4 3", xs: d().t, ys: d().benchmark }] : []),
+              ]} />
+              <div class="meta"><span style={{ color: "var(--coral)" }}>solid</span> strategy · <span>dashed</span> buy-and-hold {d().benchmark_symbol}</div>
+              <h4>Write-up</h4>
+              <div class="writeup"><Md text={d().writeup} /></div>
+              <Show when={d().review}><h4>Lead review</h4><div class="writeup"><Md text={d().review!} /></div></Show>
+              <Show when={caveats().length}><h4>Caveats</h4><ul><For each={caveats()}>{(c) => <li>{c}</li>}</For></ul></Show>
+            </article>
+          );
+        }}
+      </Show>
+    </>
+  );
+}

@@ -766,13 +766,16 @@ impl Sim<'_> {
             let t_years = ((e - t) as f64 / SECS_PER_YEAR).max(0.0);
             let mid = mid_price(l.right, spot, l.strike, t_years, atm, r);
             // Closing a long sells at the bid; closing a short buys at the ask.
-            let px = if l.qty > 0.0 {
-                (mid - self.half_spread(mid)).max(0.0)
+            cash += if l.qty > 0.0 {
+                let px = (mid - self.half_spread(mid)).max(0.0);
+                // A long leg whose bid is below the commission is left to lapse, not sold
+                // for less than nothing (that drove equity negative on cheap far-OTM options).
+                l.qty * c.units * (px * OPTION_MULTIPLIER - self.req.option_commission).max(0.0)
             } else {
-                mid + self.half_spread(mid)
+                let px = mid + self.half_spread(mid);
+                l.qty * px * OPTION_MULTIPLIER * c.units
+                    - l.qty.abs() * self.req.option_commission * c.units
             };
-            cash += l.qty * px * OPTION_MULTIPLIER * c.units
-                - l.qty.abs() * self.req.option_commission * c.units;
         }
         self.pf.cash += cash;
         self.record_combo(&c, t, c.entry_cash + cash, false);

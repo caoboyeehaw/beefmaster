@@ -1114,3 +1114,54 @@ fn diagonal_back_leg_is_sold_at_model_value_not_intrinsic() {
         100.0 * worst
     );
 }
+
+// ------------------------------------------------------------ aggressive (S62-S68)
+
+#[test]
+fn daily_momentum_holds_the_riser_not_the_faller() {
+    let up: Vec<f64> = (0..60).map(|k| 50.0 * 1.01f64.powi(k)).collect();
+    let down: Vec<f64> = (0..60).map(|k| 50.0 * 0.99f64.powi(k)).collect();
+    let mut data = one_symbol("UPP", path_bars(&up, 0.005));
+    data.insert("DWN".into(), path_bars(&down, 0.005));
+    let mut r = req("daily_momentum");
+    r.symbols = vec!["UPP".into(), "DWN".into()];
+    let res = run(&r, &data).unwrap();
+    assert!(res.trades.iter().all(|t| t.symbol == "UPP"));
+    assert!(
+        res.metrics.total_return > 0.3,
+        "{}",
+        res.metrics.total_return
+    );
+}
+
+#[test]
+fn all_in_far_otm_calls_never_drive_equity_negative() {
+    // Up-days to trigger entries, then a slow bleed that leaves every call worthless: closing
+    // thousands of near-zero contracts must not cost more in commission than they are worth.
+    let px: Vec<f64> = (0..200)
+        .map(|k| {
+            let k = k as f64;
+            if k < 40.0 {
+                40.0 + k * 0.2
+            } else {
+                48.0 - (k - 40.0) * 0.01 + if (k as i64) % 2 == 0 { 0.05 } else { 0.0 }
+            }
+        })
+        .collect();
+    let data = one_symbol("AAA", path_bars(&px, 0.002));
+    let mut r = req("momentum_calls");
+    r.symbols = vec!["AAA".into()];
+    r.benchmark = Some("AAA".into());
+    r.params = HashMap::from([
+        ("lookback".into(), 1.0),
+        ("sma".into(), 0.0),
+        ("delta".into(), 0.05),
+        ("dte".into(), 7.0),
+        ("risk_pct".into(), 1.0),
+        ("stop".into(), 1.0),
+        ("hold".into(), 3.0),
+    ]);
+    let res = run(&r, &data).unwrap();
+    assert!(res.metrics.trades > 0);
+    assert!(res.equity.iter().all(|e| *e >= 0.0), "equity went negative");
+}

@@ -87,7 +87,8 @@ struct Opts {
 const USAGE: &str =
     "usage: bm-lab [--universe index|tech|highrisk|biotech|highvol|assets|largecap|pairs|all[,..]] \
 [--out docs/lab] [--from 2000-01-01] [--strategies a,b] [--symbols A,B] [--threads N] \
-[--score sharpe|calmar|both] [--is-years 3] [--oos-years 1]";
+[--score sharpe|calmar|both] [--is-years 3] [--oos-years 1]
+       bm-lab target --help  (the 5%-a-day search)";
 
 fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
@@ -171,7 +172,7 @@ fn basket_only(u: &str) -> bool {
     matches!(u, "assets" | "pairs" | "largecap")
 }
 
-fn cache_dir() -> PathBuf {
+pub(crate) fn cache_dir() -> PathBuf {
     match std::env::var("BEEFMASTER_HOME") {
         Ok(h) => Path::new(&h).join("cache"),
         Err(_) => PathBuf::from(".beefmaster/cache"),
@@ -179,7 +180,7 @@ fn cache_dir() -> PathBuf {
 }
 
 /// Mean close x volume over the last `ADV_DAYS` sessions.
-fn adv(bars: &[Bar]) -> f64 {
+pub(crate) fn adv(bars: &[Bar]) -> f64 {
     let tail = &bars[bars.len().saturating_sub(ADV_DAYS)..];
     if tail.is_empty() {
         return 0.0;
@@ -187,7 +188,7 @@ fn adv(bars: &[Bar]) -> f64 {
     tail.iter().map(|b| b.close * b.volume).sum::<f64>() / tail.len() as f64
 }
 
-fn fetch(y: &Yahoo, sym: &str, from: i64, to: i64) -> Result<Vec<Bar>, String> {
+pub(crate) fn fetch(y: &Yahoo, sym: &str, from: i64, to: i64) -> Result<Vec<Bar>, String> {
     let mut last = String::new();
     for attempt in 0..3 {
         match y.history(sym, from, to, "1d") {
@@ -313,12 +314,17 @@ fn run_jobs(
     v
 }
 
-fn write(path: &Path, text: &str) -> Result<(), String> {
+pub(crate) fn write(path: &Path, text: &str) -> Result<(), String> {
     std::fs::write(path, text).map_err(|e| format!("write {}: {e}", path.display()))
 }
 
 pub fn main(args: Vec<String>) -> i32 {
-    match real_main(&args) {
+    let res = if args.first().is_some_and(|a| a == "target") {
+        crate::target::main(&args[1..])
+    } else {
+        real_main(&args)
+    };
+    match res {
         Ok(()) => 0,
         Err(e) => {
             if e.is_empty() {

@@ -6,7 +6,7 @@
 //
 // First run on a new machine: `pnpm exec playwright install chromium`.
 // Env: BASE_URL (default http://localhost:1420), OUT (default docs/screenshots),
-//      CHROMIUM_PATH (use an existing Chromium), RUN_CYCLE=1 (run one agent cycle first;
+//      API_PORT (bm-server port when 1421 is taken), CHROMIUM_PATH (use an existing Chromium), RUN_CYCLE=1 (run one agent cycle first;
 //      needs the `claude` CLI and spends tokens).
 // Fails (exit 1) on page errors / console errors or when an expected element never appears.
 import { mkdirSync } from "node:fs";
@@ -25,6 +25,10 @@ const page = await browser.newPage({ viewport: { width: 1600, height: 1000 }, de
 const errors = [];
 page.on("pageerror", (e) => errors.push(String(e)));
 page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+// API_PORT=1422: talk to a bm-server on another port (the UI always calls 1421, which the CSP allows).
+if (process.env.API_PORT) {
+  await page.route("http://127.0.0.1:1421/**", (r) => r.continue({ url: r.request().url().replace(":1421", `:${process.env.API_PORT}`) }));
+}
 let failed = false;
 const fail = (msg) => {
   console.error("FAIL:", msg);
@@ -158,6 +162,40 @@ const tabs = {
     }
     await page.waitForTimeout(2500); // let the Clawds walk to their spots
   },
+  lab: async () => {
+    // Research agents: 5 cards, 3 enabled by default (lead Opus/medium, researchers Sonnet/high).
+    await must(T("research-agents") + " article");
+    const n = await page.locator(T("research-agents") + " article").count();
+    if (n !== 5) fail(`lab: expected 5 research agent cards, got ${n}`);
+    await page.waitForTimeout(500);
+    await shot("lab-crew");
+    // Library: needs at least one document (run a research round first, see README).
+    await page.click(T("lab-view-library"));
+    const rows = T("library-list") + ' tbody tr[data-testid^="doc-row-"]';
+    await page.waitForSelector(rows, { timeout: 8000 }).catch(() => {});
+    if (!(await page.locator(rows).count())) {
+      console.warn("warn: Library is empty (run a research round to fill it)");
+    } else {
+      await shot("lab-library");
+      await page.locator(rows + " button.doc-link").first().click();
+      await must(T("doc-sheet"));
+      await must(T("doc-chart") + " polyline");
+      await page.waitForTimeout(300);
+      await shot("lab-document");
+      await page.locator(T("doc-sheet") + " .writeup").first().scrollIntoViewIfNeeded();
+      await page.waitForTimeout(200);
+      await shot("lab-document-writeup");
+      // Save PDF goes through a Blob download, which must work under the Tauri CSP.
+      const [dl] = await Promise.all([page.waitForEvent("download", { timeout: 15000 }), page.click(T("doc-save-pdf"))]);
+      const path = await dl.path();
+      const { readFileSync } = await import("node:fs");
+      const head = readFileSync(path).subarray(0, 8).toString("latin1");
+      if (!dl.suggestedFilename().endsWith(".pdf") || !head.startsWith("%PDF-")) fail(`lab: bad PDF download ${dl.suggestedFilename()} ${head}`);
+      else console.log("PDF download ok:", dl.suggestedFilename());
+      await page.click(T("doc-back"));
+    }
+    await page.click(T("lab-view-crew"));
+  },
   education: async () => {
     await must(T("edu-cards") + " article");
     const n = await page.locator(T("edu-cards") + " article").count();
@@ -233,13 +271,26 @@ await shot("settings");
 console.log("captured settings");
 await page.click(T("set-theme-light"));
 await page.click(T("settings-close"));
-for (const name of ["monitor", "trade", "analyze", "charts", "agents", "code"]) {
+for (const name of ["monitor", "trade", "analyze", "charts", "agents", "lab", "code"]) {
   await page.click(T(`tab-${name}`));
   await must(T(`tab-${name}`) + ".active");
   await page.waitForTimeout(name === "agents" ? 2500 : name === "charts" ? 1500 : 800);
   await shot(`${name}-light`);
   console.log("captured", `${name}-light`);
 }
+// Lab document in light theme: the sheet and its chart must follow the theme.
+await page.click(T("tab-lab"));
+await page.click(T("lab-view-library"));
+await page.waitForSelector(T("library-list") + ' tbody tr[data-testid^="doc-row-"]', { timeout: 8000 }).catch(() => {});
+if (await page.locator(T("library-list") + ' tbody tr[data-testid^="doc-row-"]').count()) {
+  await page.locator(T("library-list") + " button.doc-link").first().click();
+  await must(T("doc-chart") + " polyline");
+  await page.waitForTimeout(300);
+  await shot("lab-document-light");
+  console.log("captured lab-document-light");
+  await page.click(T("doc-back"));
+}
+await page.click(T("lab-view-crew"));
 // Education in light theme: the 3D canvas must re-read its colors.
 await page.click(T("tab-education"));
 await must(T("edu-home"));

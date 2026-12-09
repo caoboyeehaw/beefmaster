@@ -12,7 +12,7 @@ fn one_real_haiku_turn() {
         .run(&TurnRequest {
             prompt: "Reply with exactly one word: pong".into(),
             system: "You are a terse test agent. Answer in plain text.".into(),
-            resume: None,
+            ..Default::default()
         })
         .expect("spawn claude");
     println!("{t:#?}");

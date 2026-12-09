@@ -50,6 +50,31 @@ pub const HIGHVOL_POOL: &[&str] = &[
 ];
 
 pub const HIGHVOL_N: usize = 15;
+
+/// Liquid 3x index and sector ETFs for the 5%-a-day search (`bm-lab target`). They fall in
+/// the large-cap cost tier (3 bps, 4% option half-spread): a cent wide, but they move 3x.
+pub const LEVERED_INDEX: &[&str] = &[
+    "TQQQ", "SOXL", "UPRO", "SPXL", "TNA", "TECL", "LABU", "FAS", "NUGT",
+];
+/// 2x single-stock and bitcoin ETFs: wider spreads, shorter histories.
+pub const LEVERED_SINGLE: &[&str] = &["BITX", "NVDL", "TSLL", "CONL", "MSTU"];
+/// (signal, leveraged ETF) pairs for `levered_trend`.
+pub const LEVERED_PAIRS: &[(&str, &str)] = &[
+    ("QQQ", "TQQQ"),
+    ("SPY", "UPRO"),
+    ("SMH", "SOXL"),
+    ("IWM", "TNA"),
+    ("XLK", "TECL"),
+    ("XBI", "LABU"),
+    ("IBIT", "BITX"),
+    ("NVDA", "NVDL"),
+    ("TSLA", "TSLL"),
+    ("COIN", "CONL"),
+    ("MSTR", "MSTU"),
+];
+/// Number of "movers" picked for the target search: the most volatile liquid names of
+/// `HIGHVOL_POOL`, `HIGHRISK` and `BIOTECH`, ranked on data before the evaluated period.
+pub const MOVERS_N: usize = 12;
 /// Sessions averaged for the dollar-volume ranking.
 pub const ADV_DAYS: usize = 60;
 
@@ -73,7 +98,8 @@ const LIQUID_ETFS: &[&str] = &[
 ];
 const WIDE_NAMES: &[&str] = &[
     "COIN", "MSTR", "PLTR", "SMCI", "MARA", "RIOT", "SOFI", "RIVN", "UPST", "AFRM", "MRNA", "CRSP",
-    "NVAX", "SRPT", "BNTX", "NIO", "LCID", "GME", "HOOD", "ARM", "SNAP", "AAL", "CCL",
+    "NVAX", "SRPT", "BNTX", "NIO", "LCID", "GME", "HOOD", "ARM", "SNAP", "AAL", "CCL", "BITX",
+    "NVDL", "TSLL", "CONL", "MSTU",
 ];
 
 /// Liquid ETFs 2 bps / 2.5% option half-spread; speculative or small-cap names 10 bps / 8%;

@@ -116,3 +116,32 @@ export interface TicketLeg {
   iv: number;
   symbol: string; // OCC or ticker
 }
+
+// bm-agents research crew (mirrors ./bindings, with u64/i64 as number)
+export interface ResearchAgent {
+  id: string; name: string; role: string; lead: boolean; enabled: boolean;
+  model: string; effort: string; status: string; last_message: string; last_error: string;
+  last_run_at: number | null; round_tokens: number;
+}
+export interface ResearchLogLine { at: number; agent: string; kind: string; text: string }
+export interface RoundStatus {
+  running: boolean; goal: string; phase: string; started_at: number | null; finished_at: number | null;
+  lines: ResearchLogLine[]; docs: string[]; error: string | null; tokens: number; token_budget: number;
+}
+export interface DocMetrics {
+  total_return: number; cagr: number; vol: number; sharpe: number; sortino: number; max_drawdown: number;
+  calmar: number; win_rate: number | null; profit_factor: number | null; exposure: number; trades: number;
+}
+export interface DocSummary {
+  id: string; title: string; author: string; author_name: string; created_at: number;
+  strategy: string; strategy_name: string; symbols: string[]; start: string; end: string;
+  cagr: number; benchmark_cagr: number; sharpe: number; max_drawdown: number; trades: number;
+}
+export interface ResearchDoc {
+  id: string; title: string; author: string; author_name: string; author_model: string; created_at: number;
+  goal: string; strategy: string; strategy_name: string; params: Record<string, number>; symbols: string[];
+  benchmark_symbol: string; start: string; end: string; metrics: DocMetrics; benchmark_metrics: DocMetrics;
+  is_metrics: DocMetrics | null; oos_metrics: DocMetrics | null; split_date: string | null;
+  t: number[]; equity: number[]; benchmark: number[]; writeup: string; caveats: string[];
+  review: string | null; synthetic_options: boolean;
+}

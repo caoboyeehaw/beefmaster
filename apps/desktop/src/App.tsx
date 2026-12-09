@@ -11,6 +11,7 @@ import { Backtest } from "./tabs/Backtest";
 import { Charts } from "./tabs/Charts";
 import { Code } from "./tabs/Code";
 import { Education } from "./tabs/Education";
+import { Lab } from "./tabs/Lab";
 import { Monitor } from "./tabs/Monitor";
 import { Research } from "./tabs/Research";
 import { Trade } from "./tabs/Trade";
@@ -74,6 +75,7 @@ export function App() {
           <Match when={tab() === "Backtest"}><Backtest /></Match>
           <Match when={tab() === "Research"}><Research /></Match>
           <Match when={tab() === "Agents"}><Agents /></Match>
+          <Match when={tab() === "Lab"}><Lab /></Match>
           <Match when={tab() === "Education"}><Education /></Match>
           <Match when={tab() === "Code"}><Code /></Match>
         </Switch>

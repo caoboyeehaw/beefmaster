@@ -117,6 +117,26 @@ never a panic. Cycle: researchers post ideas → requested backtests run via `Cr
 each agent proposes for its own account → agent-5 (risk-minded chair) proposes the ensemble
 order from votes.
 
+#### Research crew (`bm-agents::research`)
+```rust
+pub struct ResearchCrew { /* 5 ResearchAgent configs, Library, round log */ }
+impl ResearchCrew {
+    pub fn new(dir: PathBuf, claude_bin: String) -> Self;
+    pub fn agents(&self) -> Vec<ResearchAgent>;                       // enabled, model, effort, status
+    pub fn set_agent(&self, id: &str, p: AgentPatch) -> Result<Vec<ResearchAgent>, String>;
+    pub fn run_round(&self, goal: &str, tools: &dyn ResearchTools) -> Result<RoundStatus, String>;
+    pub fn status(&self) -> RoundStatus;                              // live log for the UI
+    pub fn library(&self) -> &Library;                                // JSON + PDF documents
+}
+pub trait ResearchTools: Sync { fn backtest(&self, req: &Value) -> Value; fn catalog(&self) -> Value; }
+```
+Defaults: lead Opus/medium, two researchers Sonnet/high, two more disabled. Round: lead plans ->
+researchers request backtests (structured json, bounded) -> app runs them -> researchers write
+findings -> lead reviews and publishes. On demand only; backtest-only (no broker, no credentials);
+per-turn `--model`/`--effort` via `TurnRequest`. Documents carry numbers from the backtest result and
+are rendered to PDF by `sheet.rs`/`pdf.rs`. App commands: `research_agents`, `set_research_agent`,
+`run_research`, `research_status`, `research_docs`, `research_doc`, `research_pdf`, `research_open_pdf`.
+
 ### bm-app
 `AppService::dispatch(cmd: &str, args: Value) -> Result<Value, String>` is the only API the UI
 uses. Commands: `accounts`, `orders`, `journal`, `submit_order`, `kill_switch`, `reset`,
@@ -132,4 +152,4 @@ Thinkorswim-style tabs: **Monitor** (accounts, positions, orders, journal, kill 
 **Trade** (quote, order ticket incl. verticals/iron condors), **Analyze** (option chain +
 calculator + risk-profile chart), **Charts** (candles + indicators), **Backtest** (run catalog
 strategies, equity vs benchmark, metrics), **Research** (strategy catalog), **Agents** (crew
-status, blackboard, small Hive panel). Flat, square, VS Code fonts, anthro-bit palette.
+status, blackboard, small Hive panel), **Lab** (research agents + Library of their performance sheets). Flat, square, VS Code fonts, anthro-bit palette.

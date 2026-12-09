@@ -35,6 +35,14 @@ Also notable: on the speculative names trend filters do help a little (`macd` MS
 cargo run --release -p bm-app --bin bm-lab -- --universe all
 ```
 
+5%-a-day search over the last six months (round four):
+
+```powershell
+cargo run --release -p bm-app --bin bm-lab -- target --window 126 --holdout 42 --target-daily 0.05
+```
+
+It takes about 20 seconds with a warm cache (9,614 backtests) and writes `docs/lab/target-5pct.md`, `target_configs.csv` and `target_wf.csv`.
+
 Single universe: `--universe tech` (also `index`, `highrisk`, `biotech`, `highvol`, `assets`; comma-separate for several). Other flags:
 
 | Flag | Default | Meaning |
@@ -256,6 +264,61 @@ An in-sample illustration on SPY only (2000 to 2026, one configuration per struc
 None of the eleven clears the bar for a catalog default change: none beats the current best (`vol_target`, 15-delta `cash_secured_put`) on a broad base, so all eleven keep their documented defaults and all are marked "do not give the agents". The most common walk-forward pick is in the last column of the table above, for anyone who wants a starting point. The only one with a defensible config:
 
 - `filtered_iron_condor` on SPY: 7-delta short strikes, wings 8% of spot, 30 DTE, close at 75% of the credit, no vol-rank floor or cap. In-sample fold Sharpe 1.35, out-of-sample 0.90 (stitched 0.67), 2.5% CAGR, 4.8% maximum drawdown, one symbol, 22 folds. The most common pick covered only 18% of folds, so treat the exact strikes as one of several similar settings.
+
+## Round four: the 5%-a-day target (S62-S68)
+
+Ask from the user: find a strategy that averages more than 5% a day over the last six months, trading as often as it likes, inside the app's rules (long stock and ETFs including leveraged ones, long calls and puts, no margin, no shorting, no naked options). Run with `bm-lab target` (rerun command below); the generated scoreboard is `docs/lab/target-5pct.md`, every config is in `docs/lab/target_configs.csv`, the walk-forward picks in `docs/lab/target_wf.csv`. Window of this run: 2026-06-10 to 2026-12-08.
+
+**Verdict: not proven, and not close.** No config chosen on search data averaged 5% a day out of sample, by arithmetic or geometric mean, on the holdout, the prior six months or walk-forward. Not one of 9,614 configs compounded at 5% a day in any period, the in-sample search included (best search-period geometric mean 2.74% a day, a 2-trade put lottery that then lost 99.97% in the prior period). The same verdict holds with a 21-day and a 63-day holdout (with 21 days, 8 put configs did compound above 5% over those 21 days; none was the search pick).
+
+**What "5% a day" means.** Compounded over 126 trading days it is 468x the money. Arithmetic and geometric means differ by about half the daily variance, so the two are reported separately everywhere: an all-in option strategy can average 7% a day arithmetically while losing 99.9%.
+
+**Method.** Seven new aggressive strategies in `crates/bm-backtest/src/strategies/aggressive.rs` plus two existing ones run per symbol:
+
+| Id | Idea | Configs |
+|---|---|---|
+| `daily_momentum` (S62) | Hold the top 1-3 names by 1-20 day return, re-ranked daily or weekly, optional SMA filter | 432 |
+| `daily_reversal` (S63) | Buy the biggest 1-5 day losers (3-20% drop), hold 1-5 days | 576 |
+| `breakout_runner` (S64) | New 5-55 day closing high on a strong day, trailing-low exit | 432 |
+| `gap_go` (S65) | Gap up that held, or gap down that recovered, hold 1-5 days | 144 |
+| `levered_trend` (S66) | 2x/3x ETF while its index trends, vol-targeted (Moreira & Muir) | 660 (11 pairs) |
+| † `momentum_calls` (S67) | Long call (0.15-0.5 delta, 7-30 DTE) on the strongest name, 10-100% of equity per trade | 5,832 |
+| † `breakdown_puts` (S68) | Long put on the weakest name below its SMA, same sizing | 576 |
+| † `long_straddle`, `rsi2` | Catalog strategies on each symbol | 936 |
+| buy-and-hold | Each symbol, for reference | 26 |
+
+Baskets: nine 3x index ETFs (TQQQ, SOXL, UPRO, SPXL, TNA, TECL, LABU, FAS, NUGT); twelve "movers" (the most volatile liquid names of the high-volume, high-risk and biotech pools, picked on data before the prior period: SRPT, MARA, RIOT, AMD, HOOD, INTC, UPST, RIVN, SOFI, CRSP, MSTR, COIN); and both plus five 2x single-stock ETFs (BITX, NVDL, TSLL, CONL, MSTU). Each config runs once from the start of the prior period with costs on (3x ETFs 3 bps, wide names 10 bps a side, options $0.65 a contract and a 4-8% half-spread), and its daily returns are cut into: search (first 84 days of the window, the only data selection sees), holdout (last 42 days), prior (the 126 days before the window) and walk-forward (pick on 63 days, trade the next 21, three folds). Kelly-style sizing is covered by the option `risk_pct` grid (10%, 30%, 100% of equity per trade); stock positions cannot exceed 1x without margin, so leverage comes from the ETFs and options only.
+
+**Results** (arith / geo mean per day):
+
+| Family | Search pick: search | holdout | prior | Walk-forward OOS |
+|---|---|---|---|---|
+| † `momentum_calls` | 7.15% / 1.75% | -2.82% / -3.61% | -4.60% / -5.65% | 1.16% / -6.16% (-98%) |
+| † `breakdown_puts` | 3.58% / 2.74% | 5.08% / 0.50% (DD 81%) | -2.83% / -6.14% | 1.85% / -1.87% |
+| `daily_momentum` | 1.17% / 1.02% | 0.04% / -0.35% | 0.70% / 0.44% | -0.21% / -0.36% |
+| `breakout_runner` | 1.11% / 0.78% | -1.37% / -1.58% | 0.02% / -0.09% | -0.81% / -0.93% |
+| `daily_reversal` | 1.08% / 0.69% | -0.61% / -1.30% | -0.29% / -0.50% | -1.25% / -1.60% |
+| `gap_go` | 0.87% / 0.76% | -2.00% / -2.19% | -0.03% / -0.14% | -1.10% / -1.35% |
+| `levered_trend` | 0.80% / 0.54% | -0.36% / -0.45% | -0.02% / -0.11% | -0.41% / -0.48% |
+| buy-and-hold (best search symbol) | 0.78% / 0.24% (MSTU) | -3.83% / -4.44% | -0.55% / -1.06% | -2.87% / -3.33% |
+
+Best honest numbers by measure:
+- **Arithmetic mean, out of sample**: † `breakdown_puts` (0.5-delta 7-DTE put on the weakest mover, whole account per trade), 5.08% a day on the 42-day holdout, but 0.50% compounded, an 81% drawdown, 5 trades, a p-value of 0.49 against "true mean above 5%" and -2.83% a day (-99.97%) on the prior period. One lucky put, not an edge.
+- **Geometric mean, out of sample**: the walk-forward that re-picks the best search Sharpe across all configs each fold (a breakout, then `rsi2` on FAS, then a gap-up rule, all on 3x ETFs): 0.30% a day, +20.8% over 63 days, 22% drawdown. The put strategy's own walk-forward re-pick made 0.23% a day with an 81% drawdown. On the prior period, `daily_momentum` (top 10-day 3x ETF) made 0.44% a day (+74%, 53% drawdown) but 0.04% arithmetic on the holdout.
+- **Sharpe**: `rsi2` on FAS, search Sharpe 4.06 (0.13% a day), holdout -1.87, prior 2.01 (0.10% a day).
+- **Deflated Sharpe** of every search pick: 0.000 (9,614 trials; the best per-day Sharpe expected from luck alone is 0.44, above every pick's 0.10-0.26).
+
+Why the ceiling exists:
+1. **Even perfect foresight barely clears it.** Holding, each day, whichever of the 26 symbols has the best next open-to-open move (after 10 bps a side) makes 8.9% a day. A real signal must pick the single best mover more than half the time to compound 5%; the best momentum rule here made 0.44% a day out of period.
+2. **Vol drag.** The geometric mean is roughly the arithmetic mean minus half the daily variance. A 3x ETF with a 5% daily sd gives up 0.125% a day; an all-in short-dated option position with a 30-90% daily sd gives up 5-40 points a day, so the account is ruined long before a high arithmetic mean can compound.
+3. **Costs.** Daily turnover on the wide names pays 20+ bps a round trip; a far-OTM option pays a 25%+ round-trip spread at the $0.025 minimum tick.
+4. **Option pricing.** The model charges realised vol x a premium, so long options are bought rich on average (Coval & Shumway find the same in real data). Every option number is synthetic; short-dated OTM P&L is the most model-sensitive.
+
+Two artifacts found and fixed or flagged on the way:
+- **Engine fix**: closing a long option worth less than its $0.65 commission used to sell it anyway, which on thousands of cheap contracts drove equity below zero (an all-in 7-DTE call position went from $25 to -$1,190). A long leg whose bid is below the commission now lapses at zero (`all_in_far_otm_calls_never_drive_equity_negative`). The effect on earlier rounds is limited to far-OTM long legs closed near zero.
+- **Flagged, not changed**: the "2,011% a day" prior-period maximum is one all-in 15-delta call config whose account was marked at $117 (a far-OTM call valued at a fraction of a cent by the model) the day before RIVN jumped, then $287,000. Real quotes have a one-cent tick, so the daily ratio is a model artifact; the config still lost 99.997% over the period. This is why the verdict requires a pick made on search data, and why geometric means are reported.
+
+Survivorship: the leveraged-ETF list is today's; movers are picked on past volatility and volume, but from today's ticker lists. Both bias the numbers up, which makes the negative verdict stronger.
 
 ## Results
 
@@ -825,7 +888,7 @@ Do not give the agents: `iron_condor`, `bull_put_spread`, `collar`, `protective_
 9. **Yahoo.** Keyless and unofficial; a symbol that fails would be listed in `data_gaps.csv` (none did this run). Volumes for ADRs and ETFs are as reported.
 10. **Short histories.** Folds for COIN, RIVN, SOFI, AFRM, UPST, PLTR, BNTX, MRNA are 3 to 5; `Folds` is in every table.
 
-**Not tested:** real option chains or IV history; intraday behaviour; multi-leg adjustment rules; delisted symbols; shorting (the engine is long-only); leveraged ETFs; assignment risk and dividends on short calls; portfolio-level combinations of strategies; transaction taxes.
+**Not tested:** real option chains or IV history; intraday behaviour; multi-leg adjustment rules; delisted symbols; shorting (the engine is long-only); leveraged ETFs beyond the six-month round-four search; assignment risk and dividends on short calls; portfolio-level combinations of strategies; transaction taxes.
 
 ## Files
 
@@ -836,6 +899,7 @@ Do not give the agents: `iron_condor`, `bull_put_spread`, `collar`, `protective_
 | `docs/lab/tables_<universe>.md`, `summary.md` | The generated tables used above (Sharpe- and Calmar-selected) |
 | `docs/lab/index_check.md` | Synthetic put-write vs the real Cboe PUT index |
 | `docs/lab/data_summary.csv`, `data_gaps.csv`, `highvol_selection.csv`, `skipped.csv` | Data coverage, failures, high-volume ranking, skipped jobs |
+| `docs/lab/target-5pct.md`, `target_configs.csv`, `target_wf.csv` | Round four: the 5%-a-day scoreboard, every config by period, walk-forward picks |
 | `crates/bm-lab/` | The library (grid, walk-forward, stats, reports); `crates/bm-app/src/bin/bm-lab.rs` is the thin binary |
 
 CSV columns: `oos_*` the walk-forward result, `bh_*` the benchmark over the same windows, `default_*` the catalog defaults over the same windows; stats are `total, cagr, vol, sharpe, sortino, maxdd, calmar`.

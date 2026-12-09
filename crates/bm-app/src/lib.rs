@@ -6,7 +6,9 @@
 //! an Alpaca *paper* account. No code path reaches real money.
 
 pub mod clock;
+pub mod connections;
 pub mod market;
+mod research;
 pub mod surface;
 
 use std::collections::HashMap;
@@ -60,10 +62,15 @@ pub struct AppService {
     yahoo: Yahoo,
     broker: Mutex<PaperBroker>,
     crew: Mutex<Crew>,
+    /// Research crew (Opus lead + Sonnet researchers): on demand only, backtest-only.
+    research: bm_agents::ResearchCrew,
     board_path: PathBuf,
     mirror: Mirror,
     limits: RiskLimits,
     sched: Mutex<Sched>,
+    home: PathBuf,
+    /// `claude auth status`, cached (unix secs, facts): spawning the CLI takes a second.
+    claude_auth: Mutex<Option<(i64, connections::ClaudeAuth)>>,
 }
 
 fn arg<T: for<'de> Deserialize<'de>>(args: &Value, key: &str) -> Result<T, String> {
@@ -102,6 +109,10 @@ impl AppService {
             yahoo: Yahoo::new(home.join("cache")),
             broker: Mutex::new(broker),
             crew: Mutex::new(crew),
+            research: bm_agents::ResearchCrew::new(
+                home.join("research"),
+                std::env::var("BEEFMASTER_CLAUDE").unwrap_or_else(|_| "claude".into()),
+            ),
             board_path,
             mirror: Mirror::from_env(),
             limits: RiskLimits::default(),
@@ -110,6 +121,8 @@ impl AppService {
                 agents,
                 ..Default::default()
             }),
+            home: home.to_path_buf(),
+            claude_auth: Mutex::new(None),
         })
     }
 
@@ -130,6 +143,7 @@ impl AppService {
         let a = &args;
         match cmd {
             "status" => Ok(self.status()),
+            "connections" => to_value(self.connections(a["refresh"].as_bool().unwrap_or(false))),
             "accounts" => to_value(self.broker().accounts()),
             "refresh_marks" => {
                 self.mark_all();
@@ -244,6 +258,11 @@ impl AppService {
                         .recent(limit.unwrap_or(100)),
                 )
             }
+            c if c.starts_with("research_")
+                || matches!(c, "set_research_agent" | "run_research") =>
+            {
+                self.research_dispatch(c, a)
+            }
             "run_cycle" => self.run_cycle(),
             "run_solo" => {
                 let agent: String = opt_arg(a, "agent")?.unwrap_or_else(|| "agent-1".into());
@@ -287,6 +306,182 @@ impl AppService {
             "mirror": if self.mirror.enabled() { "alpaca-paper" } else { "off (no APCA keys)" },
             "data": "Yahoo Finance (keyless, may be delayed)",
         })
+    }
+
+    /// The Monitor tab's connection web: what is plugged in, what is missing.
+    pub fn connections(&self, refresh: bool) -> Vec<connections::Link> {
+        use connections::{link, LinkState::*};
+        let t = now();
+        let auth = {
+            let cached = self
+                .claude_auth
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clone();
+            match cached {
+                Some((at, a)) if !refresh && t - at < 300 => a,
+                _ => {
+                    let bin =
+                        std::env::var("BEEFMASTER_CLAUDE").unwrap_or_else(|_| "claude".into());
+                    let a = connections::ClaudeAuth::probe(&bin);
+                    *self.claude_auth.lock().unwrap_or_else(|p| p.into_inner()) =
+                        Some((t, a.clone()));
+                    a
+                }
+            }
+        };
+        let kill = self.broker().kill_switch();
+        let n_accounts = self.broker().accounts().len();
+        let db = self.home.join("beefmaster.db");
+        let db_kb = std::fs::metadata(&db).map(|m| m.len() / 1024).unwrap_or(0);
+        // Market data is live if Yahoo answered recently (its cache files are fresh).
+        let newest_cache = std::fs::read_dir(self.home.join("cache"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| e.metadata().ok()?.modified().ok())
+            .max()
+            .and_then(|m| m.elapsed().ok())
+            .map(|d| d.as_secs());
+        let (sched_on, sched_err, last_cycle) = {
+            let s = self.sched();
+            (s.on, s.last_error.clone(), s.last_cycle)
+        };
+        let budget_out = self
+            .crew
+            .try_lock()
+            .map(|c| c.budget_exhausted())
+            .unwrap_or(false);
+
+        let mut out = vec![
+            link("app", "Beefmaster", "", Ok, "paper trading only", None),
+            if kill {
+                link(
+                    "broker",
+                    "Paper broker",
+                    "app",
+                    Warn,
+                    "kill switch ON: orders refused",
+                    Some("Turn the kill switch off in the top bar."),
+                )
+            } else {
+                link(
+                    "broker",
+                    "Paper broker",
+                    "app",
+                    Ok,
+                    format!("{n_accounts} paper accounts, risk checks on"),
+                    None,
+                )
+            },
+            link(
+                "database",
+                "Database",
+                "broker",
+                Ok,
+                format!("SQLite ledger, {db_kb} KB"),
+                None,
+            ),
+            if self.mirror.enabled() {
+                link(
+                    "alpaca",
+                    "Alpaca paper",
+                    "broker",
+                    Ok,
+                    "fills mirrored to Alpaca's paper host",
+                    None,
+                )
+            } else {
+                link(
+                    "alpaca",
+                    "Alpaca paper",
+                    "broker",
+                    Missing,
+                    "no APCA paper keys",
+                    Some("Optional: set APCA_API_KEY_ID and APCA_API_SECRET_KEY (paper keys) as user environment variables, then restart."),
+                )
+            },
+            match newest_cache {
+                Some(age) if age < 6 * 3600 => link(
+                    "market_data",
+                    "Market data",
+                    "app",
+                    Warn,
+                    "Yahoo Finance, delayed ~15 min",
+                    None,
+                ),
+                Some(_) => link(
+                    "market_data",
+                    "Market data",
+                    "app",
+                    Warn,
+                    "Yahoo cache is stale",
+                    Some("Check the internet connection; quotes refresh on the next poll."),
+                ),
+                None => link(
+                    "market_data",
+                    "Market data",
+                    "app",
+                    Missing,
+                    "no Yahoo data yet",
+                    Some("Check the internet connection."),
+                ),
+            },
+            if budget_out {
+                link(
+                    "agents",
+                    "Trading agents",
+                    "app",
+                    Warn,
+                    "daily token budget used up",
+                    Some("Waits for tomorrow's budget."),
+                )
+            } else {
+                link(
+                    "agents",
+                    "Trading agents",
+                    "app",
+                    Ok,
+                    "5 Haiku agents, proposals only",
+                    None,
+                )
+            },
+            match (sched_on, sched_err) {
+                (false, _) => link(
+                    "scheduler",
+                    "Scheduler",
+                    "agents",
+                    Off,
+                    "cycles off",
+                    Some("Turn the scheduler on in the top bar."),
+                ),
+                (true, Some(e)) => link(
+                    "scheduler",
+                    "Scheduler",
+                    "agents",
+                    Warn,
+                    format!("last cycle failed: {e}"),
+                    None,
+                ),
+                (true, None) => link(
+                    "scheduler",
+                    "Scheduler",
+                    "agents",
+                    Ok,
+                    match last_cycle {
+                        Some(c) => format!(
+                            "every {CYCLE_MINUTES} min in market hours, last {} min ago",
+                            (t - c) / 60
+                        ),
+                        None => format!("every {CYCLE_MINUTES} min in market hours"),
+                    },
+                    None,
+                ),
+            },
+        ];
+        out.push(self.research_link());
+        out.extend(auth.links());
+        out
     }
 
     /// Shape the UI's scheduler badge reads.

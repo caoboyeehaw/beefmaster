@@ -14,6 +14,10 @@ pub struct TurnRequest {
     /// Single-line role text for `--append-system-prompt`.
     pub system: String,
     pub resume: Option<String>,
+    /// Per-turn `--model` (`opus`/`sonnet`/`haiku`); `None` = the runner's default.
+    pub model: Option<String>,
+    /// Per-turn `--effort` (`low`/`medium`/`high`); `None` = the CLI default.
+    pub effort: Option<String>,
 }
 
 /// Runs one turn. The crew only talks to this trait, so tests inject a fake.
@@ -46,10 +50,11 @@ impl CliRunner {
     /// limits and `.cmd` shim quoting of multi-line text.
     /// Never `--bare` (it ignores the user's subscription login).
     pub fn args(&self, req: &TurnRequest) -> Vec<String> {
+        let model = req.model.as_deref().unwrap_or(&self.model);
         let mut a: Vec<String> = [
             "-p",
             "--model",
-            &self.model,
+            model,
             "--output-format",
             "stream-json",
             "--verbose",
@@ -61,6 +66,10 @@ impl CliRunner {
         ]
         .map(String::from)
         .to_vec();
+        if let Some(e) = req.effort.as_deref().filter(|e| !e.is_empty()) {
+            a.push("--effort".into());
+            a.push(e.to_string());
+        }
         if !req.system.is_empty() {
             a.push("--append-system-prompt".into());
             a.push(sanitize_arg(&req.system));
@@ -184,6 +193,7 @@ mod tests {
             prompt: "x".into(),
             system: "You are \"A\" & B\nline".into(),
             resume: Some("sid-1".into()),
+            ..Default::default()
         });
         assert_eq!(
             a,
@@ -204,6 +214,20 @@ mod tests {
                 "sid-1",
             ]
         );
+        assert!(!a.iter().any(|s| s == "--bare"));
+    }
+
+    #[test]
+    fn model_and_effort_per_turn() {
+        let a = runner().args(&TurnRequest {
+            model: Some("opus".into()),
+            effort: Some("medium".into()),
+            ..Default::default()
+        });
+        let at = |k: &str| a.iter().position(|s| s == k).unwrap();
+        assert_eq!(a[at("--model") + 1], "opus");
+        assert_eq!(a[at("--effort") + 1], "medium");
+        assert!(a.windows(2).any(|w| w == ["--tools", ""]));
         assert!(!a.iter().any(|s| s == "--bare"));
     }
 
@@ -252,7 +276,7 @@ mod tests {
             .run(&TurnRequest {
                 prompt: "hello".into(),
                 system: "role".into(),
-                resume: None,
+                ..Default::default()
             })
             .unwrap();
         assert!(!t.is_error);

@@ -1,5 +1,6 @@
 //! The strategy catalog. Each entry is a `Def`: a `StrategyInfo` plus a builder.
 
+mod aggressive;
 mod equity;
 mod options;
 mod rotation;
@@ -21,6 +22,7 @@ pub(crate) fn defs() -> Vec<Def> {
     d.extend(rotation::defs());
     d.extend(options::defs());
     d.extend(spreads::defs());
+    d.extend(aggressive::defs());
     d
 }
 
@@ -65,7 +67,7 @@ pub(crate) fn options_info(m: Meta, params: Vec<ParamSpec>) -> StrategyInfo {
     make_info(m, StrategyCategory::Options, params, &["SPY"], (1, 1))
 }
 
-fn make_info(
+pub(crate) fn make_info(
     m: Meta,
     category: StrategyCategory,
     params: Vec<ParamSpec>,

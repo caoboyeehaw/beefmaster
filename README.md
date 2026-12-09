@@ -70,6 +70,15 @@ dependency), so it works under the strict Tauri CSP and follows the dark/light t
 | **3D surface (dark)** | **3D surface, theta (dark)** | **3D surface (light)** |
 | ![](docs/screenshots/education-surface3d.png) | ![](docs/screenshots/education-surface3d-theta.png) | ![](docs/screenshots/education-surface3d-light.png) |
 
+### Connections
+
+The Monitor tab opens on a connection web: the app in the middle, then the paper broker, its
+SQLite ledger, the optional Alpaca paper mirror, Yahoo market data, the trading and research
+agents, the scheduler, the Claude CLI and your Claude login (plan and expiry; never keys or email).
+Green is linked, gold has a caveat, dashed red is missing; click a node for the fix.
+
+![Connection web](docs/screenshots/monitor-light.png)
+
 ### Strategy lab
 
 `bm-lab` grid-searches the backtest catalog walk-forward (tune in-sample, score only the next
@@ -84,6 +93,43 @@ synthetic prices, and today's tickers are survivors, so treat every number as op
 ```powershell
 cargo run --release -p bm-app --bin bm-lab -- --universe all
 ```
+
+Round four asked for strategies averaging more than 5% a day over the last 6 months (9,614
+configs: leveraged ETFs, top movers, short-dated long calls and puts, all-in sizing). None did out
+of sample, by arithmetic or compounded mean; the best honest walk-forward result compounded about
+0.3% a day. Scoreboard and reasons: [docs/lab/target-5pct.md](docs/lab/target-5pct.md).
+
+```powershell
+cargo run --release -p bm-app --bin bm-lab -- target --window 126 --holdout 42 --target-daily 0.05
+```
+
+### Research agents and the Library
+
+The **Lab** tab runs a second crew that only researches. Five agents in a hierarchy, each with an
+`enabled` switch, a model (`opus`/`sonnet`/`haiku`) and an effort (`low`/`medium`/`high`) you can
+change on its card. Defaults: the lead, Atlas, is **Opus + medium**; Quill and Sage are **Sonnet +
+high**; Rook and Ember are Sonnet + high but **disabled**, so three agents work.
+
+Press **Run research** with a goal: Atlas plans the round and assigns each enabled researcher a
+hypothesis; the researchers request backtests (catalog strategies, parameter overrides, at most 3
+each); the app runs them and adds a 70/30 in-sample / out-of-sample split; the researchers write
+findings; Atlas reviews and publishes at most 4 documents. A round is bounded (300K tokens, 600 s
+per turn) and runs **only on demand**, never on the scheduler, because it spends your Claude
+subscription usage. Agents get no tools (`--tools ""`), never touch the broker or credentials, and
+use your own logged-in `claude` CLI (`--model`, `--effort`, never `--bare`). A CLI error (for
+example a model your plan lacks) shows on that agent's card; switch its model and run again.
+
+Each document is a strategy performance sheet: setup, CAGR / Sharpe / Sortino / max drawdown /
+Calmar / trades / win rate against buy-and-hold of the traded symbol, in-sample vs out-of-sample,
+an equity-curve chart, the agent's write-up, the lead's review and caveats. The numbers come from the
+backtest result, never from the agent's prose. Sheets are stored as JSON plus a generated **PDF**
+(hand-written PDF writer, no dependency) under `<home>/research/docs/`; the **Library** view lists,
+filters (agent, strategy), sorts (newest, Sharpe, CAGR) and renders them in the app, with **Open PDF**
+(your OS viewer) and **Save PDF**. The split reuses the same parameters on both halves: it is not a
+refit walk-forward (that is what `bm-lab` does).
+
+![](docs/screenshots/lab-crew.png)
+![](docs/screenshots/lab-document.png)
 
 ## What it does
 
@@ -187,7 +233,7 @@ crates/bm-options   pricing, Greeks, IV, risk profile
 crates/bm-risk      deterministic risk rules
 crates/bm-broker    paper broker + SQLite journal
 crates/bm-backtest  engine, metrics, strategy catalog
-crates/bm-agents    claude CLI adapter, 5-agent crew, rotation, budget, blackboard
+crates/bm-agents    claude CLI adapter, 5-agent crew, research crew + PDF sheets, rotation, budget, blackboard
 crates/bm-alpaca    Venue trait, Alpaca paper adapter, parity mirror
 crates/bm-app       AppService (one JSON dispatch), scheduler, bm-server
 apps/desktop        Tauri shell (one `call` command) + SolidJS UI
