@@ -185,6 +185,7 @@ function WorldMap(props: { items: NewsItem[]; onItem: (i: NewsItem) => void }) {
               >
                 <span class="dim">{pp.item.source} · {ago(pp.item.published)}</span>
                 <b>{pp.item.title}</b>
+                <Severity value={pp.item.severity} />
               </button>
             </Show>
           );
@@ -245,6 +246,7 @@ function Story(props: { item: NewsItem; onBack: () => void }) {
         </For>
         <For each={i().tickers}>{(t) => <span class="chip tk">{t}</span>}</For>
         <span class="badge">{i().kind}</span>
+        <Severity value={i().severity} wide />
       </div>
       <div class="row">
         <button class="btn" onClick={() => void open()} data-testid="open-article" data-tip="Open the full article in your browser">Open article</button>
@@ -299,5 +301,17 @@ function MarketNews(props: { feed: NewsFeed | undefined; error: string; onItem: 
         <For each={list()}>{(i) => <Row item={i} onClick={() => props.onItem(i)} />}</For>
       </div>
     </aside>
+  );
+}
+
+/** Severity 0..10 as a bar from blue (routine) to red (critical). Scored by rules in the
+ *  backend (keywords, casualty counts, big moves, how many sources carry it), never a model. */
+function Severity(props: { value: number; wide?: boolean }) {
+  const v = () => Math.max(0, Math.min(10, props.value ?? 0));
+  return (
+    <span class="sev" classList={{ wide: !!props.wide }} style={{ "--sev": v() }} data-testid="severity" data-tip="Severity 0 to 10, scored automatically from the headline: conflict, disaster and casualty words, big market moves, and how many sources carry the story">
+      <span class="sev-track"><i style={{ width: `${Math.max(4, v() * 10)}%` }} /></span>
+      <span class="sev-n">{v()}</span>
+    </span>
   );
 }

@@ -56,6 +56,7 @@ const tabs = {
     await must(T("world-map") + " canvas");
     await must(T("market-news-rows") + " .news-row", 30000);
     await must(T("map-popup"), 15000);
+    await must(T("map-popup") + " " + T("severity"));
     // Clicking a country (the US) lists its reports; a pop-up opens the full story.
     const box = await page.locator(T("world-map")).boundingBox();
     const k = Math.min(box.width / 360, box.height / 142);

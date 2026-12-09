@@ -174,7 +174,7 @@ export interface StrategyAbout {
 }
 export interface NewsItem {
   id: string; title: string; summary: string; link: string; source: string; published: number;
-  kind: "markets" | "world" | string; tickers: string[]; countries: string[];
+  kind: "markets" | "world" | string; tickers: string[]; countries: string[]; severity: number;
 }
 export interface NewsFeed { items: NewsItem[]; fetched_at: number; errors: string[] }
 export interface FeedSetting {

@@ -36,7 +36,8 @@ export function Backtest() {
     const c = catalog();
     if (!c.length) return;
     const seed = backtestSeed();
-    if (seed && c.some((s) => s.id === seed)) { pick(seed); setBacktestSeed(null); }
+    // "Backtest this" from Research: pick the strategy and run it right away.
+    if (seed && c.some((s) => s.id === seed)) { pick(seed); setBacktestSeed(null); queueMicrotask(() => void run()); }
     else if (!sid()) pick(c[0].id);
   }));
 

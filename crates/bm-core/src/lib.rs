@@ -54,6 +54,9 @@ pub struct NewsItem {
     pub tickers: Vec<String>,
     /// ISO 3166-1 numeric codes of countries the headline names, e.g. "840".
     pub countries: Vec<String>,
+    /// 0 (routine) to 10 (critical), scored by rules from the text and how many sources
+    /// carry the story (`bm_data::news::severity`); no model involved.
+    pub severity: u8,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]

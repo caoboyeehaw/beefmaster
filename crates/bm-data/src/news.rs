@@ -132,6 +132,7 @@ pub fn merge(mut items: Vec<NewsItem>) -> Vec<NewsItem> {
         titles.insert(key);
         out.push(it);
     }
+    coverage_boost(&mut out);
     out
 }
 
@@ -155,6 +156,234 @@ fn item(
         kind: kind.into(),
         tickers,
         countries,
+        severity: 0,
+    }
+    .scored()
+}
+
+trait Scored {
+    fn scored(self) -> Self;
+}
+impl Scored for NewsItem {
+    fn scored(mut self) -> Self {
+        self.severity = severity(&self.title, &self.summary);
+        self
+    }
+}
+
+/// Keywords and their weight, matched case-insensitively as whole words; a trailing `*`
+/// matches any word starting with the stem ("invad*" covers invade, invaded, invading).
+const SEVERE: &[(&str, u8)] = &[
+    // 6: mass harm, war, systemic shock
+    ("nuclear", 6),
+    ("invasion", 6),
+    ("invad*", 6),
+    ("genocide", 6),
+    ("massacre", 6),
+    ("tsunami", 6),
+    ("earthquake*", 5),
+    ("coup", 6),
+    ("martial law", 6),
+    ("declares war", 6),
+    ("pandemic", 6),
+    ("market crash", 6),
+    ("bank run", 6),
+    ("sovereign default", 6),
+    ("assassinat*", 6),
+    // 5: lethal violence and disasters
+    ("killed", 5),
+    ("killing*", 5),
+    ("dead", 5),
+    ("death*", 5),
+    ("death toll", 5),
+    ("airstrike*", 5),
+    ("air strike", 5),
+    ("missile*", 5),
+    ("bombing*", 5),
+    ("terror*", 5),
+    ("hostage*", 5),
+    ("war", 5),
+    ("hurricane*", 5),
+    ("cyclone*", 5),
+    ("typhoon*", 5),
+    ("wildfire*", 4),
+    ("flood*", 4),
+    ("explosion*", 4),
+    // 4: escalation and acute financial stress
+    ("attack*", 4),
+    ("strike*", 4),
+    ("troop*", 4),
+    ("sanction*", 4),
+    ("emergenc*", 4),
+    ("evacuat*", 4),
+    ("collapse*", 4),
+    ("plunge*", 4),
+    ("crash*", 4),
+    ("default*", 4),
+    ("bankrupt*", 4),
+    ("recession*", 4),
+    ("shutdown", 4),
+    ("ceasefire*", 3),
+    ("clash*", 4),
+    ("outbreak*", 4),
+    ("blockade*", 4),
+    // 3: tension and policy shocks
+    ("crisis", 3),
+    ("conflict", 3),
+    ("tariff*", 3),
+    ("rate hike", 3),
+    ("rate cut", 3),
+    ("downgrade*", 3),
+    ("sell-off", 3),
+    ("selloff", 3),
+    ("tumble*", 3),
+    ("soar*", 2),
+    ("surge*", 2),
+    ("protest*", 3),
+    ("arrest*", 3),
+    ("inflation", 3),
+    ("layoff*", 3),
+    ("tension", 3),
+    ("warns", 2),
+    ("probe", 2),
+    ("investigat*", 2),
+    ("lawsuit", 2),
+    ("election*", 2),
+    ("fed ", 2),
+    ("central bank", 2),
+    // 1: ordinary market moves
+    ("fall*", 1),
+    ("drop*", 1),
+    ("slide*", 1),
+    ("rise*", 1),
+    ("jump*", 1),
+    ("volatil*", 1),
+    ("uncertain*", 1),
+];
+/// Advice, opinion and lifestyle pieces are rarely urgent.
+const CALM: &[&str] = &[
+    "retire",
+    "should i",
+    "how to",
+    "tips",
+    "best ",
+    "review",
+    "opinion",
+    "explained",
+    "what to know",
+    "here's",
+    "could be",
+    "personal finance",
+    "my ",
+    "i'm ",
+    "podcast",
+    "quiz",
+    "recipe",
+    "watch:",
+];
+
+/// Severity 0..=10 from the headline and summary alone (rules, no model): the strongest
+/// keyword sets the base, more distinct alarming keywords add to it, a large casualty count
+/// or a big percentage move adds more, and advice or opinion wording pulls it down.
+pub fn severity(title: &str, summary: &str) -> u8 {
+    let title_l = format!(" {} ", title.to_lowercase());
+    let text = format!("{title_l} {} ", summary.to_lowercase());
+    let at_word = |t: &str, k: &str| {
+        let (stem, prefix) = match k.strip_suffix('*') {
+            Some(s) => (s, true),
+            None => (k, false),
+        };
+        let b = t.as_bytes();
+        t.match_indices(stem).any(|(i, _)| {
+            let end = i + stem.len();
+            (i == 0 || !b[i - 1].is_ascii_alphanumeric())
+                && (prefix || end >= b.len() || !b[end].is_ascii_alphanumeric())
+        })
+    };
+    let mut weights: Vec<f64> = SEVERE
+        .iter()
+        .filter(|(k, _)| at_word(&text, k))
+        .map(|(k, w)| f64::from(*w) + if at_word(&title_l, k) { 0.5 } else { 0.0 })
+        .collect();
+    weights.sort_by(|a, b| b.total_cmp(a));
+    let mut score = weights.first().copied().unwrap_or(0.0)
+        + weights
+            .iter()
+            .skip(1)
+            .take(3)
+            .map(|w| w * 0.35)
+            .sum::<f64>();
+    // "dozens killed", "120 dead": numbers near casualty words.
+    let words: Vec<&str> = text
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    for (i, w) in words.iter().enumerate() {
+        let near = &words[i.saturating_sub(3)..(i + 4).min(words.len())];
+        let casualty = near
+            .iter()
+            .any(|x| ["killed", "dead", "deaths", "injured", "wounded", "missing"].contains(x));
+        if casualty {
+            if let Ok(n) = w.parse::<u32>() {
+                score += if n >= 100 {
+                    2.0
+                } else if n >= 10 {
+                    1.0
+                } else {
+                    0.0
+                };
+            } else if ["dozens", "hundreds", "thousands", "scores"].contains(w) {
+                score += 1.5;
+            }
+        }
+    }
+    // Large market moves: "down 7%", "plunges 12%".
+    let big_move = text
+        .split('%')
+        .filter_map(|s| s.rsplit(|c: char| !(c.is_ascii_digit() || c == '.')).next())
+        .filter_map(|n| n.parse::<f64>().ok())
+        .fold(0.0_f64, f64::max);
+    if big_move >= 10.0 && score >= 1.0 {
+        score += 1.5;
+    } else if big_move >= 5.0 && score >= 1.0 {
+        score += 0.75;
+    }
+    if CALM.iter().any(|k| title_l.contains(k)) || title.trim_end().ends_with('?') {
+        score -= 2.0;
+    }
+    score.round().clamp(0.0, 10.0) as u8
+}
+
+/// Stories many sources carry matter more: +1 for 2 or 3 other sources with a near-identical
+/// headline (3+ shared significant words), +2 for 4 or more.
+fn coverage_boost(items: &mut [NewsItem]) {
+    let sig: Vec<HashSet<String>> = items
+        .iter()
+        .map(|it| {
+            it.title
+                .to_lowercase()
+                .split(|c: char| !c.is_alphanumeric())
+                .filter(|w| w.len() > 4)
+                .map(str::to_string)
+                .collect()
+        })
+        .collect();
+    let boosts: Vec<u8> = (0..items.len())
+        .map(|i| {
+            let others: HashSet<&str> = (0..items.len())
+                .filter(|&j| j != i && sig[i].intersection(&sig[j]).count() >= 3)
+                .map(|j| items[j].source.as_str())
+                .filter(|s| *s != items[i].source)
+                .collect();
+            match others.len() {
+                0 => 0,
+                1..=3 => 1,
+                _ => 2,
+            }
+        })
+        .collect();
+    for (it, b) in items.iter_mut().zip(boosts) {
+        it.severity = (it.severity + b).min(10);
     }
 }
 
@@ -880,6 +1109,63 @@ mod tests {
         assert_eq!(v[1].published, rfc2822("Tue, 08 Dec 2026 20:00:00 GMT"));
         assert_eq!(v[1].countries, vec!["840"]);
         assert_eq!(v[0].id.len(), 16);
+    }
+
+    #[test]
+    fn severity_ranks_war_and_disasters_above_routine_and_advice() {
+        let war = severity("Missile strikes kill 120 as troops invade border city", "");
+        let quake = severity(
+            "Earthquake leaves dozens dead",
+            "Rescue teams search the rubble.",
+        );
+        let fed = severity("Fed signals rate hike as inflation persists", "");
+        let routine = severity("Apple shares rise after product event", "");
+        let advice = severity("I'm 68 and retired. Should I buy bonds?", "");
+        let plain = severity("Company opens new office", "");
+        assert!(war >= 9, "war {war}");
+        assert!(quake >= 7, "quake {quake}");
+        assert!((3..=6).contains(&fed), "fed {fed}");
+        assert!(routine <= 2, "routine {routine}");
+        assert_eq!((advice, plain), (0, 0));
+        assert!(war > quake && quake > fed && fed > routine);
+        // Word starts only: "warm" is not "war", "deadline" is not "dead".
+        assert_eq!(severity("Warm weather and a deadline", ""), 0);
+        // A big move adds to an alarming headline.
+        assert!(
+            severity("Stocks plunge 12% in market rout", "")
+                > severity("Stocks plunge in market rout", "")
+        );
+    }
+
+    #[test]
+    fn stories_carried_by_several_sources_score_higher() {
+        let a = |t: &str, src: &str, l: &str| {
+            item(t.into(), String::new(), l.into(), src, 1, "world", vec![])
+        };
+        let m = merge(vec![
+            a(
+                "Protesters clash with police outside parliament building",
+                "BBC World",
+                "https://b/1",
+            ),
+            a(
+                "Police clash with protesters outside parliament building again",
+                "Al Jazeera",
+                "https://a/1",
+            ),
+            a(
+                "Farmers gather near a regional office",
+                "CNBC",
+                "https://c/1",
+            ),
+        ]);
+        let solo = severity("Farmers gather near a regional office", "");
+        let bbc = m.iter().find(|x| x.source == "BBC World").unwrap();
+        assert_eq!(bbc.severity, severity(&bbc.title, "") + 1);
+        assert_eq!(
+            m.iter().find(|x| x.source == "CNBC").unwrap().severity,
+            solo
+        );
     }
 
     #[test]
