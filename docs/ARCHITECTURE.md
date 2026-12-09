@@ -14,6 +14,7 @@ crates/bm-options   BSM + American pricing, Greeks, IV solver, multi-leg payoff/
 crates/bm-risk      deterministic risk engine: pure functions, no I/O
 crates/bm-broker    paper broker: accounts, fills, positions, marks, SQLite journal
 crates/bm-backtest  event-driven backtester, metrics, strategy catalog
+crates/bm-chart     chart indicators (25 kinds) and symbol/range statistics, pure functions over Bar
 crates/bm-agents    `claude` CLI adapter, 5-agent crew, 50K context rotation, blackboard
 crates/bm-app       AppService: wires crates; JSON command dispatch; bin `bm-server` (HTTP)
 apps/desktop        Tauri shell (one `call` command → AppService::dispatch) + SolidJS UI
@@ -136,6 +137,16 @@ findings -> lead reviews and publishes. On demand only; backtest-only (no broker
 per-turn `--model`/`--effort` via `TurnRequest`. Documents carry numbers from the backtest result and
 are rendered to PDF by `sheet.rs`/`pdf.rs`. App commands: `research_agents`, `set_research_agent`,
 `run_research`, `research_status`, `research_docs`, `research_doc`, `research_pdf`, `research_open_pdf`.
+
+### bm-chart
+```rust
+pub fn catalog() -> Vec<IndicatorInfo>;                                   // kind, group, overlay?, params (default/min/max)
+pub fn compute_all(bars: &[Bar], specs: &[IndicatorSpec]) -> Vec<IndicatorResult>; // one slot per bar, None while warming up
+pub fn compute_stats(daily: &[Bar], bench: &[Bar], visible: &[Bar]) -> ChartStats; // 52w, vol, beta, returns, S/R, range Sharpe/DD
+```
+App commands: `chart_indicator_catalog`, `chart_indicators {bars, specs}`, `chart_stats {symbol, visible}`
+(daily history of the symbol and SPY come from `bm-data`). The Charts tab (`apps/desktop/src/charts`) is a
+canvas renderer of its own: panes, zoom/pan, drawing tools (saved per symbol in localStorage).
 
 ### bm-app
 `AppService::dispatch(cmd: &str, args: Value) -> Result<Value, String>` is the only API the UI

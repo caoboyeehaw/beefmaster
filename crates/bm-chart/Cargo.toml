@@ -1,0 +1,11 @@
+[package]
+name = "bm-chart"
+description = "Chart indicators (SMA .. Ichimoku, RSI .. MFI) and symbol/range statistics for the Charts tab."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+bm-core.workspace = true
+serde.workspace = true
+ts-rs.workspace = true
