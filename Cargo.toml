@@ -22,6 +22,7 @@ bm-options = { path = "crates/bm-options" }
 bm-risk = { path = "crates/bm-risk" }
 bm-broker = { path = "crates/bm-broker" }
 bm-backtest = { path = "crates/bm-backtest" }
+bm-blend = { path = "crates/bm-blend" }
 bm-agents = { path = "crates/bm-agents" }
 bm-app = { path = "crates/bm-app" }
 bm-alpaca = { path = "crates/bm-alpaca" }

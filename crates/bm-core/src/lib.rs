@@ -296,6 +296,8 @@ pub struct AgentInfo {
     pub colors: Vec<String>,
     /// Runs the ensemble vote into the ensemble pool.
     pub chair: bool,
+    /// Blend id the agent follows; empty = none.
+    pub blend: String,
     pub model: String,
     pub status: AgentStatus,
     /// Tokens in the current context window (cap 50_000, then rotate).

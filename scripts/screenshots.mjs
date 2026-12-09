@@ -105,6 +105,18 @@ const tabs = {
     await shot("pool-delete-confirm");
     await page.click(T("confirm-ok"));
     await page.waitForFunction(([sel, n]) => document.querySelectorAll(sel).length === n, [T("accounts-grid") + " .pool", before]);
+    // Pool mix: give a blend and a strategy a share; the agents keep the rest.
+    await page.click(T("pool-mix-agent-2"));
+    await must(T("mix-editor"));
+    await page.click(T("mix-add-blend"));
+    await page.click(T("mix-add-strategy"));
+    await must(T("mix-row-1"));
+    const left = await page.locator(T("mix-agents-pct")).textContent();
+    if (!left?.includes("60")) fail(`pool mix: expected agents 60%, got ${left}`);
+    await page.waitForTimeout(300);
+    await shot("pool-mix");
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(200);
     // Action limiter popup from the top bar.
     await page.click(T("limiter-status"));
     await must(T("limiter-popup") + " " + T("limit-order-pct"));
@@ -177,6 +189,22 @@ const tabs = {
     await must(T("connections-web"));
     await must(T("connections") + " .conn-item");
     await page.waitForTimeout(800);
+  },
+  blend: async () => {
+    await must(T("blend-trend-guard"));
+    await page.click(T("blend-dip-with-judgment"));
+    await must(T("blend-traces") + " .bl-trace", 30000);
+    await page.click(T("blend-backtest"));
+    await must(T("blend-bt-result") + " " + T("blend-equity") + " polyline", 60000);
+    if (await page.locator(T("blend-dirty")).count()) fail("blend: a freshly opened blend shows unsaved changes");
+    // A new node on the root makes the draft dirty.
+    await page.click(T("bl-add-root") + " button:nth-child(3)");
+    await must(T("blend-dirty"));
+    await page.waitForTimeout(400);
+    await shot("blend-edit");
+    await page.click(T("blend-trend-guard"));
+    await must(T("blend-traces") + " .bl-trace", 30000);
+    await page.waitForTimeout(400);
   },
   watchlist: async () => {
     await must(T("tile-AAPL"), 20000);
@@ -438,7 +466,7 @@ await shot("settings");
 console.log("captured settings");
 await page.click(T("set-theme-light"));
 await page.click(T("settings-close"));
-for (const name of ["news", "monitor", "trade", "analyze", "watchlist", "charts", "agents", "lab", "profiles", "research", "code", "system"]) {
+for (const name of ["news", "monitor", "trade", "analyze", "watchlist", "charts", "agents", "lab", "profiles", "research", "blend", "code", "system"]) {
   await page.click(T(`tab-${name}`));
   await must(T(`tab-${name}`) + ".active");
   await page.waitForTimeout(name === "agents" ? 2500 : name === "charts" ? 1500 : 800);

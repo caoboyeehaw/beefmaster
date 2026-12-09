@@ -15,6 +15,7 @@ bm-options.workspace = true
 bm-risk.workspace = true
 bm-broker.workspace = true
 bm-backtest.workspace = true
+bm-blend.workspace = true
 bm-agents.workspace = true
 bm-alpaca.workspace = true
 bm-lab = { path = "../bm-lab" }

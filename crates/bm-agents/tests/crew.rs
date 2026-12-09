@@ -309,3 +309,25 @@ fn backtest_post_is_a_readable_summary() {
     let err = backtest_summary(&req, &json!({"error": "no data"}));
     assert_eq!(err, "Backtest golden_cross [SPY] failed: no data");
 }
+
+#[test]
+fn an_agent_that_follows_a_blend_gets_it_in_its_prompt_and_others_do_not() {
+    let fake = std::sync::Arc::new(Fake::new(|_| {
+        r#"```json
+{"posts":[],"backtests":[],"orders":[]}
+```"#
+            .to_string()
+    }));
+    let mut crew = Crew::with_runner(dir("blend"), Box::new(Shared(fake.clone())));
+    let ctx = json!({"spy": 1, "blends": {"agent-1": "BLEND \"Trend guard\" on SPY.\n1. IF SMA(50) > SMA(200)"}});
+    crew.run_solo("agent-1", "Trade.", &ctx, &Tools);
+    crew.run_solo("agent-2", "Trade.", &ctx, &Tools);
+    let seen = fake.seen.lock().unwrap();
+    assert!(seen[0].prompt.contains("== YOUR BLEND =="));
+    assert!(seen[0].prompt.contains("1. IF SMA(50) > SMA(200)"));
+    assert!(!seen[1].prompt.contains("YOUR BLEND"));
+    assert!(
+        !seen[1].prompt.contains("Trend guard"),
+        "briefs leave the market context"
+    );
+}

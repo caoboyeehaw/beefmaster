@@ -4,7 +4,7 @@ import { For, Show, createMemo, createSignal, onCleanup, onMount } from "solid-j
 import { call } from "../lib/backend";
 import { speciesOf } from "../lib/animals";
 import { SPECIES } from "../lib/species";
-import { accounts, accountId } from "../lib/store";
+import { accounts, accountId, blends, loadBlends } from "../lib/store";
 import type { AgentInfo } from "../lib/types";
 import { AgentSprite } from "./AgentSprite";
 
@@ -19,6 +19,8 @@ export function AgentEditor(props: { agent?: AgentInfo; presets: RolePreset[]; o
   const [focus, setFocus] = createSignal(a?.focus ?? props.presets[0]?.focus ?? "");
   const [pool, setPool] = createSignal(a?.pool ?? accountId());
   const [chair, setChair] = createSignal(a?.chair ?? false);
+  const [blend, setBlend] = createSignal(a?.blend ?? "");
+  onMount(() => { if (!blends().length) void loadBlends(); });
   const [query, setQuery] = createSignal("");
   const [error, setError] = createSignal("");
   const sp = () => speciesOf("", animal());
@@ -29,7 +31,7 @@ export function AgentEditor(props: { agent?: AgentInfo; presets: RolePreset[]; o
   const pickAnimal = (id: string) => { setAnimal(id); setColors([]); if (!name().trim()) setName(speciesOf("", id).name); };
 
   const save = async () => {
-    const patch = { name: name(), animal: animal(), colors: colors(), role: role(), focus: focus(), pool: pool(), chair: chair() };
+    const patch = { name: name(), animal: animal(), colors: colors(), role: role(), focus: focus(), pool: pool(), chair: chair(), blend: blend() };
     try {
       if (a) await call("update_agent", { id: a.id, patch });
       else await call("add_agent", { agent: patch });
@@ -59,6 +61,12 @@ export function AgentEditor(props: { agent?: AgentInfo; presets: RolePreset[]; o
           <label>Pool
             <select value={pool()} onChange={(e) => setPool(e.currentTarget.value)} data-testid="agent-ed-pool">
               <For each={accounts()}>{(p) => <option value={p.id} selected={p.id === pool()}>{p.label}</option>}</For>
+            </select>
+          </label>
+          <label class="wide" data-tip="A blend is a behavior tree the agent walks every turn; build them in the Blend tab">Follows blend
+            <select value={blend()} onChange={(e) => setBlend(e.currentTarget.value)} data-testid="agent-ed-blend">
+              <option value="">none (own judgment)</option>
+              <For each={blends()}>{(b) => <option value={b.id} selected={b.id === blend()}>{b.name}</option>}</For>
             </select>
           </label>
           <label>Body color <span class="agent-ed-color"><input type="color" value={color(0)} onInput={(e) => setColor(0, e.currentTarget.value)} data-testid="agent-ed-body" /></span></label>

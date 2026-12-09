@@ -1,10 +1,11 @@
-import { For, Show, createSignal } from "solid-js";
+import { For, Show, createSignal, onMount } from "solid-js";
 import { AgentSprite } from "../components/AgentSprite";
 import { ask } from "../components/Confirm";
+import { MixEditor } from "../components/MixEditor";
 import { call } from "../lib/backend";
 import { dateStr, instLabel, num, pnlClass, signed, timeStr, usd } from "../lib/fmt";
 import { createPoll } from "../lib/poll";
-import { accountId, accounts, agents, poolLabel, refresh, setAccountId } from "../lib/store";
+import { accountId, accounts, agents, blends, catalog, loadBlends, loadCatalog, openBlend, poolLabel, poolMixes, refresh, setAccountId } from "../lib/store";
 import type { Account, JournalEntry, Order } from "../lib/types";
 
 export function Monitor() {
@@ -75,6 +76,8 @@ export function Monitor() {
 /** Pools of paper money side by side; each card lists the agents trading in it. */
 function Pools() {
   const [adding, setAdding] = createSignal(false);
+  const [mixing, setMixing] = createSignal<string | null>(null);
+  onMount(() => { void loadBlends(); if (!catalog().length) void loadCatalog(); });
   const [error, setError] = createSignal("");
   const run = async (f: () => Promise<unknown>) => {
     try { await f(); setError(""); await refresh(); } catch (e) { setError(String(e)); }
@@ -95,9 +98,10 @@ function Pools() {
       </h3>
       <Show when={error()}><div class="err">{error()}</div></Show>
       <Show when={adding()}><NewPool onDone={(f) => { setAdding(false); if (f) void run(f); }} /></Show>
+      <Show when={mixing()}>{(p) => <MixEditor pool={p()} onClose={() => setMixing(null)} />}</Show>
       <div class="pool-row" data-testid="accounts-grid">
         <For each={accounts()} fallback={<div class="empty">no pools</div>}>
-          {(a) => <PoolCard a={a} onDelete={() => void remove(a)} onRename={(label) => void run(() => call("rename_pool", { id: a.id, label }))} />}
+          {(a) => <PoolCard a={a} onMix={() => setMixing(a.id)} onDelete={() => void remove(a)} onRename={(label) => void run(() => call("rename_pool", { id: a.id, label }))} />}
         </For>
       </div>
     </section>
@@ -117,12 +121,15 @@ function NewPool(props: { onDone: (create?: () => Promise<unknown>) => void }) {
   );
 }
 
-function PoolCard(props: { a: Account; onDelete: () => void; onRename: (label: string) => void }) {
+function PoolCard(props: { a: Account; onMix: () => void; onDelete: () => void; onRename: (label: string) => void }) {
   const [editing, setEditing] = createSignal(false);
   const a = () => props.a;
   const day = () => a().equity - a().day_start_equity;
   const total = () => a().equity - a().starting_cash;
   const crew = () => agents().filter((g) => g.pool === a().id);
+  const mix = () => poolMixes().find((m) => m.pool === a().id);
+  const sleeveName = (kind: string, id: string) =>
+    (kind === "blend" ? blends().find((b) => b.id === id)?.name : catalog().find((s) => s.id === id)?.name) ?? id;
   const commit = (v: string) => { setEditing(false); if (v.trim() && v.trim() !== a().label) props.onRename(v.trim()); };
   return (
     <div class="acct pool" classList={{ sel: a().id === accountId() }} data-testid={`account-${a().id}`} onClick={() => setAccountId(a().id)}>
@@ -141,6 +148,19 @@ function PoolCard(props: { a: Account; onDelete: () => void; onRename: (label: s
       <div class="acct-eq">{usd(a().equity)}</div>
       <div class="acct-d"><span class={pnlClass(day())}>{signed(day())} day</span> <span class={`dim ${pnlClass(total())}`}>{signed(total())} total</span></div>
       <div class="acct-m dim">cash {usd(a().cash, 0)} · started {usd(a().starting_cash, 0)} · {a().positions.length} pos</div>
+      <div class="pool-mix" data-testid={`pool-mix-line-${a().id}`}>
+        <For each={mix()?.sleeves ?? []}>
+          {(s) => (
+            <span class="mix-chip" data-tip={`${s.kind === "blend" ? "Blend" : "Strategy"}: owns ${s.pct}% of this pool`}
+              onClick={(e) => { if (s.kind === "blend") { e.stopPropagation(); openBlend(s.id); } }}>
+              {sleeveName(s.kind, s.id)} <span class="mix-pct">{num(s.pct, 0)}%</span>
+            </span>
+          )}
+        </For>
+        <span class="mix-chip agents" data-tip="Share the pool's agents may trade">agents <span class="mix-pct">{num(mix()?.agents_pct ?? 100, 0)}%</span></span>
+        <div class="grow" />
+        <button class="btn mini" data-testid={`pool-mix-${a().id}`} data-tip="Give blends and strategies a share of this pool" onClick={(e) => { e.stopPropagation(); props.onMix(); }}>Mix</button>
+      </div>
       <div class="pool-crew">
         <For each={crew()} fallback={<span class="dim">no agents: assign some in Agents</span>}>
           {(g) => <span class="pool-agent" data-tip={`${g.name}, ${g.role}${g.chair ? " (chair: runs the ensemble vote)" : ""}`}><AgentSprite id={g.id} size={22} title={g.name} />{g.name}</span>}

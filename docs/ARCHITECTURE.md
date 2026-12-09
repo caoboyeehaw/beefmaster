@@ -14,6 +14,7 @@ crates/bm-options   BSM + American pricing, Greeks, IV solver, multi-leg payoff/
 crates/bm-risk      deterministic risk engine: pure functions, no I/O
 crates/bm-broker    paper broker: accounts, fills, positions, marks, SQLite journal
 crates/bm-backtest  event-driven backtester, metrics, strategy catalog
+crates/bm-blend     blends: behavior trees (IF / PROMPT / ACTION) agents follow; backtest adapter
 crates/bm-agents    `claude` CLI adapter, 5-agent crew, 50K context rotation, blackboard
 crates/bm-app       AppService: wires crates; JSON command dispatch; bin `bm-server` (HTTP)
 apps/desktop        Tauri shell (one `call` command → AppService::dispatch) + SolidJS UI
@@ -95,6 +96,26 @@ Event-driven over daily bars; signals at close of day *t* fill at open of *t+1*;
 "synthetic option prices". Metrics: total return, CAGR, vol, Sharpe, Sortino, max DD, Calmar,
 win rate, profit factor, exposure, trades. Always returns a buy-and-hold benchmark curve.
 Catalog: every strategy in `docs/RESEARCH.md` that is backtestable on daily bars.
+
+### bm-blend
+```rust
+pub struct Blend { id, name, description, symbols: Vec<String>, nodes: Vec<Node>, updated }
+pub enum Node { If { cond, then, otherwise }, Prompt { text, children }, Action { act, weight, note } }
+pub fn evaluate(nodes: &[Node], x: &Inputs, split: usize) -> Trace;   // path, decision, facts
+pub fn render(b: &Blend) -> String;                                     // numbered text for prompts
+pub fn backtest(b: &Blend, req: &BacktestRequest, data) -> Result<BacktestResult, String>;
+```
+Walked top to bottom per symbol; the first ACTION reached decides (BUY to a weight split across
+the symbols, SELL to flat, HOLD); a branch with no action falls through. Live, `bm-app` puts the
+rendered tree plus today's walk into the prompt of every agent that follows the blend
+(`ctx.blends[agent id]`); the agent applies judgment at PROMPT nodes. Backtests follow PROMPT
+branches as written and say so in the result notes.
+
+Pool mixes (`bm-app/src/blends.rs`, `<home>/pool_mix.json`): a pool gives blends and catalog
+stock strategies a percent share. `rebalance_pool` trades each share to its targets through
+`PaperBroker::submit` (sized inside the Action limiter's risk limits) and books the shares to
+that sleeve. Agent orders in the pool are held when they would put more than the agents' share
+(100% minus the sleeves) at risk or sell shares a sleeve owns.
 
 ### bm-agents
 ```rust

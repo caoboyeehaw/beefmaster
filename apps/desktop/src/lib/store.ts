@@ -1,8 +1,10 @@
 import { createSignal } from "solid-js";
 import { call, online } from "./backend";
 import type { Account, AgentInfo, Quote, SchedulerStatus, TicketLeg } from "./types";
+import type { Blend } from "./bindings/Blend";
+import type { PoolMix } from "./bindings/PoolMix";
 
-export const TABS = ["News", "Monitor", "Trade", "Analyze", "Watchlist", "Charts", "Backtest", "Research", "Agents", "Lab", "Profiles", "Education", "System", "Code"] as const;
+export const TABS = ["News", "Monitor", "Trade", "Analyze", "Watchlist", "Charts", "Backtest", "Research", "Blend", "Agents", "Lab", "Profiles", "Education", "System", "Code"] as const;
 export type Tab = (typeof TABS)[number];
 
 /** One-line explanation of each tab (hover bubble). */
@@ -15,6 +17,7 @@ export const TAB_TIPS: Record<Tab, string> = {
   Charts: "Price charts with indicators",
   Backtest: "Run any catalog strategy over history and compare it with buy-and-hold",
   Research: "The strategy catalog: what each one is, its sources, and what the lab found",
+  Blend: "Behavior trees (conditions, prompts, actions) that agents follow; backtest them and give them a share of a pool",
   Agents: "The Haiku trading agents (add, customize, assign to pools), their blackboard and the Hive",
   Lab: "Research crew and the Library of rated performance sheets",
   Profiles: "Every agent's profile: skills, track record and contributions",
@@ -51,6 +54,18 @@ export const [backtestSeed, setBacktestSeed] = createSignal<string | null>(null)
 export const [codeTarget, setCodeTarget] = createSignal<string | null>(null);
 /** Open a strategy's source in the Code tab. */
 export const viewCode = (id: string) => { setCodeTarget(id); setTab("Code"); };
+
+/** Blends (behavior trees) and every pool's mix of blends and strategies. */
+export const [blends, setBlends] = createSignal<Blend[]>([]);
+export const [poolMixes, setPoolMixes] = createSignal<PoolMix[]>([]);
+export async function loadBlends() {
+  const [b, m] = await Promise.allSettled([call<Blend[]>("blends"), call<PoolMix[]>("pool_mixes")]);
+  if (b.status === "fulfilled") setBlends(b.value);
+  if (m.status === "fulfilled") setPoolMixes(m.value);
+}
+/** Blend hand-off: open this blend in the Blend tab. */
+export const [blendTarget, setBlendTarget] = createSignal<string | null>(null);
+export const openBlend = (id: string) => { setBlendTarget(id); setTab("Blend"); };
 
 export const account = () => accounts().find((a) => a.id === accountId());
 

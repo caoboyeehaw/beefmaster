@@ -25,7 +25,11 @@ colors: Array<string>,
 /**
  * Runs the ensemble vote into the ensemble pool.
  */
-chair: boolean, model: string, status: AgentStatus, 
+chair: boolean, 
+/**
+ * Blend id the agent follows; empty = none.
+ */
+blend: string, model: string, status: AgentStatus, 
 /**
  * Tokens in the current context window (cap 50_000, then rotate).
  */

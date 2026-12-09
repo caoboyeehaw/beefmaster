@@ -3,4 +3,8 @@
 /**
  * Fields of a new agent or of an edit; `None` keeps the current value.
  */
-export type RosterPatch = { name: string | null, role: string | null, focus: string | null, pool: string | null, animal: string | null, colors: Array<string> | null, chair: boolean | null, };
+export type RosterPatch = { name: string | null, role: string | null, focus: string | null, pool: string | null, animal: string | null, colors: Array<string> | null, chair: boolean | null, 
+/**
+ * Blend id to follow; empty string = none.
+ */
+blend: string | null, };

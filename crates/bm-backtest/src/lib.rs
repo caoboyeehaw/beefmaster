@@ -7,7 +7,7 @@
 //! * Every result carries a buy-and-hold benchmark curve.
 
 mod engine;
-mod indicators;
+pub mod indicators;
 mod metrics;
 mod optmodel;
 mod source;
@@ -31,6 +31,15 @@ pub fn run(req: &BacktestRequest, data: &HashMap<String, Vec<Bar>>) -> Result<Ba
     let universe = universe_for(req, &info)?;
     let params = engine_params(&info, &req.params);
     engine::execute(req, &info, strat.as_mut(), &params, &universe, data)
+}
+
+/// A catalog strategy object with validated parameters, for callers that drive the engine
+/// themselves through [`run_strategy`] (blends and pool sleeves).
+pub fn strategy(
+    id: &str,
+    overrides: &HashMap<String, f64>,
+) -> Result<(StrategyInfo, Box<dyn Strategy>)> {
+    strategies::resolve(id, overrides)
 }
 
 /// Symbols to trade: the request's (within the strategy's limits) or the defaults.

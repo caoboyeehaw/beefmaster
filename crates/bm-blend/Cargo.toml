@@ -1,0 +1,15 @@
+[package]
+name = "bm-blend"
+description = "Blends: branching behavior trees of conditions, prompts and actions that agents follow and the backtester runs."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+bm-core.workspace = true
+bm-backtest.workspace = true
+serde.workspace = true
+ts-rs.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

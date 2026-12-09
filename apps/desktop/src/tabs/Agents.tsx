@@ -1,4 +1,4 @@
-import { For, Show, createSignal } from "solid-js";
+import { For, Show, createSignal, onMount } from "solid-js";
 import { AgentEditor, type RolePreset } from "../components/AgentEditor";
 import { AgentSprite } from "../components/AgentSprite";
 import { ask } from "../components/Confirm";
@@ -9,7 +9,7 @@ import type { HiveAgent } from "../hive/scene";
 import { call } from "../lib/backend";
 import { compact, timeStr } from "../lib/fmt";
 import { createPoll } from "../lib/poll";
-import { accounts, chatWith, openChat, poolLabel, refresh, scheduler, setAccountId } from "../lib/store";
+import { accounts, blends, chatWith, loadBlends, openBlend, openChat, poolLabel, refresh, scheduler, setAccountId } from "../lib/store";
 import type { AgentInfo, BlackboardPost, CycleReport, ResearchAgent, SchedulerStatus } from "../lib/types";
 
 const CONTEXT_CAP = 50_000;
@@ -24,6 +24,7 @@ const activity = (a: AgentInfo): HiveAgent["activity"] =>
   a.status === "thinking" ? "working" : a.status === "error" ? "alert" : a.status === "paused" ? "sleeping" : "idle";
 
 export function Agents() {
+  onMount(() => void loadBlends());
   const agents = createPoll(() => call<AgentInfo[]>("agents"), 3000);
   const board = createPoll(() => call<BlackboardPost[]>("blackboard", { limit: 100 }), 3000);
   const researchers = createPoll(() => call<ResearchAgent[]>("research_agents"), 4000);
@@ -106,7 +107,14 @@ export function Agents() {
                     <div class="meter" data-testid={`ctx-${a.id}`} data-tip="The trading session's context; at 50K it is summarized and a fresh session starts"><i classList={{ hot: a.context_tokens > CONTEXT_CAP * 0.8 }} style={{ width: `${Math.min(100, (a.context_tokens / CONTEXT_CAP) * 100)}%` }} /></div>
                     <div class="meter-l"><span>Tokens today</span><span>{compact(a.tokens_today)} / {compact(budget)}</span></div>
                     <div class="meter" data-tip="Share of today's crew token budget this agent used"><i style={{ width: `${Math.min(100, (a.tokens_today / budget) * 100)}%` }} /></div>
-                    <div class="dim">rotations {a.rotations}</div>
+                    <div class="dim agent-blend">rotations {a.rotations}
+                      <span class="grow" />
+                      <select value={a.blend} data-testid={`agent-blend-${a.id}`} data-tip="Behavior tree this agent walks every turn (build them in Blend)" onChange={(e) => { const blend = e.currentTarget.value; void act(() => call("update_agent", { id: a.id, patch: { blend } })); }}>
+                        <option value="">no blend</option>
+                        <For each={blends()}>{(b) => <option value={b.id} selected={b.id === a.blend}>blend: {b.name}</option>}</For>
+                      </select>
+                      <Show when={a.blend}><button class="btn mini" data-tip="Open this blend" onClick={() => openBlend(a.blend)}>Open</button></Show>
+                    </div>
                     <div class="last" title={a.last_message || ""}>{a.last_message ? <Md text={a.last_message} /> : "—"}</div>
                     <div class="row">
                       <button class="btn" onClick={() => openChat(a.id)} data-testid={`chat-${a.id}`} data-tip={`Open a chat window with ${a.name}`}>Chat</button>

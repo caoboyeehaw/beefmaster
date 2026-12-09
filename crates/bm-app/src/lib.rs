@@ -6,6 +6,7 @@
 //! an Alpaca *paper* account. No code path reaches real money.
 
 pub mod about;
+mod blends;
 pub mod chat;
 pub mod clock;
 pub mod connections;
@@ -19,7 +20,6 @@ mod roster;
 pub use limits::ActionLimits;
 pub mod surface;
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -304,6 +304,19 @@ impl AppService {
                 to_value(self.backtest(&req)?)
             }
             "agents" => to_value(self.agents()),
+            "blends" => to_value(self.blends()),
+            "save_blend" => to_value(self.save_blend(arg(a, "blend")?)?),
+            "delete_blend" => self.delete_blend(&arg::<String>(a, "id")?),
+            "blend_eval" => to_value(self.blend_eval(arg(a, "blend")?)?),
+            "backtest_blend" => {
+                let req: BacktestRequest = opt_arg(a, "request")?.unwrap_or_default();
+                to_value(self.backtest_blend(arg(a, "blend")?, req)?)
+            }
+            "pool_mixes" => to_value(self.pool_mixes()),
+            "set_pool_mix" => {
+                to_value(self.set_pool_mix(&arg::<String>(a, "pool")?, arg(a, "sleeves")?)?)
+            }
+            "rebalance_pool" => self.rebalance_pool(&arg::<String>(a, "pool")?),
             "agent_profiles" => to_value(self.profiles()),
             "strategy_about" => to_value(self.strategy_about()),
             "news" => to_value(self.news()),
@@ -707,20 +720,7 @@ impl AppService {
         let required = symbols.clone();
         symbols.extend(info.optional_symbols.iter().cloned());
         symbols.push(req.benchmark.clone().unwrap_or_else(|| "SPY".into()));
-        let mut data = HashMap::new();
-        for s in symbols {
-            if data.contains_key(&s) {
-                continue;
-            }
-            match self.yahoo.history(&s, from, end, "1d") {
-                Ok(b) if !b.is_empty() => {
-                    data.insert(s, b);
-                }
-                Ok(_) | Err(_) if !required.contains(&s) => {}
-                Ok(_) => return Err(format!("no history for {s}")),
-                Err(e) => return Err(format!("history for {s}: {e}")),
-            }
-        }
+        let data = self.load_history(&symbols, &required, from, end)?;
         let mut req = req.clone();
         req.start = Some(start);
         req.end = Some(end);
@@ -746,7 +746,7 @@ impl AppService {
                     lim.max_agent_orders_per_cycle
                 ))
             } else {
-                None
+                self.mix_hold(p)
             };
             if let Some(why) = held {
                 let text = format!("HELD for {}: {} — {why}", p.account, legs_text(p));
@@ -807,7 +807,8 @@ impl AppService {
     pub fn run_cycle(&self) -> Result<Value, String> {
         self.begin()?;
         let out = (|| {
-            let ctx = self.context();
+            let mut ctx = self.context();
+            ctx["blends"] = self.blend_briefs();
             let mut crew = self.crew.lock().map_err(|e| e.to_string())?;
             crew.set_daily_budget(self.action_limits().daily_token_budget);
             let report = crew.run_cycle(&ctx, &Tools { app: self });
@@ -825,7 +826,8 @@ impl AppService {
     pub fn run_solo(&self, agent: &str, task: Option<&str>) -> Result<Value, String> {
         self.begin()?;
         let out = (|| {
-            let ctx = self.context();
+            let mut ctx = self.context();
+            ctx["blends"] = self.blend_briefs();
             let task = task.unwrap_or(
                 "SOLO TRADE. Pick ONE liquid stock or ETF from the watchlist and propose exactly ONE simple \
                  stock BUY order for YOUR paper account: whole shares, total cost under 4% of your equity, \

@@ -19,7 +19,7 @@ impl AppService {
         Ok(out)
     }
 
-    fn pool_exists(&self, id: &str) -> Result<(), String> {
+    pub(crate) fn pool_exists(&self, id: &str) -> Result<(), String> {
         match self.broker().account(id) {
             Some(_) => Ok(()),
             None => Err(format!("no pool `{id}`")),
@@ -47,14 +47,25 @@ impl AppService {
         self.crew_edit(|crew| {
             self.broker().delete_pool(id)?;
             let moved = crew.reassign_pool(id, &to);
+            self.forget_pool_mix(id);
             Ok(json!({ "deleted": id, "moved_to": to, "moved": moved }))
         })
+    }
+
+    fn blend_exists(&self, p: &RosterPatch) -> Result<(), String> {
+        match &p.blend {
+            Some(b) if !b.trim().is_empty() && !self.blends().iter().any(|x| x.id == b.trim()) => {
+                Err(format!("no blend `{b}`"))
+            }
+            _ => Ok(()),
+        }
     }
 
     pub fn add_agent(&self, p: RosterPatch) -> Result<AgentInfo, String> {
         if let Some(pool) = &p.pool {
             self.pool_exists(pool)?;
         }
+        self.blend_exists(&p)?;
         self.crew_edit(|crew| crew.add_agent(p))
     }
 
@@ -62,6 +73,7 @@ impl AppService {
         if let Some(pool) = &p.pool {
             self.pool_exists(pool)?;
         }
+        self.blend_exists(&p)?;
         self.crew_edit(|crew| crew.update_agent(id, p))
     }
 

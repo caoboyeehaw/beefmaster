@@ -3,8 +3,11 @@
 use bm_app::AppService;
 use serde_json::json;
 
+/// A fresh state dir per call: tests run in parallel, so one must never clear another's.
 fn home() -> std::path::PathBuf {
-    let d = std::env::temp_dir().join(format!("bm-app-source-{}", std::process::id()));
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let d = std::env::temp_dir().join(format!("bm-app-source-{}-{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     d
 }
@@ -362,4 +365,112 @@ fn action_limiter_validates_persists_and_tightens_risk() {
         ),
         (Some(0.01), Some(false))
     );
+}
+
+#[test]
+fn blends_save_follow_delete_and_pool_mix_shares() {
+    let app = AppService::open(&home().join("blends")).unwrap();
+    // A new install starts with the starter blends.
+    let all = app.dispatch("blends", json!({})).unwrap();
+    let ids: Vec<&str> = all
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| b["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["trend-guard", "dip-with-judgment", "calm-markets"]);
+
+    // Save a new one: the id comes from the name; symbols are normalized.
+    let mut b = all[0].clone();
+    b["id"] = json!("");
+    b["name"] = json!("My Trend!");
+    b["symbols"] = json!(["qqq", " spy"]);
+    let saved = app.dispatch("save_blend", json!({ "blend": b })).unwrap();
+    assert_eq!(saved["id"], "my-trend");
+    assert_eq!(saved["symbols"], json!(["QQQ", "SPY"]));
+    let again = app.dispatch("save_blend", json!({ "blend": b })).unwrap();
+    assert_eq!(again["id"], "my-trend-2");
+    let mut bad = b.clone();
+    bad["nodes"] = json!([]);
+    let err = app
+        .dispatch("save_blend", json!({ "blend": bad }))
+        .unwrap_err();
+    assert!(err.contains("at least one node"), "{err}");
+
+    // An agent follows it: delete is refused until the agent lets go.
+    let err = app
+        .dispatch(
+            "update_agent",
+            json!({"id": "agent-1", "patch": {"blend": "nope"}}),
+        )
+        .unwrap_err();
+    assert!(err.contains("no blend"), "{err}");
+    let a = app
+        .dispatch(
+            "update_agent",
+            json!({"id": "agent-1", "patch": {"blend": "my-trend"}}),
+        )
+        .unwrap();
+    assert_eq!(a["blend"], "my-trend");
+    let err = app
+        .dispatch("delete_blend", json!({"id": "my-trend"}))
+        .unwrap_err();
+    assert!(err.contains("Mo follows"), "{err}");
+    app.dispatch(
+        "update_agent",
+        json!({"id": "agent-1", "patch": {"blend": ""}}),
+    )
+    .unwrap();
+
+    // Pool mix: a blend and a stock strategy own shares, the agents get the rest.
+    let mix = |sleeves: serde_json::Value| {
+        app.dispatch(
+            "set_pool_mix",
+            json!({"pool": "agent-2", "sleeves": sleeves}),
+        )
+    };
+    let err = mix(json!([{"kind": "strategy", "id": "momentum_calls", "pct": 10}])).unwrap_err();
+    assert!(err.contains("trades options"), "{err}");
+    let err = mix(json!([
+        {"kind": "blend", "id": "my-trend", "pct": 70},
+        {"kind": "strategy", "id": "buy_hold", "pct": 40}
+    ]))
+    .unwrap_err();
+    assert!(err.contains("110%"), "{err}");
+    let err = mix(json!([{"kind": "blend", "id": "ghost", "pct": 10}])).unwrap_err();
+    assert!(err.contains("no blend"), "{err}");
+    let m = mix(json!([
+        {"kind": "blend", "id": "my-trend", "pct": 30},
+        {"kind": "strategy", "id": "buy_hold", "pct": 20}
+    ]))
+    .unwrap();
+    assert_eq!(m["agents_pct"], 50.0);
+    let mixes = app.dispatch("pool_mixes", json!({})).unwrap();
+    let p2 = mixes
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["pool"] == "agent-2")
+        .unwrap();
+    assert_eq!(p2["sleeves"].as_array().unwrap().len(), 2);
+    let err = app
+        .dispatch("delete_blend", json!({"id": "my-trend"}))
+        .unwrap_err();
+    assert!(err.contains("pool mix"), "{err}");
+
+    // Clearing the mix frees the blend; deleting the pool forgets its mix.
+    mix(json!([])).unwrap();
+    app.dispatch("delete_blend", json!({"id": "my-trend"}))
+        .unwrap();
+    mix(json!([{"kind": "strategy", "id": "buy_hold", "pct": 20}])).unwrap();
+    app.dispatch("delete_pool", json!({"id": "agent-2"}))
+        .unwrap();
+    let mixes = app.dispatch("pool_mixes", json!({})).unwrap();
+    assert!(mixes
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|m| m["pool"] != "agent-2"));
+    app.dispatch("create_pool", json!({"label": "Again", "cash": 5000}))
+        .unwrap();
 }

@@ -48,6 +48,8 @@ pub struct AgentSpec {
     pub colors: Vec<String>,
     /// The chair also runs the ensemble vote (phase 3). At most one.
     pub chair: bool,
+    /// Blend id the agent follows; empty = its own judgment.
+    pub blend: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -72,6 +74,8 @@ pub struct RosterPatch {
     pub animal: Option<String>,
     pub colors: Option<Vec<String>>,
     pub chair: Option<bool>,
+    /// Blend id to follow; empty string = none.
+    pub blend: Option<String>,
 }
 
 /// Role presets for new agents: (role, focus).
@@ -97,6 +101,7 @@ fn default_roster() -> Roster {
                 animal: animals[i].into(),
                 colors: vec![],
                 chair: i == 4,
+                blend: String::new(),
             })
             .collect(),
         ensemble_pool: "ensemble".into(),
@@ -252,6 +257,7 @@ impl Crew {
                 animal: s.animal.clone(),
                 colors: s.colors.clone(),
                 chair: s.chair,
+                blend: s.blend.clone(),
                 model: "haiku".into(),
                 status: if paused {
                     AgentStatus::Paused
@@ -320,6 +326,12 @@ impl Crew {
                 return Err("colors must be up to two #rrggbb values".into());
             }
             s.colors = c;
+        }
+        if let Some(b) = p.blend {
+            if b.chars().count() > 60 {
+                return Err("blend id too long".into());
+            }
+            s.blend = b.trim().into();
         }
         if let Some(c) = p.chair {
             s.chair = c;
@@ -664,6 +676,21 @@ impl Crew {
         let id = me.pool.as_str();
         let mut ctx = ctx.clone();
         let accounts = ctx.as_object_mut().and_then(|m| m.remove("accounts"));
+        // Briefs of the blends agents follow, keyed by agent id (bm-app `blend_briefs`).
+        let blends = ctx.as_object_mut().and_then(|m| m.remove("blends"));
+        let blend = blends
+            .as_ref()
+            .and_then(|b| b.get(&me.id))
+            .and_then(Value::as_str)
+            .map(|b| {
+                format!(
+                    "\n\n== YOUR BLEND ==\nYou follow this blend. Propose orders for your pool that carry \
+                     out its decision for each symbol; at PROMPT nodes apply the instruction with your own \
+                     judgment, and say in your rationale which node you followed.\n{}",
+                    clip(b, 6000)
+                )
+            })
+            .unwrap_or_default();
         let mates: Vec<&str> = self
             .roster
             .agents
@@ -689,7 +716,7 @@ impl Crew {
             .collect();
         format!(
             "{task}\n\n== MARKET CONTEXT ==\n{ctx}\n\n== STRATEGY CATALOG ==\n{catalog}\n\n\
-             == YOUR POOL ({id}) ==\n{acct}\n\n== BLACKBOARD (last {n}) ==\n{board}\n\n{CONTRACT_PROMPT}",
+             == YOUR POOL ({id}) ==\n{acct}{blend}\n\n== BLACKBOARD (last {n}) ==\n{board}\n\n{CONTRACT_PROMPT}",
             ctx = clip(&ctx.to_string(), 8000),
             acct = acct.join("\n"),
             n = board.len(),
