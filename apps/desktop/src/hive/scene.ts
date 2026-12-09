@@ -448,6 +448,8 @@ export async function createHive(host: HTMLElement, deps: HiveDeps) {
   };
 }
 
+/** Lab whites are white in either theme (they are objects, not surfaces). */
+const WHITE = 0xf1f3f2;
 /** Mix two 0xRRGGBB colors, t in 0..1 toward b. */
 const mix = (a: number, b: number, t: number) => {
   const ch = (s: number) => Math.round(((a >> s) & 255) * (1 - t) + ((b >> s) & 255) * t) << s;
@@ -462,7 +464,7 @@ function plant(g: Graphics, x: number, y: number) {
 
 function drawBuilding(world: Container) {
   const g = new Graphics();
-  const plank = mix(C.wood, C.ink, 0.72), plankHi = mix(C.wood, C.ink, 0.62);
+  const plank = mix(C.wood, C.ink, 0.72), plankHi = mix(C.wood, C.ink, 0.66);
   // Office floor: wood planks with staggered seams.
   for (let y = TOP; y < H; y += 8) {
     const odd = ((y - TOP) / 8) % 2;
@@ -483,7 +485,7 @@ function drawBuilding(world: Container) {
     g.rect(x, 5, 36, 15).fill(C.line).rect(x + 1, 6, 34, 13).fill(sky).rect(x + 1, 6, 34, 4).fill(skyHi).rect(x + 17, 6, 1, 13).fill(C.line);
   }
   g.rect(270, 7, 11, 11).fill(C.line).rect(271, 8, 9, 9).fill(C.cream).rect(275, 9, 1, 4).fill(C.ink).rect(275, 12, 3, 1).fill(C.ink);
-  g.rect(330, 4, 96, 18).fill(C.line).rect(331, 5, 94, 16).fill(mix(C.cream, C.ink, 0.08));
+  g.rect(330, 4, 96, 18).fill(C.line).rect(331, 5, 94, 16).fill(WHITE);
   for (let i = 0; i < 4; i++) g.rect(335 + i * 4, 8 + i * 3, 30 - i * 6, 1).fill(i % 2 ? C.coral : C.teal);
   g.rect(380, 9, 1, 9).fill(C.dim).rect(380, 17, 38, 1).fill(C.dim);
   for (let i = 0; i < 8; i++) g.rect(382 + i * 4, 16 - ((i * 7) % 6), 3, 1).fill(C.coral);
@@ -506,7 +508,7 @@ function drawBuilding(world: Container) {
     g.rect(d.x + 25, d.y + 3, 3, 3).fill(C.cream);
   }
   // Lab benches: stool, white counter, flasks, microscope, laptop.
-  const counter = mix(C.cream, C.ink, 0.25), counterHi = mix(C.cream, C.ink, 0.1);
+  const counter = 0xd9dddd, counterHi = WHITE;
   BENCHES.forEach((b, i) => {
     g.rect(b.x + b.w / 2 - 6, b.y + 12, 12, 10).fill(mix(C.line, C.ink, 0.2)).rect(b.x + b.w / 2 - 6, b.y + 12, 12, 2).fill(C.line);
     g.rect(b.x, b.y, b.w, 12).fill(counter).rect(b.x, b.y, b.w, 2).fill(counterHi).rect(b.x + 2, b.y + 12, 2, 4).fill(C.line).rect(b.x + b.w - 4, b.y + 12, 2, 4).fill(C.line);

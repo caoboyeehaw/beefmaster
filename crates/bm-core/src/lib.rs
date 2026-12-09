@@ -85,6 +85,9 @@ pub struct Quote {
     pub t: i64,
     /// Yahoo market state, e.g. "REGULAR", "PRE", "POST", "CLOSED".
     pub market_state: String,
+    /// Market capitalization in dollars, when Yahoo reports one (not for indexes).
+    #[serde(default)]
+    pub market_cap: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]

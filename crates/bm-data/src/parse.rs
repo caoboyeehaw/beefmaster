@@ -102,6 +102,7 @@ fn quote_one(q: &Value) -> Option<Quote> {
         prev_close,
         change_pct,
         volume: num(q, "regularMarketVolume").unwrap_or(0.0),
+        market_cap: positive(q, "marketCap"),
         t: q.get("regularMarketTime")
             .and_then(Value::as_i64)
             .unwrap_or(0),

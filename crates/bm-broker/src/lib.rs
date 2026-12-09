@@ -920,6 +920,7 @@ mod tests {
             volume: 0.0,
             t: T0,
             market_state: "REGULAR".into(),
+            market_cap: None,
         }
     }
     fn oq(strike: f64, bid: f64, ask: f64) -> OptionQuote {

@@ -65,6 +65,15 @@ const tabs = {
     await page.mouse.click(x, y);
     await must(T("country-reports") + " .news-row");
     await shot("news-country");
+    // Zoom in (button and wheel), then back to the whole world.
+    await page.click(T("map-zoom-in"));
+    await page.mouse.move(x, y);
+    await page.mouse.wheel(0, -400);
+    await must(T("world-map") + ".zoomed");
+    await page.waitForTimeout(500);
+    await shot("news-zoom");
+    await page.click(T("map-world"));
+    await page.waitForFunction((sel) => !document.querySelector(sel)?.classList.contains("zoomed"), T("world-map"));
     await page.click(T("map-popup"));
     await must(T("news-story"));
     // Hover explanation bubble.
@@ -81,9 +90,28 @@ const tabs = {
     await page.waitForTimeout(400);
   },
   monitor: async () => {
-    await must(T("accounts-grid") + " button");
+    await must(T("accounts-grid") + " .pool");
     await must(T("journal-feed"));
-    await page.waitForTimeout(500);
+    const before = await page.locator(T("accounts-grid") + " .pool").count();
+    await page.click(T("pool-add"));
+    await page.fill(T("pool-name"), "Screenshot pot");
+    await page.fill(T("pool-cash"), "25000");
+    await page.click(T("pool-create"));
+    await page.waitForFunction(([sel, n]) => document.querySelectorAll(sel).length === n + 1, [T("accounts-grid") + " .pool", before]);
+    const id = await page.locator(T("accounts-grid") + " .pool").last().getAttribute("data-testid");
+    await page.click(T(id.replace("account-", "pool-del-")));
+    await must(T("confirm-modal"));
+    await page.waitForTimeout(300);
+    await shot("pool-delete-confirm");
+    await page.click(T("confirm-ok"));
+    await page.waitForFunction(([sel, n]) => document.querySelectorAll(sel).length === n, [T("accounts-grid") + " .pool", before]);
+    // Action limiter popup from the top bar.
+    await page.click(T("limiter-status"));
+    await must(T("limiter-popup") + " " + T("limit-order-pct"));
+    await page.waitForTimeout(300);
+    await shot("action-limiter");
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(300);
   },
   trade: async () => {
     await must(T("quote-box"));
@@ -144,6 +172,14 @@ const tabs = {
     await page.click(T("calc-run"));
     await must(T("calc-out"));
     await page.locator(T("calculator")).screenshot({ path: `${OUT}/analyze-calculator.png` });
+  },
+  watchlist: async () => {
+    await must(T("tile-AAPL"), 20000);
+    const n = await page.locator(T("heatmap") + " .heat-tile").count();
+    if (n < 50) fail(`watchlist: expected the market map, got ${n} tiles`);
+    await must(T("sector-bars") + " .sector-bar");
+    await must(T("watch-table") + " tbody tr");
+    await page.waitForTimeout(500);
   },
   charts: async () => {
     await must(T("candles") + " canvas");
@@ -212,6 +248,27 @@ const tabs = {
       console.warn("warn: blackboard empty (set RUN_CYCLE=1 to run a cycle)");
     }
     await page.waitForTimeout(2500); // let the animals walk to their spots
+    await page.click(T("agent-add"));
+    await must(T("agent-ed-zoo") + " .zoo-cell");
+    const zoo = await page.locator(T("agent-ed-zoo") + " .zoo-cell").count();
+    if (zoo !== 100) fail(`agent editor: expected 100 animals, got ${zoo}`);
+    await page.click(T("zoo-zebra"));
+    await page.waitForTimeout(300);
+    await shot("agent-editor");
+    await page.keyboard.press("Escape");
+    const ents = await page.evaluate(() => window.__bm.entities());
+    if (!ents.some((e) => e.team === "research")) fail("hive: researchers missing");
+    const mo = ents.find((e) => e.id === "agent-1");
+    const desk = (await page.evaluate(() => window.__bm.stations())).find((s) => s.id === "desk-6");
+    await page.mouse.move(mo.client.x, mo.client.y);
+    await page.mouse.down();
+    await page.mouse.move(desk.client.x, desk.client.y, { steps: 10 });
+    await page.mouse.up();
+    await must(T("chat-banner"));
+    await page.waitForTimeout(400);
+    await shot("hive-order");
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(1500);
     // Agent chat: a centered window over a blurred backdrop (opening only: no CLI turn).
     await page.click(T("chat-agent-2"));
     await must(T("chat-modal") + " " + T("chat-input"));
@@ -376,7 +433,7 @@ await shot("settings");
 console.log("captured settings");
 await page.click(T("set-theme-light"));
 await page.click(T("settings-close"));
-for (const name of ["news", "monitor", "trade", "analyze", "charts", "agents", "lab", "profiles", "research", "code"]) {
+for (const name of ["news", "monitor", "trade", "analyze", "watchlist", "charts", "agents", "lab", "profiles", "research", "code"]) {
   await page.click(T(`tab-${name}`));
   await must(T(`tab-${name}`) + ".active");
   await page.waitForTimeout(name === "agents" ? 2500 : name === "charts" ? 1500 : 800);

@@ -2,7 +2,7 @@ import { createSignal } from "solid-js";
 import { call, online } from "./backend";
 import type { Account, AgentInfo, Quote, SchedulerStatus, TicketLeg } from "./types";
 
-export const TABS = ["News", "Monitor", "Trade", "Analyze", "Charts", "Backtest", "Research", "Agents", "Lab", "Profiles", "Education", "Code"] as const;
+export const TABS = ["News", "Monitor", "Trade", "Analyze", "Watchlist", "Charts", "Backtest", "Research", "Agents", "Lab", "Profiles", "Education", "Code"] as const;
 export type Tab = (typeof TABS)[number];
 
 /** One-line explanation of each tab (hover bubble). */
@@ -11,6 +11,7 @@ export const TAB_TIPS: Record<Tab, string> = {
   Monitor: "Paper account: positions, orders, P&L and the activity log",
   Trade: "Build and send a paper order (stock or options), checked by the risk engine",
   Analyze: "Option chain and a strategy's risk profile before you trade it",
+  Watchlist: "Market heatmap (area = company size, color = today's move), sectors and your own symbols",
   Charts: "Price charts with indicators",
   Backtest: "Run any catalog strategy over history and compare it with buy-and-hold",
   Research: "The strategy catalog: what each one is, its sources, and what the lab found",

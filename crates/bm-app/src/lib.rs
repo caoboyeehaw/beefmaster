@@ -12,6 +12,7 @@ pub mod connections;
 pub mod feeds;
 mod limits;
 pub mod market;
+mod market_map;
 pub mod profiles;
 mod research;
 mod roster;
@@ -239,6 +240,7 @@ impl AppService {
                 self.broker().reset();
                 to_value(self.broker().accounts())
             }
+            "market_map" => to_value(self.market_map()?),
             "quotes" => {
                 let symbols: Vec<String> = arg(a, "symbols")?;
                 let refs: Vec<&str> = symbols.iter().map(String::as_str).collect();

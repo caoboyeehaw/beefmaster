@@ -8,4 +8,8 @@ t: bigint,
 /**
  * Yahoo market state, e.g. "REGULAR", "PRE", "POST", "CLOSED".
  */
-market_state: string, };
+market_state: string, 
+/**
+ * Market capitalization in dollars, when Yahoo reports one (not for indexes).
+ */
+market_cap: number | null, };
