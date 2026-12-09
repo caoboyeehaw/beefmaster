@@ -1,4 +1,5 @@
 group,basket,strategy,symbols,reason
+,single,breakdown_puts,SMCI,history too short for walk-forward (1 folds)
 ,single,broken_wing_butterfly,SMCI,history too short for walk-forward (1 folds)
 ,single,bull_put_spread,SMCI,history too short for walk-forward (1 folds)
 ,single,calendar_spread,SMCI,history too short for walk-forward (1 folds)
@@ -13,6 +14,7 @@ group,basket,strategy,symbols,reason
 ,single,jade_lizard,SMCI,history too short for walk-forward (1 folds)
 ,single,leaps_trend_call,SMCI,history too short for walk-forward (1 folds)
 ,single,long_straddle,SMCI,history too short for walk-forward (1 folds)
+,single,momentum_calls,SMCI,history too short for walk-forward (1 folds)
 ,single,pmcc,SMCI,history too short for walk-forward (1 folds)
 ,single,protective_put,SMCI,history too short for walk-forward (1 folds)
 ,single,trend_put_spread,SMCI,history too short for walk-forward (1 folds)

@@ -903,3 +903,10 @@ Do not give the agents: `iron_condor`, `bull_put_spread`, `collar`, `protective_
 | `crates/bm-lab/` | The library (grid, walk-forward, stats, reports); `crates/bm-app/src/bin/bm-lab.rs` is the thin binary |
 
 CSV columns: `oos_*` the walk-forward result, `bh_*` the benchmark over the same windows, `default_*` the catalog defaults over the same windows; stats are `total, cagr, vol, sharpe, sortino, maxdd, calmar`.
+
+## Research agent rounds
+
+The in-app research crew ran four rounds on 2026-12-09 (options income, defined-risk spreads,
+leveraged ETFs with filters, rotation). Results and caveats: [lab/research-rounds.md](lab/research-rounds.md).
+Best: the IWM wheel (Sharpe 1.25 vs 0.28 buy-and-hold, stable in and out of sample); the lab's
+SPY iron condor pick did not replicate as a fixed config.
