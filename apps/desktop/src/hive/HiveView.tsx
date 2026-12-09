@@ -4,11 +4,12 @@ import { createHive, type HiveAgent } from "./scene";
 
 /** The crew as 8-bit animals. Pure view: the caller maps backend agents to `HiveAgent`. */
 /** Rebuilt when the theme changes, so the pixel world picks up the new palette. */
-export function HiveView(props: { crew: () => HiveAgent[]; terminal: () => string[]; onAgentClick?: (id: string) => void }) {
+type Props = { crew: () => HiveAgent[]; terminal: () => string[]; onAgentClick?: (id: string) => void; onOrder?: (ids: string[], station: string) => void };
+export function HiveView(props: Props) {
   return <Show when={themeKey()} keyed>{(_key: string) => <HiveInner {...props} />}</Show>;
 }
 
-function HiveInner(props: { crew: () => HiveAgent[]; terminal: () => string[]; onAgentClick?: (id: string) => void }) {
+function HiveInner(props: Props) {
   let host!: HTMLDivElement;
   let dispose: (() => void) | undefined;
   let cancelled = false;
@@ -19,6 +20,7 @@ function HiveInner(props: { crew: () => HiveAgent[]; terminal: () => string[]; o
       title: () => "BEEFMASTER CREW",
       terminalLines: props.terminal,
       onAgentClick: (id) => props.onAgentClick?.(id),
+      onOrder: (ids, station) => props.onOrder?.(ids, station),
     });
     if (cancelled) d();
     else dispose = d;

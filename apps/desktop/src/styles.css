@@ -241,6 +241,15 @@ table.grid { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); fo
 .pool-rename { width: 100%; font-weight: 600; }
 .pool-crew { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); font-size: var(--fs-xs); min-height: 30px; align-items: center; }
 .pool-agent { display: inline-flex; align-items: center; gap: 4px; }
+.research-faces { display: flex; flex-wrap: wrap; gap: 4px; }
+.research-face { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 3px 4px; border: 1px solid transparent; font-size: var(--fs-xs); position: relative; min-width: 48px; }
+.research-face:hover { background: var(--panel-2); border-color: var(--line); }
+.research-face.off { opacity: 0.5; }
+.research-face .dot { position: absolute; top: 3px; right: 3px; width: 5px; height: 5px; background: var(--dim); }
+.research-face .dot.st-working { background: var(--gold); }
+.research-face .dot.st-error { background: var(--red); }
+.research-face .dot.st-idle { background: var(--green); }
+.chat-banner { padding: 7px 12px; border-bottom: 1px solid var(--line); background: var(--panel-2); color: var(--cream); font-size: var(--fs-sm); }
 .agent-ed { width: 640px; max-width: calc(100vw - 40px); max-height: calc(100vh - 60px); overflow: auto; background: var(--panel); border: 1px solid var(--line); padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
 .agent-ed-h { display: flex; gap: 12px; align-items: center; }
 .agent-ed-who { display: flex; flex-direction: column; gap: 2px; }

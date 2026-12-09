@@ -26,6 +26,9 @@ export const [tab, setTab] = createSignal<Tab>("Monitor");
 export const [popup, setPopup] = createSignal<"settings" | "scheduler" | "limiter" | null>(null);
 /** Agent whose chat window is open over the Hive (module-level: survives tab switches). */
 export const [chatWith, setChatWith] = createSignal<string | null>(null);
+/** A note shown at the top of the centered chat (e.g. "Mo is at Desk 3: what should Mo do?"). */
+export const [chatBanner, setChatBanner] = createSignal<string | null>(null);
+export const openChat = (id: string, banner: string | null = null) => { setChatBanner(banner); setChatWith(id); };
 export const [accounts, setAccounts] = createSignal<Account[]>([]);
 export const [accountId, setAccountId] = createSignal("ensemble");
 /** Trading roster (names, pools, looks); refreshed with the accounts. */

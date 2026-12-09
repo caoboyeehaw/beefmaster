@@ -9,13 +9,16 @@ import type { HiveAgent } from "../hive/scene";
 import { call } from "../lib/backend";
 import { compact, timeStr } from "../lib/fmt";
 import { createPoll } from "../lib/poll";
-import { accounts, chatWith, poolLabel, refresh, scheduler, setAccountId, setChatWith } from "../lib/store";
-import type { AgentInfo, BlackboardPost, CycleReport, SchedulerStatus } from "../lib/types";
+import { accounts, chatWith, openChat, poolLabel, refresh, scheduler, setAccountId } from "../lib/store";
+import type { AgentInfo, BlackboardPost, CycleReport, ResearchAgent, SchedulerStatus } from "../lib/types";
 
 const CONTEXT_CAP = 50_000;
 const DEFAULT_TOKEN_BUDGET = 400_000; // crew-wide daily budget (bm-agents DEFAULT_DAILY_BUDGET)
 
 const speciesName = (a: AgentInfo) => speciesOf(a.id, a.animal).name.toLowerCase();
+
+const researchActivity = (r: ResearchAgent): HiveAgent["activity"] =>
+  r.status === "working" ? "working" : r.status === "error" ? "alert" : r.status === "disabled" ? "sleeping" : "idle";
 
 const activity = (a: AgentInfo): HiveAgent["activity"] =>
   a.status === "thinking" ? "working" : a.status === "error" ? "alert" : a.status === "paused" ? "sleeping" : "idle";
@@ -23,6 +26,7 @@ const activity = (a: AgentInfo): HiveAgent["activity"] =>
 export function Agents() {
   const agents = createPoll(() => call<AgentInfo[]>("agents"), 3000);
   const board = createPoll(() => call<BlackboardPost[]>("blackboard", { limit: 100 }), 3000);
+  const researchers = createPoll(() => call<ResearchAgent[]>("research_agents"), 4000);
   const [busy, setBusy] = createSignal(false);
   const [report, setReport] = createSignal<CycleReport | null>(null);
   const [error, setError] = createSignal("");
@@ -56,9 +60,19 @@ export function Agents() {
     try { await call<SchedulerStatus>("scheduler", { enabled: !scheduler()?.enabled }); } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     void refresh();
   };
-  const crew = (): HiveAgent[] => (agents.data() ?? []).map((a) => ({ id: a.id, nickname: a.name, activity: activity(a), animal: a.animal, colors: a.colors }));
+  const crew = (): HiveAgent[] => [
+    ...(agents.data() ?? []).map((a) => ({ id: a.id, nickname: a.name, activity: activity(a), team: "trading" as const, animal: a.animal, colors: a.colors })),
+    ...(researchers.data() ?? []).map((r) => ({ id: r.id, nickname: r.name, team: "research" as const, activity: researchActivity(r) })),
+  ];
+  const anyName = (id: string) => agents.data()?.find((a) => a.id === id)?.name ?? researchers.data()?.find((r) => r.id === id)?.name ?? id;
+  /** Stationed at a desk from the Hive: open the first agent's chat asking for the job. */
+  const onOrder = (ids: string[], station: string) => {
+    const n = anyName(ids[0]);
+    const others = ids.slice(1).map(anyName);
+    openChat(ids[0], `${n}${others.length ? ` (with ${others.join(", ")})` : ""} is at ${station}. What do you want ${n} to do?`);
+  };
   const newest = () => [...(board.data() ?? [])].reverse();
-  const nameOf = (id: string) => agents.data()?.find((a) => a.id === id)?.name ?? id;
+  const nameOf = anyName;
   const terminal = () => (board.data() ?? []).slice(-6).map((p) => `${nameOf(p.author)}: ${p.text.replace(/\*\*/g, "").replace(/\s+/g, " ")}`);
 
   return (
@@ -95,7 +109,7 @@ export function Agents() {
                     <div class="dim">rotations {a.rotations}</div>
                     <div class="last" title={a.last_message || ""}>{a.last_message ? <Md text={a.last_message} /> : "—"}</div>
                     <div class="row">
-                      <button class="btn" onClick={() => setChatWith(a.id)} data-testid={`chat-${a.id}`} data-tip={`Open a chat window with ${a.name}`}>Chat</button>
+                      <button class="btn" onClick={() => openChat(a.id)} data-testid={`chat-${a.id}`} data-tip={`Open a chat window with ${a.name}`}>Chat</button>
                       <select class="agent-pool" value={a.pool} data-testid={`agent-pool-${a.id}`} data-tip="Pool this agent trades in" onChange={(e) => { const pool = e.currentTarget.value; void act(() => call("update_agent", { id: a.id, patch: { pool } })); }}>
                         <For each={accounts()}>{(p) => <option value={p.id} selected={p.id === a.pool}>{p.label}</option>}</For>
                       </select>
@@ -109,6 +123,20 @@ export function Agents() {
               }}
             </For>
           </div>
+          <section class="pane research-strip" data-testid="research-strip">
+            <h3>Research team <span class="dim">in the lab; backtests only, never trades</span></h3>
+            <div class="research-faces">
+              <For each={researchers.data() ?? []} fallback={<span class="dim">loading…</span>}>
+                {(r) => (
+                  <button class="research-face" classList={{ off: !r.enabled }} onClick={() => openChat(r.id)} data-testid={`research-face-${r.id}`} data-tip={`${r.name}, ${r.role} · ${r.model} · ${r.status}. Click to chat.`}>
+                    <AgentSprite id={r.id} size={32} title={r.name} />
+                    <span>{r.name}</span>
+                    <span class={`dot st-${r.status}`} />
+                  </button>
+                )}
+              </For>
+            </div>
+          </section>
           <section class="pane board">
             <h3>Blackboard</h3>
             <div class="feed" data-testid="blackboard-feed">
@@ -127,8 +155,8 @@ export function Agents() {
           {(ed) => <AgentEditor agent={ed() === "new" ? undefined : (ed() as AgentInfo)} presets={crewCfg().role_presets} onClose={(saved) => { setEditing(null); if (saved) reloadAll(); }} />}
         </Show>
         <section class="pane agents-hive" data-testid="agents-hive">
-          <div class="hive-h"><h3>Hive</h3><span class="dim">click an animal to chat with it</span></div>
-          <HiveView crew={crew} terminal={terminal} onAgentClick={(id) => setChatWith(id)} />
+          <div class="hive-h"><h3>Hive</h3><span class="dim">click or drag a box to select · drag an animal onto a desk or lab bench to give it a job · right-click sends the selection · double-click to chat · drop in the lounge to release</span></div>
+          <HiveView crew={crew} terminal={terminal} onAgentClick={(id) => openChat(id)} onOrder={onOrder} />
         </section>
       </div>
     </div>

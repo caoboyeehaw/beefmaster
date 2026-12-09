@@ -11,7 +11,7 @@ import { WindowControls } from "./components/WindowControls";
 import { backendKind, inTauri, online } from "./lib/backend";
 import { settings } from "./lib/settings";
 import { pnlClass, signed, timeStr, usd } from "./lib/fmt";
-import { TABS, TAB_TIPS, type Tab, account, killOn, marketQuote, chatWith, popup, scheduler, setAccountId, setChatWith, setPopup, setTab, startPolling, tab, toggleKill } from "./lib/store";
+import { TABS, TAB_TIPS, type Tab, account, killOn, marketQuote, chatBanner, chatWith, popup, setChatBanner, scheduler, setAccountId, setChatWith, setPopup, setTab, startPolling, tab, toggleKill } from "./lib/store";
 import { Agents } from "./tabs/Agents";
 import { Analyze } from "./tabs/Analyze";
 import { Backtest } from "./tabs/Backtest";
@@ -102,7 +102,7 @@ export function App() {
         <span>{timeStr(Date.now())}</span>
       </footer>
       <Show when={popup() === "settings"}><Settings onClose={() => setPopup(null)} /></Show>
-      <Show when={chatWith()}>{(id) => <ChatWindow agent={id()} onClose={() => setChatWith(null)} />}</Show>
+      <Show when={chatWith()}>{(id) => <ChatWindow agent={id()} banner={chatBanner() ?? undefined} onClose={() => { setChatWith(null); setChatBanner(null); }} />}</Show>
       <Show when={settings().helper}><Helper /></Show>
       <ConfirmHost />
       <Tooltips />

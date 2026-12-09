@@ -21,6 +21,8 @@ export interface ChatWindowProps {
   clean?: (text: string) => string;
   /** Shown while the thread is empty. */
   intro?: JSX.Element;
+  /** Note pinned above the messages, e.g. an order from the Hive. */
+  banner?: string;
   /** Replaces the portrait (the helper's own sprite). */
   avatar?: (size: number) => JSX.Element;
 }
@@ -95,6 +97,7 @@ export function ChatWindow(props: ChatWindowProps) {
           <svg viewBox="0 0 14 14"><path d="M3 3l8 8M11 3l-8 8" /></svg>
         </button>
       </div>
+      <Show when={props.banner}><div class="chat-banner" data-testid="chat-banner">{props.banner}</div></Show>
       <div class="chatwin-body" ref={list} data-testid="chat-messages">
         <Show when={thread() && !thread()!.messages.length && !pending()}>
           <div class="chat-empty">
@@ -126,7 +129,7 @@ export function ChatWindow(props: ChatWindowProps) {
         <textarea
           ref={input}
           rows={2}
-          placeholder={`Message ${name()}…`}
+          placeholder={props.banner ? `Tell ${name()} what to do…` : `Message ${name()}…`}
           value={draft()}
           onInput={(e) => setDraft(e.currentTarget.value)}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(); } }}
