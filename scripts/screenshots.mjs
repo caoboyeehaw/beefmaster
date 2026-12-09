@@ -19,6 +19,7 @@ mkdirSync(OUT, { recursive: true });
 const browser = await chromium.launch({
   executablePath: process.env.CHROMIUM_PATH || undefined,
   args: ["--use-gl=swiftshader", "--enable-unsafe-swiftshader"],
+  ignoreDefaultArgs: ["--hide-scrollbars"], // show scrollbars as the desktop app does
 });
 const page = await browser.newPage({ viewport: { width: 1600, height: 1000 }, deviceScaleFactor: 1 });
 const errors = [];
