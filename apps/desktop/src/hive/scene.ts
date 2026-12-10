@@ -188,10 +188,16 @@ export async function createHive(host: HTMLElement, deps: HiveDeps) {
   scene.addChild(world, under, actors, over);
   drawBuilding(world);
   drawLabels(hud);
+  // Blackboard: whole posts, word-wrapped; when they overflow the board they scroll slowly
+  // from the oldest to the newest, pause, and start over.
   const terminal = new Container();
   terminal.position.set(BOARD.x + 5, BOARD.y + 6);
+  const termMask = new Graphics().rect(BOARD.x + 4, BOARD.y + 5, BOARD.w - 8, BOARD.h - 10).fill(0xffffff);
+  terminal.mask = termMask;
+  let termH = 0;
+  let termScrollAt = 0;
   const tags = new Container();
-  hud.root.addChild(terminal, tags);
+  hud.root.addChild(termMask, terminal, tags);
 
   const ents = new Map<string, Ent>();
   const bubbles = { dots: bubble("dots"), hand: bubble("hand"), check: bubble("check"), zzz: bubble("zzz"), talk: bubble("talk") };
@@ -207,7 +213,7 @@ export async function createHive(host: HTMLElement, deps: HiveDeps) {
     e.say?.destroy({ children: true });
   };
   const moods = new Map<string, string>();
-  let firstFrame = true;
+  const mountedAt = performance.now();
 
   const spawn = (a: HiveAgent): Ent => {
     const root = new Container();
@@ -280,15 +286,32 @@ export async function createHive(host: HTMLElement, deps: HiveDeps) {
     if (termKey !== lastTerm) {
       lastTerm = termKey;
       terminal.removeChildren().forEach((c) => c.destroy());
-      const lines = term.slice(-8);
-      lines.forEach((line, i) => {
-        const last = i === lines.length - 1;
-        const txt = hud.text(line.length > 42 ? `${line.slice(0, 41)}…` : line, { color: last ? C.green : C.cream, size: 4.2, mono: true });
-        txt.alpha = last ? 1 : 0.72;
-        txt.position.set(0, i * 7.2);
-        terminal.addChild(txt);
+      let y = 0;
+      term.forEach((post, i) => {
+        const last = i === term.length - 1;
+        for (const line of wrap(post, TERM_COLS)) {
+          const txt = hud.text(line, { color: last ? C.green : C.cream, size: 4.2, mono: true });
+          txt.alpha = last ? 1 : 0.72;
+          txt.position.set(0, y);
+          terminal.addChild(txt);
+          y += TERM_LINE;
+        }
+        y += 2;
       });
+      termH = y;
+      termScrollAt = now;
     }
+    // Scroll when the posts are taller than the board: hold the top 3 s, glide down at
+    // 5 px/s, hold the newest 4 s, then start over.
+    const view = BOARD.h - 12;
+    const spill = Math.max(0, termH - view);
+    if (spill > 0) {
+      const t = (now - termScrollAt) / 1000;
+      const glide = spill / 5;
+      const k = t < 3 ? 0 : t < 3 + glide ? (t - 3) / glide : 1;
+      if (t > 7 + glide) termScrollAt = now;
+      terminal.y = BOARD.y + 6 - Math.round(k * spill * 2) / 2;
+    } else terminal.y = BOARD.y + 6;
 
     const crew = deps.crew();
     const alive = new Set(crew.map((a) => a.id));
@@ -308,10 +331,10 @@ export async function createHive(host: HTMLElement, deps: HiveDeps) {
       if (!e) {
         e = spawn(a);
         ents.set(a.id, e);
-        if (firstFrame) {
-          // The Hive was just shown: agents are where they were, and anyone with a job is
-          // already at it (no walking in from the door every time the tab opens).
-          const was = saved.get(a.id);
+        const was = saved.get(a.id);
+        if (was || now - mountedAt < 3000) {
+          // Seen before (or the Hive was just shown): agents are where they were, and anyone
+          // with a job is already at it. Only a brand-new agent walks in from the door.
           const busy = a.activity === "working" || a.activity === "alert" || orders.has(a.id);
           const p = was && !busy ? was : targetFor(a, e, teams[e.team], now);
           e.x = e.tx = p.x;
@@ -398,7 +421,6 @@ export async function createHive(host: HTMLElement, deps: HiveDeps) {
     scene.scale.set(cam.z);
     scene.position.set(-cam.x * cam.z, -cam.y * cam.z);
     hud.setCamera(cam.z, cam.x, cam.y);
-    firstFrame = false;
     app.renderer.render({ container: scene, target: rt, clear: true });
   });
 
@@ -610,6 +632,26 @@ export async function createHive(host: HTMLElement, deps: HiveDeps) {
 
 /** Lab whites are white in either theme (they are objects, not surfaces). */
 const WHITE = 0xf1f3f2;
+const TERM_COLS = 44;
+const TERM_LINE = 6.4;
+
+/** Word-wrap to `cols` characters (long words are split). */
+function wrap(text: string, cols: number): string[] {
+  const out: string[] = [];
+  let line = "";
+  for (let w of text.split(" ")) {
+    while (w.length > cols) {
+      if (line) { out.push(line); line = ""; }
+      out.push(w.slice(0, cols));
+      w = w.slice(cols);
+    }
+    if (!line) line = w;
+    else if (line.length + 1 + w.length <= cols) line += ` ${w}`;
+    else { out.push(line); line = w; }
+  }
+  if (line) out.push(line);
+  return out;
+}
 /** Mix two 0xRRGGBB colors, t in 0..1 toward b. */
 const mix = (a: number, b: number, t: number) => {
   const ch = (s: number) => Math.round(((a >> s) & 255) * (1 - t) + ((b >> s) & 255) * t) << s;

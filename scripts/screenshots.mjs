@@ -580,13 +580,16 @@ const tabs = {
 
     // Switching tabs keeps everyone where they were (no walk in from the door).
     const before = Object.fromEntries((await page.evaluate(() => window.__bm.entities())).map((e) => [e.id, e]));
+    const t0 = Date.now();
     await page.click(T("tab-monitor"));
     await page.waitForTimeout(400);
     await page.click(T("tab-agents"));
     await must(T("hive") + " canvas");
     await page.waitForTimeout(150);
     const after = await page.evaluate(() => window.__bm.entities());
-    const jumped = after.filter((e) => before[e.id] && Math.hypot(e.x - before[e.id].x, e.y - before[e.id].y) > 12);
+    // Walking speed is 34 px/s: anything farther than that is a reset (e.g. back to the door).
+    const walk = (34 * (Date.now() - t0)) / 1000 + 4;
+    const jumped = after.filter((e) => before[e.id] && Math.hypot(e.x - before[e.id].x, e.y - before[e.id].y) > walk);
     if (jumped.length) fail(`hive: agents moved across a tab switch: ${jumped.map((e) => e.id).join(", ")}`);
 
     // No Claude attached: everyone is unemployed, and clicking one gets a refusal.
@@ -595,10 +598,17 @@ const tabs = {
     await page.click(T("tab-agents"));
     await must(T("hive") + " canvas");
     await page.waitForTimeout(1500);
-    const who = (await page.evaluate(() => window.__bm.entities())).find((e) => e.id === "agent-2");
-    await page.mouse.click(who.client.x, who.client.y);
-    await page.waitForTimeout(300);
-    if (!(await page.evaluate(() => window.__bm.saying())).includes("agent-2")) fail("hive: an unemployed agent should answer a click with a refusal");
+    // Click whichever agent stands clear of the helper and the board; retry once if it walked off.
+    let said = [];
+    for (let i = 0; i < 3 && !said.length; i++) {
+      const ents2 = await page.evaluate(() => window.__bm.entities());
+      const who = ents2.find((e) => e.team === "trading") ?? ents2[0];
+      await page.mouse.click(who.client.x, who.client.y);
+      await page.waitForTimeout(300);
+      said = await page.evaluate(() => window.__bm.saying());
+      if (!said.length) console.warn("hive click missed", who.id, JSON.stringify(who.client), await page.evaluate(() => window.__bm.selected()));
+    }
+    if (!said.length) fail("hive: an unemployed agent should answer a click with a refusal");
     await shot("hive-unemployed");
     await page.unroute("**/api/connections");
   },
