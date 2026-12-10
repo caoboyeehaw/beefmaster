@@ -943,3 +943,4 @@ button.chip { cursor: pointer; }
 .badge.src-reference { border: 1px solid var(--line); color: var(--dim); }
 .hive-zoom { position: absolute; right: 6px; top: 6px; display: flex; gap: 2px; z-index: 2; }
 .hive-zoom .btn.mini { min-width: 24px; }
+.bt-legend { display: flex; gap: 12px; flex-wrap: wrap; margin: -2px 0 4px; }

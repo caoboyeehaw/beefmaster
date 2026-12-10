@@ -108,6 +108,8 @@ export function Backtest() {
     return [
       { name: "Strategy", color: "var(--coral)", xs: r.t, ys: r.equity },
       { name: `Buy & hold ${r.benchmark_symbol}`, color: "var(--dim)", xs: r.t, ys: r.benchmark, dash: "4 3" },
+      // The symbols you typed, as if simply bought at the start (equal weight).
+      ...(r.hold?.length ? [{ name: `Buy & hold ${r.symbols.join(" + ")}`, color: "var(--teal-hi)", xs: r.t, ys: r.hold, dash: "2 2" }] : []),
     ];
   };
 
@@ -258,6 +260,11 @@ export function Backtest() {
           {(r) => (
             <>
               <h3>Equity vs buy & hold <span class="dim">{r().symbols.join(", ")}</span></h3>
+              <div class="dim small bt-legend" data-testid="equity-legend">
+                <span><span class="swatch" style={{ background: "var(--coral)" }} /> strategy</span>
+                <span><span class="swatch" style={{ background: "var(--dim)" }} /> {r().benchmark_symbol} bought and held</span>
+                <Show when={r().hold?.length}><span><span class="swatch" style={{ background: "var(--teal-hi)" }} /> {r().symbols.join(" + ")} bought and held{r().symbols.length > 1 ? " (equal weight)" : ""}</span></Show>
+              </div>
               <LineChart series={series()} testid="equity-chart" yfmt={(v) => usd(v, 0)} />
               <div class="bt-cards">
                 <div class="bt-stats">

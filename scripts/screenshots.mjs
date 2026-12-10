@@ -420,6 +420,14 @@ const tabs = {
       await shot(`backtest-${id}`);
       console.log("captured backtest", id);
     }
+    // A symbol other than the benchmark: a third line, that symbol bought and held.
+    await page.selectOption(T("strategy-select"), "golden_cross");
+    await page.fill(T("bt-symbols"), "NVDA");
+    await page.click(T("run-backtest"));
+    await page.waitForFunction(() => document.querySelectorAll('[data-testid="equity-chart"] polyline').length >= 3, null, { timeout: 180000 }).catch(() => fail("backtest: expected strategy, SPY and NVDA buy-and-hold lines"));
+    if (!(await page.locator(T("equity-legend")).textContent())?.includes("NVDA bought and held")) fail("backtest: legend should name the held symbol");
+    await page.waitForTimeout(300);
+    await shot("backtest-hold-line");
     // Advanced sections on a stock strategy with stops and vol-target sizing: charts, trades,
     // robustness (sweep heatmap, walk-forward, Monte Carlo) and compare.
     await page.selectOption(T("strategy-select"), "golden_cross");

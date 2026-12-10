@@ -446,6 +446,22 @@ fn buy_hold_tracks_benchmark() {
 }
 
 #[test]
+fn hold_line_is_the_traded_symbols_bought_at_the_start() {
+    let data = market(800);
+    // SPY is the benchmark: holding it again adds no line.
+    let res = run(&req("buy_hold"), &data).unwrap();
+    assert!(res.hold.is_empty());
+    // Two other symbols: equal-weight buy-and-hold, same length and start as the benchmark.
+    let mut r = req("golden_cross");
+    r.symbols = vec!["QQQ".into(), "TLT".into()];
+    let res = run(&r, &data).unwrap();
+    assert_eq!(res.hold.len(), res.benchmark.len());
+    assert!((res.hold[0] - r.initial_cash).abs() < 1e-6);
+    assert!(res.hold.iter().all(|v| v.is_finite() && *v > 0.0));
+    assert!(res.hold != res.benchmark);
+}
+
+#[test]
 fn metrics_on_known_curves() {
     let t: Vec<i64> = (0..253).map(|k| k * 86_400).collect();
     let rf = vec![0.0; 253];

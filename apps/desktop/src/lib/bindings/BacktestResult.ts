@@ -9,6 +9,11 @@ export type BacktestResult = { strategy: string, name: string, symbols: Array<st
  */
 synthetic_option_prices: boolean, t: number[], equity: Array<number>, benchmark: Array<number>, 
 /**
+ * Buy-and-hold of the traded symbols (equal weight), as if bought at the start; empty
+ * when the symbols are just the benchmark.
+ */
+hold: Array<number>, 
+/**
  * Drawdown from the running peak, positive fractions.
  */
 drawdown: Array<number>, metrics: Metrics, benchmark_metrics: Metrics, trades: Array<TradeRecord>, notes: Array<string>, analytics: Analytics, };

@@ -1007,6 +1007,7 @@ pub(crate) fn execute(
     }
 
     let (bench_sym, benchmark) = benchmark_curve(req, universe, &m, data, start)?;
+    let hold = holdings_curve(req, universe, &bench_sym, &m, data, start);
     let exposure = invested.iter().filter(|x| **x).count() as f64 / invested.len() as f64;
     let metrics = metrics::compute(&equity, &rf, &ts, &sim.trades, exposure);
     let bench_trade = TradeRecord {
@@ -1054,6 +1055,7 @@ pub(crate) fn execute(
         t: ts,
         equity,
         benchmark,
+        hold,
         metrics,
         benchmark_metrics,
         trades: sim.trades,
@@ -1109,9 +1111,51 @@ fn benchmark_curve(
         .filter(|s| usable(s))
         .or_else(|| usable("SPY").then(|| "SPY".to_string()))
         .unwrap_or_else(|| universe[0].clone());
+    let curve = hold_curve(&sym, req.initial_cash, m, data, start)?;
+    Ok((sym, curve))
+}
+
+/// Buy-and-hold of the traded symbols, equal weight, bought at the same moment as the
+/// benchmark. Empty when it would just repeat the benchmark (the universe is the benchmark).
+fn holdings_curve(
+    req: &BacktestRequest,
+    universe: &[String],
+    bench: &str,
+    m: &Market,
+    data: &HashMap<String, Vec<Bar>>,
+    start: usize,
+) -> Vec<f64> {
+    let syms: Vec<&String> = universe
+        .iter()
+        .filter(|s| data.get(*s).is_some_and(|b| !adjusted(b).is_empty()))
+        .collect();
+    if syms.is_empty() || (syms.len() == 1 && syms[0] == bench) {
+        return Vec::new();
+    }
+    let each = req.initial_cash / syms.len() as f64;
+    let curves: Vec<Vec<f64>> = syms
+        .iter()
+        .filter_map(|s| hold_curve(s, each, m, data, start).ok())
+        .collect();
+    if curves.len() != syms.len() {
+        return Vec::new();
+    }
+    (0..curves[0].len())
+        .map(|k| curves.iter().map(|c| c[k]).sum())
+        .collect()
+}
+
+/// `cash` put into `sym` at the first open of the test, marked at each close.
+fn hold_curve(
+    sym: &str,
+    cash: f64,
+    m: &Market,
+    data: &HashMap<String, Vec<Bar>>,
+    start: usize,
+) -> Result<Vec<f64>> {
     let rows = adjusted(
-        data.get(&sym)
-            .ok_or_else(|| BacktestError::MissingData(sym.clone()))?,
+        data.get(sym)
+            .ok_or_else(|| BacktestError::MissingData(sym.to_string()))?,
     );
     // Forward-filled (open, close) on each traded calendar day.
     let mut p = 0;
@@ -1130,9 +1174,8 @@ fn benchmark_curve(
         px[0].1
     };
     if !entry.is_finite() {
-        return Err(BacktestError::MissingData(sym));
+        return Err(BacktestError::MissingData(sym.to_string()));
     }
-    let cash = req.initial_cash;
     let shares = cash / entry;
     let curve = px
         .iter()
@@ -1145,5 +1188,5 @@ fn benchmark_curve(
             }
         })
         .collect();
-    Ok((sym, curve))
+    Ok(curve)
 }

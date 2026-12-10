@@ -108,6 +108,8 @@ export interface TradeRecord { symbol: string; label: string; entry_t: number; e
 export interface BacktestResult {
   strategy: string; name: string; symbols: string[]; benchmark_symbol: string; synthetic_option_prices: boolean;
   t: number[]; equity: number[]; benchmark: number[]; drawdown: number[];
+  /** The traded symbols bought and held (equal weight); empty when they are the benchmark. */
+  hold?: number[];
   metrics: Metrics; benchmark_metrics: Metrics; trades: TradeRecord[]; notes: string[];
   analytics: Analytics;
 }

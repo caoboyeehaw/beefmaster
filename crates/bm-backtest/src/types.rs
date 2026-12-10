@@ -244,6 +244,10 @@ pub struct BacktestResult {
     pub t: Vec<i64>,
     pub equity: Vec<f64>,
     pub benchmark: Vec<f64>,
+    /// Buy-and-hold of the traded symbols (equal weight), as if bought at the start; empty
+    /// when the symbols are just the benchmark.
+    #[serde(default)]
+    pub hold: Vec<f64>,
     /// Drawdown from the running peak, positive fractions.
     pub drawdown: Vec<f64>,
     pub metrics: Metrics,

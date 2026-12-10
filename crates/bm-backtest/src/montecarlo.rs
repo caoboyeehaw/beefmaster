@@ -264,6 +264,7 @@ mod tests {
             synthetic_option_prices: false,
             t: (0..n as i64).map(|k| k * 86_400).collect(),
             benchmark: equity.clone(),
+            hold: Vec::new(),
             drawdown: vec![0.0; n],
             equity,
             metrics: Metrics::default(),
