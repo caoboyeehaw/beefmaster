@@ -377,6 +377,7 @@ impl AppService {
                 to_value(self.chat_send(&agent, &message, ui)?)
             }
             "helper_settings" => to_value(self.helper_settings()),
+            "helper_visit" => to_value(self.helper_visit(&arg::<String>(a, "agent")?)?),
             "set_helper_settings" => to_value(self.set_helper_settings(arg(a, "settings")?)?),
             "agent_chat_clear" => to_value(self.chat_clear(&arg::<String>(a, "agent")?)?),
             "schedule" => to_value(self.schedule()),

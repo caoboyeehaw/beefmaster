@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use bm_agents::chat::{self, ChatThread, Persona, HELPER_ID};
+use bm_agents::chat::{self, ChatThread, Persona, Visit, HELPER_ID, VISIT_ROUNDS};
 use bm_agents::{CliRunner, Runner};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -24,6 +24,13 @@ pub struct HelperSettings {
     pub effort: String,
     /// The app's source folder. Set = the helper may read and (reluctantly) edit files there.
     pub code_dir: Option<String>,
+    /// The helper walks over to agents in the Hive on its own now and then for a chat.
+    #[serde(default = "yes")]
+    pub visits: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl Default for HelperSettings {
@@ -32,6 +39,7 @@ impl Default for HelperSettings {
             model: "sonnet".into(),
             effort: "medium".into(),
             code_dir: None,
+            visits: true,
         }
     }
 }
@@ -146,6 +154,54 @@ impl AppService {
             &ctx,
             now(),
         );
+        self.chat
+            .busy
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(agent);
+        r
+    }
+
+    /// The helper walks over to `agent` and they talk for `VISIT_ROUNDS` exchanges. The helper's
+    /// lines come from one-shot Haiku turns; the agent answers in its own chat session, so the
+    /// whole talk shows in that agent's chat window. Text only: nothing said becomes an order.
+    pub fn helper_visit(&self, agent: &str) -> Result<Visit, String> {
+        if agent == HELPER_ID {
+            return Err("the helper cannot visit itself".into());
+        }
+        let persona = self.persona(agent)?;
+        {
+            let mut busy = self.chat.busy.lock().unwrap_or_else(|p| p.into_inner());
+            if !busy.insert(agent.to_string()) {
+                return Err(format!("{} is busy chatting", persona.name));
+            }
+        }
+        let run = || -> Result<Visit, String> {
+            let facts = self.chat_context(agent);
+            let runner = self.chat.runner.as_ref();
+            let mut said = Vec::new();
+            for round in 0..VISIT_ROUNDS {
+                let line =
+                    chat::visit_line(runner, &persona, &facts, &said, round + 1 == VISIT_ROUNDS)?;
+                let t = chat::send_from(
+                    runner,
+                    &self.chat_dir(),
+                    &persona,
+                    "helper",
+                    &line,
+                    &facts,
+                    now(),
+                )?;
+                let n = t.messages.len();
+                said.extend(t.messages.into_iter().skip(n.saturating_sub(2)));
+            }
+            Ok(Visit {
+                agent: agent.to_string(),
+                name: persona.name.clone(),
+                messages: said,
+            })
+        };
+        let r = run();
         self.chat
             .busy
             .lock()

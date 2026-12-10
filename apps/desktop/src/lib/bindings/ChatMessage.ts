@@ -2,7 +2,7 @@
 
 export type ChatMessage = { 
 /**
- * "user" or "agent".
+ * "user", "agent", or "helper" (Claude, the app helper, on a visit).
  */
 role: string, text: string, 
 /**

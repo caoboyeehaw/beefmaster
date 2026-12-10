@@ -474,3 +474,50 @@ fn blends_save_follow_delete_and_pool_mix_shares() {
     app.dispatch("create_pool", json!({"label": "Again", "cash": 5000}))
         .unwrap();
 }
+
+#[test]
+fn helper_visit_talks_with_an_agent_in_its_own_chat() {
+    let mut app = AppService::open(&home().join("visit")).unwrap();
+    let runner = std::sync::Arc::new(EchoRunner(std::sync::Mutex::new(Vec::new())));
+    struct Shared(std::sync::Arc<EchoRunner>);
+    impl bm_agents::Runner for Shared {
+        fn run(&self, req: &bm_agents::TurnRequest) -> Result<bm_agents::TurnOutput, String> {
+            self.0.run(req)
+        }
+    }
+    app.set_chat_runner(Box::new(Shared(runner.clone())));
+    assert_eq!(
+        app.dispatch("helper_settings", json!({})).unwrap()["visits"],
+        true
+    );
+    let v = app
+        .dispatch("helper_visit", json!({ "agent": "agent-1" }))
+        .unwrap();
+    let roles: Vec<&str> = v["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["role"].as_str().unwrap())
+        .collect();
+    assert_eq!(roles, ["helper", "agent", "helper", "agent"]);
+    // Two helper lines and two agent replies, the last helper line wraps up.
+    let prompts = runner.0.lock().unwrap().clone();
+    assert_eq!(prompts.len(), 4);
+    assert!(
+        prompts[0].contains("Your paper account agent-1") && prompts[0].contains("Open the chat")
+    );
+    assert!(prompts[1].contains("DROPS BY") && prompts[3].contains("DROPS BY"));
+    assert!(prompts[2].contains("wrap up"));
+    // The talk is in the agent's chat, where the user can read it.
+    let t = app
+        .dispatch("agent_chat", json!({ "agent": "agent-1" }))
+        .unwrap();
+    assert_eq!(t["messages"].as_array().unwrap().len(), 4);
+    assert_eq!(t["messages"][0]["role"], "helper");
+    assert!(app
+        .dispatch("helper_visit", json!({ "agent": "helper" }))
+        .is_err());
+    assert!(app
+        .dispatch("helper_visit", json!({ "agent": "nobody" }))
+        .is_err());
+}

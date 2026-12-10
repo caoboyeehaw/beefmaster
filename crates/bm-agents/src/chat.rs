@@ -18,11 +18,15 @@ const KEEP: usize = 200;
 pub const HELPER_ID: &str = "helper";
 /// Built-in tools the helper gets inside its code folder: files only, never a shell.
 pub const HELPER_CODE_TOOLS: &str = "Read,Grep,Glob,Edit,Write";
+/// Exchanges in one helper visit (the helper speaks, the agent answers).
+pub const VISIT_ROUNDS: usize = 2;
+/// The model the helper uses for its side of a visit.
+pub const VISIT_MODEL: &str = "haiku";
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct ChatMessage {
-    /// "user" or "agent".
+    /// "user", "agent", or "helper" (Claude, the app helper, on a visit).
     pub role: String,
     pub text: String,
     /// Unix seconds.
@@ -116,7 +120,8 @@ pub fn helper_persona(model: &str, effort: &str, code_dir: Option<PathBuf>) -> P
          and do tasks in the app for them. Be brief and friendly, plain text. You can drive the UI by writing action tags on \
          their own line, which the app runs and hides: [[tab:NAME]] switches tab, [[point:TESTID]] walks you over to an \
          element and points at it (use data-testid values from the UI snapshot), [[open:scheduler]] (info scheduler), [[open:limiter]] \
-         (action limiter: risk limits and what agents may do) or [[open:settings]] opens that popup, [[chat:AGENT_ID]] opens an agent's chat window. Point at things whenever it helps. You cannot \
+         (action limiter: risk limits and what agents may do) or [[open:settings]] opens that popup, [[chat:AGENT_ID]] opens an agent's chat window, [[visit:AGENT_ID]] walks you over to that agent in the Hive for a short \
+         one-on-one chat (it lands in their chat window). Point at things whenever it helps. You cannot \
          place orders; tell the user where to do it instead. {code}"
     );
     Persona {
@@ -134,6 +139,70 @@ pub fn helper_persona(model: &str, effort: &str, code_dir: Option<PathBuf>) -> P
         },
         cwd: code_dir,
     }
+}
+
+/// The helper's next line on a visit to `agent`: one short turn on `VISIT_MODEL`, no session,
+/// no tools. `facts` is the agent's fresh state, `so_far` what this visit has said.
+pub fn visit_line(
+    runner: &dyn Runner,
+    agent: &Persona,
+    facts: &str,
+    so_far: &[ChatMessage],
+    last: bool,
+) -> Result<String, String> {
+    let system = format!(
+        "You are Claude, the friendly helper of Beefmaster, a paper-trading app (paper money only). You walked over to \
+         {name}, the {role}, for a short one-on-one chat that the user can read later. Write only your next line to \
+         {name}: one or two short sentences, plain text, no name prefix, no quotes. Be curious about their market view, \
+         their positions, what they are working on or how they decide. Never ask them to place a trade.",
+        name = agent.name,
+        role = agent.role
+    );
+    let talk: Vec<String> = so_far
+        .iter()
+        .map(|m| {
+            let who = if m.role == "helper" {
+                "You"
+            } else {
+                &agent.name
+            };
+            format!("{who}: {}", m.text)
+        })
+        .collect();
+    let mut prompt = String::new();
+    if !facts.trim().is_empty() {
+        prompt.push_str(&format!("== ABOUT {} ==\n{}\n\n", agent.name, facts.trim()));
+    }
+    if !talk.is_empty() {
+        prompt.push_str(&format!("== SO FAR ==\n{}\n\n", talk.join("\n")));
+    }
+    prompt.push_str(if talk.is_empty() {
+        "Open the chat: greet them and ask one question."
+    } else if last {
+        "React to their answer briefly, thank them and wrap up."
+    } else {
+        "React to their answer and ask one follow-up question."
+    });
+    let out = runner.run(&TurnRequest {
+        prompt,
+        system,
+        resume: None,
+        model: Some(VISIT_MODEL.into()),
+        effort: None,
+        tools: String::new(),
+        cwd: None,
+    })?;
+    if out.is_error {
+        return Err(out
+            .error
+            .unwrap_or_else(|| "the helper's turn failed".into()));
+    }
+    let line = out.text.trim().trim_matches('"').trim();
+    let line = line.strip_prefix("Claude:").unwrap_or(line).trim();
+    if line.is_empty() {
+        return Err("the helper had nothing to say".into());
+    }
+    Ok(line.chars().take(400).collect())
 }
 
 fn path(dir: &Path, id: &str) -> PathBuf {
@@ -182,6 +251,15 @@ pub fn clear(dir: &Path, p: &Persona) -> ChatThread {
     thread(dir, p)
 }
 
+/// What one helper visit said, in order (helper and agent lines).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Visit {
+    pub agent: String,
+    pub name: String,
+    pub messages: Vec<ChatMessage>,
+}
+
 /// Send one user message and wait for the reply. `context` is fresh app state, included
 /// every turn.
 pub fn send(
@@ -192,6 +270,20 @@ pub fn send(
     context: &str,
     now: i64,
 ) -> Result<ChatThread, String> {
+    send_from(runner, dir, p, "user", message, context, now)
+}
+
+/// Like `send`, from `from`: "user" (the person) or "helper" (Claude, visiting).
+pub fn send_from(
+    runner: &dyn Runner,
+    dir: &Path,
+    p: &Persona,
+    from: &str,
+    message: &str,
+    context: &str,
+    now: i64,
+) -> Result<ChatThread, String> {
+    let from = if from == "helper" { "helper" } else { "user" };
     let message = message.trim();
     if message.is_empty() {
         return Err("empty message".into());
@@ -214,7 +306,11 @@ pub fn send(
             .take(6)
             .rev()
             .map(|m| {
-                let who = if m.role == "user" { "User" } else { &p.name };
+                let who = match m.role.as_str() {
+                    "user" => "User",
+                    "helper" => "Claude (the app helper)",
+                    _ => &p.name,
+                };
                 format!("{who}: {}", m.text)
             })
             .collect();
@@ -228,7 +324,14 @@ pub fn send(
     if !context.trim().is_empty() {
         prompt.push_str(&format!("== CURRENT APP STATE ==\n{}\n\n", context.trim()));
     }
-    prompt.push_str(&format!("== USER ==\n{message}"));
+    if from == "helper" {
+        prompt.push_str(&format!(
+            "== CLAUDE, THE APP HELPER, DROPS BY ==\n(Claude walked over for a quick one-on-one chat; the user can read it \
+             later in this chat. Answer Claude, not the user.)\n{message}"
+        ));
+    } else {
+        prompt.push_str(&format!("== USER ==\n{message}"));
+    }
     let out = runner.run(&TurnRequest {
         prompt,
         system: p.system.clone(),
@@ -244,7 +347,7 @@ pub fn send(
     s.session_id = out.session_id.or(s.session_id);
     s.context_tokens = out.context_tokens.max(out.usage.context_tokens());
     s.messages.push(ChatMessage {
-        role: "user".into(),
+        role: from.into(),
         text: message.into(),
         at: now,
     });
@@ -318,6 +421,46 @@ mod tests {
                 zefa.effort.as_str()
             ),
             ("Zefa", "opus", "max")
+        );
+    }
+
+    #[test]
+    fn helper_visit_lines_are_one_shot_and_land_in_the_agents_chat_as_helper() {
+        let dir = std::env::temp_dir().join(format!("bm-visit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let fake = Fake(Mutex::new(Vec::new()));
+        let mo = persona("agent-1").unwrap();
+        let line = visit_line(&fake, &mo, "equity $100000", &[], false).unwrap();
+        assert_eq!(line, "Hello from Mo.");
+        let t = send_from(&fake, &dir, &mo, "helper", &line, "equity $100000", 5).unwrap();
+        assert_eq!(
+            t.messages
+                .iter()
+                .map(|m| m.role.as_str())
+                .collect::<Vec<_>>(),
+            ["helper", "agent"]
+        );
+        let reqs = fake.0.lock().unwrap();
+        // The helper's line: no session, no tools, on the visit model, sees the agent's facts.
+        assert!(reqs[0].resume.is_none() && reqs[0].tools.is_empty());
+        assert_eq!(reqs[0].model.as_deref(), Some(VISIT_MODEL));
+        assert!(
+            reqs[0].system.contains("Mo")
+                && reqs[0].system.contains("Never ask them to place a trade")
+        );
+        assert!(
+            reqs[0].prompt.contains("equity $100000") && reqs[0].prompt.contains("Open the chat")
+        );
+        // The agent hears it as Claude dropping by, in its own chat session.
+        assert!(reqs[1].prompt.contains("CLAUDE, THE APP HELPER, DROPS BY"));
+        assert!(!reqs[1].prompt.contains("== USER =="));
+        drop(reqs);
+        // A later user message recaps the helper by name after a session reset.
+        let so_far = thread(&dir, &mo).messages;
+        visit_line(&fake, &mo, "", &so_far, true).unwrap();
+        let reqs = fake.0.lock().unwrap();
+        assert!(
+            reqs[2].prompt.contains("You: Hello from Mo.") && reqs[2].prompt.contains("wrap up")
         );
     }
 

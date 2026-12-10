@@ -192,9 +192,11 @@ export interface FeedSetting {
   interval_secs: number; min_secs: number; max_secs: number;
   last_run: number | null; last_error: string | null; items: number;
 }
-export interface ChatMessage { role: "user" | "agent" | string; text: string; at: number }
+export interface ChatMessage { role: "user" | "agent" | "helper" | string; text: string; at: number }
+/** One helper visit (mirrors ./bindings/Visit): the lines it and the agent said. */
+export interface Visit { agent: string; name: string; messages: ChatMessage[] }
 export interface ChatThread {
   agent: string; name: string; role: string; model: string; effort: string; messages: ChatMessage[];
   context_tokens: number; context_cap: number; can_edit: boolean;
 }
-export interface HelperSettings { model: string; effort: string; code_dir: string | null }
+export interface HelperSettings { model: string; effort: string; code_dir: string | null; visits: boolean }

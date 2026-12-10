@@ -41,6 +41,12 @@ export function ChatWindow(props: ChatWindowProps) {
     call<ChatThread>("agent_chat", { agent: id }).then(setThread, (e) => setError(String(e)));
   };
   createEffect(on(() => props.agent, load));
+  // The helper's visits write into agent chats behind the scenes: reload when one lands.
+  onMount(() => {
+    const onVisit = (e: Event) => { if ((e as CustomEvent<string>).detail === props.agent && !pending()) load(props.agent); };
+    window.addEventListener("bm-chat-updated", onVisit);
+    onCleanup(() => window.removeEventListener("bm-chat-updated", onVisit));
+  });
   const scroll = () => queueMicrotask(() => { if (list) list.scrollTop = list.scrollHeight; });
   createEffect(on([thread, pending], scroll));
 
@@ -112,8 +118,9 @@ export function ChatWindow(props: ChatWindowProps) {
         </Show>
         <For each={thread()?.messages ?? []}>
           {(m) => (
-            <div class="msg" classList={{ me: m.role === "user" }}>
-              <Show when={m.role === "user"} fallback={<div class="bubble"><Md text={props.clean ? props.clean(m.text) : m.text} /></div>}>
+            <div class="msg" classList={{ me: m.role === "user", visitor: m.role === "helper" }}>
+              <Show when={m.role === "helper"}><span class="msg-from" data-testid="chat-helper-line">Claude · helper visit</span></Show>
+              <Show when={m.role !== "agent"} fallback={<div class="bubble"><Md text={props.clean ? props.clean(m.text) : m.text} /></div>}>
                 <div class="bubble">{m.text}</div>
               </Show>
             </div>

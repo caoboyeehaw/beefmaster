@@ -41,6 +41,7 @@ const BUBBLES: Record<string, string[]> = {
   hand: [".yyyyy.", "yyykyyy", "yyykyyy", "yyyyyyy", "yyykyyy", ".yyyyy.", "..y...."],
   check: [".ttttt.", "tttttkt", "ttttktt", "tktkttt", "ttktttt", ".ttttt.", "..t...."],
   zzz: [".wwwww.", "wkkkkww", "wwwkwww", "wwkwwww", "wkkkkww", ".wwwww.", "..w...."],
+  talk: [".wwwww.", "wkkkkkw", "wwwwwww", "wkkkwww", ".wwwww.", "...ww..", "....w.."],
 };
 const BUBBLE_PAL: Pal = { w: C.cream, k: C.ink, y: C.gold, t: C.tealHi };
 export const bubble = (name: keyof typeof BUBBLES) => texture(BUBBLES[name], BUBBLE_PAL);

@@ -3,7 +3,10 @@
 // things and points at them, and runs the action tags its replies carry ([[tab:..]],
 // [[point:..]], [[open:..]], [[chat:..]]). It never places orders.
 import { For, Show, createEffect, createSignal, on, onCleanup, onMount } from "solid-js";
+import { call } from "../lib/backend";
 import { TABS, setChatWith, setPopup, setTab, tab } from "../lib/store";
+import type { HelperSettings, Visit } from "../lib/types";
+import { hiveLink } from "../hive/scene";
 import { ChatWindow } from "./ChatWindow";
 
 // An original 16x16 character: round body, antenna with a spark, big eyes, stubby arms.
@@ -88,7 +91,7 @@ export function HelperSprite(props: { size: number; look?: Look }) {
 }
 
 const SIZE = 48;
-const TAG = /\[\[(tab|point|open|chat):([^\]\n]+)\]\]/g;
+const TAG = /\[\[(tab|point|open|chat|visit):([^\]\n]+)\]\]/g;
 /** Reply text without action tags (what the chat shows). */
 export const cleanTags = (t: string) => t.replace(TAG, "").replace(/\n{3,}/g, "\n\n").trim();
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -127,6 +130,11 @@ const LINES: Record<Reaction, string[]> = {
   spin: ["Wheee!", "Look, a spin!", "Ta-da!"],
 };
 const DROP_LINES = ["Here's good.", "Nice spot!", "Comfy.", "I like it here."];
+// While a visit runs, the bubbles show a generic chat; the real one is in the agent's chat window.
+const VISIT_OPEN = ["Hey! Got a minute?", "Knock knock!", "Hi there!", "Mind if I sit?"];
+const VISIT_CHAT = ["How's it going?", "Ooh, interesting.", "Mm-hm.", "Tell me more.", "Makes sense!", "Hmm, I see.", "Really?", "Nice."];
+/** Autonomous visits: at most one per this long, only while the Agents tab is open. */
+const VISIT_EVERY_MS = 4 * 60_000;
 
 export function Helper() {
   const loadHome = (): { rx: number; ry: number } | null => {
@@ -161,6 +169,9 @@ export function Helper() {
   let lastReact = 0;
   let lastKind: Reaction | null = null;
   let hinted = false;
+  const [visiting, setVisiting] = createSignal<string | null>(null);
+  const [flying, setFlying] = createSignal(false);
+  let lastVisit = Date.now() - VISIT_EVERY_MS + 60_000; // first one about a minute in
 
   const speak = (text: string, ms = 1800) => {
     setSay(text);
@@ -235,8 +246,72 @@ export function Helper() {
         await sleep(450);
       } else if (kind === "point") {
         await pointAt(v);
+      } else if (kind === "visit") {
+        setOpen(false);
+        if (tab() !== "Agents") { setTab("Agents"); await sleep(700); }
+        void visit(v);
       }
     }
+  };
+
+  /** Fly to an agent in the Hive and chat with it. The talk itself runs in the backend and lands in
+   *  that agent's chat window; here the two just trade bubbles until it is done. */
+  const visit = async (agent: string) => {
+    if (visiting()) return;
+    const box = hiveLink.locate(agent);
+    if (!box) return;
+    lastVisit = Date.now();
+    setVisiting(agent);
+    setOpen(false);
+    clearReact();
+    clearTimeout(homeTimer);
+    setRing(null);
+    setAtHome(false);
+    busyUntil = Date.now() + 120_000;
+    hiveLink.talk(agent, true);
+    const beside = () => {
+      const b = hiveLink.locate(agent);
+      if (!b) return null;
+      const right = b.right + SIZE + 8 < innerWidth;
+      return { x: right ? b.right + 4 : b.left - SIZE - 4, y: (b.top + b.bottom) / 2 - SIZE * 0.7, faceLeft: right };
+    };
+    const fly = async () => {
+      const p = beside();
+      if (!p) return;
+      setFlying(true);
+      await walkTo(p.x, p.y);
+      setFlying(false);
+      setFacing(p.faceLeft ? "left" : "right");
+    };
+    await fly();
+    speak(pick(VISIT_OPEN), 2200);
+    let n = 0;
+    const chatter = window.setInterval(() => {
+      n++;
+      if (n % 2 === 0) speak(pick(VISIT_CHAT), 1800);
+      const p = beside(), q = pos();
+      if (!p) return;
+      if (Math.hypot(p.x - q.x, p.y - q.y) > 6) void fly();
+    }, 1700);
+    let done = "";
+    try {
+      const v = await call<Visit>("helper_visit", { agent });
+      window.dispatchEvent(new CustomEvent("bm-chat-updated", { detail: agent }));
+      done = `Nice chat with ${v.name}! It's in their chat.`;
+    } catch (e) {
+      done = String(e).includes("busy") ? "They're busy. Later!" : "Hmm, couldn't chat right now.";
+    }
+    clearInterval(chatter);
+    hiveLink.talk(agent, false);
+    setReact({ eyes: "happy", rightArm: true });
+    speak(done, 2600);
+    await sleep(1600);
+    setReact({});
+    setVisiting(null);
+    busyUntil = 0;
+    setFlying(true);
+    await goHome();
+    setFlying(false);
   };
 
   /** A preset reaction to the mouse (never a model call). */
@@ -317,6 +392,9 @@ export function Helper() {
     press = null;
     if (!moved) { toggle(); return; }
     setDragging(false);
+    // Dropped on an agent in the Hive: go chat with it.
+    const target = hiveLink.hit(e.clientX, e.clientY);
+    if (target) { void visit(target); return; }
     const p = pos();
     const s = { rx: p.x / Math.max(1, innerWidth - SIZE - 4), ry: p.y / Math.max(1, innerHeight - SIZE - 4) };
     setSaved(s);
@@ -348,6 +426,15 @@ export function Helper() {
     const dir = h.x > innerWidth / 2 ? -1 : 1;
     void walkTo(h.x + dir * (60 + Math.random() * 140), h.y).then(() => scheduleHome(2500));
   }, 41000);
+  // Now and then, while the Agents tab is open and the setting allows, visit someone.
+  const visitT = setInterval(() => {
+    if (visiting() || open() || !atHome() || dragging() || hovered() || document.hidden || tab() !== "Agents") return;
+    if (Date.now() - lastVisit < VISIT_EVERY_MS || Date.now() < busyUntil) return;
+    const crew = hiveLink.agents();
+    if (!crew.length) return;
+    lastVisit = Date.now();
+    void call<HelperSettings>("helper_settings").then((h) => { if (h.visits && tab() === "Agents") void visit(pick(crew).id); }, () => {});
+  }, 15_000);
   // It reacts when you move around the app.
   createEffect(on(tab, () => playAnim("hop", 450), { defer: true }));
   onMount(() => {
@@ -356,12 +443,13 @@ export function Helper() {
     window.addEventListener("pointermove", onPointer);
     onCleanup(() => { window.removeEventListener("resize", onResize); window.removeEventListener("pointermove", onPointer); });
   });
-  onCleanup(() => { clearInterval(stepT); clearInterval(blinkT); clearInterval(wanderT); clearTimeout(homeTimer); clearTimeout(sayTimer); reactTimers.forEach(clearTimeout); });
+  onCleanup(() => { clearInterval(stepT); clearInterval(blinkT); clearInterval(wanderT); clearInterval(visitT); const v = visiting(); if (v) hiveLink.talk(v, false); clearTimeout(homeTimer); clearTimeout(sayTimer); reactTimers.forEach(clearTimeout); });
 
   const look = (): Look => {
     const r = react();
-    const feet: Feet = dragging() ? "dangle" : walking() ? (step() ? "stepA" : "stepB") : "stand";
+    const feet: Feet = dragging() || flying() ? "dangle" : walking() ? (step() ? "stepA" : "stepB") : "stand";
     if (dragging()) return { feet, leftArm: true, rightArm: true, eyes: "happy", mouth: "open" };
+    if (flying()) return { feet, leftArm: true, rightArm: true, eyes: "happy", spark: true, pupil: pupil() };
     return {
       feet,
       leftArm: r.leftArm,
@@ -387,7 +475,8 @@ export function Helper() {
       </Show>
       <div
         class="helper"
-        classList={{ flip: facing() === "right", open: open(), dragging: dragging(), [anim()]: !!anim() }}
+        classList={{ flip: facing() === "right", open: open(), dragging: dragging(), flying: flying(), visiting: !!visiting(), [anim()]: !!anim() }}
+        data-visiting={visiting() ?? undefined}
         style={{ left: `${pos().x}px`, top: `${pos().y}px`, "transition-duration": `${dur()}s` }}
         role="button"
         tabindex="0"

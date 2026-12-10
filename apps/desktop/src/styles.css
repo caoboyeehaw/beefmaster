@@ -881,3 +881,10 @@ button.chip { cursor: pointer; }
 .bt-trades tr.hl td { background: var(--panel-2); }
 .bt-trades tbody tr { cursor: default; }
 .bt-trades { display: flex; flex-direction: column; gap: 6px; min-height: 0; }
+
+/* Helper visits: it flies (bobbing) to an agent in the Hive; its lines show in that agent's chat. */
+.helper.flying .helper-body { animation: helper-fly 0.5s ease-in-out infinite; }
+@keyframes helper-fly { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
+.msg.visitor { flex-direction: column; align-items: flex-start; }
+.msg.visitor .bubble { background: var(--panel-2); border: 1px dashed var(--coral); }
+.msg-from { font-size: var(--fs-xs); color: var(--coral); margin-bottom: 2px; }

@@ -158,6 +158,9 @@ function HelperSection() {
             <Row title="Effort" hint="Default: medium.">
               <Seg testid="set-helper-effort" value={x().effort} onChange={(v) => void save({ effort: v })} options={[["low", "Low"], ["medium", "Medium"], ["high", "High"], ["xhigh", "X-high"], ["max", "Max"]]} />
             </Row>
+            <Row title="Visits agents" hint="Now and then, while the Agents tab is open, Claude walks over to an agent for a short chat (two exchanges on Haiku through your claude login). Read it in that agent's chat. You can also drop Claude onto an agent.">
+              <input type="checkbox" data-testid="set-helper-visits" checked={x().visits} onChange={(e) => void save({ visits: e.currentTarget.checked })} />
+            </Row>
             <Row title="Code folder" hint="Optional. The app's source folder: lets the helper read files and, only when you insist, edit them (no shell). Empty = no code access.">
               <span class="row">
                 <input class="grow" data-testid="set-helper-dir" placeholder="C:\path\to\beefmaster" value={dir()} onInput={(e) => setDir(e.currentTarget.value)} />

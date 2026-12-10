@@ -76,6 +76,23 @@ type Order = { x: number; y: number; station?: string; idleSince?: number };
 const orders = new Map<string, Order>();
 const selected = new Set<string>();
 
+/** Agents in a chat with the helper: they stand still and show a speech bubble. */
+const talking = new Set<string>();
+type Box = { left: number; top: number; right: number; bottom: number };
+/** The Hive as the helper (a DOM element over the app) sees it: where agents are on screen.
+ *  Live while a Hive is mounted. */
+export const hiveLink: {
+  agents: () => { id: string; team: string }[];
+  locate: (id: string) => Box | null;
+  hit: (clientX: number, clientY: number) => string | null;
+  talk: (id: string, on: boolean) => void;
+} = {
+  agents: () => [],
+  locate: () => null,
+  hit: () => null,
+  talk: (id, on) => { if (on) talking.add(id); else talking.delete(id); },
+};
+
 type Ent = {
   id: string;
   key: string;
@@ -142,7 +159,7 @@ export async function createHive(host: HTMLElement, deps: HiveDeps) {
   hud.root.addChild(terminal, tags);
 
   const ents = new Map<string, Ent>();
-  const bubbles = { dots: bubble("dots"), hand: bubble("hand"), check: bubble("check"), zzz: bubble("zzz") };
+  const bubbles = { dots: bubble("dots"), hand: bubble("hand"), check: bubble("check"), zzz: bubble("zzz"), talk: bubble("talk") };
   let lastTerm = "";
   let titled = false;
   let frame = 0;
@@ -170,6 +187,7 @@ export async function createHive(host: HTMLElement, deps: HiveDeps) {
   const wanderIn = (r: Rect) => ({ x: r.x + 4 + Math.random() * (r.w - ANIMAL_W - 8), y: r.y + 10 + Math.random() * (r.h - ANIMAL_H - 14) });
 
   const targetFor = (a: HiveAgent, e: Ent, team: HiveAgent[], now: number) => {
+    if (talking.has(a.id)) return { x: e.x, y: e.y };
     const o = orders.get(a.id);
     if (o && !o.station) {
       // Sent to a spot on the floor: once there with nothing to do for IDLE_HOME_MS, walk home.
@@ -273,8 +291,9 @@ export async function createHive(host: HTMLElement, deps: HiveDeps) {
       e.body.y = grabbed ? -2 : moving ? -(Math.floor(e.tick / 5) % 2) : a.activity === "working" ? Math.floor(e.tick / 12) % 2 : 0;
 
       const justStationed = !!orders.get(a.id)?.station && !!e.arrivedAt && now - e.arrivedAt < 1600;
-      const b = justStationed ? bubbles.check : { working: bubbles.dots, alert: bubbles.hand, sleeping: bubbles.zzz }[a.activity as string];
-      e.bubble.visible = !!b && (justStationed || a.activity !== "working" || Math.floor(frame / 20) % 2 === 0);
+      const chatting = talking.has(a.id);
+      const b = chatting ? (Math.floor(frame / 45) % 2 ? bubbles.talk : bubbles.dots) : justStationed ? bubbles.check : { working: bubbles.dots, alert: bubbles.hand, sleeping: bubbles.zzz }[a.activity as string];
+      e.bubble.visible = !!b && (chatting || justStationed || a.activity !== "working" || Math.floor(frame / 20) % 2 === 0);
       if (b) e.bubble.texture = b;
       e.bubble.y = a.activity === "alert" ? -9 - (Math.floor(frame / 8) % 2) : -9;
       e.root.position.set(Math.round(e.x), Math.round(e.y));
@@ -442,8 +461,23 @@ export async function createHive(host: HTMLElement, deps: HiveDeps) {
     stations: () => STATIONS.map((s) => ({ id: s.id, label: s.label, client: toClient(s.x + s.w / 2, s.y + 4) })),
     selected: () => [...selected],
   };
+  hiveLink.agents = () => [...ents.values()].map((e) => ({ id: e.id, team: e.team }));
+  hiveLink.locate = (id) => {
+    const e = ents.get(id);
+    if (!e || !canvas.isConnected || !canvas.getBoundingClientRect().width) return null;
+    const a = toClient(e.x, e.y), b = toClient(e.x + ANIMAL_W, e.y + ANIMAL_H);
+    return { left: a.x, top: a.y, right: b.x, bottom: b.y };
+  };
+  hiveLink.hit = (clientX, clientY) => {
+    const r = canvas.getBoundingClientRect();
+    if (clientX < r.left || clientX > r.right || clientY < r.top || clientY > r.bottom) return null;
+    return hitAt(toWorld({ clientX, clientY }));
+  };
 
   return () => {
+    hiveLink.agents = () => [];
+    hiveLink.locate = () => null;
+    hiveLink.hit = () => null;
     ro.disconnect();
     canvas.removeEventListener("pointerdown", onDown);
     canvas.removeEventListener("pointermove", onMove);

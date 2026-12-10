@@ -7,4 +7,8 @@ export type HelperSettings = { model: string, effort: string,
 /**
  * The app's source folder. Set = the helper may read and (reluctantly) edit files there.
  */
-code_dir: string | null, };
+code_dir: string | null, 
+/**
+ * The helper walks over to agents in the Hive on its own now and then for a chat.
+ */
+visits: boolean, };
