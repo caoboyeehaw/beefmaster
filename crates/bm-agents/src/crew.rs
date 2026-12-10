@@ -835,11 +835,14 @@ fn agent_turn(
                 continue;
             }
             Ok(t) => {
+                let e = t.error.unwrap_or_else(|| "claude turn failed".into());
                 st.last_error = true;
-                return Err(t.error.unwrap_or_else(|| "claude turn failed".into()));
+                st.last_message = clip(&format!("error: {e}"), 240);
+                return Err(e);
             }
             Err(e) => {
                 st.last_error = true;
+                st.last_message = clip(&format!("error: {e}"), 240);
                 return Err(e);
             }
         }

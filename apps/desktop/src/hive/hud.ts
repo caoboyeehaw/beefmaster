@@ -20,12 +20,30 @@ export class Hud {
   readonly root = new Container();
   private texts = new Set<Text>();
   private res = 1;
+  private s = 1;
+  private cam = { z: 1, x: 0, y: 0 };
 
   /** Call from the resize handler with the world's integer scale (physical px). */
   setScale(s: number) {
-    this.res = s;
-    this.root.scale.set(s);
-    for (const t of this.texts) t.resolution = s;
+    this.s = s;
+    this.apply();
+  }
+
+  /** Follow the camera: zoom `z`, view's top-left at world (x, y). */
+  setCamera(z: number, x: number, y: number) {
+    this.cam = { z, x, y };
+    this.apply();
+  }
+
+  private apply() {
+    const { z, x, y } = this.cam;
+    this.root.scale.set(this.s * z);
+    this.root.position.set(-x * z * this.s, -y * z * this.s);
+    const res = Math.min(8, this.s * z);
+    if (res !== this.res) {
+      this.res = res;
+      for (const t of this.texts) t.resolution = res;
+    }
   }
 
   text(str: string, o: TextOpts): Text {
