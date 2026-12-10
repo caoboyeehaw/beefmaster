@@ -4,8 +4,9 @@
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount } from "solid-js";
 import { call } from "../lib/backend";
 import { createPoll } from "../lib/poll";
-import { themeKey } from "../lib/settings";
+import { setSetting, settings, themeKey } from "../lib/settings";
 import type { NewsFeed, NewsItem } from "../lib/types";
+import { heatAt, heatColors, heatField, heatWord, paintHeat } from "../news/heat";
 import { type Country, type Proj, clampProj, countries, countryAt, fit, mapColors, paintBase, paintHighlight, project, unproject, zoomAt } from "../news/worldmap";
 
 // Module-level so the selection survives switching tabs.
@@ -51,6 +52,7 @@ export function News() {
 function WorldMap(props: { items: NewsItem[]; onItem: (i: NewsItem) => void }) {
   let box!: HTMLDivElement;
   let base!: HTMLCanvasElement;
+  let heat!: HTMLCanvasElement;
   let over!: HTMLCanvasElement;
   const [proj, setProj] = createSignal<Proj>(fit(800, 400));
   const [hover, setHover] = createSignal<{ c: Country; x: number; y: number } | null>(null);
@@ -61,10 +63,17 @@ function WorldMap(props: { items: NewsItem[]; onItem: (i: NewsItem) => void }) {
     for (const i of geo()) for (const c of i.countries) m.set(c, (m.get(c) ?? 0) + 1);
     return m;
   });
+  // Importance heat map (default on; off leaves the map exactly as it was without it).
+  const heatOn = () => settings().newsHeat;
+  const field = createMemo(() => {
+    const ids = byId();
+    return heatField(geo(), (id) => ids.get(id)?.center);
+  });
 
   // Zoom and pan: `proj` is the live view, `world` the whole-world fit, `painted` the view the
   // textured base canvas was last drawn at. Between repaints the base is CSS-scaled to the
-  // live view, so wheel and drag stay smooth; it repaints sharp once the view settles.
+  // live view, so wheel and drag stay smooth; it repaints sharp once the view settles. The heat
+  // canvas is drawn at the same `painted` view (quarter resolution) and moves with the base.
   let world = fit(800, 400);
   let painted = world;
   let repaint: number | undefined;
@@ -73,12 +82,16 @@ function WorldMap(props: { items: NewsItem[]; onItem: (i: NewsItem) => void }) {
     const p = proj();
     paintBase(base, p, mapColors(box), window.devicePixelRatio || 1);
     painted = p;
-    base.style.transform = "";
+    base.style.transform = heat.style.transform = "";
+    paintHeatNow();
+  };
+  const paintHeatNow = () => {
+    if (heatOn() && painted.w) paintHeat(heat, painted, field(), heatColors(box));
   };
   const setView = (p: Proj) => {
     setProj(p);
     const s = p.k / painted.k;
-    base.style.transform = `translate(${p.ox - painted.ox * s}px, ${p.oy - painted.oy * s}px) scale(${s})`;
+    base.style.transform = heat.style.transform = `translate(${p.ox - painted.ox * s}px, ${p.oy - painted.oy * s}px) scale(${s})`;
     drawOverlay();
     window.clearTimeout(repaint);
     repaint = window.setTimeout(paintBaseNow, 160);
@@ -92,6 +105,7 @@ function WorldMap(props: { items: NewsItem[]; onItem: (i: NewsItem) => void }) {
     const prev = proj(), wasZoomed = zoomed();
     world = fit(w, h);
     for (const c of [base, over]) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); c.style.width = `${w}px`; c.style.height = `${h}px`; }
+    heat.style.width = `${w}px`; heat.style.height = `${h}px`;
     // Keep the zoom across resizes and theme changes, re-clamped to the new box.
     setProj(wasZoomed ? clampProj({ ...prev, w, h }, world) : world);
     paintBaseNow();
@@ -157,6 +171,7 @@ function WorldMap(props: { items: NewsItem[]; onItem: (i: NewsItem) => void }) {
   });
   createEffect(on(themeKey, () => paint(), { defer: true }));
   createEffect(on([country, hover], drawOverlay, { defer: true }));
+  createEffect(on([field, heatOn], paintHeatNow, { defer: true }));
 
   // Drag pans a zoomed map; a drag never counts as a click on a country.
   let drag: { x: number; y: number; p: Proj; moved: boolean } | null = null;
@@ -221,11 +236,13 @@ function WorldMap(props: { items: NewsItem[]; onItem: (i: NewsItem) => void }) {
       }}
     >
       <canvas ref={base} class="map-base" />
+      <canvas ref={heat} class="map-heat" hidden={!heatOn()} data-testid="map-heat-layer" />
       <canvas ref={over} />
       <div class="map-zoom" onClick={(e) => e.stopPropagation()} onDblClick={(e) => e.stopPropagation()}>
         <button class="btn" classList={{ on: !zoomed() }} onClick={resetView} data-testid="map-world" data-tip="Whole world: reset the zoom">World</button>
         <button class="btn" onClick={() => zoomBy(1.6)} data-testid="map-zoom-in" data-tip="Zoom in (or scroll, or double-click the map)">+</button>
         <button class="btn" onClick={() => zoomBy(1 / 1.6)} data-testid="map-zoom-out" data-tip="Zoom out">−</button>
+        <button class="btn" classList={{ on: heatOn() }} onClick={() => setSetting("newsHeat", !heatOn())} data-testid="map-heat" data-tip="Heat map of news importance: each placed headline glows at its country by severity, fading over a day. Off shows the plain map">Heat map</button>
         <Show when={zoomed()}><span class="dim">{(proj().k / world.k).toFixed(1)}×</span></Show>
       </div>
       <For each={[...counts().entries()]}>
@@ -267,10 +284,18 @@ function WorldMap(props: { items: NewsItem[]; onItem: (i: NewsItem) => void }) {
           <div class="map-hover" style={{ left: `${h().x + 14}px`, top: `${h().y + 10}px` }}>
             <b>{h().c.name}</b>
             <span class="dim">{counts().get(h().c.id) ?? 0} reports · click for details</span>
+            <Show when={heatOn()}>
+              <span class="dim">importance heat: {heatWord(heatAt(field(), ...unproject(proj(), h().x, h().y)))}</span>
+            </Show>
           </div>
         )}
       </Show>
       <div class="map-legend dim">{geo().length} placed headlines · {counts().size} countries</div>
+      <Show when={heatOn()}>
+        <div class="map-heat-legend dim" data-testid="map-heat-legend" data-tip="Headline importance summed by place: severity 0 to 10, halved for every day of age">
+          <span>low</span><i /><span>high importance</span>
+        </div>
+      </Show>
     </div>
   );
 }

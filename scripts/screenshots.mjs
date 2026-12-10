@@ -57,6 +57,30 @@ const tabs = {
     await must(T("market-news-rows") + " .news-row", 30000);
     await must(T("map-popup"), 15000);
     await must(T("map-popup") + " " + T("severity"));
+    // Importance heat map: on by default (legend shown, field painted); off is the plain map.
+    await must(T("map-heat") + ".on");
+    await must(T("map-heat-legend"));
+    const heatPixels = () =>
+      page.evaluate((sel) => {
+        const c = document.querySelector(sel);
+        if (!c || c.hidden) return 0;
+        const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+        let n = 0;
+        for (let i = 3; i < d.length; i += 4) if (d[i]) n++;
+        return n;
+      }, T("map-heat-layer"));
+    await page.waitForFunction((sel) => {
+      const c = document.querySelector(sel);
+      return c && c.getContext("2d").getImageData(0, 0, c.width, c.height).data.some((v, i) => i % 4 === 3 && v);
+    }, T("map-heat-layer"), { timeout: 10000 }).catch(() => fail("heat map: nothing painted"));
+    await page.click(T("map-heat"));
+    await must(T("map-heat-legend"), 5000, "detached");
+    if (await heatPixels()) fail("heat map: still visible when off");
+    await page.mouse.move(5, 500);
+    await page.waitForTimeout(300);
+    await shot("news-heat-off");
+    await page.click(T("map-heat"));
+    await must(T("map-heat-legend"));
     // Clicking a country (the US) lists its reports; a pop-up opens the full story.
     const box = await page.locator(T("world-map")).boundingBox();
     const k = Math.min(box.width / 360, box.height / 142);
