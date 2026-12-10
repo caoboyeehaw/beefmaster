@@ -6,7 +6,7 @@
 //
 // First run on a new machine: `pnpm exec playwright install chromium`.
 // Env: BASE_URL (default http://localhost:1420), OUT (default docs/screenshots),
-//      ONLY (comma list of tabs to capture), API_PORT (bm-server port when 1421 is taken), CHROMIUM_PATH (use an existing Chromium), RUN_CYCLE=1 (run one agent cycle first;
+//      ONLY (comma list of tabs to capture; "tabbar" = the tab bar close-ups), API_PORT (bm-server port when 1421 is taken), CHROMIUM_PATH (use an existing Chromium), RUN_CYCLE=1 (run one agent cycle first;
 //      needs the `claude` CLI and spends tokens).
 // Fails (exit 1) on page errors / console errors or when an expected element never appears.
 import { mkdirSync } from "node:fs";
@@ -694,6 +694,43 @@ for (const [name, ready] of Object.entries(tabs)) {
   await ready();
   await shot(name);
   console.log("captured", name);
+}
+
+// Tab bar close-ups (2x) in both themes and each Tab icons mode; it must fit at 1280 px without
+// compacting, and at the 1100 px minimum window it compacts (inactive tabs show only their icon).
+if (!only || only.includes("tabbar")) {
+  const p2 = await browser.newPage({ viewport: { width: 1280, height: 400 }, deviceScaleFactor: 2 });
+  p2.on("pageerror", (e) => errors.push(String(e)));
+  if (process.env.API_PORT) {
+    await p2.route("http://127.0.0.1:1421/**", (r) => r.continue({ url: r.request().url().replace(":1421", `:${process.env.API_PORT}`) }));
+  }
+  await p2.goto(BASE);
+  const bar = async (name, width, patch) => {
+    await p2.evaluate((patch) => {
+      const k = "beefmaster.settings.v1";
+      localStorage.setItem(k, JSON.stringify({ ...JSON.parse(localStorage.getItem(k) || "{}"), ...patch }));
+    }, patch);
+    await p2.setViewportSize({ width, height: 400 });
+    await p2.reload();
+    await p2.waitForSelector(T("tab-monitor") + ".active");
+    await p2.waitForTimeout(300);
+    const m = await p2.evaluate(() => {
+      const n = document.querySelector('[data-testid="tabs"]');
+      return { over: n.scrollWidth > n.clientWidth, compact: n.classList.contains("compact") };
+    });
+    if (m.over) fail(`tab bar overflows at ${width}px (${name})`);
+    await p2.screenshot({ path: `${OUT}/${name}.png`, clip: { x: 0, y: 0, width, height: 72 } });
+    console.log("captured", name, JSON.stringify(m));
+    return m;
+  };
+  const dark = await bar("tabbar-dark", 1280, { theme: "dark", tabIcons: "both", startTab: "Monitor" });
+  if (dark.compact) fail("tab bar: icons + labels should fit at 1280 px");
+  await bar("tabbar-light", 1280, { theme: "light" });
+  await bar("tabbar-icons-only", 1280, { tabIcons: "icons" });
+  await bar("tabbar-labels-only", 1280, { tabIcons: "labels" });
+  const narrow = await bar("tabbar-compact", 1100, { theme: "dark", tabIcons: "both" });
+  if (!narrow.compact) fail("tab bar: expected compact mode at 1100 px");
+  await p2.close();
 }
 
 if (only) {

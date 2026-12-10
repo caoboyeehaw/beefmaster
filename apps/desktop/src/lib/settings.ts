@@ -6,12 +6,15 @@ export type Theme = "dark" | "light" | "system";
 export type Accent = "coral" | "teal" | "blue" | "violet" | "gold";
 export type UiFont = "vscode" | "alphazefa";
 export type TextSize = "small" | "medium" | "large";
+export type TabIcons = "both" | "icons" | "labels";
 
 export interface Settings {
   theme: Theme;
   accent: Accent;
   font: UiFont;
   textSize: TextSize;
+  /** Top tab bar: icon and label, icon only (label in the tooltip), or label only. */
+  tabIcons: TabIcons;
   /** Ask before a manual ticket is sent (agents never see this; the risk engine still applies). */
   confirmOrders: boolean;
   /** Account selected at startup. */
@@ -39,6 +42,7 @@ export const DEFAULTS: Settings = {
   accent: "coral",
   font: "vscode",
   textSize: "medium",
+  tabIcons: "both",
   confirmOrders: true,
   defaultAccount: "ensemble",
   startTab: "Monitor",

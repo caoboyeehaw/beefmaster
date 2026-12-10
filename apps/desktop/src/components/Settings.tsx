@@ -79,6 +79,9 @@ export function Settings(props: { onClose: () => void }) {
             <Row title="Text size">
               <Seg testid="set-size" value={s().textSize} onChange={set("textSize")} options={[["small", "Small"], ["medium", "Medium"], ["large", "Large"]]} />
             </Row>
+            <Row title="Tab icons" hint="Icons only shows each tab's name in its tooltip.">
+              <Seg testid="set-tab-icons" value={s().tabIcons} onChange={set("tabIcons")} options={[["both", "Icons + labels"], ["icons", "Icons only"], ["labels", "Labels only"]]} />
+            </Row>
             <p class="font-sample">The quick brown fox: SPY 724.36 +0.45% · Δ 0.5215 Θ -1.93</p>
           </Show>
           <Show when={section() === "Trading"}>
