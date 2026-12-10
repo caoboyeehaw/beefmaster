@@ -400,6 +400,17 @@ const tabs = {
     // <option>s inside a closed <select> are never "visible".
     await must(T("strategy-select") + " option", 20000, "attached");
     // Three catalog strategies, one of them options; one screenshot each, then the default view.
+    // A saved blend runs through the same engine and views.
+    const blendOpt = page.locator(T("strategy-select") + ' option[value^="blend:"]').first();
+    if (await blendOpt.count()) {
+      await page.selectOption(T("strategy-select"), await blendOpt.getAttribute("value"));
+      await must(T("bt-open-blend"));
+      await page.click(T("run-backtest"));
+      await must(T("metrics-table") + " tbody tr", 180000);
+      await must(T("equity-chart") + " polyline");
+      await page.waitForTimeout(300);
+      await shot("backtest-blend");
+    } else fail("backtest: no blends in the strategy list");
     for (const id of ["golden_cross", "dual_momentum", "iron_condor"]) {
       await page.selectOption(T("strategy-select"), id);
       await page.click(T("run-backtest"));

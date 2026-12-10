@@ -767,6 +767,11 @@ impl AppService {
     }
 
     pub fn backtest(&self, req: &BacktestRequest) -> Result<BacktestResult, String> {
+        // `blend:<id>`: a saved blend, run through the same engine (costs, risk controls,
+        // benchmark), so every backtest view and the research crew can test blends.
+        if let Some(id) = req.strategy.strip_prefix("blend:") {
+            return self.backtest_blend(self.blend(id)?, req.clone());
+        }
         let (req, data) = self.backtest_data(req)?;
         bm_backtest::run(&req, &data).map_err(|e| e.to_string())
     }
@@ -776,6 +781,9 @@ impl AppService {
         &self,
         req: &BacktestRequest,
     ) -> Result<(BacktestRequest, HashMap<String, Vec<bm_core::Bar>>), String> {
+        if req.strategy.starts_with("blend:") {
+            return Err("a blend has no parameters to sweep or refit: use the backtest, Monte Carlo or Compare".into());
+        }
         let info: StrategyInfo = bm_backtest::catalog()
             .into_iter()
             .find(|s| s.id == req.strategy)
