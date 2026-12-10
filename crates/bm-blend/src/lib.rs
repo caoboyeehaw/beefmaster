@@ -1,73 +1,30 @@
-//! Blends: branching behavior trees that trading agents follow and the backtester runs.
+//! Blends: dataflow graphs that trading agents follow and the backtester runs.
 //!
-//! A blend is a list of nodes walked top to bottom for each of its symbols:
-//! * `if` tests a condition on daily bars and walks its `then` or `otherwise` branch;
-//! * `prompt` carries an instruction for the agent and walks its children;
-//! * `action` is the decision (buy to a target weight, sell to flat, or hold).
+//! A blend is a graph of typed nodes (sources, indicators, math, comparisons, logic and
+//! timing, prompts, actions) joined by wires, evaluated once per daily bar for each of its
+//! symbols in topological order. Its single Output node's signal is the decision: buy to a
+//! weight (split across the symbols), sell to flat, or hold. Live, the agent reads the graph
+//! and today's values and applies judgment at Prompt nodes; evaluations (the live check and
+//! backtests) assume each prompt's declared answer and say so.
 //!
-//! The first action reached is the decision; a branch with no action falls through to the
-//! next sibling. Live, the agent reads the tree, the trace of the last close and applies its
-//! judgment at prompt nodes. In a backtest the engine follows prompt nodes' branches as
-//! written (no model in the loop) and notes it in the result.
+//! Blends saved as the original IF / PROMPT / ACTION tree load as an equivalent graph.
 
-use bm_backtest::indicators as ind;
+mod engine;
+mod graph;
+mod templates;
+pub mod tree;
+
+pub use engine::{BarIn, Engine, PortValue, Prog, Trace};
+pub use graph::*;
+pub use templates::templates;
+
 use bm_backtest::{BacktestRequest, BacktestResult, BarContext, StrategyCategory, StrategyInfo};
 use bm_core::Bar;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use ts_rs::TS;
 
-pub const MAX_NODES: usize = 200;
-pub const MAX_DEPTH: usize = 10;
 pub const MAX_SYMBOLS: usize = 20;
-pub const MAX_PERIOD: u32 = 400;
-pub const MAX_PROMPT: usize = 2_000;
-
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
-#[serde(default)]
-pub struct Blend {
-    pub id: String,
-    pub name: String,
-    pub description: String,
-    /// Each symbol walks the tree on its own; a buy's weight is split evenly across them.
-    pub symbols: Vec<String>,
-    pub nodes: Vec<Node>,
-    #[ts(type = "number")]
-    pub updated: i64,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum Node {
-    If {
-        id: String,
-        cond: Cond,
-        then: Vec<Node>,
-        otherwise: Vec<Node>,
-    },
-    Prompt {
-        id: String,
-        text: String,
-        children: Vec<Node>,
-    },
-    Action {
-        id: String,
-        act: Act,
-        /// Buy: target weight 0..1 of the blend's capital (split across its symbols).
-        weight: f64,
-        note: String,
-    },
-}
-
-impl Node {
-    pub fn id(&self) -> &str {
-        match self {
-            Node::If { id, .. } | Node::Prompt { id, .. } | Node::Action { id, .. } => id,
-        }
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -78,324 +35,64 @@ pub enum Act {
     Hold,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+/// Deserializes from a graph or, for blends saved before graphs, from the tree under `nodes`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, TS)]
 #[ts(export)]
-pub struct Cond {
-    pub left: Operand,
-    pub op: Op,
-    pub right: Operand,
+pub struct Blend {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    /// Each symbol runs the graph on its own; a buy's weight is split evenly across them.
+    pub symbols: Vec<String>,
+    pub graph: BlendGraph,
+    #[ts(type = "number")]
+    pub updated: i64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-#[serde(rename_all = "snake_case")]
-pub enum Op {
-    Gt,
-    Lt,
-    CrossAbove,
-    CrossBelow,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
+/// What a saved blend may look like: a graph, or the original tree under `nodes`.
+#[derive(Deserialize, Default)]
 #[serde(default)]
-pub struct Operand {
-    pub src: Src,
-    /// Lookback in bars (ignored by price, VIX and value).
-    pub period: u32,
-    /// The constant for `value`.
-    pub value: f64,
+struct BlendFile {
+    id: String,
+    name: String,
+    description: String,
+    symbols: Vec<String>,
+    graph: BlendGraph,
+    nodes: Vec<tree::TreeNode>,
+    updated: i64,
 }
 
-impl Default for Operand {
-    fn default() -> Self {
-        Self {
-            src: Src::Price,
-            period: 20,
-            value: 0.0,
-        }
+impl<'de> Deserialize<'de> for Blend {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        BlendFile::deserialize(d).map(Blend::from)
     }
 }
 
-/// What an operand reads. Returns and ATR are percentages.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-#[serde(rename_all = "snake_case")]
-pub enum Src {
-    #[default]
-    Price,
-    Sma,
-    Ema,
-    Rsi,
-    /// Percent change over `period` bars.
-    Ret,
-    /// Highest close of the last `period` bars.
-    High,
-    /// Lowest close of the last `period` bars.
-    Low,
-    /// ATR(period) as a percent of the close.
-    Atr,
-    Vix,
-    Value,
-}
-
-/// Daily series up to (and including) the bar being decided.
-pub struct Inputs<'a> {
-    pub high: &'a [f64],
-    pub low: &'a [f64],
-    pub close: &'a [f64],
-    /// VIX closes aligned to the same bars; may be empty.
-    pub vix: &'a [f64],
-}
-
-impl Inputs<'_> {
-    /// The inputs as of `back` bars ago.
-    fn back(&self, back: usize) -> Option<Inputs<'_>> {
-        let n = self.close.len().checked_sub(back)?;
-        let v = self.vix.len().saturating_sub(back);
-        (n > 0).then(|| Inputs {
-            high: &self.high[..n.min(self.high.len())],
-            low: &self.low[..n.min(self.low.len())],
-            close: &self.close[..n],
-            vix: &self.vix[..v],
-        })
-    }
-}
-
-impl Operand {
-    pub fn eval(&self, x: &Inputs) -> Option<f64> {
-        let n = self.period.max(1) as usize;
-        let c = x.close;
-        let v = match self.src {
-            Src::Price => c.last().copied(),
-            Src::Sma => ind::sma(c, n),
-            Src::Ema => (c.len() >= n).then(|| ind::ema_series(c, n).last().copied())?,
-            Src::Rsi => ind::rsi(c, n),
-            Src::Ret => {
-                let last = *c.last()?;
-                let base = *c.get(c.len().checked_sub(n + 1)?)?;
-                (base > 0.0).then(|| (last / base - 1.0) * 100.0)
-            }
-            Src::High => ind::highest(c, n),
-            Src::Low => ind::lowest(c, n),
-            Src::Atr => {
-                let a = ind::atr(x.high, x.low, c, n)?;
-                c.last().filter(|p| **p > 0.0).map(|p| a / p * 100.0)
-            }
-            Src::Vix => x.vix.last().copied(),
-            Src::Value => Some(self.value),
+impl From<BlendFile> for Blend {
+    fn from(f: BlendFile) -> Self {
+        let graph = if f.graph.nodes.is_empty() && !f.nodes.is_empty() {
+            tree::to_graph(&f.nodes)
+        } else {
+            f.graph
         };
-        v.filter(|v| v.is_finite())
-    }
-
-    pub fn label(&self) -> String {
-        let p = self.period;
-        match self.src {
-            Src::Price => "price".into(),
-            Src::Sma => format!("SMA({p})"),
-            Src::Ema => format!("EMA({p})"),
-            Src::Rsi => format!("RSI({p})"),
-            Src::Ret => format!("{p}-day return %"),
-            Src::High => format!("{p}-day high"),
-            Src::Low => format!("{p}-day low"),
-            Src::Atr => format!("ATR({p}) %"),
-            Src::Vix => "VIX".into(),
-            Src::Value => fmt_num(self.value),
+        Blend {
+            id: f.id,
+            name: f.name,
+            description: f.description,
+            symbols: f.symbols,
+            graph,
+            updated: f.updated,
         }
     }
-}
-
-impl Op {
-    fn label(self) -> &'static str {
-        match self {
-            Op::Gt => ">",
-            Op::Lt => "<",
-            Op::CrossAbove => "crosses above",
-            Op::CrossBelow => "crosses below",
-        }
-    }
-}
-
-impl Cond {
-    pub fn label(&self) -> String {
-        format!(
-            "{} {} {}",
-            self.left.label(),
-            self.op.label(),
-            self.right.label()
-        )
-    }
-
-    /// `None` when there is not enough history to decide.
-    pub fn eval(&self, x: &Inputs) -> Option<(bool, String)> {
-        let (l, r) = (self.left.eval(x)?, self.right.eval(x)?);
-        let now = match self.op {
-            Op::Gt | Op::CrossAbove => l > r,
-            Op::Lt | Op::CrossBelow => l < r,
-        };
-        let yes = match self.op {
-            Op::Gt | Op::Lt => now,
-            Op::CrossAbove | Op::CrossBelow => {
-                let p = x.back(1)?;
-                let (pl, pr) = (self.left.eval(&p)?, self.right.eval(&p)?);
-                let before = if self.op == Op::CrossAbove {
-                    pl > pr
-                } else {
-                    pl < pr
-                };
-                now && !before
-            }
-        };
-        let side = |o: &Operand, v: f64| {
-            if o.src == Src::Value {
-                fmt_num(v)
-            } else {
-                format!("{} = {}", o.label(), fmt_num(v))
-            }
-        };
-        let fact = format!(
-            "{} {} {}: {}",
-            side(&self.left, l),
-            self.op.label(),
-            side(&self.right, r),
-            if yes { "yes" } else { "no" }
-        );
-        Some((yes, fact))
-    }
-}
-
-fn fmt_num(v: f64) -> String {
-    if v.abs() >= 100.0 {
-        format!("{v:.1}")
-    } else {
-        format!("{v:.2}")
-    }
-}
-
-/// Where one walk of the tree went.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct Trace {
-    pub symbol: String,
-    /// Node ids visited, in order.
-    pub path: Vec<String>,
-    /// The action node reached, if any.
-    pub action: Option<String>,
-    pub act: Option<Act>,
-    /// Target weight of this symbol (the buy weight split across the blend's symbols).
-    pub target: Option<f64>,
-    /// Prompt texts on the path, for the agent.
-    pub prompts: Vec<String>,
-    /// One line per condition tested.
-    pub facts: Vec<String>,
-}
-
-/// Walk `nodes` for one symbol. `split` is the number of symbols sharing the blend.
-pub fn evaluate(nodes: &[Node], x: &Inputs, split: usize) -> Trace {
-    let mut t = Trace::default();
-    walk(nodes, x, &mut t);
-    if let Some(Act::Buy) = t.act {
-        let w = find(nodes, t.action.as_deref().unwrap_or_default())
-            .and_then(|n| match n {
-                Node::Action { weight, .. } => Some(*weight),
-                _ => None,
-            })
-            .unwrap_or(0.0);
-        t.target = Some(w.clamp(0.0, 1.0) / split.max(1) as f64);
-    } else if let Some(Act::Sell) = t.act {
-        t.target = Some(0.0);
-    }
-    t
-}
-
-/// True once an action was reached.
-fn walk(nodes: &[Node], x: &Inputs, t: &mut Trace) -> bool {
-    for n in nodes {
-        t.path.push(n.id().to_string());
-        let done = match n {
-            Node::If {
-                cond,
-                then,
-                otherwise,
-                ..
-            } => match cond.eval(x) {
-                Some((yes, fact)) => {
-                    t.facts.push(fact);
-                    walk(if yes { then } else { otherwise }, x, t)
-                }
-                None => {
-                    t.facts
-                        .push(format!("{}: not enough history (no)", cond.label()));
-                    walk(otherwise, x, t)
-                }
-            },
-            Node::Prompt { text, children, .. } => {
-                t.prompts.push(text.clone());
-                walk(children, x, t)
-            }
-            Node::Action { id, act, .. } => {
-                t.action = Some(id.clone());
-                t.act = Some(*act);
-                true
-            }
-        };
-        if done {
-            return true;
-        }
-    }
-    false
-}
-
-fn find<'a>(nodes: &'a [Node], id: &str) -> Option<&'a Node> {
-    nodes.iter().find_map(|n| {
-        if n.id() == id {
-            return Some(n);
-        }
-        match n {
-            Node::If {
-                then, otherwise, ..
-            } => find(then, id).or_else(|| find(otherwise, id)),
-            Node::Prompt { children, .. } => find(children, id),
-            Node::Action { .. } => None,
-        }
-    })
-}
-
-fn uses_vix(nodes: &[Node]) -> bool {
-    nodes.iter().any(|n| match n {
-        Node::If {
-            cond,
-            then,
-            otherwise,
-            ..
-        } => {
-            cond.left.src == Src::Vix
-                || cond.right.src == Src::Vix
-                || uses_vix(then)
-                || uses_vix(otherwise)
-        }
-        Node::Prompt { children, .. } => uses_vix(children),
-        Node::Action { .. } => false,
-    })
-}
-
-fn has_prompt(nodes: &[Node]) -> bool {
-    nodes.iter().any(|n| match n {
-        Node::If {
-            then, otherwise, ..
-        } => has_prompt(then) || has_prompt(otherwise),
-        Node::Prompt { .. } => true,
-        Node::Action { .. } => false,
-    })
 }
 
 impl Blend {
     pub fn uses_vix(&self) -> bool {
-        uses_vix(&self.nodes)
+        self.graph.uses_vix()
     }
 
-    /// Check names, symbols, ids, sizes and numbers. Trims the name and symbols.
-    pub fn validate(&mut self) -> Result<(), String> {
+    /// Check the name and symbols (trimmed, upper-cased, deduplicated).
+    pub fn validate_head(&mut self) -> Result<(), String> {
         self.name = self.name.trim().to_string();
         if self.name.is_empty() || self.name.chars().count() > 60 {
             return Err("a blend needs a name of 1 to 60 characters".into());
@@ -422,141 +119,285 @@ impl Blend {
             return Err(format!("a blend trades 1 to {MAX_SYMBOLS} symbols"));
         }
         self.symbols = syms;
-        let mut ids = HashSet::new();
-        let mut count = 0;
-        check(&self.nodes, 1, &mut ids, &mut count)?;
-        if count == 0 {
-            return Err("add at least one node".into());
-        }
         Ok(())
     }
-}
 
-fn check(
-    nodes: &[Node],
-    depth: usize,
-    ids: &mut HashSet<String>,
-    count: &mut usize,
-) -> Result<(), String> {
-    if depth > MAX_DEPTH && !nodes.is_empty() {
-        return Err(format!("branches may nest at most {MAX_DEPTH} deep"));
-    }
-    for n in nodes {
-        *count += 1;
-        if *count > MAX_NODES {
-            return Err(format!("a blend has at most {MAX_NODES} nodes"));
-        }
-        let id = n.id();
-        if id.is_empty() || id.len() > 40 || !ids.insert(id.to_string()) {
-            return Err(format!("node id `{id}` is empty, too long or repeated"));
-        }
-        match n {
-            Node::If {
-                cond,
-                then,
-                otherwise,
-                ..
-            } => {
-                for o in [&cond.left, &cond.right] {
-                    if o.period == 0 || o.period > MAX_PERIOD {
-                        return Err(format!("lookbacks are 1 to {MAX_PERIOD} bars"));
-                    }
-                    if !o.value.is_finite() {
-                        return Err("values must be numbers".into());
-                    }
-                }
-                check(then, depth + 1, ids, count)?;
-                check(otherwise, depth + 1, ids, count)?;
-            }
-            Node::Prompt { text, children, .. } => {
-                if text.trim().is_empty() || text.chars().count() > MAX_PROMPT {
-                    return Err(format!("prompts are 1 to {MAX_PROMPT} characters"));
-                }
-                check(children, depth + 1, ids, count)?;
-            }
-            Node::Action { weight, note, .. } => {
-                if !weight.is_finite() || !(0.0..=1.0).contains(weight) {
-                    return Err("action weights are 0% to 100%".into());
-                }
-                if note.chars().count() > 300 {
-                    return Err("action notes are at most 300 characters".into());
-                }
-            }
+    /// `validate_head` plus a sound graph.
+    pub fn validate(&mut self) -> Result<(), String> {
+        self.validate_head()?;
+        let issues = self.graph.issues();
+        match issues.first() {
+            None => Ok(()),
+            Some(i) if issues.len() == 1 => Err(i.msg.clone()),
+            Some(i) => Err(format!("{} (and {} more problems)", i.msg, issues.len() - 1)),
         }
     }
-    Ok(())
 }
 
-/// The tree as numbered text, for an agent's prompt.
+/// Daily bars of one symbol and the VIX (any days; aligned by calendar day).
+pub struct Inputs<'a> {
+    pub bars: &'a [Bar],
+    pub vix: &'a [Bar],
+}
+
+fn day(t: i64) -> i64 {
+    t.div_euclid(86_400)
+}
+
+/// Bars with the VIX close of the same day (the last known one when that day is missing).
+pub fn feed(x: &Inputs) -> Vec<BarIn> {
+    let mut vk = 0;
+    let mut vix = f64::NAN;
+    x.bars
+        .iter()
+        .map(|b| {
+            while vk < x.vix.len() && day(x.vix[vk].t) <= day(b.t) {
+                if x.vix[vk].close.is_finite() {
+                    vix = x.vix[vk].close;
+                }
+                vk += 1;
+            }
+            BarIn {
+                t: b.t,
+                open: b.open,
+                high: b.high,
+                low: b.low,
+                close: b.close,
+                volume: b.volume,
+                vix,
+            }
+        })
+        .collect()
+}
+
+/// Run the graph over a symbol's bars and trace the latest one. `split` is the number of
+/// symbols sharing the blend; `detail` adds every port's value and sparkline.
+pub fn evaluate(prog: &Prog, symbol: &str, split: usize, x: &Inputs, detail: bool) -> Trace {
+    let mut e = Engine::new(prog, symbol, split);
+    for b in feed(x) {
+        e.step(prog, &b);
+    }
+    let mut t = e.trace(prog, detail);
+    t.symbol = symbol.to_string();
+    t.date = x.bars.last().map_or(0, |b| b.t);
+    t
+}
+
+/// Layered left-to-right layout: a node's column is its longest path from a source.
+pub fn layout(g: &mut BlendGraph) {
+    let order = match g.order() {
+        Ok(o) => o,
+        Err(_) => (0..g.nodes.len()).collect(),
+    };
+    let edges = g.edges();
+    let mut depth = vec![0usize; g.nodes.len()];
+    for &k in &order {
+        for e in edges.iter().filter(|e| e.from == k) {
+            if g.nodes[e.to].kind != NodeKind::Delay {
+                depth[e.to] = depth[e.to].max(depth[k] + 1);
+            }
+        }
+    }
+    // The Output sits alone in the last column.
+    let last = depth.iter().copied().max().unwrap_or(0);
+    for (k, n) in g.nodes.iter().enumerate() {
+        if n.kind == NodeKind::Output {
+            depth[k] = last.max(1);
+        }
+    }
+    let mut ys = vec![0.0f64; g.nodes.len()];
+    for col in 0..=last.max(1) {
+        let ks: Vec<usize> = order.iter().copied().filter(|&k| depth[k] == col).collect();
+        // Barycenter of the nodes feeding each one (sources keep their order).
+        let mut keyed: Vec<(usize, Option<f64>)> = ks
+            .iter()
+            .map(|&k| {
+                let ups: Vec<f64> = edges.iter().filter(|e| e.to == k).map(|e| ys[e.from]).collect();
+                (k, (!ups.is_empty() && col > 0).then(|| ups.iter().sum::<f64>() / ups.len() as f64))
+            })
+            .collect();
+        keyed.sort_by(|a, b| a.1.unwrap_or(f64::MAX).total_cmp(&b.1.unwrap_or(f64::MAX)));
+        let mut y = 40.0;
+        for (k, want) in keyed {
+            let at = want.map_or(y, |w| w.max(y)).round();
+            ys[k] = at;
+            g.nodes[k].x = 40.0 + col as f64 * 250.0;
+            g.nodes[k].y = at;
+            y = at + node_height(&g.nodes[k]) + 28.0;
+        }
+    }
+}
+
+/// Matches the editor's node box: header, one row per port pair, one per parameter.
+pub fn node_height(n: &BlendNode) -> f64 {
+    let ports = n.inputs().len().max(n.outputs().len());
+    let params = n.kind.spec().params.len();
+    let text = usize::from(n.kind == NodeKind::Prompt) * 2;
+    28.0 + 20.0 * ports as f64 + 26.0 * (params + text) as f64 + 8.0
+}
+
+/// The graph as numbered text, for an agent's prompt.
 pub fn render(b: &Blend) -> String {
+    let g = &b.graph;
     let mut out = format!(
-        "BLEND \"{}\" on {}. Walk the tree top to bottom for each symbol; the first ACTION \
-         reached is the decision; a branch without one falls through to the next line. A BUY \
-         weight is the share of your capital, split evenly across the symbols.\n",
+        "BLEND \"{}\" on {}: a dataflow graph run on daily bars for each symbol. Values flow \
+         along the wires listed below; the OUTPUT's signal is the decision (BUY to a weight of \
+         your capital split evenly across the symbols, SELL to flat, HOLD or no signal keeps \
+         the position). PROMPT nodes are where you apply judgment: the evaluation assumed each \
+         prompt's declared answer.\n",
         b.name,
         b.symbols.join(", ")
     );
     if !b.description.trim().is_empty() {
         out.push_str(&format!("Purpose: {}\n", b.description.trim()));
     }
-    lines(&b.nodes, "", 0, &mut out);
+    let order = match g.order() {
+        Ok(o) => o,
+        Err(_) => (0..g.nodes.len()).collect(),
+    };
+    let num: HashMap<usize, usize> = order.iter().enumerate().map(|(k, &n)| (n, k + 1)).collect();
+    let edges = g.edges();
+    out.push_str("Nodes in evaluation order (#n name [settings] <- inputs):\n");
+    for &k in &order {
+        let n = &g.nodes[k];
+        let mut line = format!("#{} {}", num[&k], n.label());
+        let mut set: Vec<String> = Vec::new();
+        if n.kind.spec().rated && n.text("rate") != "daily" {
+            set.push(match n.text("rate").as_str() {
+                "every_n" => format!("updates every {} bars", fmt_num(n.num("every"))),
+                r => format!("updates {r}"),
+            });
+        }
+        match n.kind {
+            NodeKind::Prompt => {
+                line = format!(
+                    "#{} PROMPT \"{}\"",
+                    num[&k],
+                    n.text("text").trim().replace('\n', " ")
+                );
+                set.push(format!("assumed answer {}", n.text("assume").to_uppercase()));
+            }
+            NodeKind::Symbol => set.push(format!("symbols {}", n.text("symbols"))),
+            NodeKind::Latch => set.push(format!("{} wins", n.text("wins"))),
+            NodeKind::Edge => set.push(n.text("mode")),
+            NodeKind::Clamp => set.push(format!("{}..{}", fmt_num(n.num("lo")), fmt_num(n.num("hi")))),
+            NodeKind::MapRange => set.push(format!(
+                "{}..{} -> {}..{}",
+                fmt_num(n.num("in_lo")),
+                fmt_num(n.num("in_hi")),
+                fmt_num(n.num("out_lo")),
+                fmt_num(n.num("out_hi"))
+            )),
+            NodeKind::Sizing => set.push(format!(
+                "target vol {}%, {} bars, max x{}",
+                fmt_num(n.num("target")),
+                fmt_num(n.num("period")),
+                fmt_num(n.num("cap"))
+            )),
+            NodeKind::Buy | NodeKind::Sell | NodeKind::Hold if !n.text("note").trim().is_empty() => {
+                set.push(format!("note: {}", n.text("note").trim()))
+            }
+            _ => {}
+        }
+        let ins = n.inputs();
+        let mut srcs: Vec<String> = Vec::new();
+        for (q, p) in ins.iter().enumerate() {
+            match edges.iter().find(|e| e.to == k && e.inp == q) {
+                Some(e) => {
+                    let f = &g.nodes[e.from];
+                    let outs = f.outputs();
+                    let port = if outs.len() > 1 {
+                        format!(" {}", outs[e.out].label)
+                    } else {
+                        String::new()
+                    };
+                    srcs.push(format!("{}: #{}{port}", p.label, num[&e.from]));
+                }
+                None if p.default == "value" => {
+                    srcs.push(format!("{}: {}", p.label, fmt_num(n.num("value"))))
+                }
+                None => {}
+            }
+        }
+        if !set.is_empty() {
+            line.push_str(&format!(" [{}]", set.join("; ")));
+        }
+        if !srcs.is_empty() {
+            line.push_str(&format!(" <- {}", srcs.join(", ")));
+        }
+        out.push_str(&line);
+        out.push('\n');
+    }
     out
 }
 
-fn lines(nodes: &[Node], prefix: &str, depth: usize, out: &mut String) {
-    let pad = "  ".repeat(depth);
-    for (k, n) in nodes.iter().enumerate() {
-        let num = format!("{prefix}{}", k + 1);
-        match n {
-            Node::If {
-                cond,
-                then,
-                otherwise,
-                ..
-            } => {
-                out.push_str(&format!("{pad}{num}. IF {}\n", cond.label()));
-                out.push_str(&format!("{pad}   YES:\n"));
-                lines(then, &format!("{num}.y"), depth + 2, out);
-                out.push_str(&format!("{pad}   NO:\n"));
-                lines(otherwise, &format!("{num}.n"), depth + 2, out);
-            }
-            Node::Prompt { text, children, .. } => {
-                out.push_str(&format!("{pad}{num}. PROMPT: {}\n", text.trim()));
-                lines(children, &format!("{num}."), depth + 1, out);
-            }
-            Node::Action {
-                act, weight, note, ..
-            } => {
-                let what = match act {
-                    Act::Buy => format!("BUY to {:.0}% weight", weight * 100.0),
-                    Act::Sell => "SELL to flat".into(),
-                    Act::Hold => "HOLD (no change)".into(),
-                };
-                let note = if note.trim().is_empty() {
-                    String::new()
-                } else {
-                    format!(" ({})", note.trim())
-                };
-                out.push_str(&format!("{pad}{num}. {what}{note}\n"));
-            }
-        }
+/// What a trace decided, in words.
+pub fn decision_text(t: &Trace) -> String {
+    match (t.act, t.target) {
+        (Some(Act::Buy), Some(w)) => format!("BUY to {:.1}% weight", w * 100.0),
+        (Some(Act::Sell), _) => "SELL to flat".into(),
+        (Some(Act::Hold), _) => "HOLD".into(),
+        _ => "no signal (hold)".into(),
     }
 }
 
-/// The blend as a backtest strategy: each bar, walk the tree per symbol and set the weight.
+/// Today's evaluation for the agent: per symbol the decision, the node that made it, the
+/// facts on its path and any prompt waiting for judgment.
+pub fn today(traces: &[Trace]) -> String {
+    let mut s = String::from("TODAY (last daily close):\n");
+    for t in traces {
+        s.push_str(&format!("- {}: {}", t.symbol, decision_text(t)));
+        if let Some(a) = &t.action {
+            s.push_str(&format!(" (from node {a})"));
+        }
+        if !t.facts.is_empty() {
+            s.push_str(&format!(" | {}", t.facts.join("; ")));
+        }
+        for p in &t.prompts {
+            s.push_str(&format!(" | PROMPT ACTIVE: {p}"));
+        }
+        s.push('\n');
+    }
+    s
+}
+
+/// The blend as a backtest strategy: each bar, step every symbol's graph and set its weight.
 pub struct BlendStrategy {
     blend: Blend,
-    vix: Vec<f64>,
+    prog: Prog,
+    engines: Vec<Engine>,
+    volume: HashMap<String, BTreeMap<i64, f64>>,
+    vix: BTreeMap<i64, f64>,
     prompt_bars: usize,
 }
 
 impl BlendStrategy {
-    pub fn new(blend: Blend) -> Self {
-        Self {
+    /// `data` supplies volume and the VIX, which the engine's bar context does not carry.
+    pub fn new(blend: Blend, data: &HashMap<String, Vec<Bar>>) -> Result<Self, String> {
+        let prog = Prog::compile(&blend.graph)?;
+        let volume = blend
+            .symbols
+            .iter()
+            .map(|s| {
+                let v = data
+                    .get(s)
+                    .map(|b| b.iter().map(|x| (day(x.t), x.volume)).collect())
+                    .unwrap_or_default();
+                (s.clone(), v)
+            })
+            .collect();
+        let vix = data
+            .get("^VIX")
+            .map(|b| b.iter().map(|x| (day(x.t), x.close)).collect())
+            .unwrap_or_default();
+        Ok(Self {
             blend,
-            vix: Vec::new(),
+            prog,
+            engines: Vec::new(),
+            volume,
+            vix,
             prompt_bars: 0,
-        }
+        })
     }
 }
 
@@ -566,7 +407,7 @@ impl bm_backtest::Strategy for BlendStrategy {
             id: format!("blend:{}", self.blend.id),
             name: self.blend.name.clone(),
             category: StrategyCategory::Equity,
-            citation: "Beefmaster blend (user-defined behavior tree)".into(),
+            citation: "Beefmaster blend (user-defined node graph)".into(),
             description: self.blend.description.clone(),
             params: vec![],
             required_symbols: self.blend.symbols.clone(),
@@ -582,22 +423,47 @@ impl bm_backtest::Strategy for BlendStrategy {
     }
 
     fn on_bar(&mut self, ctx: &mut BarContext) {
-        self.vix.push(ctx.aux("^VIX").unwrap_or(f64::NAN));
         let n = ctx.symbols().len();
+        if self.engines.len() != n {
+            self.engines = (0..n)
+                .map(|k| Engine::new(&self.prog, ctx.sym(k), n))
+                .collect();
+        }
         let mut prompted = false;
         for k in 0..n {
             let sym = ctx.sym(k);
             let b = ctx.bars(sym);
-            let vix: Vec<f64> = self.vix.iter().copied().filter(|v| v.is_finite()).collect();
-            let x = Inputs {
-                high: b.high,
-                low: b.low,
-                close: b.close,
-                vix: &vix,
-            };
-            let t = evaluate(&self.blend.nodes, &x, n);
-            prompted |= !t.prompts.is_empty();
-            if let Some(w) = t.target {
+            let e = &mut self.engines[k];
+            // Feed every bar not seen yet: the history before the first traded bar, then one.
+            while e.bars() < b.len() {
+                let j = e.bars();
+                let t = b.t[j];
+                let vol = self
+                    .volume
+                    .get(sym)
+                    .and_then(|v| v.get(&day(t)))
+                    .copied()
+                    .unwrap_or(f64::NAN);
+                let vix = self
+                    .vix
+                    .range(..=day(t))
+                    .next_back()
+                    .map_or(f64::NAN, |(_, v)| *v);
+                e.step(
+                    &self.prog,
+                    &BarIn {
+                        t,
+                        open: b.open[j],
+                        high: b.high[j],
+                        low: b.low[j],
+                        close: b.close[j],
+                        volume: vol,
+                        vix,
+                    },
+                );
+            }
+            prompted |= e.last_prompted();
+            if let (_, Some(w), _) = e.target(&self.prog) {
                 ctx.set_weight(sym, w);
             }
         }
@@ -613,107 +479,20 @@ pub fn backtest(
     req: &BacktestRequest,
     data: &HashMap<String, Vec<Bar>>,
 ) -> Result<BacktestResult, String> {
-    let mut strat = BlendStrategy::new(blend.clone());
+    let mut strat = BlendStrategy::new(blend.clone(), data)?;
     let mut req = req.clone();
     req.strategy = format!("blend:{}", blend.id);
     req.params.clear();
     let mut r = bm_backtest::run_strategy(&req, &mut strat, &blend.symbols, data)
         .map_err(|e| e.to_string())?;
-    if has_prompt(&blend.nodes) {
+    if blend.graph.has_prompt() {
         r.notes.push(format!(
-            "Prompt nodes were followed as written on {} bars; live, the agent applies judgment there, \
-             so live results can differ.",
+            "Prompt nodes were open on {} bars and took their declared answer; live, the agent \
+             applies judgment there, so live results can differ.",
             strat.prompt_bars
         ));
     }
     Ok(r)
-}
-
-/// Starter blends for a new install.
-pub fn templates() -> Vec<Blend> {
-    let sma = |p| Operand {
-        src: Src::Sma,
-        period: p,
-        value: 0.0,
-    };
-    let src = |s, p| Operand {
-        src: s,
-        period: p,
-        value: 0.0,
-    };
-    let val = |v| Operand {
-        src: Src::Value,
-        period: 1,
-        value: v,
-    };
-    let act = |id: &str, act, weight, note: &str| Node::Action {
-        id: id.into(),
-        act,
-        weight,
-        note: note.into(),
-    };
-    vec![
-        Blend {
-            id: "trend-guard".into(),
-            name: "Trend guard".into(),
-            description: "Own the index while its 50-day average is above the 200-day; ask the agent before adding when it is stretched.".into(),
-            symbols: vec!["SPY".into()],
-            nodes: vec![Node::If {
-                id: "n1".into(),
-                cond: Cond { left: sma(50), op: Op::Gt, right: sma(200) },
-                then: vec![Node::If {
-                    id: "n2".into(),
-                    cond: Cond { left: src(Src::Rsi, 14), op: Op::Gt, right: val(75.0) },
-                    then: vec![Node::Prompt {
-                        id: "n3".into(),
-                        text: "The trend is up but RSI is stretched. Keep what you hold; only add if today's news gives a fresh reason.".into(),
-                        children: vec![act("n4", Act::Hold, 0.0, "stretched")],
-                    }],
-                    otherwise: vec![act("n5", Act::Buy, 1.0, "uptrend")],
-                }],
-                otherwise: vec![act("n6", Act::Sell, 0.0, "downtrend")],
-            }],
-            updated: 0,
-        },
-        Blend {
-            id: "dip-with-judgment".into(),
-            name: "Dip buyer with judgment".into(),
-            description: "Buy sharp five-day drops in large tech unless the news explains them; take profit back above the 20-day average.".into(),
-            symbols: vec!["QQQ".into(), "AAPL".into(), "MSFT".into()],
-            nodes: vec![
-                Node::If {
-                    id: "d1".into(),
-                    cond: Cond { left: src(Src::Ret, 5), op: Op::Lt, right: val(-4.0) },
-                    then: vec![Node::Prompt {
-                        id: "d2".into(),
-                        text: "Check the news for this symbol. If the drop has a company-specific cause (guidance cut, fraud, lawsuit), do not buy. Otherwise buy.".into(),
-                        children: vec![act("d3", Act::Buy, 0.6, "dip")],
-                    }],
-                    otherwise: vec![],
-                },
-                Node::If {
-                    id: "d4".into(),
-                    cond: Cond { left: src(Src::Price, 1), op: Op::CrossAbove, right: sma(20) },
-                    then: vec![act("d5", Act::Sell, 0.0, "recovered")],
-                    otherwise: vec![act("d6", Act::Hold, 0.0, "")],
-                },
-            ],
-            updated: 0,
-        },
-        Blend {
-            id: "calm-markets".into(),
-            name: "Calm markets only".into(),
-            description: "Hold the index when the VIX is calm, step aside when fear spikes.".into(),
-            symbols: vec!["SPY".into()],
-            nodes: vec![Node::If {
-                id: "v1".into(),
-                cond: Cond { left: src(Src::Vix, 1), op: Op::Gt, right: val(25.0) },
-                then: vec![act("v2", Act::Sell, 0.0, "fear")],
-                otherwise: vec![act("v3", Act::Buy, 0.9, "calm")],
-            }],
-            updated: 0,
-        },
-    ]
 }
 
 #[cfg(test)]
