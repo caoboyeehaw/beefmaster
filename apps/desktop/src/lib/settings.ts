@@ -22,6 +22,8 @@ export interface Settings {
   refreshSecs: number;
   /** Show the helper in the bottom-right corner. */
   helper: boolean;
+  /** News world map: importance heat map over the map (toggled from the map itself). */
+  newsHeat: boolean;
 }
 
 export const DEFAULTS: Settings = {
@@ -34,6 +36,7 @@ export const DEFAULTS: Settings = {
   startTab: "Monitor",
   refreshSecs: 5,
   helper: true,
+  newsHeat: true,
 };
 
 const KEY = "beefmaster.settings.v1";

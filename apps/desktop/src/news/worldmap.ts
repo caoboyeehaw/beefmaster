@@ -154,7 +154,8 @@ export function mapColors(el: Element): MapColors {
   };
 }
 
-function rgb(c: string): [number, number, number] {
+/** Any CSS color to RGB (via a canvas, so names and rgb() work). */
+export function rgb(c: string): [number, number, number] {
   const ctx = document.createElement("canvas").getContext("2d")!;
   ctx.fillStyle = c;
   const s = ctx.fillStyle as string;
