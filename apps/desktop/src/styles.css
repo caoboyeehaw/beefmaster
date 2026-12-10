@@ -454,6 +454,9 @@ table.grid { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); fo
 .set-row b { font-weight: 600; }
 .set-row p { grid-column: 1; margin: 0; color: var(--dim); font-size: var(--fs-sm); }
 .set-row > :last-child { grid-column: 2; grid-row: 1 / 3; }
+.set-row.stack > :last-child { grid-column: 1 / 3; grid-row: auto; }
+.set-row.stack p { overflow-wrap: anywhere; }
+.set-row.stack > :last-child:is(button) { justify-self: start; }
 .set-row .vol { margin: 0; flex-wrap: nowrap; }
 .set-row .vol input[type="range"] { width: 180px; height: 18px; padding: 0; border: 0; background: transparent; accent-color: var(--coral); }
 .set-row .vol span { width: 36px; text-align: right; font-variant-numeric: tabular-nums; }

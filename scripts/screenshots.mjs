@@ -618,6 +618,24 @@ const tabs = {
     if (n !== 7) fail(`lab: expected 7 research agent cards, got ${n}`);
     await must(T("ragent-team-research-2"));
     await must(T("rctx-research-2-cap"));
+    // Dictate a research goal (fake microphone, see the chat steps below); needs a model.
+    await must(T("research-goal-mic"));
+    await page.waitForTimeout(500);
+    if (!(await page.locator(T("research-goal-mic")).evaluate((b) => b.classList.contains("off")))) {
+      const goal = await page.inputValue(T("research-goal"));
+      await page.fill(T("research-goal"), "");
+      await page.click(T("research-goal-mic"));
+      await must(T("research-goal-mic") + ".rec");
+      await page.waitForTimeout(1500);
+      await page.locator(".lab-run").screenshot({ path: `${OUT}/lab-goal-mic-recording.png` });
+      await page.waitForTimeout(2500);
+      await page.click(T("research-goal-mic"));
+      await page.waitForFunction((sel) => /fellow americans/i.test(document.querySelector(sel)?.value ?? ""), T("research-goal"), { timeout: 30000 })
+        .catch(() => fail("speech: no transcript in the research goal"));
+      console.log(`speech (lab goal): "${await page.inputValue(T("research-goal"))}"`);
+      await page.locator(".lab-run").screenshot({ path: `${OUT}/lab-goal-mic-text.png` });
+      await page.fill(T("research-goal"), goal);
+    }
     await page.waitForTimeout(500);
     await shot("lab-crew");
     // Library: needs at least one document (run a research round first, see README).

@@ -60,9 +60,31 @@ The test clip `crates/bm-speech/tests/data/jfk.wav` is John F. Kennedy's 1961 in
 
 ## Verification
 
-See the commit that added this file for the end-to-end numbers (download, latency, accuracy).
+Measured on this development machine (16 logical cores, Windows 11, CPU only), Parakeet v2 int8:
+
+- **Download** through `speech_download` into a throwaway `BEEFMASTER_HOME`: 661 MB in about
+  58 s (about 11 MB/s). Stopping at 30% kept `encoder-model.int8.onnx.part` (192 MB); the next
+  download resumed with an HTTP Range request from there and the finished file's SHA-256 matched
+  the pinned Hugging Face LFS object.
+- **Accuracy and latency** on `tests/data/jfk.wav` (11.0 s): the transcript is exactly *"And so,
+  my fellow Americans, ask not what your country can do for you, ask what you can do for your
+  country."* (WER 0%). Loading the model takes about 4 s (done by `speech_prepare` while the
+  user is still talking); a warm transcription takes about 0.45 s, about 25x faster than real time.
+- **Through the UI** (`pnpm screenshots`, Chromium's fake microphone playing the same clip into
+  the helper chat and the Lab goal box): see `docs/screenshots/chat-mic-*.png` and
+  `lab-goal-mic-*.png`.
+- ONNX Runtime is linked statically (prebuilt by `ort`): the app needs no extra DLL.
+
 Run the model test with a downloaded model:
 
 ```
-BEEFMASTER_HOME=<home with models> cargo test -p bm-speech -- --ignored
+BEEFMASTER_HOME=<home with models> cargo test -p bm-speech --release -- --ignored --nocapture
 ```
+
+## Not done
+
+- No streaming: text arrives when recording stops (fast enough for dictation-length clips; the
+  encoder is not a streaming model).
+- WebView2 shows its own microphone permission prompt the first time; Windows' microphone
+  privacy switch for desktop apps must be on.
+- GPU (DirectML / CUDA) execution is not enabled; CPU int8 is already faster than needed.

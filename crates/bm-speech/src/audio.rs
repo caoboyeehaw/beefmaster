@@ -21,10 +21,11 @@ pub fn decode_pcm16(b64: &str) -> Result<Vec<f32>, String> {
     if bytes.len() % 2 != 0 {
         return Err("audio has an odd number of bytes: expected 16-bit samples".into());
     }
-    Ok(bytes
-        .chunks_exact(2)
-        .map(|b| f32::from(i16::from_le_bytes([b[0], b[1]])) / 32768.0)
-        .collect())
+    Ok(bytes.as_chunks::<2>().0.iter().map(sample).collect())
+}
+
+fn sample(b: &[u8; 2]) -> f32 {
+    f32::from(i16::from_le_bytes(*b)) / 32768.0
 }
 
 /// Rate in range, length between [`MIN_SECONDS`] and [`MAX_SECONDS`], every value finite.
@@ -79,7 +80,11 @@ pub fn resample(input: &[f32], from: u32, to: u32) -> Vec<f32> {
             norm += h;
         }
         // Normalising by the tap sum keeps DC gain at 1, also at the clip's edges.
-        out.push(if norm.abs() > 1e-9 { (acc / norm) as f32 } else { 0.0 });
+        out.push(if norm.abs() > 1e-9 {
+            (acc / norm) as f32
+        } else {
+            0.0
+        });
     }
     out
 }
@@ -106,7 +111,8 @@ pub fn read_wav(bytes: &[u8]) -> Result<(Vec<f32>, u32), String> {
         return Err("not a WAV file".into());
     }
     let u16_at = |i: usize| u16::from_le_bytes([bytes[i], bytes[i + 1]]);
-    let u32_at = |i: usize| u32::from_le_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]);
+    let u32_at =
+        |i: usize| u32::from_le_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]);
     let mut pos = 12;
     let mut fmt: Option<(u16, u16, u32, u16)> = None;
     while pos + 8 <= bytes.len() {
@@ -115,7 +121,12 @@ pub fn read_wav(bytes: &[u8]) -> Result<(Vec<f32>, u32), String> {
         let body = pos + 8;
         let end = body.saturating_add(len).min(bytes.len());
         if id == b"fmt " && len >= 16 {
-            fmt = Some((u16_at(body), u16_at(body + 2), u32_at(body + 4), u16_at(body + 14)));
+            fmt = Some((
+                u16_at(body),
+                u16_at(body + 2),
+                u32_at(body + 4),
+                u16_at(body + 14),
+            ));
         } else if id == b"data" {
             let (format, channels, rate, bits) = fmt.ok_or("WAV data before its fmt chunk")?;
             if format != 1 || bits != 16 || channels == 0 {
@@ -127,10 +138,7 @@ pub fn read_wav(bytes: &[u8]) -> Result<(Vec<f32>, u32), String> {
             let samples = bytes[body..end]
                 .chunks_exact(2 * ch)
                 .map(|frame| {
-                    let sum: f32 = frame
-                        .chunks_exact(2)
-                        .map(|b| f32::from(i16::from_le_bytes([b[0], b[1]])) / 32768.0)
-                        .sum();
+                    let sum: f32 = frame.as_chunks::<2>().0.iter().map(sample).sum();
                     sum / ch as f32
                 })
                 .collect();
@@ -148,7 +156,9 @@ mod tests {
     fn tone(hz: f64, rate: u32, secs: f64) -> Vec<f32> {
         let n = (f64::from(rate) * secs) as usize;
         (0..n)
-            .map(|i| (0.5 * (2.0 * std::f64::consts::PI * hz * i as f64 / f64::from(rate)).sin()) as f32)
+            .map(|i| {
+                (0.5 * (2.0 * std::f64::consts::PI * hz * i as f64 / f64::from(rate)).sin()) as f32
+            })
             .collect()
     }
 
@@ -183,7 +193,9 @@ mod tests {
         assert!(validate(&ok, 16_000).is_ok());
         assert!(validate(&ok, 4_000).unwrap_err().contains("sample rate"));
         assert!(validate(&ok, 96_000).unwrap_err().contains("sample rate"));
-        assert!(validate(&[0.0; 100], 16_000).unwrap_err().contains("no audio"));
+        assert!(validate(&[0.0; 100], 16_000)
+            .unwrap_err()
+            .contains("no audio"));
         let long = vec![0.0f32; 16_000 * 121];
         assert!(validate(&long, 16_000).unwrap_err().contains("limit"));
         let mut nan = ok.clone();

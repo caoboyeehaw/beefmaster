@@ -215,11 +215,7 @@ impl Speech {
         self.ensure_loaded(&mut e, id)
     }
 
-    fn ensure_loaded(
-        &self,
-        e: &mut Option<(String, Parakeet)>,
-        id: &str,
-    ) -> Result<u64, String> {
+    fn ensure_loaded(&self, e: &mut Option<(String, Parakeet)>, id: &str) -> Result<u64, String> {
         let spec = models::find(id)?;
         if e.as_ref().is_some_and(|(m, _)| m == spec.id) {
             return Ok(0);

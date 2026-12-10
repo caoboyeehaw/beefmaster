@@ -122,7 +122,10 @@ fn fetch(
             }
             s => return Err(format!("{}: HTTP {s}", f.name)),
         };
-        if let Some(len) = resp.header("content-length").and_then(|v| v.parse::<u64>().ok()) {
+        if let Some(len) = resp
+            .header("content-length")
+            .and_then(|v| v.parse::<u64>().ok())
+        {
             if have + len != f.bytes {
                 return Err(format!(
                     "{}: the server offers {} bytes, expected {}; the upstream file changed",

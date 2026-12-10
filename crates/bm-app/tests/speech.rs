@@ -22,7 +22,9 @@ fn status_lists_models_and_nothing_is_downloaded_by_itself() {
     assert_eq!(s["default_model"], "parakeet-v2");
     let models = s["models"].as_array().unwrap();
     assert_eq!(models.len(), 2);
-    assert!(models.iter().all(|m| m["downloaded"] == false && m["bytes_on_disk"] == 0));
+    assert!(models
+        .iter()
+        .all(|m| m["downloaded"] == false && m["bytes_on_disk"] == 0));
     assert!(s["download"].is_null());
     assert!(s["dir"].as_str().unwrap().ends_with("models"));
     assert!(!home.join("models").join("parakeet-v2").exists());
@@ -33,17 +35,25 @@ fn status_lists_models_and_nothing_is_downloaded_by_itself() {
 fn transcribe_validates_audio_and_needs_the_model() {
     let (a, home) = app("transcribe");
     let call = |args| a.dispatch("speech_transcribe", args).unwrap_err();
-    assert!(call(json!({ "pcm16": pcm(16_000), "sample_rate": 16_000 })).contains("Settings > Speech"));
+    assert!(
+        call(json!({ "pcm16": pcm(16_000), "sample_rate": 16_000 })).contains("Settings > Speech")
+    );
     assert!(call(json!({ "pcm16": pcm(16_000), "sample_rate": 2_000 })).contains("sample rate"));
     assert!(call(json!({ "pcm16": "%%%", "sample_rate": 16_000 })).contains("base64"));
     assert!(call(json!({ "pcm16": pcm(10), "sample_rate": 16_000 })).contains("no audio"));
     assert!(call(json!({ "sample_rate": 16_000 })).contains("pcm16"));
     let bad = a
-        .dispatch("speech_transcribe", json!({ "model": "../x", "pcm16": pcm(16_000), "sample_rate": 16_000 }))
+        .dispatch(
+            "speech_transcribe",
+            json!({ "model": "../x", "pcm16": pcm(16_000), "sample_rate": 16_000 }),
+        )
         .unwrap_err();
     assert!(bad.contains("unknown speech model"));
-    assert!(a.dispatch("speech_delete", json!({ "model": "../x" })).is_err());
+    assert!(a
+        .dispatch("speech_delete", json!({ "model": "../x" }))
+        .is_err());
     // Deleting a model that is not there is fine.
-    a.dispatch("speech_delete", json!({ "model": "parakeet-v3" })).unwrap();
+    a.dispatch("speech_delete", json!({ "model": "parakeet-v3" }))
+        .unwrap();
     let _ = std::fs::remove_dir_all(home);
 }

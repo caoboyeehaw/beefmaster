@@ -55,7 +55,10 @@ pub fn parse_vocab(text: &str) -> Result<Vec<String>, String> {
         let Some((tok, id)) = line.rsplit_once(' ') else {
             continue;
         };
-        let id: usize = id.trim().parse().map_err(|_| format!("vocab line `{line}`"))?;
+        let id: usize = id
+            .trim()
+            .parse()
+            .map_err(|_| format!("vocab line `{line}`"))?;
         if id >= vocab.len() {
             vocab.resize(id + 1, String::new());
         }
@@ -111,7 +114,9 @@ impl Parakeet {
 
     /// 16 kHz mono samples in, text out.
     pub fn transcribe(&mut self, samples: &[f32]) -> Result<String, String> {
-        let ids = self.decode(samples).map_err(|e| format!("speech model: {e}"))?;
+        let ids = self
+            .decode(samples)
+            .map_err(|e| format!("speech model: {e}"))?;
         Ok(detokenize(&self.vocab, &ids))
     }
 
@@ -162,13 +167,23 @@ impl Parakeet {
             let (_, logits) = out["outputs"].try_extract_tensor::<f32>()?;
             let vocab = self.blank + 1;
             let token = argmax(&logits[..vocab]);
-            let skip = if logits.len() > vocab { argmax(&logits[vocab..]) } else { 0 };
+            let skip = if logits.len() > vocab {
+                argmax(&logits[vocab..])
+            } else {
+                0
+            };
             if token != self.blank {
                 ids.push(token);
                 last = token as i32;
                 emitted += 1;
-                h = out["output_states_1"].try_extract_tensor::<f32>()?.1.to_vec();
-                c = out["output_states_2"].try_extract_tensor::<f32>()?.1.to_vec();
+                h = out["output_states_1"]
+                    .try_extract_tensor::<f32>()?
+                    .1
+                    .to_vec();
+                c = out["output_states_2"]
+                    .try_extract_tensor::<f32>()?
+                    .1
+                    .to_vec();
             }
             if skip > 0 {
                 t += skip;
@@ -188,7 +203,9 @@ mod tests {
 
     #[test]
     fn vocab_and_detokenize() {
-        let v = parse_vocab("<unk> 0\n\u{2581}hel 1\nlo 2\n\u{2581}world 3\n, 4\n<|en|> 5\n<blk> 6").unwrap();
+        let v =
+            parse_vocab("<unk> 0\n\u{2581}hel 1\nlo 2\n\u{2581}world 3\n, 4\n<|en|> 5\n<blk> 6")
+                .unwrap();
         assert_eq!(v.len(), 7);
         assert_eq!(detokenize(&v, &[1, 2, 4, 5, 3, 0]), "hello, world");
         assert!(parse_vocab("").is_err());

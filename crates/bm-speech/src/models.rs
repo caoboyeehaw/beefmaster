@@ -128,7 +128,11 @@ mod tests {
         assert!(find(DEFAULT_MODEL).is_ok());
         assert!(find("../etc").is_err());
         for m in MODELS {
-            assert!(m.revision.len() == 40, "{} revision must be a pinned commit", m.id);
+            assert!(
+                m.revision.len() == 40,
+                "{} revision must be a pinned commit",
+                m.id
+            );
             for f in m.files {
                 assert_eq!(f.sha256.len(), 64);
                 assert!(m.url(f).starts_with("https://huggingface.co/istupakov/"));

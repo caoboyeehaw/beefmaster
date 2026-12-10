@@ -32,9 +32,9 @@ function Seg<T extends string>(props: { value: T; options: [T, string][]; onChan
   );
 }
 
-function Row(props: { title: string; hint?: string; children: JSX.Element }) {
+function Row(props: { title: string; hint?: string; children: JSX.Element; stack?: boolean }) {
   return (
-    <div class="set-row">
+    <div class="set-row" classList={{ stack: !!props.stack }}>
       <b>{props.title}</b>
       <Show when={props.hint}><p>{props.hint}</p></Show>
       <div>{props.children}</div>
@@ -248,7 +248,7 @@ function SpeechSection() {
   return (
     <>
       <p class="dim small">Speak instead of typing in chats and search boxes. Speech is transcribed on this computer: audio is never sent anywhere. The model is downloaded once, from Hugging Face, when you click Download.</p>
-      <Row title="Model" hint="NVIDIA Parakeet TDT 0.6B on ONNX Runtime (CPU). Files are checked (size and SHA-256) before use.">
+      <Row stack title="Model" hint="NVIDIA Parakeet TDT 0.6B on ONNX Runtime (CPU). Files are checked (size and SHA-256) before use.">
         <div class="speech-models" data-testid="speech-models">
           <For each={st()?.models ?? []}>
             {(m) => {
@@ -293,10 +293,10 @@ function SpeechSection() {
       <Row title="Mic button" hint={`Toggle: click to start, click again to transcribe. Push to talk: hold while you speak. ${SHORTCUT} works the same in any text field. Esc cancels.`}>
         <Seg testid="set-speech-mode" value={s().speechMode} onChange={(v) => setSetting("speechMode", v)} options={[["toggle", "Toggle"], ["hold", "Push to talk"]]} />
       </Row>
-      <Row title="Try it" hint="Dictate here to test the microphone and the model.">
+      <Row stack title="Try it" hint="Dictate here to test the microphone and the model.">
         <span class="mic-row"><input class="grow" data-testid="set-speech-try" placeholder="Click the mic and speak" /><MicButton testid="set-speech-mic" /></span>
       </Row>
-      <Row title="Folder" hint={st()?.dir ?? ""}>
+      <Row stack title="Folder" hint={st()?.dir ?? ""}>
         <button class="btn" data-testid="set-speech-folder" onClick={() => void call("speech_open_folder").catch((e) => setMsg(String(e)))}>Open folder</button>
       </Row>
       <Show when={msg()}><p class="err small" data-testid="set-speech-msg">{msg()}</p></Show>
