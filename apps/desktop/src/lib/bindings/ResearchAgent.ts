@@ -28,4 +28,17 @@ context_tokens: bigint,
 /**
  * Lifetime totals across every round.
  */
-total_tokens: bigint, turns: bigint, };
+total_tokens: bigint, turns: bigint, 
+/**
+ * Context limit in tokens; 0 = `RESEARCH_CONTEXT`. Round turns always start fresh, so it
+ * bounds the agent's chat session and scales its context meter.
+ */
+context_cap: bigint, 
+/**
+ * 0 = works alone (its own paper each round); 1-9 = a team that writes one paper together.
+ */
+team: number, 
+/**
+ * Role on its team (an id from `TEAM_ROLES`); empty = generalist. Ignored when alone.
+ */
+team_role: string, };

@@ -9,7 +9,10 @@ use crate::AppService;
 
 impl AppService {
     /// Run `f` on the crew unless a cycle holds it; refresh the agents snapshot after.
-    fn crew_edit<T>(&self, f: impl FnOnce(&mut Crew) -> Result<T, String>) -> Result<T, String> {
+    pub(crate) fn crew_edit<T>(
+        &self,
+        f: impl FnOnce(&mut Crew) -> Result<T, String>,
+    ) -> Result<T, String> {
         let mut crew = self
             .crew
             .try_lock()

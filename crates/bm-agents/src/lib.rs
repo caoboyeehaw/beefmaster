@@ -23,10 +23,12 @@ pub use crew::{
     backtest_summary, AgentSpec, Crew, CrewTools, CycleReport, RosterPatch, CONTEXT_CAP,
     DEFAULT_DAILY_BUDGET, ROLE_PRESETS,
 };
-pub use doc::{ratings, valid_id, viability, DocMetrics, DocSummary, Library, ResearchDoc};
+pub use doc::{
+    ratings, valid_id, viability, DocMetrics, DocSource, DocSummary, Library, ResearchDoc,
+};
 pub use research::{
-    AgentPatch, Limits, LogLine, ResearchAgent, ResearchCrew, ResearchTools, RoundStatus, EFFORTS,
-    MODELS,
+    AgentPatch, Limits, LogLine, PhaseSecs, ResearchAgent, ResearchCrew, ResearchTools,
+    RoundStatus, EFFORTS, MAX_TEAM, MODELS, RESEARCH_CONTEXT, TEAM_ROLES,
 };
 pub use runner::{CliRunner, Runner, TurnRequest};
 pub use sheet::render_pdf;

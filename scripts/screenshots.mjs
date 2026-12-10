@@ -400,6 +400,17 @@ const tabs = {
     // <option>s inside a closed <select> are never "visible".
     await must(T("strategy-select") + " option", 20000, "attached");
     // Three catalog strategies, one of them options; one screenshot each, then the default view.
+    // A saved blend runs through the same engine and views.
+    const blendOpt = page.locator(T("strategy-select") + ' option[value^="blend:"]').first();
+    if (await blendOpt.count()) {
+      await page.selectOption(T("strategy-select"), await blendOpt.getAttribute("value"));
+      await must(T("bt-open-blend"));
+      await page.click(T("run-backtest"));
+      await must(T("metrics-table") + " tbody tr", 180000);
+      await must(T("equity-chart") + " polyline");
+      await page.waitForTimeout(300);
+      await shot("backtest-blend");
+    } else fail("backtest: no blends in the strategy list");
     for (const id of ["golden_cross", "dual_momentum", "iron_condor"]) {
       await page.selectOption(T("strategy-select"), id);
       await page.click(T("run-backtest"));
@@ -542,12 +553,62 @@ const tabs = {
     await shot("agent-chat");
     await page.keyboard.press("Escape");
     await page.waitForTimeout(200);
+
+    // Camera: wheel zooms around the cursor, dragging the floor pans, fit resets.
+    const box = await page.locator(T("hive") + " canvas").boundingBox();
+    await page.mouse.move(box.x + box.width * 0.25, box.y + box.height * 0.4);
+    for (let i = 0; i < 4; i++) { await page.mouse.wheel(0, -120); await page.waitForTimeout(60); }
+    let cam = await page.evaluate(() => window.__bm.camera());
+    if (!(cam.z > 1.9 && cam.z <= 4)) fail(`hive: wheel should zoom in, got ${cam.z}`);
+    // Pan from an empty spot (the wall strip at the top has no animals).
+    const sx = box.x + box.width * 0.5, sy = box.y + 6;
+    await page.mouse.move(sx, sy);
+    await page.mouse.down();
+    await page.mouse.move(sx - 150, sy + 80, { steps: 8 });
+    await page.mouse.up();
+    const cam2 = await page.evaluate(() => window.__bm.camera());
+    if (cam2.x === cam.x && cam2.y === cam.y) fail("hive: dragging the floor should pan");
+    await page.waitForTimeout(300);
+    await shot("hive-zoom");
+    for (let i = 0; i < 30; i++) await page.mouse.wheel(0, 240);
+    cam = await page.evaluate(() => window.__bm.camera());
+    if (cam.z !== 1) fail(`hive: zoom out should stop at 1 (whole floor), got ${cam.z}`);
+    await page.click(T("hive-zoom-in"));
+    await page.click(T("hive-zoom-fit"));
+    cam = await page.evaluate(() => window.__bm.camera());
+    if (cam.z !== 1 || cam.x !== 0) fail("hive: fit should reset the view");
+
+    // Switching tabs keeps everyone where they were (no walk in from the door).
+    const before = Object.fromEntries((await page.evaluate(() => window.__bm.entities())).map((e) => [e.id, e]));
+    await page.click(T("tab-monitor"));
+    await page.waitForTimeout(400);
+    await page.click(T("tab-agents"));
+    await must(T("hive") + " canvas");
+    await page.waitForTimeout(150);
+    const after = await page.evaluate(() => window.__bm.entities());
+    const jumped = after.filter((e) => before[e.id] && Math.hypot(e.x - before[e.id].x, e.y - before[e.id].y) > 12);
+    if (jumped.length) fail(`hive: agents moved across a tab switch: ${jumped.map((e) => e.id).join(", ")}`);
+
+    // No Claude attached: everyone is unemployed, and clicking one gets a refusal.
+    await page.route("**/api/connections", (r) => r.fulfill({ json: { ok: [{ id: "claude_cli", label: "Claude CLI", parent: "agents", state: "missing", detail: "claude not found", fix: null }] } }));
+    await page.click(T("tab-monitor"));
+    await page.click(T("tab-agents"));
+    await must(T("hive") + " canvas");
+    await page.waitForTimeout(1500);
+    const who = (await page.evaluate(() => window.__bm.entities())).find((e) => e.id === "agent-2");
+    await page.mouse.click(who.client.x, who.client.y);
+    await page.waitForTimeout(300);
+    if (!(await page.evaluate(() => window.__bm.saying())).includes("agent-2")) fail("hive: an unemployed agent should answer a click with a refusal");
+    await shot("hive-unemployed");
+    await page.unroute("**/api/connections");
   },
   lab: async () => {
     // Research agents: 7 cards, 5 enabled by default (lead Opus/medium, researchers Sonnet/high, Zefa Opus/max).
     await must(T("research-agents") + " article");
     const n = await page.locator(T("research-agents") + " article").count();
     if (n !== 7) fail(`lab: expected 7 research agent cards, got ${n}`);
+    await must(T("ragent-team-research-2"));
+    await must(T("rctx-research-2-cap"));
     await page.waitForTimeout(500);
     await shot("lab-crew");
     // Library: needs at least one document (run a research round first, see README).
@@ -566,6 +627,11 @@ const tabs = {
       await page.locator(T("doc-sheet") + " .writeup").first().scrollIntoViewIfNeeded();
       await page.waitForTimeout(200);
       await shot("lab-document-writeup");
+      // Sources: data and method derived for every paper, plus the author's citations.
+      await must(T("doc-sources") + " li");
+      await page.locator(T("doc-sources")).scrollIntoViewIfNeeded();
+      await page.waitForTimeout(200);
+      await shot("lab-document-sources");
       // Save PDF goes through a Blob download, which must work under the Tauri CSP.
       const [dl] = await Promise.all([page.waitForEvent("download", { timeout: 15000 }), page.click(T("doc-save-pdf"))]);
       const path = await dl.path();

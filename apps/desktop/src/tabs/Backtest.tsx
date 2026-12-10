@@ -5,8 +5,9 @@ import { LineChart, type Span } from "../components/SvgCharts";
 import { call } from "../lib/backend";
 import { saveRun } from "../lib/btHistory";
 import { dateStr, dayTs, num, pct, pnlClass, usd } from "../lib/fmt";
-import { backtestSeed, catalog, catalogError, loadCatalog, setBacktestSeed, viewCode } from "../lib/store";
-import type { BacktestRequest, BacktestResult, Metrics, RiskControls } from "../lib/types";
+import { backtestSeed, blends, catalog, catalogError, loadBlends, loadCatalog, openBlend, setBacktestSeed, viewCode } from "../lib/store";
+import type { Blend } from "../lib/bindings/Blend";
+import type { BacktestRequest, BacktestResult, Metrics, RiskControls, StrategyInfo } from "../lib/types";
 import { BacktestCompare } from "./BacktestCompare";
 import { Robustness } from "./BacktestRobust";
 
@@ -28,6 +29,13 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 const VIEWS = ["Summary", "Charts", "Trades", "Robustness", "Compare"] as const;
 type View = (typeof VIEWS)[number];
 
+/** A saved blend as a strategy: `blend:<id>`, its own symbols, no parameters. */
+const blendInfo = (b: Blend): StrategyInfo => ({
+  id: `blend:${b.id}`, name: `Blend: ${b.name}`, category: "equity", citation: "Beefmaster blend",
+  description: `${(b.description || "Your behavior tree").replace(/[.\s]+$/, "")}. Walks the tree each day per symbol; prompt nodes follow their branches as written (no model in the loop).`,
+  params: [], required_symbols: b.symbols, optional_symbols: [], min_symbols: 1, max_symbols: 20, synthetic_options: false,
+});
+
 const opt = (s: string) => (s.trim() === "" || !Number.isFinite(Number(s)) ? null : Number(s));
 const cap = (v: number | null | undefined, f: (x: number) => string) => (v == null ? "—" : f(v));
 
@@ -35,7 +43,10 @@ interface RiskForm { sizing: "fixed" | "vol_target"; target: number; window: num
 const RISK0: RiskForm = { sizing: "fixed", target: 15, window: 20, maxPos: 100, stop: "", take: "", trail: "", rebalance: "daily" };
 
 export function Backtest() {
-  onMount(() => void loadCatalog());
+  onMount(() => { void loadCatalog(); void loadBlends(); });
+  /** Every strategy plus the saved blends. */
+  const strategies = () => [...catalog(), ...blends().map(blendInfo)];
+  const isBlend = () => sid().startsWith("blend:");
   const [sid, setSid] = createSignal("");
   const [params, setParams] = createSignal<Record<string, number>>({});
   const [symbols, setSymbols] = createSignal("SPY");
@@ -49,16 +60,16 @@ export function Backtest() {
   const [busy, setBusy] = createSignal(false);
   const [view, setView] = createSignal<View>("Summary");
 
-  const info = () => catalog().find((s) => s.id === sid());
+  const info = () => strategies().find((s) => s.id === sid());
   const pick = (id: string) => {
-    const s = catalog().find((x) => x.id === id);
+    const s = strategies().find((x) => x.id === id);
     setSid(id);
     setParams(Object.fromEntries((s?.params ?? []).map((p) => [p.key, p.default])));
     if (s?.required_symbols.length) setSymbols(s.required_symbols.join(","));
     setResult(null);
   };
-  createEffect(on([catalog, backtestSeed], () => {
-    const c = catalog();
+  createEffect(on([catalog, blends, backtestSeed], () => {
+    const c = strategies();
     if (!c.length) return;
     const seed = backtestSeed();
     // "Backtest this" from Research: pick the strategy and run it right away.
@@ -180,15 +191,26 @@ export function Backtest() {
         <div class="form col">
           <label>Strategy
             <select data-testid="strategy-select" value={sid()} onChange={(e) => pick(e.currentTarget.value)}>
-              <For each={catalog()}>{(s) => <option value={s.id} selected={s.id === sid()}>{s.name}</option>}</For>
+              <optgroup label="Strategies">
+                <For each={catalog()}>{(s) => <option value={s.id} selected={s.id === sid()}>{s.name}</option>}</For>
+              </optgroup>
+              <Show when={blends().length}>
+                <optgroup label="Blends">
+                  <For each={blends()}>{(b) => <option value={`blend:${b.id}`} selected={`blend:${b.id}` === sid()} data-testid={`strategy-blend-${b.id}`}>Blend: {b.name}</option>}</For>
+                </optgroup>
+              </Show>
             </select>
           </label>
           <Show when={info()}><div class="dim small">{info()!.description}</div></Show>
-          <Show when={info()}><button class="btn" data-testid="bt-view-code" onClick={() => viewCode(sid())}>View code</button></Show>
+          <Show when={info()}>
+            <Show when={isBlend()} fallback={<button class="btn" data-testid="bt-view-code" onClick={() => viewCode(sid())}>View code</button>}>
+              <button class="btn" data-testid="bt-open-blend" onClick={() => openBlend(sid().slice(6))}>Open blend</button>
+            </Show>
+          </Show>
           <For each={info()?.params ?? []}>
             {(p) => <label>{p.label}<input type="number" step="any" min={p.min} max={p.max} data-testid={`param-${p.key}`} value={params()[p.key] ?? p.default} onInput={(e) => setParams({ ...params(), [p.key]: Number(e.currentTarget.value) })} /></label>}
           </For>
-          <label>Symbols<input data-testid="bt-symbols" value={symbols()} onInput={(e) => setSymbols(e.currentTarget.value)} /></label>
+          <label>Symbols<input data-testid="bt-symbols" value={symbols()} disabled={isBlend()} data-tip={isBlend() ? "A blend trades its own symbols: change them in the Blend tab" : undefined} onInput={(e) => setSymbols(e.currentTarget.value)} /></label>
           <label>Start<input type="date" data-testid="bt-start" value={start()} onInput={(e) => setStart(e.currentTarget.value)} /></label>
           <label>End<input type="date" data-testid="bt-end" value={end()} onInput={(e) => setEnd(e.currentTarget.value)} /></label>
           <label>Starting cash<input type="number" value={cash()} onInput={(e) => setCash(Number(e.currentTarget.value) || 100000)} /></label>

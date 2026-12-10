@@ -1,6 +1,6 @@
 import { Show, onCleanup, onMount } from "solid-js";
 import { themeKey } from "../lib/settings";
-import { createHive, type HiveAgent } from "./scene";
+import { createHive, hiveCamera, type HiveAgent } from "./scene";
 
 /** The crew as 8-bit animals. Pure view: the caller maps backend agents to `HiveAgent`. */
 /** Rebuilt when the theme changes, so the pixel world picks up the new palette. */
@@ -30,5 +30,13 @@ function HiveInner(props: Props) {
     dispose?.();
   });
 
-  return <div class="hive" ref={host} data-testid="hive" />;
+  return (
+    <div class="hive" ref={host} data-testid="hive">
+      <div class="hive-zoom">
+        <button class="btn mini" data-testid="hive-zoom-in" data-tip="Zoom in (or mouse wheel)" onClick={() => hiveCamera.zoom(1.25)}>+</button>
+        <button class="btn mini" data-testid="hive-zoom-out" data-tip="Zoom out" onClick={() => hiveCamera.zoom(1 / 1.25)}>-</button>
+        <button class="btn mini" data-testid="hive-zoom-fit" data-tip="Show the whole floor" onClick={() => hiveCamera.reset()}>fit</button>
+      </div>
+    </div>
+  );
 }
