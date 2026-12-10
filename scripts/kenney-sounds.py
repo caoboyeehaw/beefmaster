@@ -5,7 +5,7 @@ Download the pack from https://kenney.nl/assets/interface-sounds, unzip it, then
     python -m venv .venv-snd && .venv-snd/Scripts/python -m pip install lameenc numpy soundfile
     .venv-snd/Scripts/python scripts/kenney-sounds.py <unzipped pack folder>
 
-Each clip is mixed to mono, trimmed of silence, peak-normalized to about -3 dBFS (the app sets
+Each clip is mixed to mono, trimmed of silence, peak-normalized to about -3 dBFS (hover about 6 dB lower; the app sets
 the level) and encoded as a small MP3 into apps/desktop/public/sounds/, with CREDITS.md.
 The names must match SOUND_NAMES in crates/bm-app/src/sounds.rs and apps/desktop/src/lib/sound.ts.
 """
@@ -24,7 +24,8 @@ LICENSE = "CC0 1.0 (public domain), https://creativecommons.org/publicdomain/zer
 
 # App sound -> file in the pack's Audio/ folder.
 PICKS = {
-    "hover": "tick_002.ogg",
+    # Bright, pitched and short: dominant ~7.9 kHz, ~40 ms (tick_002 had a ~800 Hz thump).
+    "hover": "select_008.ogg",
     "click": "click_002.ogg",
     "tab": "select_001.ogg",
     "toggle": "toggle_001.ogg",
@@ -35,11 +36,15 @@ PICKS = {
     "notify": "glass_001.ogg",
 }
 
+# Peak level per sound before encoding (default 0.7, about -3 dBFS). Hover lands about 6 dB
+# under click once encoded (the MP3 shaves its 8 kHz peak a little).
+PEAK = {"hover": 0.43}
+
 OUT = Path(__file__).resolve().parent.parent / "apps" / "desktop" / "public" / "sounds"
 RATE = 44100
 
 
-def prepare(path: Path) -> np.ndarray:
+def prepare(path: Path, peak: float) -> np.ndarray:
     x, sr = sf.read(path, always_2d=True)
     if sr != RATE:
         raise SystemExit(f"{path.name}: expected {RATE} Hz, got {sr}")
@@ -49,7 +54,7 @@ def prepare(path: Path) -> np.ndarray:
     m = m[max(0, on[0] - pre) : min(len(m), on[-1] + tail)]
     fade = min(len(m), int(RATE * 0.005))
     m[-fade:] *= np.linspace(1, 0, fade)
-    return m / np.abs(m).max() * 0.7
+    return m / np.abs(m).max() * peak
 
 
 def encode(m: np.ndarray) -> bytes:
@@ -68,7 +73,7 @@ if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
     rows = []
     for name, src in PICKS.items():
-        m = prepare(audio / src)
+        m = prepare(audio / src, PEAK.get(name, 0.7))
         data = encode(m)
         (OUT / f"{name}.mp3").write_bytes(data)
         rows.append(f"| `{name}.mp3` | `{src}` | {PACK} | {AUTHOR} | {URL} | CC0 1.0 |")
@@ -77,7 +82,8 @@ if __name__ == "__main__":
         "# Default UI sounds\n\n"
         f'From the "{PACK}" pack by {AUTHOR}: {URL}\n'
         f"License: {LICENSE}. Attribution is not required; we credit Kenney anyway.\n\n"
-        "Converted by `scripts/kenney-sounds.py` (mono, trimmed, peak-normalized, MP3 96 kbps).\n"
+        "Converted by `scripts/kenney-sounds.py` (mono, trimmed, peak-normalized with hover about\n"
+        "6 dB under the rest, MP3 96 kbps).\n"
         "Replace any of them by dropping an MP3 with the same name into the app's sounds folder\n"
         "(System > Sounds).\n\n"
         "| File | Original | Pack | Author | Source | License |\n"

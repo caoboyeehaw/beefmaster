@@ -24,12 +24,21 @@ impl AppService {
     pub(crate) fn research_dispatch(&self, cmd: &str, a: &Value) -> Result<Value, String> {
         match cmd {
             "research_agents" => to_value(self.research.agents()),
+            "research_team_roles" => Ok(serde_json::Value::Array(
+                bm_agents::TEAM_ROLES
+                    .iter()
+                    .map(|(id, label, job)| serde_json::json!({ "id": id, "label": label, "job": job }))
+                    .collect(),
+            )),
             "set_research_agent" => {
                 let id: String = arg(a, "id")?;
                 let patch = AgentPatch {
                     enabled: opt_arg(a, "enabled")?,
                     model: opt_arg(a, "model")?,
                     effort: opt_arg(a, "effort")?,
+                    context_cap: opt_arg(a, "context_cap")?,
+                    team: opt_arg(a, "team")?,
+                    team_role: opt_arg(a, "team_role")?,
                 };
                 to_value(self.research.set_agent(&id, patch)?)
             }

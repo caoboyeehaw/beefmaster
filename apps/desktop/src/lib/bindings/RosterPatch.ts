@@ -7,4 +7,8 @@ export type RosterPatch = { name: string | null, role: string | null, focus: str
 /**
  * Blend id to follow; empty string = none.
  */
-blend: string | null, };
+blend: string | null, 
+/**
+ * Context limit in tokens; 0 = the crew default.
+ */
+context_cap: bigint | null, };

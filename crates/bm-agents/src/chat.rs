@@ -65,6 +65,18 @@ pub struct Persona {
     /// Built-in tools; empty = text only.
     pub tools: String,
     pub cwd: Option<PathBuf>,
+    /// Session restarts past this many context tokens; 0 = `CHAT_CONTEXT_CAP`.
+    pub context_cap: u64,
+}
+
+impl Persona {
+    fn cap(&self) -> u64 {
+        if self.context_cap > 0 {
+            self.context_cap
+        } else {
+            CHAT_CONTEXT_CAP
+        }
+    }
 }
 
 /// The persona of a research agent, or of a default trading agent (the app passes live
@@ -97,6 +109,7 @@ fn build(id: &str, name: String, role: String, model: String, effort: String) ->
         system,
         tools: String::new(),
         cwd: None,
+        context_cap: 0,
     }
 }
 
@@ -138,6 +151,7 @@ pub fn helper_persona(model: &str, effort: &str, code_dir: Option<PathBuf>) -> P
             String::new()
         },
         cwd: code_dir,
+        context_cap: 0,
     }
 }
 
@@ -214,6 +228,9 @@ struct Stored {
     session_id: Option<String>,
     context_tokens: u64,
     messages: Vec<ChatMessage>,
+    /// Messages before this index belong to a reset session: never recapped into a new one.
+    #[serde(default)]
+    fresh_from: usize,
 }
 
 fn load(dir: &Path, id: &str) -> Stored {
@@ -240,9 +257,20 @@ pub fn thread(dir: &Path, p: &Persona) -> ChatThread {
         effort: p.effort.clone(),
         messages: s.messages,
         context_tokens: s.context_tokens,
-        context_cap: CHAT_CONTEXT_CAP,
+        context_cap: p.cap(),
         can_edit: !p.tools.is_empty(),
     }
+}
+
+/// Start a fresh session but keep the messages on screen; nothing before this point is carried
+/// into the new session. The skill file opens it as always.
+pub fn reset_session(dir: &Path, p: &Persona) -> Result<ChatThread, String> {
+    let mut s = load(dir, &p.id);
+    s.session_id = None;
+    s.context_tokens = 0;
+    s.fresh_from = s.messages.len();
+    save(dir, &p.id, &s)?;
+    Ok(thread(dir, p))
 }
 
 /// Forget the thread and its session.
@@ -292,15 +320,14 @@ pub fn send_from(
         return Err("message too long (4000 characters max)".into());
     }
     let mut s = load(dir, &p.id);
-    if s.context_tokens > CHAT_CONTEXT_CAP {
+    if s.context_tokens > p.cap() {
         s.session_id = None;
     }
     let mut prompt = String::new();
     if s.session_id.is_none() {
         prompt.push_str(&p.preamble);
         // A fresh session after a cap: carry the last few exchanges.
-        let recent: Vec<String> = s
-            .messages
+        let recent: Vec<String> = s.messages[s.fresh_from.min(s.messages.len())..]
             .iter()
             .rev()
             .take(6)
@@ -358,6 +385,7 @@ pub fn send_from(
     });
     let excess = s.messages.len().saturating_sub(KEEP);
     s.messages.drain(..excess);
+    s.fresh_from = s.fresh_from.saturating_sub(excess);
     save(dir, &p.id, &s)?;
     Ok(thread(dir, p))
 }

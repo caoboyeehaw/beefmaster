@@ -155,7 +155,7 @@ impl AppService {
         load_blends(&self.home)
     }
 
-    fn blend(&self, id: &str) -> Result<Blend, String> {
+    pub(crate) fn blend(&self, id: &str) -> Result<Blend, String> {
         self.blends()
             .into_iter()
             .find(|b| b.id == id)
@@ -728,5 +728,29 @@ mod tests {
         let m = app.set_pool_mix("agent-1", again).unwrap();
         assert_eq!(m.sleeves[0].held.get("SPY"), Some(&3.0));
         assert_eq!(m.agents_pct, 60.0);
+    }
+
+    #[test]
+    fn backtest_routes_blend_ids_to_the_saved_blend() {
+        let home = std::env::temp_dir().join(format!("bm-blend-bt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let app = AppService::open(&home).unwrap();
+        let req = |s: &str| bm_backtest::BacktestRequest {
+            strategy: s.into(),
+            ..Default::default()
+        };
+        // A blend id is looked up among saved blends, not the strategy catalog.
+        let e = app.backtest(&req("blend:nope")).unwrap_err();
+        assert!(e.contains("no blend `nope`"), "{e}");
+        // Sweeps and walk-forward refit parameters; a blend has none.
+        let id = app.blends()[0].id.clone();
+        let e = app
+            .dispatch(
+                "sweep",
+                serde_json::json!({"spec": {"request": req(&format!("blend:{id}")),
+                    "x": {"key": "fast", "values": [1.0]}, "y": null, "metric": "sharpe"}}),
+            )
+            .unwrap_err();
+        assert!(e.contains("no parameters"), "{e}");
     }
 }

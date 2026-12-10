@@ -3,6 +3,7 @@
 // and its research entry.
 import { For, Show, createMemo, createSignal, onMount } from "solid-js";
 import { call } from "../lib/backend";
+import { dateStr } from "../lib/fmt";
 import { catalog, catalogError, loadCatalog, setBacktestSeed, setTab, viewCode } from "../lib/store";
 import type { StrategyAbout, StrategyInfo } from "../lib/types";
 import { Rating, openLabDoc } from "./Lab";
@@ -287,7 +288,7 @@ function AboutPage(props: { s: StrategyInfo; a: StrategyAbout | undefined }) {
               <button class="cat-sheet" onClick={() => openLabDoc(d.id)} data-testid={`about-sheet-${d.id}`}>
                 <Rating value={d.rating} />
                 <span>{d.title}</span>
-                <span class="dim">{d.author_name}</span>
+                <span class="dim">{d.author_name} · {dateStr(d.created_at)}</span>
               </button>
             )}
           </For>

@@ -57,16 +57,16 @@ own watchlist.
 
 ### Backtesting
 
-Every catalog strategy (and every blend) backtests against buy-and-hold with commission and
-slippage. Risk controls: stop-loss, take-profit, trailing stop, fixed-fraction or vol-target
+Every catalog strategy, and every saved blend (pick it under **Blends** in the strategy list),
+backtests against buy-and-hold with commission and slippage. Risk controls: stop-loss, take-profit, trailing stop, fixed-fraction or vol-target
 sizing, rebalance frequency. Analytics: drawdown table, alpha/beta, capture ratios, VaR/CVaR, trade
 stats, monthly-returns heat grid and rolling Sharpe. Robustness: a parameter sweep heat map,
 walk-forward folds and Monte Carlo bands; Compare overlays several runs. Hover any chart for a dot
 on every line; hover a trade to trace it on the equity curve from entry to exit.
 
-| Hover: a dot on every line | Trades traced on the curve | Sweep, walk-forward, Monte Carlo |
-|---|---|---|
-| ![](docs/screenshots/backtest-hover.png) | ![](docs/screenshots/backtest-trades.png) | ![](docs/screenshots/backtest-robustness-top.png) |
+| Hover: a dot on every line | Trades traced on the curve | Sweep, walk-forward, Monte Carlo | A blend in the Backtest tab |
+|---|---|---|---|
+| ![](docs/screenshots/backtest-hover.png) | ![](docs/screenshots/backtest-trades.png) | ![](docs/screenshots/backtest-robustness-top.png) | ![](docs/screenshots/backtest-blend.png) |
 
 ### Charts
 
@@ -100,8 +100,16 @@ trade the rest, and Rebalance moves each sleeve to its target through the same r
 The Agents tab shows the crew as 8-bit animals in an office: desks for traders, lab benches for
 researchers, a lounge, a library and a blackboard. Click or box-select, drag an animal onto a desk
 to give it a job, right-click to send the selection (an agent left idle on the floor heads back to
-the lounge after 10 s), double-click to chat. Each agent can be renamed and given an animal,
-colors, a role, a pool and a blend.
+the lounge after 10 s), double-click to chat. The mouse wheel zooms (whole floor to 4x), dragging the floor pans,
+shift-drag box-selects. Switching tabs keeps everyone where they were, and an agent with a job is
+already at its desk. Each agent can be renamed and given an animal, colors, a role, a pool and a
+blend.
+
+Every agent card has a context meter with its own limit (click the number; 10K to 1000K, or the
+default) and a reset: **Refresh context** summarizes the session into a fresh one, **Clear** starts
+clean. The agent's skill file stays either way. With no `claude` CLI or login, every animal wears an
+**UNEMPLOYED** tag; one whose last turn hit your plan's usage limit wears **DEMENTIA**. Click either
+for one of a hundred reasons it won't work.
 
 **Claude**, the helper in the bottom-right corner, answers questions about the app, switches tabs,
 opens popups and walks over to point at things (Sonnet at medium effort by default, through your
@@ -112,6 +120,10 @@ lands in that agent's chat window. Nothing said in any chat places an order.
 | Agent editor | A helper visit | The visit in the agent's chat |
 |---|---|---|
 | ![](docs/screenshots/agent-editor.png) | ![](docs/screenshots/helper-visit.png) | ![](docs/screenshots/helper-visit-chat.png) |
+
+| Zoomed in | No Claude attached |
+|---|---|
+| ![](docs/screenshots/hive-zoom.png) | ![](docs/screenshots/hive-unemployed.png) |
 
 ### Sound
 
@@ -205,8 +217,13 @@ The **Lab** tab runs a second crew that only researches. Five agents in a hierar
 change on its card. Defaults: the lead, Atlas, is **Opus + medium**; Quill and Sage are **Sonnet +
 high**; Rook and Ember are Sonnet + high but **disabled**, so three agents work.
 
-Press **Run research** with a goal: Atlas plans the round and assigns each enabled researcher a
-hypothesis; the researchers request backtests (catalog strategies, parameter overrides, at most 3
+Press **Run research** with a goal and **every enabled researcher works on it**. By default each
+works alone and writes its own paper. Give researchers the same **team** number and a **role**
+(lead author, technical analyst, quant / backtester, risk analyst, macro / regime analyst, devil's
+advocate, writer / editor) and the team writes one paper together: every member requests the tests
+its role calls for, and the lead author writes it up with the whole team's evidence. An estimate bar
+shows the phase, the step and the time left, learned from how long past rounds took. Atlas plans the
+round and assigns each researcher or team a hypothesis; the researchers request backtests (catalog strategies, parameter overrides, at most 3
 each); the app runs them and adds a 70/30 in-sample / out-of-sample split; the researchers write
 findings; Atlas reviews and publishes at most 4 documents. A round is bounded (300K tokens, 600 s
 per turn) and runs **only on demand**, never on the scheduler, because it spends your Claude
@@ -216,7 +233,10 @@ example a model your plan lacks) shows on that agent's card; switch its model an
 
 Each document is a strategy performance sheet: setup, CAGR / Sharpe / Sortino / max drawdown /
 Calmar / trades / win rate against buy-and-hold of the traded symbol, in-sample vs out-of-sample,
-an equity-curve chart, the agent's write-up, the lead's review and caveats. The numbers come from the
+an equity-curve chart, the agent's write-up, the lead's review, caveats, the research date, and its
+**sources**: the Yahoo Finance daily bars for each symbol and the backtest method (derived from the
+sheet, so older papers list them too), plus published works the author cites (marked as cited from
+memory, not verified). The numbers come from the
 backtest result, never from the agent's prose. Sheets are stored as JSON plus a generated **PDF**
 (hand-written PDF writer, no dependency) under `<home>/research/docs/`; the **Library** view lists,
 filters (agent, strategy), sorts (newest, Sharpe, CAGR) and renders them in the app, with **Open PDF**
@@ -225,6 +245,7 @@ refit walk-forward (that is what `bm-lab` does).
 
 ![](docs/screenshots/lab-crew.png)
 ![](docs/screenshots/lab-document.png)
+![](docs/screenshots/lab-document-sources.png)
 
 ## What it does
 

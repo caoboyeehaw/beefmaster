@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use bm_agents::{Crew, CrewTools, Runner, TurnOutput, TurnRequest, Usage};
+use bm_agents::{Crew, CrewTools, RosterPatch, Runner, TurnOutput, TurnRequest, Usage};
 use bm_core::AgentStatus;
 use serde_json::{json, Value};
 
@@ -330,4 +330,78 @@ fn an_agent_that_follows_a_blend_gets_it_in_its_prompt_and_others_do_not() {
         !seen[1].prompt.contains("Trend guard"),
         "briefs leave the market context"
     );
+}
+
+#[test]
+fn each_agent_has_its_own_context_limit_and_a_reset_that_keeps_its_skill_file() {
+    let d = dir("ctxcap");
+    let mut f = Fake::new(|req| {
+        if req.prompt.contains("at most 300 words") {
+            "NOTES-TO-SELF".into()
+        } else {
+            "```json\n{}\n```".into()
+        }
+    });
+    f.ctx_tokens = 30_000;
+    let fake = std::sync::Arc::new(f);
+    let mut crew = Crew::with_runner(d.clone(), Box::new(Shared(fake.clone())));
+    // Mo's limit is 20K: 30K of context rotates him; Rev keeps the 50K default and does not.
+    let mo = crew
+        .update_agent(
+            "agent-1",
+            RosterPatch {
+                context_cap: Some(20_000),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(mo.context_cap, 20_000);
+    assert!(crew
+        .update_agent(
+            "agent-1",
+            RosterPatch {
+                context_cap: Some(5),
+                ..Default::default()
+            }
+        )
+        .is_err());
+    crew.run_solo("agent-1", "go", &json!({}), &Tools);
+    crew.run_solo("agent-2", "go", &json!({}), &Tools);
+    let a = crew.agents();
+    assert_eq!((a[0].rotations, a[0].context_tokens), (1, 0));
+    assert_eq!(
+        (a[1].rotations, a[1].context_tokens, a[1].context_cap),
+        (0, 30_000, 50_000)
+    );
+
+    // Clear: Rev's session goes; his next turn is fresh and opens with his skill file again.
+    let rev = crew.reset_context("agent-2", false).unwrap();
+    assert_eq!(rev.context_tokens, 0);
+    crew.run_solo("agent-2", "go", &json!({}), &Tools);
+    {
+        let seen = fake.seen.lock().unwrap();
+        let last = seen
+            .iter()
+            .rev()
+            .find(|r| r.system.contains("You are Rev,"))
+            .unwrap();
+        assert!(last.resume.is_none() && last.prompt.starts_with("== YOUR SKILL FILE"));
+        assert!(!last.prompt.contains("NOTES-TO-SELF"));
+    }
+    // Refresh with a summary: one summary turn, then the next session is seeded with it.
+    let before = fake.seen.lock().unwrap().len();
+    let rev = crew.reset_context("agent-2", true).unwrap();
+    assert_eq!((rev.context_tokens, rev.rotations), (0, 1));
+    assert_eq!(fake.seen.lock().unwrap().len(), before + 1);
+    crew.run_solo("agent-2", "go", &json!({}), &Tools);
+    let seen = fake.seen.lock().unwrap();
+    let last = seen
+        .iter()
+        .rev()
+        .find(|r| r.system.contains("You are Rev,"))
+        .unwrap();
+    assert!(last.prompt.starts_with("== YOUR SKILL FILE") && last.prompt.contains("NOTES-TO-SELF"));
+    drop(seen);
+    assert!(crew.reset_context("nobody", false).is_err());
+    let _ = std::fs::remove_dir_all(&d);
 }

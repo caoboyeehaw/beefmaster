@@ -1,6 +1,7 @@
 import { For, Show, createSignal, onMount } from "solid-js";
 import { AgentEditor, type RolePreset } from "../components/AgentEditor";
 import { AgentSprite } from "../components/AgentSprite";
+import { ContextMeter } from "../components/ContextMeter";
 import { ask } from "../components/Confirm";
 import { Md, PostBody } from "../components/PostBody";
 import { HiveView } from "../hive/HiveView";
@@ -10,15 +11,20 @@ import { call } from "../lib/backend";
 import { compact, timeStr } from "../lib/fmt";
 import { createPoll } from "../lib/poll";
 import { accounts, blends, chatWith, loadBlends, openBlend, openChat, poolLabel, refresh, scheduler, setAccountId } from "../lib/store";
-import type { AgentInfo, BlackboardPost, CycleReport, ResearchAgent, SchedulerStatus } from "../lib/types";
+import type { AgentInfo, BlackboardPost, CycleReport, ResearchAgent, RoundStatus, SchedulerStatus } from "../lib/types";
+import type { Link } from "../lib/bindings/Link";
 
-const CONTEXT_CAP = 50_000;
+const CONTEXT_CAP = 50_000; // crew default (bm-agents CONTEXT_CAP)
 const DEFAULT_TOKEN_BUDGET = 400_000; // crew-wide daily budget (bm-agents DEFAULT_DAILY_BUDGET)
 
 const speciesName = (a: AgentInfo) => speciesOf(a.id, a.animal).name.toLowerCase();
 
-const researchActivity = (r: ResearchAgent): HiveAgent["activity"] =>
-  r.status === "working" ? "working" : r.status === "error" ? "alert" : r.status === "disabled" ? "sleeping" : "idle";
+/** A researcher stays at its bench for the whole round it works in, not only during its turns. */
+const researchActivity = (r: ResearchAgent, round: boolean): HiveAgent["activity"] =>
+  r.status === "working" || (round && r.enabled) ? "working" : r.status === "error" ? "alert" : r.status === "disabled" ? "sleeping" : "idle";
+
+/** The Claude CLI said the plan's usage is used up (5-hour or weekly limit, out of credits). */
+const USAGE_LIMIT = /hit your .{0,30}limit|usage limit|rate.?limit|limit .{0,20}resets|out of (extra )?usage|credit balance/i;
 
 const activity = (a: AgentInfo): HiveAgent["activity"] =>
   a.status === "thinking" ? "working" : a.status === "error" ? "alert" : a.status === "paused" ? "sleeping" : "idle";
@@ -28,6 +34,11 @@ export function Agents() {
   const agents = createPoll(() => call<AgentInfo[]>("agents"), 3000);
   const board = createPoll(() => call<BlackboardPost[]>("blackboard", { limit: 100 }), 3000);
   const researchers = createPoll(() => call<ResearchAgent[]>("research_agents"), 4000);
+  const round = createPoll(() => call<RoundStatus>("research_status"), 4000);
+  const links = createPoll(() => call<Link[]>("connections"), 30000);
+  /** No Claude at all (CLI missing or logged out): everyone is unemployed. */
+  const noClaude = () => (links.data() ?? []).some((l) => (l.id === "claude_cli" || l.id === "claude_account") && l.state === "missing");
+  const mood = (error: boolean, text: string): HiveAgent["mood"] => (noClaude() ? "unemployed" : error && USAGE_LIMIT.test(text) ? "dementia" : undefined);
   const [busy, setBusy] = createSignal(false);
   const [report, setReport] = createSignal<CycleReport | null>(null);
   const [error, setError] = createSignal("");
@@ -62,8 +73,8 @@ export function Agents() {
     void refresh();
   };
   const crew = (): HiveAgent[] => [
-    ...(agents.data() ?? []).map((a) => ({ id: a.id, nickname: a.name, activity: activity(a), team: "trading" as const, animal: a.animal, colors: a.colors })),
-    ...(researchers.data() ?? []).map((r) => ({ id: r.id, nickname: r.name, team: "research" as const, activity: researchActivity(r) })),
+    ...(agents.data() ?? []).map((a) => ({ id: a.id, nickname: a.name, activity: activity(a), team: "trading" as const, animal: a.animal, colors: a.colors, mood: mood(a.status === "error", a.last_message) })),
+    ...(researchers.data() ?? []).map((r) => ({ id: r.id, nickname: r.name, team: "research" as const, activity: researchActivity(r, !!round.data()?.running), mood: mood(!!r.last_error, r.last_error) })),
   ];
   const anyName = (id: string) => agents.data()?.find((a) => a.id === id)?.name ?? researchers.data()?.find((r) => r.id === id)?.name ?? id;
   /** Stationed at a desk from the Hive: open the first agent's chat asking for the job. */
@@ -103,8 +114,10 @@ export function Agents() {
                       <span class="who"><AgentSprite id={a.id} size={48} /><span><b>{a.name}{a.chair ? " · chair" : ""}</b><span class="dim">{speciesName(a)} · {a.role} · {a.model}</span></span></span>
                       <span class={`badge st-${a.status}`} data-tip="idle, thinking (in a turn), paused (budget used up) or error">{a.status}</span>
                     </div>
-                    <div class="meter-l"><span>Context</span><span>{compact(a.context_tokens)} / 50K</span></div>
-                    <div class="meter" data-testid={`ctx-${a.id}`} data-tip="The trading session's context; at 50K it is summarized and a fresh session starts"><i classList={{ hot: a.context_tokens > CONTEXT_CAP * 0.8 }} style={{ width: `${Math.min(100, (a.context_tokens / CONTEXT_CAP) * 100)}%` }} /></div>
+                    <ContextMeter id={a.id} name={a.name} tokens={a.context_tokens} cap={a.context_cap || CONTEXT_CAP}
+                      own={a.context_cap === CONTEXT_CAP ? 0 : a.context_cap} defaultCap={CONTEXT_CAP} summary testid={`ctx-${a.id}`}
+                      tip={`The trading session's context; at ${compact(a.context_cap || CONTEXT_CAP)} it is summarized and a fresh session starts`}
+                      onCap={(context_cap) => call("update_agent", { id: a.id, patch: { context_cap } })} onDone={() => void agents.reload()} />
                     <div class="meter-l"><span>Tokens today</span><span>{compact(a.tokens_today)} / {compact(budget)}</span></div>
                     <div class="meter" data-tip="Share of today's crew token budget this agent used"><i style={{ width: `${Math.min(100, (a.tokens_today / budget) * 100)}%` }} /></div>
                     <div class="dim agent-blend">rotations {a.rotations}
@@ -163,7 +176,7 @@ export function Agents() {
           {(ed) => <AgentEditor agent={ed() === "new" ? undefined : (ed() as AgentInfo)} presets={crewCfg().role_presets} onClose={(saved) => { setEditing(null); if (saved) reloadAll(); }} />}
         </Show>
         <section class="pane agents-hive" data-testid="agents-hive">
-          <div class="hive-h"><h3>Hive</h3><span class="dim">click or drag a box to select · drag an animal onto a desk or lab bench to give it a job · right-click sends the selection (idle on the floor 10 s, they head back) · double-click to chat · drop in the lounge to release</span></div>
+          <div class="hive-h"><h3>Hive</h3><span class="dim">wheel to zoom · drag the floor to move around · click or shift-drag a box to select · drag an animal onto a desk or lab bench to give it a job · right-click sends the selection (idle on the floor 10 s, they head back) · double-click to chat · drop in the lounge to release</span></div>
           <HiveView crew={crew} terminal={terminal} onAgentClick={(id) => openChat(id)} onOrder={onOrder} />
         </section>
       </div>
