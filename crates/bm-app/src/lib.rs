@@ -20,6 +20,7 @@ mod roster;
 pub use limits::ActionLimits;
 pub mod surface;
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -302,6 +303,30 @@ impl AppService {
             "backtest" => {
                 let req: BacktestRequest = arg(a, "request")?;
                 to_value(self.backtest(&req)?)
+            }
+            "sweep" => {
+                let spec: bm_backtest::SweepSpec = arg(a, "spec")?;
+                let (req, data) = self.backtest_data(&spec.request)?;
+                let spec = bm_backtest::SweepSpec {
+                    request: req,
+                    ..spec
+                };
+                to_value(bm_backtest::sweep(&spec, &data).map_err(|e| e.to_string())?)
+            }
+            "walk_forward" => {
+                let spec: bm_backtest::WalkForwardSpec = arg(a, "spec")?;
+                let (req, data) = self.backtest_data(&spec.request)?;
+                let spec = bm_backtest::WalkForwardSpec {
+                    request: req,
+                    ..spec
+                };
+                to_value(bm_backtest::walk_forward_run(&spec, &data).map_err(|e| e.to_string())?)
+            }
+            "monte_carlo" => {
+                let req: BacktestRequest = arg(a, "request")?;
+                let spec: bm_backtest::McSpec = opt_arg(a, "spec")?.unwrap_or_default();
+                let res = self.backtest(&req)?;
+                to_value(bm_backtest::monte_carlo(&res, &spec).map_err(|e| e.to_string())?)
             }
             "agents" => to_value(self.agents()),
             "blends" => to_value(self.blends()),
@@ -704,6 +729,15 @@ impl AppService {
     }
 
     pub fn backtest(&self, req: &BacktestRequest) -> Result<BacktestResult, String> {
+        let (req, data) = self.backtest_data(req)?;
+        bm_backtest::run(&req, &data).map_err(|e| e.to_string())
+    }
+
+    /// The request with its date range filled in, and the price history it needs (plus warm-up).
+    fn backtest_data(
+        &self,
+        req: &BacktestRequest,
+    ) -> Result<(BacktestRequest, HashMap<String, Vec<bm_core::Bar>>), String> {
         let info: StrategyInfo = bm_backtest::catalog()
             .into_iter()
             .find(|s| s.id == req.strategy)
@@ -724,7 +758,7 @@ impl AppService {
         let mut req = req.clone();
         req.start = Some(start);
         req.end = Some(end);
-        bm_backtest::run(&req, &data).map_err(|e| e.to_string())
+        Ok((req, data))
     }
 
     fn context(&self) -> Value {

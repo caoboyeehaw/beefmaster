@@ -89,9 +89,14 @@ export interface StrategyInfo {
   params: ParamSpec[]; required_symbols: string[]; optional_symbols: string[];
   min_symbols: number; max_symbols: number; synthetic_options: boolean;
 }
+export type { RiskControls } from "./bindings/RiskControls";
+import type { RiskControls } from "./bindings/RiskControls";
+import type { Analytics } from "./bindings/Analytics";
+export type { Analytics } from "./bindings/Analytics";
 export interface BacktestRequest {
   strategy: string; params: Record<string, number>; symbols: string[];
   start: number | null; end: number | null; initial_cash: number;
+  risk?: RiskControls;
 }
 export interface Metrics {
   total_return: number; cagr: number; vol: number; sharpe: number; sortino: number; max_drawdown: number;
@@ -102,6 +107,7 @@ export interface BacktestResult {
   strategy: string; name: string; symbols: string[]; benchmark_symbol: string; synthetic_option_prices: boolean;
   t: number[]; equity: number[]; benchmark: number[]; drawdown: number[];
   metrics: Metrics; benchmark_metrics: Metrics; trades: TradeRecord[]; notes: string[];
+  analytics: Analytics;
 }
 
 export interface SchedulerStatus {

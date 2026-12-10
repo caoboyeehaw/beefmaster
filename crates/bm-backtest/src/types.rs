@@ -1,3 +1,4 @@
+use crate::analytics::Analytics;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use ts_rs::TS;
@@ -40,6 +41,106 @@ pub struct StrategyInfo {
     pub synthetic_options: bool,
 }
 
+/// How stock weights asked for by a strategy are turned into positions.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum SizingMode {
+    /// The strategy's own weight, capped by `max_position_pct`.
+    #[default]
+    Fixed,
+    /// Weight scaled by `target_vol_pct` over the symbol's trailing realised vol (never above
+    /// the strategy's weight: no leverage), then capped.
+    VolTarget,
+}
+
+/// How often the stock orders a strategy queues are allowed to reach the market.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum Rebalance {
+    #[default]
+    Daily,
+    /// Last bar of each week.
+    Weekly,
+    /// Last bar of each month.
+    Monthly,
+}
+
+/// Position sizing and exit overrides applied by the engine on top of any strategy. The defaults
+/// change nothing. Percent fields are in percent (10 = 10%). Option combos are not affected.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(default)]
+#[ts(export)]
+pub struct RiskControls {
+    pub sizing: SizingMode,
+    /// Annualised vol target for `VolTarget`.
+    pub target_vol_pct: f64,
+    /// Trailing bars of realised vol for `VolTarget`.
+    pub vol_window: u32,
+    /// Cap on any one stock position, percent of equity.
+    pub max_position_pct: f64,
+    /// Exit when the close is this far below the average entry price.
+    pub stop_loss_pct: Option<f64>,
+    /// Exit when the close is this far above the average entry price.
+    pub take_profit_pct: Option<f64>,
+    /// Exit when the close is this far below the highest close since entry.
+    pub trailing_stop_pct: Option<f64>,
+    pub rebalance: Rebalance,
+}
+
+impl Default for RiskControls {
+    fn default() -> Self {
+        Self {
+            sizing: SizingMode::Fixed,
+            target_vol_pct: 15.0,
+            vol_window: 20,
+            max_position_pct: 100.0,
+            stop_loss_pct: None,
+            take_profit_pct: None,
+            trailing_stop_pct: None,
+            rebalance: Rebalance::Daily,
+        }
+    }
+}
+
+impl RiskControls {
+    pub(crate) fn validate(&self) -> Result<()> {
+        let bad = |key: &str, reason: &str| {
+            Err(BacktestError::InvalidParam {
+                key: key.into(),
+                reason: reason.into(),
+            })
+        };
+        if !(self.max_position_pct.is_finite()
+            && self.max_position_pct > 0.0
+            && self.max_position_pct <= 100.0)
+        {
+            return bad("max_position_pct", "must be in (0, 100]");
+        }
+        if !(self.target_vol_pct.is_finite() && self.target_vol_pct > 0.0) {
+            return bad("target_vol_pct", "must be positive");
+        }
+        if !(2..=504).contains(&self.vol_window) {
+            return bad("vol_window", "must be 2..=504 bars");
+        }
+        for (key, v, max) in [
+            ("stop_loss_pct", self.stop_loss_pct, 99.9),
+            ("trailing_stop_pct", self.trailing_stop_pct, 99.9),
+            ("take_profit_pct", self.take_profit_pct, 1000.0),
+        ] {
+            if v.is_some_and(|x| !(x.is_finite() && x > 0.0 && x <= max)) {
+                return bad(key, &format!("must be above 0 and at most {max}"));
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(default)]
 #[ts(export)]
@@ -67,6 +168,8 @@ pub struct BacktestRequest {
     pub option_half_spread_pct: f64,
     /// Benchmark symbol for the buy-and-hold curve (default SPY if present, else first symbol).
     pub benchmark: Option<String>,
+    /// Sizing, stops and rebalance frequency (defaults change nothing).
+    pub risk: RiskControls,
 }
 
 impl Default for BacktestRequest {
@@ -83,6 +186,7 @@ impl Default for BacktestRequest {
             option_commission: 0.65,
             option_half_spread_pct: 0.025,
             benchmark: None,
+            risk: RiskControls::default(),
         }
     }
 }
@@ -146,6 +250,7 @@ pub struct BacktestResult {
     pub benchmark_metrics: Metrics,
     pub trades: Vec<TradeRecord>,
     pub notes: Vec<String>,
+    pub analytics: Analytics,
 }
 
 #[derive(Debug, thiserror::Error)]

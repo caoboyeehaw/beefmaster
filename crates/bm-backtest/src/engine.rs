@@ -6,11 +6,14 @@
 //! Strategies only ever receive slices that end at bar `i`, so the future is not
 //! reachable from `on_bar`.
 
+use crate::analytics;
 use crate::indicators::{civil_from_days, month_key};
 use crate::metrics;
 use crate::optmodel::{intrinsic, mid_price, round_strike, strike_for_delta};
+use crate::risk::Guard;
 use crate::types::{
-    BacktestError, BacktestRequest, BacktestResult, Result, StrategyInfo, TradeRecord,
+    BacktestError, BacktestRequest, BacktestResult, Rebalance, Result, SizingMode, StrategyInfo,
+    TradeRecord,
 };
 use bm_core::{Bar, OptionRight, OPTION_MULTIPLIER};
 use bm_options::{risk_profile, Leg};
@@ -103,6 +106,18 @@ fn adjusted(bars: &[Bar]) -> Vec<Row> {
 }
 
 impl Market {
+    /// Whether bar `i` closes the period (week or month) that stock orders are released at.
+    pub(crate) fn rebalance_due(&self, i: usize, every: Rebalance) -> bool {
+        let week = |d: i64| (d + 3).div_euclid(7);
+        match every {
+            Rebalance::Daily => true,
+            Rebalance::Weekly => {
+                i + 1 >= self.cal.len() || week(self.day[i + 1]) != week(self.day[i])
+            }
+            Rebalance::Monthly => self.last_of_month[i] == i,
+        }
+    }
+
     fn build(
         universe: &[String],
         data: &HashMap<String, Vec<Bar>>,
@@ -463,6 +478,7 @@ struct Sim<'a> {
     next_id: u64,
     trades: Vec<TradeRecord>,
     stock_trades: BTreeMap<String, StockTrade>,
+    guard: Guard,
 }
 
 impl Sim<'_> {
@@ -583,6 +599,8 @@ impl Sim<'_> {
             }
             let cost = qty * p * (1.0 + comm);
             self.pf.cash -= cost;
+            let held = self.pf.shares.get(sym).copied().unwrap_or(0.0);
+            self.guard.on_buy(sym, held, qty, p);
             *self.pf.shares.entry(sym.clone()).or_insert(0.0) += qty;
             let tr = self.stock_trades.entry(sym.clone()).or_insert(StockTrade {
                 entry_t: t,
@@ -905,6 +923,7 @@ pub(crate) fn execute(
             "need at least 2 bars in the requested range".into(),
         ));
     }
+    req.risk.validate()?;
     if !(req.initial_cash.is_finite() && req.initial_cash > 0.0) {
         return Err(BacktestError::Invalid(
             "initial_cash must be positive".into(),
@@ -920,6 +939,7 @@ pub(crate) fn execute(
         next_id: 0,
         trades: Vec::new(),
         stock_trades: BTreeMap::new(),
+        guard: Guard::new(&req.risk),
     };
     let (mut ts, mut equity, mut rf, mut invested) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
@@ -941,6 +961,8 @@ pub(crate) fn execute(
         rf.push(m.rate(i));
         invested.push(!sim.pf.shares.is_empty() || !sim.pf.combos.is_empty());
 
+        let exits = sim.guard.check_stops(&m, i, &sim.pf.shares);
+        let mut raw = Vec::new();
         let mut ctx = BarContext {
             i,
             t: m.cal[i],
@@ -950,9 +972,11 @@ pub(crate) fn execute(
             params,
             universe,
             equity: eq,
-            orders: &mut pending,
+            orders: &mut raw,
         };
         strat.on_bar(&mut ctx);
+        let due = i == start || m.rebalance_due(i, req.risk.rebalance);
+        pending = sim.guard.route(&m, i, &sim.pf.shares, eq, raw, exits, due);
     }
 
     // Report positions still open at the last close.
@@ -996,7 +1020,7 @@ pub(crate) fn execute(
     };
     let benchmark_metrics = metrics::compute(&benchmark, &rf, &ts, &[bench_trade], 1.0);
 
-    let mut notes = Vec::new();
+    let mut notes = risk_notes(req, sim.guard.exits);
     if info.synthetic_options {
         notes.push(
             "Option prices are synthetic: European Black-Scholes with model vol (0.9 x VIX for SPY when ^VIX is supplied, \
@@ -1026,6 +1050,7 @@ pub(crate) fn execute(
         benchmark_symbol: bench_sym,
         synthetic_option_prices: info.synthetic_options,
         drawdown: metrics::drawdown(&equity),
+        analytics: analytics::compute(&equity, &benchmark, &rf, &ts, &sim.trades),
         t: ts,
         equity,
         benchmark,
@@ -1034,6 +1059,39 @@ pub(crate) fn execute(
         trades: sim.trades,
         notes,
     })
+}
+
+fn risk_notes(req: &BacktestRequest, exits: [u32; 3]) -> Vec<String> {
+    let c = &req.risk;
+    if c.is_default() {
+        return Vec::new();
+    }
+    let mut parts = Vec::new();
+    if c.sizing == SizingMode::VolTarget {
+        parts.push(format!(
+            "vol-target sizing {}% over {} bars",
+            c.target_vol_pct, c.vol_window
+        ));
+    }
+    if c.max_position_pct < 100.0 {
+        parts.push(format!("max position {}%", c.max_position_pct));
+    }
+    for (label, v, n) in [
+        ("stop-loss", c.stop_loss_pct, exits[0]),
+        ("take-profit", c.take_profit_pct, exits[1]),
+        ("trailing stop", c.trailing_stop_pct, exits[2]),
+    ] {
+        if let Some(x) = v {
+            parts.push(format!("{label} {x}% ({n} exits)"));
+        }
+    }
+    if c.rebalance != Rebalance::Daily {
+        parts.push(format!("rebalance {:?}", c.rebalance).to_lowercase());
+    }
+    vec![format!(
+        "Risk controls: {}. Stock positions only; stops test closes and fill at the next open.",
+        parts.join(", ")
+    )]
 }
 
 /// Buy-and-hold of the benchmark, bought at the open of the first fill bar.

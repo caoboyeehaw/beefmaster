@@ -6,7 +6,7 @@
 //
 // First run on a new machine: `pnpm exec playwright install chromium`.
 // Env: BASE_URL (default http://localhost:1420), OUT (default docs/screenshots),
-//      API_PORT (bm-server port when 1421 is taken), CHROMIUM_PATH (use an existing Chromium), RUN_CYCLE=1 (run one agent cycle first;
+//      ONLY (comma list of tabs to capture), API_PORT (bm-server port when 1421 is taken), CHROMIUM_PATH (use an existing Chromium), RUN_CYCLE=1 (run one agent cycle first;
 //      needs the `claude` CLI and spends tokens).
 // Fails (exit 1) on page errors / console errors or when an expected element never appears.
 import { mkdirSync } from "node:fs";
@@ -231,6 +231,47 @@ const tabs = {
       await shot(`backtest-${id}`);
       console.log("captured backtest", id);
     }
+    // Advanced sections on a stock strategy with stops and vol-target sizing: charts, trades,
+    // robustness (sweep heatmap, walk-forward, Monte Carlo) and compare.
+    await page.selectOption(T("strategy-select"), "golden_cross");
+    await page.fill(T("risk-stop"), "8");
+    await page.fill(T("risk-trail"), "12");
+    await page.click(T("run-backtest"));
+    await must(T("metrics-table") + " tbody tr", 180000);
+    await must(T("drawdown-table") + " tbody tr");
+    await must(T("bt-vs-benchmark") + " tr");
+    await page.waitForTimeout(300);
+    await shot("backtest-summary");
+    await page.click(T("bt-view-charts"));
+    await must(T("underwater-chart") + " polygon");
+    await must(T("monthly-heat") + " td");
+    await must(T("rolling-sharpe-chart") + " polyline", 5000).catch(() => {});
+    await page.waitForTimeout(300);
+    await shot("backtest-charts");
+    await page.locator(T("monthly-heat")).scrollIntoViewIfNeeded();
+    await shot("backtest-monthly");
+    await page.click(T("bt-view-trades"));
+    await must(T("trades-table") + " tbody tr");
+    await shot("backtest-trades");
+    await page.click(T("bt-view-robustness"));
+    await page.selectOption(T("sweep-y-key"), "risk.stop_loss_pct");
+    await page.click(T("run-sweep"));
+    await must(T("sweep-heat") + " td", 180000);
+    await page.click(T("run-wf"));
+    await must(T("wf-folds") + " tbody tr", 180000);
+    await page.click(T("run-mc"));
+    await must(T("mc-stats") + " tr", 60000);
+    await page.waitForTimeout(400);
+    await page.locator(T("bt-views")).scrollIntoViewIfNeeded();
+    await shot("backtest-robustness-top");
+    await page.locator(T("wf-chart")).scrollIntoViewIfNeeded();
+    await shot("backtest-robustness-wf");
+    await page.locator(T("mc-chart")).scrollIntoViewIfNeeded();
+    await shot("backtest-robustness-mc");
+    await page.click(T("bt-view-compare"));
+    await must(T("compare-table") + " tbody tr");
+    await shot("backtest-compare");
+    console.log("captured backtest sections");
   },
   research: async () => {
     // Catalog: searchable list on the left, the selected strategy's about page on the right.
@@ -368,12 +409,21 @@ const tabs = {
   },
 };
 
+// ONLY=backtest,charts limits the run to those tabs (the rest of the script is skipped then).
+const only = process.env.ONLY?.split(",").filter(Boolean);
 for (const [name, ready] of Object.entries(tabs)) {
+  if (only && !only.includes(name)) continue;
   await page.click(T(`tab-${name}`));
   await must(T(`tab-${name}`) + ".active");
   await ready();
   await shot(name);
   console.log("captured", name);
+}
+
+if (only) {
+  if (errors.length) fail(`console/page errors: ${[...new Set(errors)].join(" | ")}`);
+  await browser.close();
+  process.exit(failed ? 1 : 0);
 }
 
 // Helper: bottom-right buddy; its chat opens floating over the app (opening only, no CLI turn).

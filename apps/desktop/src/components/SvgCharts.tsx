@@ -35,11 +35,14 @@ function Axes(p: { x: (v: number) => number; y: (v: number) => number; yt: numbe
   );
 }
 
-/** Equity vs benchmark. xs are unix seconds. */
-export function LineChart(props: { series: Series[]; testid?: string; yfmt?: (v: number) => string }) {
+export interface Band { xs: number[]; lo: number[]; hi: number[]; color: string; opacity?: number }
+
+/** Equity vs benchmark. xs are unix seconds unless `xfmt` says otherwise; `bands` are shaded ranges. */
+export function LineChart(props: { series: Series[]; bands?: Band[]; testid?: string; yfmt?: (v: number) => string; xfmt?: (v: number) => string }) {
   const g = createMemo(() => {
-    const xs = props.series.flatMap((s) => s.xs);
-    const ys = props.series.flatMap((s) => s.ys);
+    const bands = props.bands ?? [];
+    const xs = [...props.series.flatMap((s) => s.xs), ...bands.flatMap((b) => b.xs)];
+    const ys = [...props.series.flatMap((s) => s.ys), ...bands.flatMap((b) => [...b.lo, ...b.hi])];
     if (!xs.length) return null;
     const x0 = Math.min(...xs), x1 = Math.max(...xs);
     let y0 = Math.min(...ys), y1 = Math.max(...ys);
@@ -47,7 +50,8 @@ export function LineChart(props: { series: Series[]; testid?: string; yfmt?: (v:
     y0 -= pad; y1 += pad;
     const x = (v: number) => M.l + ((v - x0) / (x1 - x0 || 1)) * (W - M.l - M.r);
     const y = (v: number) => H - M.b - ((v - y0) / (y1 - y0)) * (H - M.t - M.b);
-    const xt = Array.from({ length: 5 }, (_, i) => { const v = x0 + ((x1 - x0) * i) / 4; return { v, label: dateStr(v).slice(0, 7) }; });
+    const xf = props.xfmt ?? ((v: number) => dateStr(v).slice(0, 7));
+    const xt = Array.from({ length: 5 }, (_, i) => { const v = x0 + ((x1 - x0) * i) / 4; return { v, label: xf(v) }; });
     return { x, y, yt: ticks(y0, y1), xt };
   });
   return (
@@ -56,6 +60,9 @@ export function LineChart(props: { series: Series[]; testid?: string; yfmt?: (v:
         {(c) => (
           <>
             <Axes x={c().x} y={c().y} yt={c().yt} xt={c().xt} yfmt={props.yfmt ?? ((v) => num(v, 0))} />
+            <For each={props.bands ?? []}>
+              {(b) => <polygon fill={b.color} fill-opacity={b.opacity ?? 0.18} stroke="none" points={[...b.xs.map((v, i) => [v, b.hi[i]]), ...b.xs.map((_, i) => [b.xs[b.xs.length - 1 - i], b.lo[b.xs.length - 1 - i]])].map(([px, py]) => `${c().x(px).toFixed(1)},${c().y(py).toFixed(1)}`).join(" ")} />}
+            </For>
             <For each={props.series}>
               {(s) => <polyline fill="none" stroke={s.color} stroke-width="1.5" stroke-dasharray={s.dash} points={s.xs.map((v, i) => `${c().x(v).toFixed(1)},${c().y(s.ys[i]).toFixed(1)}`).join(" ")} />}
             </For>
