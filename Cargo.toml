@@ -26,6 +26,7 @@ bm-blend = { path = "crates/bm-blend" }
 bm-agents = { path = "crates/bm-agents" }
 bm-app = { path = "crates/bm-app" }
 bm-alpaca = { path = "crates/bm-alpaca" }
+bm-chart = { path = "crates/bm-chart" }
 
 [profile.release]
 lto = true

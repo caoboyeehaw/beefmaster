@@ -18,6 +18,7 @@ bm-backtest.workspace = true
 bm-blend.workspace = true
 bm-agents.workspace = true
 bm-alpaca.workspace = true
+bm-chart.workspace = true
 bm-lab = { path = "../bm-lab" }
 
 [[bin]]

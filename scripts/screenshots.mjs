@@ -215,8 +215,120 @@ const tabs = {
     await page.waitForTimeout(500);
   },
   charts: async () => {
-    await must(T("candles") + " canvas");
-    await page.waitForTimeout(800);
+    // Charts workstation: stats, indicators (Rust), drawing tools, chart types, compare, zoom, panes.
+    await must(T("chart-canvas"));
+    await must(T("stat-last"), 30000);
+    await must(T("legend-sma"));
+    await must(T("legend-volume"));
+    await page.waitForTimeout(500);
+    await shot("charts-default");
+    // Every stat carries a hover explanation.
+    const rows = await page.locator(T("stats-panel") + " .st-row").count();
+    const tips = await page.locator(T("stats-panel") + " .st-row[data-tip]").count();
+    if (rows < 20 || rows !== tips) fail(`charts: ${tips}/${rows} stat rows have a tip`);
+    await page.hover(T("stat-beta"));
+    await must(T("tip-bubble"));
+    await page.mouse.move(5, 500);
+    // Indicators from the menu: bands on price, three oscillators in their own panes.
+    await page.click(T("indicators-btn"));
+    await must(T("indicator-menu"));
+    await page.fill(T("indicator-search"), "boll");
+    await page.click(T("add-bb"));
+    for (const k of ["rsi", "macd", "stoch"]) {
+      await page.click(T("indicators-btn"));
+      await page.click(T(`add-${k}`));
+    }
+    await must(T("legend-rsi"));
+    await must(T("legend-macd"));
+    await must(T("legend-stoch"));
+    await must(T("legend-bb"));
+    // Edit a parameter: the label follows and Rust recomputes.
+    await page.click(T("legend-rsi") + " .cv-btn >> text=Edit");
+    await must(T("indicator-edit"));
+    await page.fill(T("param-0"), "21");
+    await page.locator(T("param-0")).blur();
+    await page.waitForFunction(() => document.querySelector('[data-testid="legend-rsi"]')?.textContent?.includes("RSI (21)"), null, { timeout: 8000 }).catch(() => fail("charts: RSI label did not update to 21"));
+    await page.click(T("indicator-edit-close"));
+    await page.waitForTimeout(400);
+    await shot("charts-indicators");
+    // Drawing tools: click on the price pane (fractions of the canvas).
+    const box = await page.locator(T("chart-canvas")).boundingBox();
+    const at = (fx, fy) => [box.x + box.width * fx, box.y + box.height * fy];
+    const click = async (fx, fy) => { const [x, y] = at(fx, fy); await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.up(); };
+    const count = async () => Number(await page.locator(T("drawing-count")).innerText());
+    const startCount = await count();
+    const draw = async (tool, pts, extra) => {
+      await page.click(T(`tool-${tool}`));
+      for (const [fx, fy] of pts) { await click(fx, fy); await page.mouse.move(...at(fx + 0.01, fy + 0.01)); }
+      if (extra) await extra();
+    };
+    await draw("trend", [[0.1, 0.4], [0.35, 0.2]]);
+    await draw("hline", [[0.5, 0.3]]);
+    await draw("vline", [[0.6, 0.3]]);
+    await draw("ray", [[0.12, 0.3], [0.25, 0.28]]);
+    await draw("rect", [[0.4, 0.1], [0.5, 0.2]]);
+    await draw("channel", [[0.62, 0.36], [0.8, 0.22], [0.8, 0.3]]);
+    await draw("fib", [[0.68, 0.08], [0.9, 0.34]]);
+    await draw("fibext", [[0.15, 0.45], [0.25, 0.32], [0.2, 0.4]]);
+    await draw("text", [[0.3, 0.05]], async () => { await must(T("draw-text-input")); await page.keyboard.type("breakout watch"); await page.keyboard.press("Enter"); });
+    if ((await count()) !== startCount + 9) fail(`charts: expected ${startCount + 9} drawings, got ${await count()}`);
+    await page.click(T("tool-measure"));
+    await click(0.28, 0.36);
+    await click(0.42, 0.44);
+    await page.waitForTimeout(300);
+    await shot("charts-drawings");
+    // Persist per symbol: stored in localStorage, still there after a reload.
+    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("beefmaster.chart.drawings.v1") ?? "{}"));
+    if (!saved.SPY || saved.SPY.length < 9) fail("charts: drawings not saved to localStorage");
+    // Select + delete one, then undo nothing: count drops by one.
+    await page.click(T("tool-cursor"));
+    await click(0.95, 0.46); // empty area deselects
+    const n0 = await count();
+    await page.mouse.click(...at(0.5, 0.3)); // the horizontal line
+    await page.keyboard.press("Delete");
+    if ((await count()) !== n0 - 1) fail(`charts: Delete should remove the selected drawing (${n0} -> ${await count()})`);
+    // Zoom (wheel) and pan (drag); the statistics follow the visible range.
+    const rangeHdr = () => page.locator(T("stats-panel") + " h3").nth(1).innerText();
+    const hdr0 = await rangeHdr();
+    await page.mouse.move(...at(0.5, 0.35));
+    await page.mouse.wheel(0, -600);
+    await page.waitForTimeout(150);
+    await page.mouse.move(...at(0.7, 0.45));
+    await page.mouse.down();
+    await page.mouse.move(...at(0.4, 0.45), { steps: 6 });
+    await page.mouse.up();
+    await page.mouse.move(...at(0.45, 0.4));
+    await page.waitForFunction((h) => document.querySelectorAll('[data-testid="stats-panel"] h3')[1]?.textContent !== h, hdr0, { timeout: 5000 }).catch(() => fail("charts: statistics did not follow the zoom"));
+    await shot("charts-zoom-crosshair");
+    await page.dblclick(T("chart-canvas"), { position: { x: box.width * 0.5, y: box.height * 0.9 } });
+    // Resize a pane split.
+    const sp = await page.locator(T("pane-split-1")).boundingBox();
+    if (sp) {
+      await page.mouse.move(sp.x + 100, sp.y + 3);
+      await page.mouse.down();
+      await page.mouse.move(sp.x + 100, sp.y - 120, { steps: 5 });
+      await page.mouse.up();
+    } else fail("charts: no pane split");
+    // Chart types, log scale, compare overlay.
+    for (const t of ["ha", "ohlc", "line", "area", "candle"]) {
+      await page.selectOption(T("chart-type"), t);
+      await page.waitForTimeout(150);
+      if (t === "ha") await shot("charts-heikin-ashi");
+    }
+    await page.check(T("log-toggle"));
+    await page.fill(T("compare-input"), "QQQ");
+    await page.press(T("compare-input"), "Enter");
+    await must(T("compare-clear"));
+    await page.waitForTimeout(1200);
+    await shot("charts-compare-log");
+    await page.click(T("compare-clear"));
+    await page.uncheck(T("log-toggle"));
+    // Intraday: the last session in 5 minute bars.
+    await page.click(T("range-1D"));
+    await page.waitForTimeout(2500);
+    await shot("charts-1d");
+    await page.click(T("range-1Y"));
+    await page.waitForTimeout(1200);
   },
   backtest: async () => {
     // <option>s inside a closed <select> are never "visible".

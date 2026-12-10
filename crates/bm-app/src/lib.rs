@@ -261,6 +261,30 @@ impl AppService {
                     .map_err(|e| e.to_string())?;
                 to_value(bars)
             }
+            "chart_indicator_catalog" => to_value(bm_chart::catalog()),
+            "chart_indicators" => {
+                let bars: Vec<bm_core::Bar> = arg(a, "bars")?;
+                let specs: Vec<bm_chart::IndicatorSpec> = arg(a, "specs")?;
+                to_value(bm_chart::compute_all(&bars, &specs))
+            }
+            "chart_stats" => {
+                let symbol: String = arg(a, "symbol")?;
+                let visible: Vec<bm_core::Bar> = opt_arg(a, "visible")?.unwrap_or_default();
+                let (end, start) = (now(), now() - 800 * 86_400);
+                let daily = self
+                    .yahoo
+                    .history(&symbol, start, end, "1d")
+                    .map_err(|e| e.to_string())?;
+                // The benchmark is optional: without it beta and correlation stay empty.
+                let bench = if symbol == "SPY" {
+                    daily.clone()
+                } else {
+                    self.yahoo
+                        .history("SPY", start, end, "1d")
+                        .unwrap_or_default()
+                };
+                to_value(bm_chart::compute_stats(&daily, &bench, &visible))
+            }
             "option_chain" => {
                 let symbol: String = arg(a, "symbol")?;
                 let expiry: Option<i64> = opt_arg(a, "expiry")?;
