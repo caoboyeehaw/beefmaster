@@ -6,6 +6,8 @@ export type Theme = "dark" | "light" | "system";
 export type Accent = "coral" | "teal" | "blue" | "violet" | "gold";
 export type UiFont = "vscode" | "alphazefa";
 export type TextSize = "small" | "medium" | "large";
+/** Mic buttons: click to start and stop, or hold while talking. */
+export type SpeechMode = "toggle" | "hold";
 
 export interface Settings {
   theme: Theme;
@@ -32,6 +34,9 @@ export interface Settings {
   soundHover: number;
   soundUi: number;
   soundAlerts: number;
+  /** Speech to text model id (bm-speech catalog). */
+  speechModel: string;
+  speechMode: SpeechMode;
 }
 
 export const DEFAULTS: Settings = {
@@ -50,6 +55,8 @@ export const DEFAULTS: Settings = {
   soundHover: 0.4,
   soundUi: 0.8,
   soundAlerts: 0.9,
+  speechModel: "parakeet-v2",
+  speechMode: "toggle",
 };
 
 const KEY = "beefmaster.settings.v1";

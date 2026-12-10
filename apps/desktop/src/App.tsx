@@ -7,9 +7,11 @@ import { LimiterPopup, actionLimits, loadActionLimits } from "./components/Limit
 import { Tooltips } from "./components/Tooltips";
 import { Helper, HelperSprite } from "./components/Helper";
 import { ChatWindow } from "./components/ChatWindow";
+import { DictationHud } from "./components/MicButton";
 import { WindowControls } from "./components/WindowControls";
 import { backendKind, inTauri, online } from "./lib/backend";
 import { settings } from "./lib/settings";
+import { installSpeech } from "./lib/speech";
 import { pnlClass, signed, timeStr, usd } from "./lib/fmt";
 import { TABS, TAB_TIPS, type Tab, account, killOn, marketQuote, chatBanner, chatWith, popup, setChatBanner, scheduler, setAccountId, setChatWith, setPopup, setTab, startPolling, tab, toggleKill } from "./lib/store";
 import { Agents } from "./tabs/Agents";
@@ -32,6 +34,7 @@ export function App() {
   const framed = inTauri();
   onMount(() => {
     void loadActionLimits();
+    installSpeech();
     const s = settings();
     setAccountId(s.defaultAccount);
     if ((TABS as readonly string[]).includes(s.startTab)) setTab(s.startTab as Tab);
@@ -112,6 +115,7 @@ export function App() {
       <Show when={settings().helper}><Helper /></Show>
       <ConfirmHost />
       <Tooltips />
+      <DictationHud />
     </div>
   );
 }

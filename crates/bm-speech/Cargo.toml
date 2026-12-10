@@ -1,0 +1,16 @@
+[package]
+name = "bm-speech"
+description = "Local speech to text: Parakeet TDT on ONNX Runtime (CPU), user-initiated model download, PCM validation and resampling."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+ts-rs.workspace = true
+ureq.workspace = true
+base64 = "0.22"
+sha2 = "0.11"
+# Prebuilt ONNX Runtime is fetched at build time: no CMake or native toolchain needed.
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "download-binaries", "copy-dylibs", "tls-native"] }

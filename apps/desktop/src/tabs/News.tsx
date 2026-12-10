@@ -8,6 +8,7 @@ import { setSetting, settings, themeKey } from "../lib/settings";
 import type { NewsFeed, NewsItem } from "../lib/types";
 import { heatAt, heatColors, heatField, heatWord, paintHeat } from "../news/heat";
 import { type Country, type Proj, clampProj, countries, countryAt, fit, mapColors, paintBase, paintHighlight, project, unproject, zoomAt } from "../news/worldmap";
+import { MicButton } from "../components/MicButton";
 
 // Module-level so the selection survives switching tabs.
 const [country, setCountry] = createSignal<string>("");
@@ -386,6 +387,7 @@ function MarketNews(props: { feed: NewsFeed | undefined; error: string; onItem: 
       </div>
       <div class="news-filters">
         <input type="search" placeholder="Symbol or keyword" value={query()} onInput={(e) => setQuery(e.currentTarget.value)} data-testid="news-search" data-tip="Filter by ticker (exact) or words in the headline" />
+        <MicButton testid="news-mic" />
         <select value={source()} onChange={(e) => setSource(e.currentTarget.value)} data-testid="news-source" data-tip="Market feeds only, or one source (world feeds included)">
           <option value="">Market feeds</option>
           <For each={sources()}>{(s) => <option value={s}>{s}</option>}</For>

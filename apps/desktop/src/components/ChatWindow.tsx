@@ -7,6 +7,7 @@ import { compact } from "../lib/fmt";
 import type { ChatThread } from "../lib/types";
 import { AgentSprite } from "./AgentSprite";
 import { Md } from "./PostBody";
+import { MicButton } from "./MicButton";
 
 export interface ChatWindowProps {
   agent: string;
@@ -142,6 +143,7 @@ export function ChatWindow(props: ChatWindowProps) {
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(); } }}
           data-testid="chat-input"
         />
+        <MicButton for={() => input} testid="chat-mic" />
         <button class="btn primary" disabled={!draft().trim() || !!pending()} onClick={() => void send()} data-testid="chat-send" data-tip="Send (Enter). Shift+Enter for a new line.">
           Send
         </button>

@@ -6,6 +6,7 @@ import type { SourceFile } from "../lib/bindings/SourceFile";
 import type { StrategySpan } from "../lib/bindings/StrategySpan";
 import { toLines, tokenize } from "../lib/rustHighlight";
 import { catalog, codeTarget, loadCatalog, setBacktestSeed, setCodeTarget, setTab } from "../lib/store";
+import { MicButton } from "../components/MicButton";
 
 export function Code() {
   void loadCatalog();
@@ -76,6 +77,7 @@ export function Code() {
         <label class="inl find">Find
           <input data-testid="code-find" value={query()} placeholder="text in this file" onInput={(e) => setQuery(e.currentTarget.value)}
             onKeyDown={(e) => { if (e.key === "Enter") next(e.shiftKey ? -1 : 1); }} />
+          <MicButton testid="code-find-mic" />
         </label>
         <span class="dim small">{query() ? `${matches().length ? hit() + 1 : 0} / ${matches().length}` : ""}</span>
         <Show when={error()}><span class="err inline">{error()}</span></Show>

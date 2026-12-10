@@ -7,6 +7,7 @@ import { DIV, RATE, atmIndex, findQuote, netCash, optionLeg, stockLeg, strikesOf
 import { account, accountId, agents, legs, poolLabel, setLegs, setSymbol, symbol } from "../lib/store";
 import { PoolSelect } from "../components/PoolSelect";
 import type { OptionChain, Order, OrderRequest, Quote, RiskProfile, TicketLeg } from "../lib/types";
+import { MicButton } from "../components/MicButton";
 
 type Mode = "stock" | "vertical" | "condor" | "covered" | "custom";
 const MODES: [Mode, string][] = [["stock", "Stock"], ["vertical", "Vertical"], ["condor", "Iron condor"], ["covered", "Covered call"], ["custom", "From Analyze"]];
@@ -103,6 +104,7 @@ export function Trade() {
         <h3>Symbol</h3>
         <div class="row">
           <input data-testid="symbol-input" value={input()} onInput={(e) => setInput(e.currentTarget.value)} onKeyDown={(e) => e.key === "Enter" && go()} placeholder="Symbol" />
+          <MicButton symbol testid="symbol-mic" />
           <button class="btn" data-testid="symbol-go" onClick={go}>Quote</button>
         </div>
         <Show when={error()}><div class="err">{error()}</div></Show>

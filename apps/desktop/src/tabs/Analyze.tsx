@@ -6,6 +6,7 @@ import { dateStr, dte, num, pct, pnlClass, usd } from "../lib/fmt";
 import { DIV, RATE, optionLeg, toOptLeg } from "../lib/legs";
 import { legs, setLegs, setSymbol, setTab, symbol } from "../lib/store";
 import type { Greeks, OptionChain, OptionQuote, PricingInput, RiskProfile } from "../lib/types";
+import { MicButton } from "../components/MicButton";
 
 export function Analyze() {
   const [input, setInput] = createSignal(symbol());
@@ -61,6 +62,7 @@ export function Analyze() {
         <h3>Option chain</h3>
         <div class="row">
           <input data-testid="analyze-symbol" value={input()} onInput={(e) => setInput(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === "Enter") { setSymbol(input().trim().toUpperCase()); setExpiry(undefined); } }} />
+          <MicButton symbol testid="analyze-mic" />
           <select data-testid="chain-expiry" value={expiry() ?? chain()?.expiry} onChange={(e) => setExpiry(Number(e.currentTarget.value))}>
             <For each={chain()?.expiries ?? []}>{(x) => <option value={x} selected={x === chain()?.expiry}>{dateStr(x)} ({Math.round(dte(x))}d)</option>}</For>
           </select>

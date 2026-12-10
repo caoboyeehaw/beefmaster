@@ -18,6 +18,7 @@ pub mod profiles;
 mod research;
 mod roster;
 pub mod sounds;
+mod speech;
 pub use limits::ActionLimits;
 pub mod surface;
 
@@ -87,6 +88,8 @@ pub struct AppService {
     news_fetch: Mutex<()>,
     /// Direct chats with agents (the Hive's chat windows).
     chat: chat::ChatState,
+    /// Local speech to text: models in `<home>/models`, downloaded on request.
+    speech: bm_speech::Speech,
 }
 
 fn arg<T: for<'de> Deserialize<'de>>(args: &Value, key: &str) -> Result<T, String> {
@@ -148,6 +151,7 @@ impl AppService {
             news,
             news_fetch,
             chat: chat::ChatState::new(home),
+            speech: bm_speech::Speech::new(home.join("models")),
         })
     }
 
@@ -414,6 +418,7 @@ impl AppService {
                 self.research_dispatch(c, a)
             }
             c if c.starts_with("sound") => self.sounds_dispatch(c, a),
+            c if c.starts_with("speech_") => self.speech_dispatch(c, a),
             "run_cycle" => self.run_cycle(),
             "run_solo" => {
                 let agent: String = match opt_arg(a, "agent")? {

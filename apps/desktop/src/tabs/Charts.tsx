@@ -10,6 +10,7 @@ import type { ChartStats } from "../lib/bindings/ChartStats";
 import type { IndicatorInfo } from "../lib/bindings/IndicatorInfo";
 import type { IndicatorSpec } from "../lib/bindings/IndicatorSpec";
 import { setSymbol, symbol } from "../lib/store";
+import { MicButton } from "../components/MicButton";
 
 const DAY = 86400;
 /** label, default interval, calendar days back (0 = special: YTD / max). */
@@ -154,6 +155,7 @@ export function Charts() {
     <div class="tab charts" data-testid="view-charts">
       <div class="toolbar">
         <input data-testid="chart-symbol" value={input()} onInput={(e) => setInput(e.currentTarget.value)} onKeyDown={(e) => e.key === "Enter" && setSymbol(input().trim().toUpperCase())} />
+        <MicButton symbol testid="chart-symbol-mic" />
         <div class="seg" data-testid="range-picker">
           <For each={RANGES}>{([r]) => <button classList={{ on: range() === r }} data-testid={`range-${r}`} data-tip={`Show ${r === "Max" ? "all available history" : r === "YTD" ? "the year to date" : `the last ${r}`}`} onClick={() => pickRange(r)}>{r}</button>}</For>
         </div>
@@ -172,7 +174,7 @@ export function Charts() {
           <button class="btn" data-testid="indicators-btn" onClick={() => setMenu(!menu())} data-tip="Add indicators: moving averages, bands, oscillators, volume studies">Indicators ({specs().length})</button>
           <Show when={menu()}>
             <div class="ind-menu" data-testid="indicator-menu">
-              <input data-testid="indicator-search" placeholder="Search indicators" value={search()} onInput={(e) => setSearch(e.currentTarget.value)} />
+              <div class="mic-row"><input data-testid="indicator-search" placeholder="Search indicators" value={search()} onInput={(e) => setSearch(e.currentTarget.value)} /><MicButton testid="indicator-mic" /></div>
               <For each={groups()}>
                 {([g, list]) => (
                   <>

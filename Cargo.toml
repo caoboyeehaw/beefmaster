@@ -27,6 +27,7 @@ bm-agents = { path = "crates/bm-agents" }
 bm-app = { path = "crates/bm-app" }
 bm-alpaca = { path = "crates/bm-alpaca" }
 bm-chart = { path = "crates/bm-chart" }
+bm-speech = { path = "crates/bm-speech" }
 
 [profile.release]
 lto = true

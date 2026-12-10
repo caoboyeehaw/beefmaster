@@ -6,10 +6,12 @@
 //
 // First run on a new machine: `pnpm exec playwright install chromium`.
 // Env: BASE_URL (default http://localhost:1420), OUT (default docs/screenshots),
-//      ONLY (comma list of tabs to capture), API_PORT (bm-server port when 1421 is taken), CHROMIUM_PATH (use an existing Chromium), RUN_CYCLE=1 (run one agent cycle first;
+//      ONLY (comma list of tabs to capture),
+//      SPEECH_WAV (WAV the fake microphone plays; default the bm-speech test clip), API_PORT (bm-server port when 1421 is taken), CHROMIUM_PATH (use an existing Chromium), RUN_CYCLE=1 (run one agent cycle first;
 //      needs the `claude` CLI and spends tokens).
 // Fails (exit 1) on page errors / console errors or when an expected element never appears.
 import { mkdirSync } from "node:fs";
+import { resolve } from "node:path";
 import { chromium } from "playwright";
 
 const BASE = process.env.BASE_URL ?? "http://localhost:1420";
@@ -18,7 +20,12 @@ mkdirSync(OUT, { recursive: true });
 
 const browser = await chromium.launch({
   executablePath: process.env.CHROMIUM_PATH || undefined,
-  args: ["--use-gl=swiftshader", "--enable-unsafe-swiftshader"],
+  args: [
+    "--use-gl=swiftshader", "--enable-unsafe-swiftshader",
+    // Speech to text: a fake microphone that plays a known clip, no permission prompt.
+    "--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream",
+    `--use-file-for-fake-audio-capture=${resolve(process.env.SPEECH_WAV ?? "crates/bm-speech/tests/data/jfk.wav")}`,
+  ],
   ignoreDefaultArgs: ["--hide-scrollbars"], // show scrollbars as the desktop app does
 });
 const page = await browser.newPage({ viewport: { width: 1600, height: 1000 }, deviceScaleFactor: 1 });
@@ -52,6 +59,7 @@ await must(T("account-ensemble"));
 
 const tabs = {
   news: async () => {
+    await must(T("news-mic"));
     // Map (satellite style, borders), placed headlines, pop-ups from the feed, market news list.
     await must(T("world-map") + " canvas");
     await must(T("market-news-rows") + " .news-row", 30000);
@@ -466,6 +474,7 @@ const tabs = {
     console.log("captured backtest sections");
   },
   research: async () => {
+    await must(T("catalog-mic"));
     // Catalog: searchable list on the left, the selected strategy's about page on the right.
     await must(T("catalog-list") + " tbody tr");
     const n = await page.locator(T("catalog-list") + " tbody tr").count();
@@ -645,6 +654,32 @@ await page.click(T("helper"));
 await must(".chatwin.float " + T("chat-input"));
 await page.waitForTimeout(400);
 await shot("helper");
+// Speech to text in the chat: the mic records (the fake microphone plays the JFK clip), then
+// the transcript lands in the box. Needs a model downloaded into bm-server's home
+// (Settings > Speech); without one only the "download first" state is checked.
+{
+  const input = ".chatwin.float " + T("chat-input");
+  await must(T("chat-mic"));
+  await page.waitForTimeout(500);
+  if (await page.locator(T("chat-mic")).evaluate((b) => b.classList.contains("off"))) {
+    console.log("speech: no model downloaded, recording skipped");
+  } else {
+    await page.click(T("chat-mic"));
+    await must(T("chat-mic") + ".rec");
+    await must(T("dictation-hud"));
+    await page.waitForTimeout(2000);
+    await shot("chat-mic-recording");
+    console.log("captured chat-mic-recording");
+    await page.waitForTimeout(9500);
+    const t0 = Date.now();
+    await page.click(T("chat-mic"));
+    await page.waitForFunction((sel) => /ask not what your country/i.test(document.querySelector(sel)?.value ?? ""), input, { timeout: 30000 })
+      .catch(() => fail("speech: no transcript in the chat box"));
+    console.log(`speech: "${await page.inputValue(input)}" (${Date.now() - t0} ms after stop)`);
+    await shot("chat-mic-text");
+    await page.fill(input, "");
+  }
+}
 await page.click(T("helper"));
 await page.click(T("tab-education"));
 
@@ -711,6 +746,12 @@ await must(T("set-soundVolume"));
 await page.click(T("set-sound-play-notify"));
 await shot("settings-sound");
 console.log("captured settings-sound");
+await page.click(T("settings-speech"));
+await must(T("speech-models") + " " + T("speech-model-parakeet-v2"));
+await must(T("set-speech-mic"));
+await page.waitForTimeout(300);
+await shot("settings-speech");
+console.log("captured settings-speech");
 await page.click(T("settings-appearance"));
 await page.click(T("set-theme-light"));
 await page.click(T("settings-close"));

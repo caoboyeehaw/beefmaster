@@ -10,6 +10,7 @@ import { compact, dateStr, num, pct, timeStr, usd } from "../lib/fmt";
 import { createPoll } from "../lib/poll";
 import { setChatWith, setTab } from "../lib/store";
 import type { DocMetrics, DocSummary, ResearchAgent, ResearchDoc, RoundStatus } from "../lib/types";
+import { MicButton } from "../components/MicButton";
 
 const MODELS = ["opus", "sonnet", "haiku"];
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
@@ -76,7 +77,7 @@ function Crew(props: {
   return (
     <>
       <div class="lab-run">
-        <input data-testid="research-goal" placeholder="Research goal" value={goal()} onInput={(e) => setGoal(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === "Enter" && !running()) void run(); }} />
+        <input data-testid="research-goal" placeholder="Research goal" value={goal()} onInput={(e) => setGoal(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === "Enter" && !running()) void run(); }} /><MicButton testid="research-goal-mic" />
         <button class="btn primary" data-testid="run-research" disabled={running() || !goal().trim() || lead()?.enabled === false} onClick={() => void run()}>{running() ? "Round running…" : "Run research"}</button>
       </div>
       <div class="lab-note">On demand only: a round spends your Claude subscription usage (about {compact(st()?.token_budget || 400_000)} tokens at most). Backtests only: these agents never trade and never see credentials.</div>
