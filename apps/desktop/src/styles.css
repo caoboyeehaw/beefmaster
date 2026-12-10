@@ -193,10 +193,13 @@ input[type="checkbox"] { height: auto; width: 13px; accent-color: var(--coral); 
 .kill.engaged { background: var(--ink); color: var(--red); border: 1px solid var(--red); }
 
 /* Tabs */
-.tabs { display: flex; align-items: flex-end; gap: 2px; padding: 0 12px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.tabs { display: flex; align-items: flex-end; gap: 2px; min-width: 0; padding: 0 12px; background: var(--panel); border-bottom: 1px solid var(--line); }
 .tab-btn, .tabs .tab { height: 28px; padding: 0 14px; color: var(--dim); }
 .tabs .tab:hover { color: var(--cream); background: var(--panel-2); }
 .tabs .tab.active { color: var(--cream); background: var(--ink); border: 1px solid var(--line); border-bottom: 0; height: 29px; margin-bottom: -1px; }
+.tabs .tab { display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; padding: 0 9px; white-space: nowrap; }
+.tabs.compact .tab:not(.active) .tab-label { display: none; }
+.tab-icon { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 
 /* Main */
 .main { position: relative; overflow: auto; min-height: 0; }

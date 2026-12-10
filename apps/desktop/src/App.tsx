@@ -1,4 +1,4 @@
-import { For, Match, Show, Switch, createEffect, on, onCleanup, onMount } from "solid-js";
+import { Match, Show, Switch, createEffect, on, onCleanup, onMount } from "solid-js";
 import { Settings } from "./components/Settings";
 import { SchedulerPopup } from "./components/SchedulerPopup";
 import { PoolSelect } from "./components/PoolSelect";
@@ -8,10 +8,11 @@ import { Tooltips } from "./components/Tooltips";
 import { Helper, HelperSprite } from "./components/Helper";
 import { ChatWindow } from "./components/ChatWindow";
 import { WindowControls } from "./components/WindowControls";
+import { TabBar } from "./components/TabBar";
 import { backendKind, inTauri, online } from "./lib/backend";
 import { settings } from "./lib/settings";
 import { pnlClass, signed, timeStr, usd } from "./lib/fmt";
-import { TABS, TAB_TIPS, type Tab, account, killOn, marketQuote, chatBanner, chatWith, popup, setChatBanner, scheduler, setAccountId, setChatWith, setPopup, setTab, startPolling, tab, toggleKill } from "./lib/store";
+import { TABS, type Tab, account, killOn, marketQuote, chatBanner, chatWith, popup, setChatBanner, scheduler, setAccountId, setChatWith, setPopup, setTab, startPolling, tab, toggleKill } from "./lib/store";
 import { Agents } from "./tabs/Agents";
 import { Analyze } from "./tabs/Analyze";
 import { Backtest } from "./tabs/Backtest";
@@ -73,9 +74,7 @@ export function App() {
           <Show when={framed}><WindowControls /></Show>
         </div>
       </header>
-      <nav class="tabs" data-testid="tabs">
-        <For each={TABS}>{(t) => <button class="tab" classList={{ active: tab() === t }} data-testid={`tab-${t.toLowerCase()}`} data-tip={TAB_TIPS[t]} onClick={() => setTab(t)}>{t}</button>}</For>
-      </nav>
+      <TabBar />
       <main class="main">
         <Show when={online() === false}>
           <div class="offline" data-testid="backend-offline">
