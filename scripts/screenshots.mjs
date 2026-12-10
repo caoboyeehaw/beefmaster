@@ -879,6 +879,22 @@ for (const id of pages) {
   }
   await shot(`education-${id}`);
   console.log("captured", `education-${id}`);
+  // Every option diagram also has a 3D view of the same position; the sliders redraw it.
+  const view3d = { options: ["basics-view", "basics-vol"], greeks: ["greek-view", "greek-vol"], strategies: ["strat-view", "strat-vol"] }[id];
+  if (view3d) {
+    const sig = () => page.evaluate(() => document.querySelector('[data-testid="surface-canvas"]')?.toDataURL());
+    await page.click(T(`${view3d[0]}-3d`));
+    await must(T("surface-canvas"));
+    await page.waitForTimeout(1500);
+    const before = await sig();
+    await page.locator(T(view3d[1])).fill("70");
+    await page.waitForTimeout(1500);
+    if (before === (await sig())) fail(`education ${id}: the 3D view should redraw when a slider moves`);
+    await page.locator(T("surface-canvas")).scrollIntoViewIfNeeded();
+    await shot(`education-${id}-3d`);
+    await page.click(T(`${view3d[0]}-2d`));
+    await must(T(`edu-page-${id}`) + " svg path");
+  }
 }
 await page.click(T("edu-back"));
 await shot("education-home");

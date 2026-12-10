@@ -162,7 +162,8 @@ options basics, the Greeks, implied vs realized volatility, ten option strategie
 and drawdown, defined vs undefined risk and why there is no margin, backtesting traps (overfitting,
 walk-forward, survivorship bias, costs) and five portfolio strategies. Each card has an **Expand**
 button that opens a full page with original, interactive diagrams (sliders, order book, payoff
-curves, drawdown). Option numbers come from `bm-options` through the `option_surface` command, never
+curves, drawdown). Every option diagram (option basics, the Greeks, strategies, the visualizer) has
+a 2D and a 3D view of the same position, and its sliders drive both. Option numbers come from `bm-options` through the `option_surface` command, never
 from TypeScript; stock-market illustrations use seeded made-up data.
 
 The **options visualizer** (last card) has a 3D and a 2D view. In 2D the same grid shows as price

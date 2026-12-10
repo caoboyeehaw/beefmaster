@@ -1,9 +1,12 @@
 // Diagrams: option basics, the Greeks, implied vs realized volatility, strategies.
 // Option values and Greeks come from Rust (`option_surface`); this file only draws them.
+// Every option diagram has a 2D view (its charts) and a 3D view (the same position as a
+// surface over stock price x days to expiry); the sliders drive both.
 import { For, Show, createMemo, createResource, createSignal } from "solid-js";
 import { STRATEGIES, UNITS, fetchSurface, reorderStrikes, type Metric, type Surface } from "./api";
 import { Chart, Legend, Offline, Readout, Seg, Slider, money, pathD } from "./charts";
 import { annVol, returns, rollingVol, toPrices, mean } from "./sim";
+import { SurfaceCanvas, ViewSwitch, grid3d, type View } from "./SurfaceView";
 
 const SPOT = 100;
 const nearest = (xs: number[], v: number) => xs.reduce((b, x, i) => (Math.abs(x - v) < Math.abs(xs[b] - v) ? i : b), 0);
@@ -16,10 +19,12 @@ export function OptionBasics() {
   const [K, setK] = createSignal(100);
   const [D, setD] = createSignal(30);
   const [vol, setVol] = createSignal(25);
+  const [view, setView] = createSignal<View>("2d");
   const [res] = createResource(
     () => ({ legs: [{ right: right(), strike: K(), qty: 1 }], spot: SPOT, vol: vol() / 100, days_max: D(), days_min: 0, nt: 2, nx: 61, metric: "value" as const }),
     fetchSurface,
   );
+  const [g3] = createResource(() => grid3d(view() === "3d", [{ right: right(), strike: K(), qty: 1 }], vol() / 100, "value", D()), fetchSurface);
   const s = () => res.latest;
   const price = () => s()?.z[1][ATM] ?? NaN;
   const intr = () => s()?.z[0][ATM] ?? NaN;
@@ -30,7 +35,9 @@ export function OptionBasics() {
   const be = () => (right() === "call" ? K() + price() : K() - price());
   return (
     <div class="edu-demo">
+      <div class="row"><ViewSwitch value={view()} onChange={setView} testid="basics-view" /></div>
       <Show when={res.error}><Offline err={res.error} /></Show>
+      <Show when={view() === "2d"} fallback={<SurfaceCanvas sf={g3.latest} strikes={[K()]} loading={g3.loading} height={420} />}>
       <Chart x={[70, 130]} y={[0, Math.max(5, price() * 4)]} xfmt={(v) => v.toFixed(0)} yfmt={(v) => `$${v.toFixed(0)}`} xlabel="underlying price at expiry →" ylabel="option value per share" testid="basics-chart">
         {(c) => (
           <Show when={s()}>
@@ -50,6 +57,7 @@ export function OptionBasics() {
         )}
       </Chart>
       <Legend items={[{ cls: "ln-dim", label: "intrinsic value (what exercising is worth now / at expiry)" }, { cls: "ln-acc", label: `option value with ${D()} days left` }, { cls: "fill-tv", label: "time value = the gap" }]} />
+      </Show>
       <div class="edu-ctl wide">
         <div class="row"><Seg value={right()} onChange={setRight} options={[{ id: "call", label: "Call" }, { id: "put", label: "Put" }]} testid="basics-right" /></div>
         <Slider label="Strike" value={K()} min={80} max={120} onInput={setK} fmt={(v) => `$${v}`} testid="basics-strike" />
@@ -83,10 +91,12 @@ export function Greeks() {
   const [K, setK] = createSignal(100);
   const [D, setD] = createSignal(60);
   const [vol, setVol] = createSignal(25);
+  const [view, setView] = createSignal<View>("2d");
   const [res] = createResource(
     () => ({ legs: [{ right: right(), strike: K(), qty: 1 }], spot: SPOT, vol: vol() / 100, days_max: D(), days_min: 1, nt: 61, nx: 61, metric: g() }),
     fetchSurface,
   );
+  const [g3] = createResource(() => grid3d(view() === "3d", [{ right: right(), strike: K(), qty: 1 }], vol() / 100, g(), D()), fetchSurface);
   const s = (): Surface | undefined => (res.latest?.metric === g() ? res.latest : undefined);
   const info = () => GREEKS.find((x) => x.id === g())!;
   const rows = () => {
@@ -109,8 +119,10 @@ export function Greeks() {
       <div class="row">
         <Seg value={g()} onChange={setG} options={GREEKS.map((x) => ({ id: x.id, label: x.name }))} testid="greek-pick" />
         <Seg value={right()} onChange={setRight} options={[{ id: "call", label: "Call" }, { id: "put", label: "Put" }]} testid="greek-right" />
+        <ViewSwitch value={view()} onChange={setView} testid="greek-view" />
       </div>
       <Show when={res.error}><Offline err={res.error} /></Show>
+      <Show when={view() === "2d"} fallback={<SurfaceCanvas sf={g3.latest?.metric === g() ? g3.latest : undefined} strikes={[K()]} loading={g3.loading} height={420} />}>
       <div class="edu-two">
         <div>
           <h4>{info().name} vs the stock price</h4>
@@ -140,6 +152,7 @@ export function Greeks() {
           <Legend items={[{ cls: "ln-dim", label: "stock 5 below" }, { cls: "ln-teal", label: "stock at 100" }, { cls: "ln-acc", label: "stock 5 above" }]} />
         </div>
       </div>
+      </Show>
       <div class="edu-ctl wide">
         <Slider label="Strike" value={K()} min={90} max={110} onInput={setK} fmt={(v) => `$${v}`} testid="greek-strike" />
         <Slider label="Days to expiry" value={D()} min={10} max={180} onInput={setD} testid="greek-days" />
@@ -231,10 +244,12 @@ export function Strategies() {
   const ks = () => (st().id === id() ? st().v : def().strikes.map((s) => Math.round(s.rel * SPOT)));
   const [D, setD] = createSignal(45);
   const [vol, setVol] = createSignal(25);
+  const [view, setView] = createSignal<View>("2d");
   const [res] = createResource(
     () => ({ legs: def().legs(ks(), SPOT), spot: SPOT, vol: vol() / 100, days_max: D(), days_min: 0, nt: 3, nx: 61, metric: "pnl" as const }),
     fetchSurface,
   );
+  const [g3] = createResource(() => grid3d(view() === "3d", def().legs(ks(), SPOT), vol() / 100, "pnl", D()), fetchSurface);
   const s = (): Surface | undefined => res.latest;
   const setK = (i: number, v: number) => setSt({ id: id(), v: reorderStrikes(ks(), i, v) });
   const facts = createMemo(() => {
@@ -273,7 +288,9 @@ export function Strategies() {
     <div class="edu-demo">
       <div class="row wrap"><Seg value={id()} onChange={setId} options={STRATEGIES.map((x) => ({ id: x.id, label: x.name }))} testid="strat-pick" /></div>
       <p class="small"><b>{def().name}.</b> {INFO[id()].text} <span class="dim">{INFO[id()].risk}</span></p>
+      <div class="row"><ViewSwitch value={view()} onChange={setView} testid="strat-view" /></div>
       <Show when={res.error}><Offline err={res.error} /></Show>
+      <Show when={view() === "2d"} fallback={<SurfaceCanvas sf={g3.latest} strikes={ks()} loading={g3.loading} height={420} />}>
       <Chart x={[70, 130]} y={yr()} xfmt={(v) => v.toFixed(0)} yfmt={(v) => `${v < 0 ? "-" : ""}$${Math.abs(v).toFixed(0)}`} xlabel="stock price →" ylabel="P&L per contract (×100 shares)" testid="strat-chart">
         {(c) => (
           <Show when={s()}>
@@ -290,6 +307,7 @@ export function Strategies() {
         )}
       </Chart>
       <Legend items={[{ cls: "ln-acc", label: "at expiry" }, { cls: "ln-teal", label: `halfway (${Math.round(D() / 2)} days left)` }, { cls: "ln-dim", label: "today (if the stock jumped now)" }]} />
+      </Show>
       <div class="edu-ctl wide">
         <For each={def().strikes}>{(st, i) => <Slider label={st.label} value={ks()[i()]} min={70} max={130} onInput={(v) => setK(i(), v)} fmt={(v) => `$${v}`} testid={`strat-k${i()}`} />}</For>
         <Slider label="Days to expiry" value={D()} min={7} max={120} onInput={setD} testid="strat-days" />
