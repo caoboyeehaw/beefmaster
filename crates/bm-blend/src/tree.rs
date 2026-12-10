@@ -129,11 +129,17 @@ impl Builder {
         let p = match o.src {
             Src::Price => {
                 let id = self.fresh("price");
-                (self.add(BlendNode::new(&id, K::Price, 0.0, 0.0)), "close".into())
+                (
+                    self.add(BlendNode::new(&id, K::Price, 0.0, 0.0)),
+                    "close".into(),
+                )
             }
             Src::Vix => {
                 let id = self.fresh("vix");
-                (self.add(BlendNode::new(&id, K::Vix, 0.0, 0.0)), "vix".into())
+                (
+                    self.add(BlendNode::new(&id, K::Vix, 0.0, 0.0)),
+                    "vix".into(),
+                )
             }
             Src::Value => {
                 let id = self.fresh("k");
@@ -211,9 +217,8 @@ impl Builder {
                     }
                 }
                 TreeNode::Prompt { id, text, children } => {
-                    let pid = self.add(
-                        BlendNode::new(id, K::Prompt, 0.0, 0.0).with("text", text.as_str()),
-                    );
+                    let pid = self
+                        .add(BlendNode::new(id, K::Prompt, 0.0, 0.0).with("text", text.as_str()));
                     if let Some(c) = &cond {
                         self.wire(c, &pid, "gate");
                     }
@@ -303,7 +308,9 @@ pub fn to_graph(nodes: &[TreeNode]) -> BlendGraph {
         for (k, f) in feed.iter().enumerate() {
             b.wire(f, &id, &format!("in{}", k + 1));
         }
-        feed = std::iter::once((id, "signal".to_string())).chain(rest).collect();
+        feed = std::iter::once((id, "signal".to_string()))
+            .chain(rest)
+            .collect();
     }
     let out = b.fresh("out");
     b.add(BlendNode::new(&out, K::Output, 0.0, 0.0));

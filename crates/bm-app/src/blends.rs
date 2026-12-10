@@ -1,4 +1,4 @@
-//! Blends (`bm-blend` trees, `<home>/blends.json`) and pool mixes (`<home>/pool_mix.json`):
+//! Blends (`bm-blend` graphs, `<home>/blends.json`; old tree blends load as graphs) and pool mixes (`<home>/pool_mix.json`):
 //! the share of a pool that a blend or a catalog strategy owns and trades. The rest of the
 //! pool is the agents' share, which `execute` enforces on agent orders.
 
@@ -6,7 +6,7 @@ use crate::{market, now, AppService};
 use bm_backtest::{
     BacktestRequest, BacktestResult, BarContext, Strategy, StrategyCategory, StrategyInfo,
 };
-use bm_blend::{Blend, Inputs, Trace};
+use bm_blend::{Blend, BlendIssue, Inputs, Prog, Trace};
 use bm_core::{Bar, Instrument, OrderLeg, OrderRequest, OrderStatus, Side};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -51,6 +51,15 @@ pub struct PoolMix {
     pub sleeves: Vec<Sleeve>,
     /// 100 minus the sleeves: what the pool's agents may put at risk.
     pub agents_pct: f64,
+}
+
+/// A live check of a (possibly unsaved) blend: each symbol's trace on its latest bar, or
+/// the graph's problems when it cannot run.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct BlendCheck {
+    pub traces: Vec<Trace>,
+    pub issues: Vec<BlendIssue>,
 }
 
 type Mixes = BTreeMap<String, Vec<Sleeve>>;
@@ -216,16 +225,37 @@ impl AppService {
         Ok(json!({ "deleted": id }))
     }
 
-    /// Walk the tree on each symbol's latest daily bars.
-    pub fn blend_eval(&self, mut b: Blend) -> Result<Vec<Trace>, String> {
-        b.validate()?;
+    /// Run the graph on each symbol's latest daily bars. `focus` (default: the first symbol)
+    /// gets every port's value and sparkline; a graph that cannot run returns its issues.
+    pub fn blend_eval(&self, mut b: Blend, focus: Option<String>) -> Result<BlendCheck, String> {
+        b.validate_head()?;
+        let issues = b.graph.issues();
+        if !issues.is_empty() {
+            return Ok(BlendCheck {
+                traces: Vec::new(),
+                issues,
+            });
+        }
+        let focus = focus
+            .map(|s| s.trim().to_uppercase())
+            .filter(|s| b.symbols.contains(s))
+            .unwrap_or_else(|| b.symbols[0].clone());
+        Ok(BlendCheck {
+            traces: self.live_traces(&b, Some(&focus))?,
+            issues,
+        })
+    }
+
+    /// Traces of every symbol of a sound blend on its latest bars.
+    fn live_traces(&self, b: &Blend, focus: Option<&str>) -> Result<Vec<Trace>, String> {
+        let prog = Prog::compile(&b.graph)?;
         let end = now();
         let mut syms = b.symbols.clone();
         if b.uses_vix() {
             syms.push("^VIX".into());
         }
         let data = self.load_history(&syms, &b.symbols, end - LIVE_DAYS * 86_400, end)?;
-        Ok(live_traces(&b, &data))
+        Ok(live_traces(b, &prog, &data, focus))
     }
 
     /// Backtest a (possibly unsaved) blend with the engine's costs and benchmark.
@@ -261,19 +291,12 @@ impl AppService {
             };
             let brief = cache.entry(b.id.clone()).or_insert_with(|| {
                 let mut text = bm_blend::render(b);
-                match self.blend_eval(b.clone()) {
-                    Ok(traces) => {
-                        text.push_str("TODAY (last daily close):\n");
-                        for t in traces {
-                            text.push_str(&format!(
-                                "- {}: {} | {}\n",
-                                t.symbol,
-                                decision_text(&t),
-                                t.facts.join("; ")
-                            ));
-                        }
-                    }
-                    Err(e) => text.push_str(&format!("TODAY: could not evaluate ({e})\n")),
+                match self.live_traces(b, None) {
+                    Ok(traces) => text.push_str(&bm_blend::today(&traces)),
+                    Err(e) => text.push_str(&format!(
+                        "TODAY: could not evaluate ({e})
+"
+                    )),
                 }
                 text
             });
@@ -374,8 +397,9 @@ impl AppService {
     fn sleeve_targets(&self, s: &Sleeve) -> Result<(String, Targets), String> {
         match s.kind {
             SleeveKind::Blend => {
-                let b = self.blend(&s.id)?;
-                let traces = self.blend_eval(b.clone())?;
+                let mut b = self.blend(&s.id)?;
+                b.validate()?;
+                let traces = self.live_traces(&b, None)?;
                 Ok((
                     b.name,
                     traces.into_iter().map(|t| (t.symbol, t.target)).collect(),
@@ -625,42 +649,25 @@ impl AppService {
     }
 }
 
-fn decision_text(t: &Trace) -> String {
-    match (t.act, t.target) {
-        (Some(bm_blend::Act::Buy), Some(w)) => format!("BUY to {:.1}% weight", w * 100.0),
-        (Some(bm_blend::Act::Sell), _) => "SELL to flat".into(),
-        (Some(bm_blend::Act::Hold), _) => "HOLD".into(),
-        _ => "no action reached (hold)".into(),
-    }
-}
-
-/// Traces of every symbol on the latest bars in `data`.
-fn live_traces(b: &Blend, data: &HashMap<String, Vec<Bar>>) -> Vec<Trace> {
-    let vix: Vec<f64> = data
-        .get("^VIX")
-        .map(|v| v.iter().map(|x| x.close).collect())
-        .unwrap_or_default();
+/// Traces of every symbol on the latest bars in `data`; `focus` gets port values.
+fn live_traces(
+    b: &Blend,
+    prog: &Prog,
+    data: &HashMap<String, Vec<Bar>>,
+    focus: Option<&str>,
+) -> Vec<Trace> {
+    let vix = data.get("^VIX").map(Vec::as_slice).unwrap_or_default();
     b.symbols
         .iter()
         .map(|sym| {
             let bars = data.get(sym).map(Vec::as_slice).unwrap_or_default();
-            let (h, l, c): (Vec<f64>, Vec<f64>, Vec<f64>) = (
-                bars.iter().map(|x| x.high).collect(),
-                bars.iter().map(|x| x.low).collect(),
-                bars.iter().map(|x| x.close).collect(),
-            );
-            let mut t = bm_blend::evaluate(
-                &b.nodes,
-                &Inputs {
-                    high: &h,
-                    low: &l,
-                    close: &c,
-                    vix: &vix,
-                },
+            bm_blend::evaluate(
+                prog,
+                sym,
                 b.symbols.len(),
-            );
-            t.symbol = sym.clone();
-            t
+                &Inputs { bars, vix },
+                focus == Some(sym.as_str()),
+            )
         })
         .collect()
 }

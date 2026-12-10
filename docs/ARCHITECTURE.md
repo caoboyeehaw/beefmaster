@@ -14,7 +14,7 @@ crates/bm-options   BSM + American pricing, Greeks, IV solver, multi-leg payoff/
 crates/bm-risk      deterministic risk engine: pure functions, no I/O
 crates/bm-broker    paper broker: accounts, fills, positions, marks, SQLite journal
 crates/bm-backtest  event-driven backtester, metrics, strategy catalog
-crates/bm-blend     blends: behavior trees (IF / PROMPT / ACTION) agents follow; backtest adapter
+crates/bm-blend     blends: typed node graphs agents follow; streaming evaluator; backtest adapter
 crates/bm-chart     chart indicators (25 kinds) and symbol/range statistics, pure functions over Bar
 crates/bm-agents    `claude` CLI adapter, 5-agent crew, 50K context rotation, blackboard
 crates/bm-app       AppService: wires crates; JSON command dispatch; bin `bm-server` (HTTP)
@@ -112,17 +112,39 @@ field), `walk_forward_run` (in-sample grid search, out-of-sample stitching) and 
 
 ### bm-blend
 ```rust
-pub struct Blend { id, name, description, symbols: Vec<String>, nodes: Vec<Node>, updated }
-pub enum Node { If { cond, then, otherwise }, Prompt { text, children }, Action { act, weight, note } }
-pub fn evaluate(nodes: &[Node], x: &Inputs, split: usize) -> Trace;   // path, decision, facts
-pub fn render(b: &Blend) -> String;                                     // numbered text for prompts
+pub struct Blend { id, name, description, symbols: Vec<String>, graph: BlendGraph, updated }
+pub struct BlendGraph { nodes: Vec<BlendNode>, wires: Vec<BlendWire>, frames: Vec<BlendFrame> }
+pub struct BlendNode { id, kind: NodeKind, title, params: BTreeMap<String, NodeParam>, x, y }
+pub struct BlendWire { from, out, to, inp }               // node.port -> node.port
+pub fn catalog() -> Vec<NodeSpec>;                        // ports, params, help per kind
+impl BlendGraph { fn issues(&self) -> Vec<BlendIssue>; } // types, loops, limits, wiring
+pub fn evaluate(prog: &Prog, symbol, split, x: &Inputs, detail: bool) -> Trace;
+pub fn render(b: &Blend) -> String;                       // nodes in evaluation order, for prompts
+pub fn today(traces: &[Trace]) -> String;
+pub struct BlendStrategy;                                 // BlendStrategy::new(blend, data)
 pub fn backtest(b: &Blend, req: &BacktestRequest, data) -> Result<BacktestResult, String>;
 ```
-Walked top to bottom per symbol; the first ACTION reached decides (BUY to a weight split across
-the symbols, SELL to flat, HOLD); a branch with no action falls through. Live, `bm-app` puts the
-rendered tree plus today's walk into the prompt of every agent that follows the blend
-(`ctx.blends[agent id]`); the agent applies judgment at PROMPT nodes. Backtests follow PROMPT
-branches as written and say so in the result notes.
+A blend is a dataflow graph of typed ports (series, bool, signal, text). Node groups: Sources
+(Price, VIX, Calendar, Position, Constant), Indicators (reusing `bm_backtest::indicators`, Wilder
+RSI/ATR and EMA stepped exactly), Math, Compare, Logic and timing (AND/OR/XOR, Latch, Cooldown,
+Hold, Delay, edges, counters), Judgment (Prompt) and Actions (Buy, Sell, Hold, TargetWeight,
+Sizing, Priority, exactly one Output). Price, VIX and Position have an information rate (daily,
+weekly, monthly, every N bars) and hold their value between updates. Position is the blend's own
+virtual position from earlier bars' Output.
+
+`Prog::compile` sorts the nodes topologically (Kahn; only Delay may close a loop) and rejects type
+mismatches, unwired required inputs and loops; limits are 300 nodes, 600 wires, periods 1 to 400.
+`Engine` steps one bar at a time per symbol, so bar t never sees t+1 (tested by comparing prefix
+runs). A Prompt node's `yes`/`no` outputs take its declared answer in evaluations and backtests;
+live, `bm-app` puts `render` plus `today` into the prompt of every agent that follows the blend
+(`ctx.blends[agent id]`) and the agent applies judgment there. Backtest notes say how many bars
+had an open prompt.
+
+Old tree blends (`nodes: [If | Prompt | Action]`) still load: `tree::to_graph` converts them
+(compares, AND/NOT paths, Prompt, actions into one Priority) and a test proves the same decisions
+and backtest. Saving writes the graph. The UI gets `blend_catalog` (node specs) and `blend_eval`
+(`BlendCheck { traces, issues }`: per-port values and sparklines for the focus symbol); the editor
+(`apps/desktop/src/blend/`) is an infinite canvas with typed wiring, palette, frames and undo.
 
 Pool mixes (`bm-app/src/blends.rs`, `<home>/pool_mix.json`): a pool gives blends and catalog
 stock strategies a percent share. `rebalance_pool` trades each share to its targets through

@@ -359,7 +359,8 @@ impl AppService {
             "blends" => to_value(self.blends()),
             "save_blend" => to_value(self.save_blend(arg(a, "blend")?)?),
             "delete_blend" => self.delete_blend(&arg::<String>(a, "id")?),
-            "blend_eval" => to_value(self.blend_eval(arg(a, "blend")?)?),
+            "blend_eval" => to_value(self.blend_eval(arg(a, "blend")?, opt_arg(a, "symbol")?)?),
+            "blend_catalog" => to_value(bm_blend::catalog()),
             "backtest_blend" => {
                 let req: BacktestRequest = opt_arg(a, "request")?.unwrap_or_default();
                 to_value(self.backtest_blend(arg(a, "blend")?, req)?)

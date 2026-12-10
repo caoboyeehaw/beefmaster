@@ -223,19 +223,70 @@ const tabs = {
     await page.waitForTimeout(800);
   },
   blend: async () => {
+    // A migrated tree blend as a graph: nodes, wires, live values on the ports, sparklines.
     await must(T("blend-trend-guard"));
     await page.click(T("blend-dip-with-judgment"));
     await must(T("blend-traces") + " .bl-trace", 30000);
+    await must(T("blend-canvas") + " .bg-node");
+    await must('[data-testid^="bl-val-"]', 30000);
+    if ((await page.locator(T("blend-canvas") + " .bg-wire").count()) < 8) fail("blend: the graph has too few wires");
+    if (await page.locator(T("blend-issues")).count()) fail("blend: a template shows graph problems");
     await page.click(T("blend-backtest"));
     await must(T("blend-bt-result") + " " + T("blend-equity") + " polyline", 60000);
     if (await page.locator(T("blend-dirty")).count()) fail("blend: a freshly opened blend shows unsaved changes");
-    // A new node on the root makes the draft dirty.
-    await page.click(T("bl-add-root") + " button:nth-child(3)");
+    await page.waitForTimeout(300);
+    await shot("blend-graph");
+    // Wiring: drag from Price.close, hold over empty canvas (compatible inputs lit, others dim).
+    const canvas = await page.locator(T("blend-canvas")).boundingBox();
+    const out = await page.locator('[data-testid^="bl-out-price"][data-testid$="-close"] .bg-dot').first().boundingBox();
+    const drop = { x: canvas.x + canvas.width * 0.5, y: canvas.y + canvas.height - 24 };
+    await page.mouse.move(out.x + 4, out.y + 4);
+    await page.mouse.down();
+    await page.mouse.move(drop.x, drop.y, { steps: 10 });
+    await must(T("blend-canvas") + ".wiring .bg-port.ok");
+    await page.waitForTimeout(200);
+    await shot("blend-wiring");
+    // Dropped on empty space: the palette offers only nodes that take a series; pick one.
+    await page.mouse.up();
+    await must(T("bl-palette"));
+    if (await page.locator(T("bl-pal-and")).count()) fail("blend: palette offers AND for a series wire");
+    await page.fill(T("bl-palette-search"), "z-score");
+    await page.waitForTimeout(200);
+    await shot("blend-palette");
+    await page.keyboard.press("Enter");
+    await must('[data-testid^="bl-node-zscore"]');
     await must(T("blend-dirty"));
+    // Undo removes it again.
+    await page.click(T("bl-undo"));
+    await must('[data-testid^="bl-node-zscore"]', 5000, "detached");
+    // A template showing rates, latches, sizing, a prompt and frames.
+    await page.click(T("blend-month-end-vol"));
+    await must(T("blend-canvas") + " .bg-frame");
+    await must('[data-testid^="bl-val-"]', 30000);
+    await must(T("blend-canvas") + " .bg-rate, " + T("bl-node-vix") + " .bg-head");
+    await page.waitForTimeout(300);
+    await shot("blend-template");
+    await page.click(T("blend-weekly-momentum"));
+    await must('[data-testid^="bl-val-"]', 30000);
+    await must(T("blend-canvas") + " .bg-rate");
+    await page.waitForTimeout(300);
+    await shot("blend-rate");
+    // Light theme: canvas colors, wires and minimap follow the theme.
+    await page.click(T("open-settings"));
+    await must(T("settings"));
+    await page.click(T("settings-appearance"));
+    await page.click(T("set-theme-light"));
+    await page.click(T("settings-close"));
+    await page.click(T("blend-dip-with-judgment"));
+    await must('[data-testid^="bl-val-"]', 30000);
     await page.waitForTimeout(400);
-    await shot("blend-edit");
+    await shot("blend-graph-light");
+    await page.click(T("open-settings"));
+    await page.click(T("settings-appearance"));
+    await page.click(T("set-theme-dark"));
+    await page.click(T("settings-close"));
     await page.click(T("blend-trend-guard"));
-    await must(T("blend-traces") + " .bl-trace", 30000);
+    await must('[data-testid^="bl-val-"]', 30000);
     await page.waitForTimeout(400);
   },
   watchlist: async () => {

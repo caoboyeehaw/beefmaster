@@ -42,12 +42,27 @@ impl G {
         frame(&mut self.0, frames);
         self.0
     }
+    /// Place nodes by hand: (id, column, y); columns are 230 px apart.
+    fn placed(mut self, at: &[(&str, u32, f64)], frames: &[(&str, &str, &[&str])]) -> BlendGraph {
+        for (id, col, y) in at {
+            if let Some(n) = self.0.nodes.iter_mut().find(|n| n.id == *id) {
+                n.x = 40.0 + f64::from(*col) * 230.0;
+                n.y = *y;
+            }
+        }
+        frame(&mut self.0, frames);
+        self.0
+    }
 }
 
 /// Comment frames around groups of nodes: (title, color, node ids).
 fn frame(g: &mut BlendGraph, frames: &[(&str, &str, &[&str])]) {
     for (k, (title, color, ids)) in frames.iter().enumerate() {
-        let ns: Vec<&BlendNode> = g.nodes.iter().filter(|n| ids.contains(&n.id.as_str())).collect();
+        let ns: Vec<&BlendNode> = g
+            .nodes
+            .iter()
+            .filter(|n| ids.contains(&n.id.as_str()))
+            .collect();
         if ns.is_empty() {
             continue;
         }
@@ -55,7 +70,11 @@ fn frame(g: &mut BlendGraph, frames: &[(&str, &str, &[&str])]) {
         let round = f64::round;
         let y0 = ns.iter().map(|n| n.y).fold(f64::MAX, f64::min) - 40.0;
         let x1 = ns.iter().map(|n| n.x + 200.0).fold(f64::MIN, f64::max) + 16.0;
-        let y1 = ns.iter().map(|n| n.y + node_height(n)).fold(f64::MIN, f64::max) + 16.0;
+        let y1 = ns
+            .iter()
+            .map(|n| n.y + node_height(n))
+            .fold(f64::MIN, f64::max)
+            + 16.0;
         g.frames.push(BlendFrame {
             id: format!("f{}", k + 1),
             title: (*title).into(),
@@ -168,7 +187,11 @@ fn weekly_momentum() -> BlendGraph {
         .n("regime", K::Latch, &[])
         .titled("Risk-on regime")
         .n("off", K::Not, &[])
-        .n("buy", K::Buy, &[("weight", num(1.0)), ("note", txt("momentum regime on"))])
+        .n(
+            "buy",
+            K::Buy,
+            &[("weight", num(1.0)), ("note", txt("momentum regime on"))],
+        )
         .n("sell", K::Sell, &[("note", txt("momentum regime off"))])
         .n("first", K::Priority, &[("n", num(2.0))])
         .n("out", K::Output, &[]);
@@ -184,8 +207,16 @@ fn weekly_momentum() -> BlendGraph {
         .w("sell.signal", "first.in2")
         .w("first.signal", "out.signal");
     g.done(&[
-        ("Weekly information rate: the price only updates on the first bar of each week", "teal", &["price", "roc"]),
-        ("Latch: on when momentum turns positive, off below -5%", "gold", &["up", "down", "regime"]),
+        (
+            "Weekly information rate: the price only updates on the first bar of each week",
+            "teal",
+            &["price", "roc"],
+        ),
+        (
+            "Latch: on when momentum turns positive, off below -5%",
+            "gold",
+            &["up", "down", "regime"],
+        ),
     ])
 }
 
@@ -202,7 +233,11 @@ fn rsi_swing() -> BlendGraph {
         .n("stale", K::Ge, &[("value", num(10.0))])
         .titled("Held 10+ bars")
         .n("exit", K::Or, &[("n", num(2.0))])
-        .n("buy", K::Buy, &[("weight", num(0.5)), ("note", txt("oversold bounce"))])
+        .n(
+            "buy",
+            K::Buy,
+            &[("weight", num(0.5)), ("note", txt("oversold bounce"))],
+        )
         .n("sell", K::Sell, &[("note", txt("bounce done or stale"))])
         .n("first", K::Priority, &[("n", num(2.0))])
         .n("out", K::Output, &[]);
@@ -219,8 +254,16 @@ fn rsi_swing() -> BlendGraph {
         .w("buy.signal", "first.in2")
         .w("first.signal", "out.signal");
     g.done(&[
-        ("Entry: deep oversold, with a cooldown", "green", &["rsi", "oversold", "cool"]),
-        ("Exit: overbought, or held too long (position feedback)", "red", &["overbought", "pos", "stale", "exit"]),
+        (
+            "Entry: deep oversold, with a cooldown",
+            "green",
+            &["rsi", "oversold", "cool"],
+        ),
+        (
+            "Exit: overbought, or held too long (position feedback)",
+            "red",
+            &["overbought", "pos", "stale", "exit"],
+        ),
     ])
 }
 
@@ -272,11 +315,44 @@ fn month_end_vol() -> BlendGraph {
         .w("size.signal", "first.in2")
         .w("sell.signal", "first.in3")
         .w("first.signal", "out.signal");
-    g.done(&[
-        ("Rebalance on the last weekday of the month", "teal", &["cal", "rebal_in", "rebal_out", "notrend"]),
-        ("Vol target: 12% annualized", "gold", &["full", "tw", "size"]),
-        ("Judgment: the agent decides on fear spikes", "coral", &["vix", "fear", "ask", "panic"]),
-    ])
+    g.placed(
+        &[
+            ("price", 0, 50.0),
+            ("sma", 1, 50.0),
+            ("trend", 2, 50.0),
+            ("notrend", 3, 50.0),
+            ("rebal_out", 4, 50.0),
+            ("sell", 5, 50.0),
+            ("cal", 1, 280.0),
+            ("rebal_in", 2, 280.0),
+            ("full", 3, 280.0),
+            ("tw", 4, 280.0),
+            ("size", 5, 280.0),
+            ("vix", 0, 520.0),
+            ("fear", 1, 520.0),
+            ("ask", 2, 520.0),
+            ("panic", 3, 520.0),
+            ("first", 6, 200.0),
+            ("out", 7, 220.0),
+        ],
+        &[
+            (
+                "Trend: close above its 200-day average",
+                "link",
+                &["price", "sma", "trend"],
+            ),
+            (
+                "Vol target: 12% annualized",
+                "gold",
+                &["full", "tw", "size"],
+            ),
+            (
+                "Judgment: the agent decides on fear spikes",
+                "coral",
+                &["vix", "fear", "ask", "panic"],
+            ),
+        ],
+    )
 }
 
 /// Starter blends for a new install.

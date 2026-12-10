@@ -378,7 +378,17 @@ fn blends_save_follow_delete_and_pool_mix_shares() {
         .iter()
         .map(|b| b["id"].as_str().unwrap())
         .collect();
-    assert_eq!(ids, ["trend-guard", "dip-with-judgment", "calm-markets"]);
+    assert_eq!(
+        ids,
+        [
+            "trend-guard",
+            "dip-with-judgment",
+            "calm-markets",
+            "weekly-momentum",
+            "rsi-swing",
+            "month-end-vol"
+        ]
+    );
 
     // Save a new one: the id comes from the name; symbols are normalized.
     let mut b = all[0].clone();
@@ -391,7 +401,7 @@ fn blends_save_follow_delete_and_pool_mix_shares() {
     let again = app.dispatch("save_blend", json!({ "blend": b })).unwrap();
     assert_eq!(again["id"], "my-trend-2");
     let mut bad = b.clone();
-    bad["nodes"] = json!([]);
+    bad["graph"] = json!({"nodes": [], "wires": []});
     let err = app
         .dispatch("save_blend", json!({ "blend": bad }))
         .unwrap_err();

@@ -105,20 +105,71 @@ macro_rules! kinds {
 
 kinds!(
     // sources
-    Price, Vix, Constant, Calendar, Position, Symbol,
+    Price,
+    Vix,
+    Constant,
+    Calendar,
+    Position,
+    Symbol,
     // indicators
-    Sma, Ema, Wma, Rsi, Atr, Macd, Bollinger, Donchian, Highest, Lowest, Roc, Zscore, Stdev,
+    Sma,
+    Ema,
+    Wma,
+    Rsi,
+    Atr,
+    Macd,
+    Bollinger,
+    Donchian,
+    Highest,
+    Lowest,
+    Roc,
+    Zscore,
+    Stdev,
     VolumeRatio,
     // math
-    Add, Sub, Mul, Div, Abs, Neg, Min, Max, Clamp, MapRange, Round,
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Abs,
+    Neg,
+    Min,
+    Max,
+    Clamp,
+    MapRange,
+    Round,
     // compare
-    Gt, Lt, Ge, Le, Between, CrossAbove, CrossBelow, Changed,
+    Gt,
+    Lt,
+    Ge,
+    Le,
+    Between,
+    CrossAbove,
+    CrossBelow,
+    Changed,
     // logic and timing
-    And, Or, Not, Xor, Latch, Delay, BarsSince, CountTrue, Edge, Cooldown, HoldFor, Pulse,
+    And,
+    Or,
+    Not,
+    Xor,
+    Latch,
+    Delay,
+    BarsSince,
+    CountTrue,
+    Edge,
+    Cooldown,
+    HoldFor,
+    Pulse,
     // judgment
     Prompt,
     // actions and output
-    Buy, Sell, Hold, TargetWeight, Priority, Sizing, Output,
+    Buy,
+    Sell,
+    Hold,
+    TargetWeight,
+    Priority,
+    Sizing,
+    Output,
 );
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -324,7 +375,14 @@ impl NodeKind {
         let mut params = params;
         if rated {
             params.push(choice("rate", "Rate", &RATES));
-            params.push(num("every", "Every N bars", 1.0, MAX_PERIOD as f64, 1.0, 5.0));
+            params.push(num(
+                "every",
+                "Every N bars",
+                1.0,
+                MAX_PERIOD as f64,
+                1.0,
+                5.0,
+            ));
         }
         NodeSpec {
             kind: self,
@@ -412,7 +470,11 @@ impl BlendNode {
                     label: format!("{} {k}", var.label),
                     ty: var.ty,
                     required: var.prefix == "in" && self.kind != NodeKind::Priority,
-                    default: if var.ty == Bool { String::new() } else { "none".into() },
+                    default: if var.ty == Bool {
+                        String::new()
+                    } else {
+                        "none".into()
+                    },
                 });
             }
         }
@@ -432,8 +494,17 @@ impl BlendNode {
         let p = |n: &str| fmt_num(self.num(n));
         let base = self.kind.spec().label;
         match self.kind {
-            K::Sma | K::Ema | K::Wma | K::Rsi | K::Atr | K::Highest | K::Lowest | K::Zscore
-            | K::Stdev | K::VolumeRatio | K::Donchian => format!("{base}({})", p("period")),
+            K::Sma
+            | K::Ema
+            | K::Wma
+            | K::Rsi
+            | K::Atr
+            | K::Highest
+            | K::Lowest
+            | K::Zscore
+            | K::Stdev
+            | K::VolumeRatio
+            | K::Donchian => format!("{base}({})", p("period")),
             K::Roc => format!("{}-bar return %", p("period")),
             K::Bollinger => format!("Bollinger({}, {})", p("period"), p("k")),
             K::Macd => format!("MACD({}, {}, {})", p("fast"), p("slow"), p("signal")),
@@ -546,7 +617,11 @@ impl BlendGraph {
             at(None, None, format!("a blend has at most {MAX_WIRES} wires"));
         }
         if self.frames.len() > MAX_FRAMES {
-            at(None, None, format!("a blend has at most {MAX_FRAMES} frames"));
+            at(
+                None,
+                None,
+                format!("a blend has at most {MAX_FRAMES} frames"),
+            );
         }
         for f in &self.frames {
             if f.title.chars().count() > MAX_TEXT
@@ -570,7 +645,11 @@ impl BlendGraph {
             let spec = n.kind.spec();
             for (name, v) in &n.params {
                 let Some(ps) = spec.params.iter().find(|p| &p.name == name) else {
-                    at(Some(&n.id), None, format!("{}: no parameter `{name}`", n.label()));
+                    at(
+                        Some(&n.id),
+                        None,
+                        format!("{}: no parameter `{name}`", n.label()),
+                    );
                     continue;
                 };
                 let bad = match (&ps.kind, v) {
@@ -611,11 +690,19 @@ impl BlendGraph {
             .filter(|n| n.kind == NodeKind::Output)
             .collect();
         match outputs.len() {
-            0 => at(None, None, "add an Output node: it is the blend's decision".into()),
+            0 => at(
+                None,
+                None,
+                "add an Output node: it is the blend's decision".into(),
+            ),
             1 => {}
             _ => {
                 for o in &outputs[1..] {
-                    at(Some(&o.id), None, "a blend has exactly one Output node".into());
+                    at(
+                        Some(&o.id),
+                        None,
+                        "a blend has exactly one Output node".into(),
+                    );
                 }
             }
         }
@@ -633,11 +720,19 @@ impl BlendGraph {
             };
             let (fnode, tnode) = (&self.nodes[f], &self.nodes[t]);
             let Some(_) = fnode.outputs().into_iter().find(|p| p.name == w.out) else {
-                at(Some(&w.from), Some(k), format!("{} has no output `{}`", fnode.label(), w.out));
+                at(
+                    Some(&w.from),
+                    Some(k),
+                    format!("{} has no output `{}`", fnode.label(), w.out),
+                );
                 continue;
             };
             let Some(ip) = tnode.inputs().into_iter().find(|p| p.name == w.inp) else {
-                at(Some(&w.to), Some(k), format!("{} has no input `{}`", tnode.label(), w.inp));
+                at(
+                    Some(&w.to),
+                    Some(k),
+                    format!("{} has no input `{}`", tnode.label(), w.inp),
+                );
                 continue;
             };
             let ot = self.out_type(&w.from, &w.out);
@@ -702,9 +797,20 @@ impl BlendGraph {
             .filter_map(|w| {
                 let f = *idx.get(w.from.as_str())?;
                 let t = *idx.get(w.to.as_str())?;
-                let out = self.nodes[f].outputs().iter().position(|p| p.name == w.out)?;
-                let inp = self.nodes[t].inputs().iter().position(|p| p.name == w.inp)?;
-                Some(Edge { from: f, out, to: t, inp })
+                let out = self.nodes[f]
+                    .outputs()
+                    .iter()
+                    .position(|p| p.name == w.out)?;
+                let inp = self.nodes[t]
+                    .inputs()
+                    .iter()
+                    .position(|p| p.name == w.inp)?;
+                Some(Edge {
+                    from: f,
+                    out,
+                    to: t,
+                    inp,
+                })
             })
             .collect()
     }

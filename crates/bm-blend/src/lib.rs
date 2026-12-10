@@ -129,7 +129,11 @@ impl Blend {
         match issues.first() {
             None => Ok(()),
             Some(i) if issues.len() == 1 => Err(i.msg.clone()),
-            Some(i) => Err(format!("{} (and {} more problems)", i.msg, issues.len() - 1)),
+            Some(i) => Err(format!(
+                "{} (and {} more problems)",
+                i.msg,
+                issues.len() - 1
+            )),
         }
     }
 }
@@ -212,8 +216,16 @@ pub fn layout(g: &mut BlendGraph) {
         let mut keyed: Vec<(usize, Option<f64>)> = ks
             .iter()
             .map(|&k| {
-                let ups: Vec<f64> = edges.iter().filter(|e| e.to == k).map(|e| ys[e.from]).collect();
-                (k, (!ups.is_empty() && col > 0).then(|| ups.iter().sum::<f64>() / ups.len() as f64))
+                let ups: Vec<f64> = edges
+                    .iter()
+                    .filter(|e| e.to == k)
+                    .map(|e| ys[e.from])
+                    .collect();
+                (
+                    k,
+                    (!ups.is_empty() && col > 0)
+                        .then(|| ups.iter().sum::<f64>() / ups.len() as f64),
+                )
             })
             .collect();
         keyed.sort_by(|a, b| a.1.unwrap_or(f64::MAX).total_cmp(&b.1.unwrap_or(f64::MAX)));
@@ -221,17 +233,20 @@ pub fn layout(g: &mut BlendGraph) {
         for (k, want) in keyed {
             let at = want.map_or(y, |w| w.max(y)).round();
             ys[k] = at;
-            g.nodes[k].x = 40.0 + col as f64 * 250.0;
+            g.nodes[k].x = 40.0 + col as f64 * 230.0;
             g.nodes[k].y = at;
-            y = at + node_height(&g.nodes[k]) + 28.0;
+            y = at + node_height(&g.nodes[k]) + 22.0;
         }
     }
 }
 
-/// Matches the editor's node box: header, one row per port pair, one per parameter.
+/// Matches the editor's node box: header, one row per port pair, one per parameter shown
+/// (a source's `every` only with the every-N rate).
 pub fn node_height(n: &BlendNode) -> f64 {
     let ports = n.inputs().len().max(n.outputs().len());
-    let params = n.kind.spec().params.len();
+    let spec = n.kind.spec();
+    let hidden = usize::from(spec.rated && n.text("rate") != "every_n");
+    let params = spec.params.len() - hidden;
     let text = usize::from(n.kind == NodeKind::Prompt) * 2;
     28.0 + 20.0 * ports as f64 + 26.0 * (params + text) as f64 + 8.0
 }
@@ -275,12 +290,19 @@ pub fn render(b: &Blend) -> String {
                     num[&k],
                     n.text("text").trim().replace('\n', " ")
                 );
-                set.push(format!("assumed answer {}", n.text("assume").to_uppercase()));
+                set.push(format!(
+                    "assumed answer {}",
+                    n.text("assume").to_uppercase()
+                ));
             }
             NodeKind::Symbol => set.push(format!("symbols {}", n.text("symbols"))),
             NodeKind::Latch => set.push(format!("{} wins", n.text("wins"))),
             NodeKind::Edge => set.push(n.text("mode")),
-            NodeKind::Clamp => set.push(format!("{}..{}", fmt_num(n.num("lo")), fmt_num(n.num("hi")))),
+            NodeKind::Clamp => set.push(format!(
+                "{}..{}",
+                fmt_num(n.num("lo")),
+                fmt_num(n.num("hi"))
+            )),
             NodeKind::MapRange => set.push(format!(
                 "{}..{} -> {}..{}",
                 fmt_num(n.num("in_lo")),
@@ -294,7 +316,9 @@ pub fn render(b: &Blend) -> String {
                 fmt_num(n.num("period")),
                 fmt_num(n.num("cap"))
             )),
-            NodeKind::Buy | NodeKind::Sell | NodeKind::Hold if !n.text("note").trim().is_empty() => {
+            NodeKind::Buy | NodeKind::Sell | NodeKind::Hold
+                if !n.text("note").trim().is_empty() =>
+            {
                 set.push(format!("note: {}", n.text("note").trim()))
             }
             _ => {}

@@ -261,7 +261,10 @@ fn types_inputs_outputs_and_limits_are_checked() {
 
     // Two wires into one input; unknown ports; bad params.
     let mut g = with_output(
-        vec![node("price", K::Price), node("sma", K::Sma).with("period", 0.0)],
+        vec![
+            node("price", K::Price),
+            node("sma", K::Sma).with("period", 0.0),
+        ],
         &[
             ("price.close", "sma.in"),
             ("price.open", "sma.in"),
@@ -295,7 +298,10 @@ fn types_inputs_outputs_and_limits_are_checked() {
         .map(|k| node(&format!("c{k}"), K::Constant))
         .collect();
     let g = with_output(many, &[]);
-    assert!(g.issues().iter().any(|i| i.msg.contains("at most 300 nodes")));
+    assert!(g
+        .issues()
+        .iter()
+        .any(|i| i.msg.contains("at most 300 nodes")));
     let mut g = with_output(vec![node("c", K::Constant), node("n", K::Neg)], &[]);
     g.wires = (0..=MAX_WIRES)
         .map(|_| BlendWire {
@@ -305,7 +311,10 @@ fn types_inputs_outputs_and_limits_are_checked() {
             inp: "a".into(),
         })
         .collect();
-    assert!(g.issues().iter().any(|i| i.msg.contains("at most 600 wires")));
+    assert!(g
+        .issues()
+        .iter()
+        .any(|i| i.msg.contains("at most 600 wires")));
 
     // Blend-level validation reports the graph's first problem.
     let mut b = template("trend-guard");
@@ -329,7 +338,9 @@ fn a_rated_source_updates_on_its_rate_and_holds_between() {
             node("d", K::Price),
             node("w", K::Price).with("rate", "weekly"),
             node("m", K::Price).with("rate", "monthly"),
-            node("e", K::Price).with("rate", "every_n").with("every", 3.0),
+            node("e", K::Price)
+                .with("rate", "every_n")
+                .with("every", 3.0),
         ],
         &[],
     );
@@ -530,7 +541,10 @@ fn kitchen_sink() -> BlendGraph {
                 wires.push((src.into(), format!("{id}.{}", p.name)));
             }
         }
-        if n.outputs().first().is_some_and(|o| o.ty == PortType::Signal) {
+        if n.outputs()
+            .first()
+            .is_some_and(|o| o.ty == PortType::Signal)
+        {
             sigs.push(id.clone());
         }
         nodes.push(n);

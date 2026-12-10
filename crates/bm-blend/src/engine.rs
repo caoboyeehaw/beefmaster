@@ -650,7 +650,11 @@ impl Engine {
                     o[0] = Val::N(u);
                     o[1] = Val::N(m);
                     o[2] = Val::N(l);
-                    o[3] = Val::N(if u > l { fin((x0() - l) / (u - l)) } else { f64::NAN });
+                    o[3] = Val::N(if u > l {
+                        fin((x0() - l) / (u - l))
+                    } else {
+                        f64::NAN
+                    });
                 }
             }
             K::Donchian => {
@@ -661,8 +665,16 @@ impl Engine {
                 o[1] = n(l);
                 o[2] = n(u.zip(l).map(|(u, l)| (u + l) / 2.0));
             }
-            K::Highest => o[0] = n(self.win(inp(0), per(0)).and_then(|w| ind::highest(w, w.len()))),
-            K::Lowest => o[0] = n(self.win(inp(0), per(0)).and_then(|w| ind::lowest(w, w.len()))),
+            K::Highest => {
+                o[0] = n(self
+                    .win(inp(0), per(0))
+                    .and_then(|w| ind::highest(w, w.len())))
+            }
+            K::Lowest => {
+                o[0] = n(self
+                    .win(inp(0), per(0))
+                    .and_then(|w| ind::lowest(w, w.len())))
+            }
             K::Roc => {
                 o[0] = n(self.win(inp(0), per(0) + 1).and_then(|w| {
                     let (base, last) = (w[0], w[w.len() - 1]);
@@ -682,7 +694,11 @@ impl Engine {
                     (sd > 0.0).then(|| (w[w.len() - 1] - m) / sd)
                 }))
             }
-            K::Stdev => o[0] = n(self.win(inp(0), per(0)).and_then(|w| ind::stdev_pop(w, w.len()))),
+            K::Stdev => {
+                o[0] = n(self
+                    .win(inp(0), per(0))
+                    .and_then(|w| ind::stdev_pop(w, w.len())))
+            }
             K::VolumeRatio => {
                 o[0] = n(self.win(inp(0), per(0)).and_then(|w| {
                     let m = ind::sma(w, w.len())?;
@@ -710,7 +726,11 @@ impl Engine {
             }
             K::Clamp => {
                 let x = x0();
-                o[0] = Val::N(if x.is_finite() { x.max(p[0]).min(p[1]) } else { f64::NAN });
+                o[0] = Val::N(if x.is_finite() {
+                    x.max(p[0]).min(p[1])
+                } else {
+                    f64::NAN
+                });
             }
             K::MapRange => {
                 let x = x0();
@@ -839,7 +859,14 @@ impl Engine {
             }
             K::Sell | K::Hold => {
                 o[0] = if self.boo(inp(0), t) {
-                    sig(if nd.kind == K::Sell { Act::Sell } else { Act::Hold }, 0.0)
+                    sig(
+                        if nd.kind == K::Sell {
+                            Act::Sell
+                        } else {
+                            Act::Hold
+                        },
+                        0.0,
+                    )
                 } else {
                     Val::S(NOSIG)
                 };
@@ -871,10 +898,13 @@ impl Engine {
                     match self.win(inp(1), per(1) + 1) {
                         Some(w) => {
                             let r = ind::returns(w);
-                            let vol = ind::stdev_pop(&r, r.len()).unwrap_or(0.0)
-                                * 252f64.sqrt()
-                                * 100.0;
-                            let scale = if vol > 0.0 { (p[0] / vol).min(p[2]) } else { p[2] };
+                            let vol =
+                                ind::stdev_pop(&r, r.len()).unwrap_or(0.0) * 252f64.sqrt() * 100.0;
+                            let scale = if vol > 0.0 {
+                                (p[0] / vol).min(p[2])
+                            } else {
+                                p[2]
+                            };
                             Sig {
                                 w: (s.w * scale).clamp(0.0, 1.0),
                                 ..s
@@ -955,7 +985,9 @@ impl Engine {
                 Some(Val::N(x)) => fmt_num(x),
                 Some(Val::B(b)) => if b { "yes" } else { "no" }.into(),
                 Some(Val::S(s)) => sig_text(&s, self.split),
-                Some(Val::T(Some(k))) => format!("\"{}\"", short(&g.nodes[k as usize].text("text"), 60)),
+                Some(Val::T(Some(k))) => {
+                    format!("\"{}\"", short(&g.nodes[k as usize].text("text"), 60))
+                }
                 Some(Val::T(None)) | None => "-".into(),
             }
         };
@@ -993,12 +1025,17 @@ impl Engine {
                         fmt_num(nd.p[1]),
                         show(out0)
                     )),
-                    K::And | K::Or | K::Xor | K::Not | K::Latch | K::Changed | K::Edge
-                    | K::Cooldown | K::HoldFor | K::Pulse | K::Symbol => Some(format!(
-                        "{}: {}",
-                        node.label(),
-                        show(out0)
-                    )),
+                    K::And
+                    | K::Or
+                    | K::Xor
+                    | K::Not
+                    | K::Latch
+                    | K::Changed
+                    | K::Edge
+                    | K::Cooldown
+                    | K::HoldFor
+                    | K::Pulse
+                    | K::Symbol => Some(format!("{}: {}", node.label(), show(out0))),
                     K::Prompt => Some(format!(
                         "PROMPT {}: gate {}",
                         node.label(),
@@ -1030,7 +1067,8 @@ impl Engine {
                 for (q, &c) in nd.outs.iter().enumerate() {
                     let key = format!("{}.{}", node.id, node.outputs()[q].name);
                     let col = &self.cols[c];
-                    tr.values.insert(key.clone(), port_value(col.at(t), g, self.split));
+                    tr.values
+                        .insert(key.clone(), port_value(col.at(t), g, self.split));
                     let from = (t + 1).saturating_sub(SPARK);
                     let spark: Vec<Option<f64>> = (from..=t)
                         .map(|q| match col.at(q) {
