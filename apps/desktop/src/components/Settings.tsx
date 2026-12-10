@@ -5,8 +5,9 @@ import type { HelperSettings } from "../lib/types";
 import { HelperSprite } from "./Helper";
 import { type Accent, DEFAULTS, type Settings as S, resetSettings, setSetting, settings } from "../lib/settings";
 import { TABS, accounts } from "../lib/store";
+import { SOUND_LABELS, SOUND_NAMES, type SoundName, play } from "../lib/sound";
 
-const SECTIONS = ["Appearance", "Trading", "Data", "Helper", "About"] as const;
+const SECTIONS = ["Appearance", "Trading", "Data", "Sound", "Helper", "About"] as const;
 type Section = (typeof SECTIONS)[number];
 
 const ACCENTS: [Accent, string, string][] = [
@@ -103,6 +104,9 @@ export function Settings(props: { onClose: () => void }) {
               <span class="dim small">Yahoo</span>
             </Row>
           </Show>
+          <Show when={section() === "Sound"}>
+            <SoundSection />
+          </Show>
           <Show when={section() === "Helper"}>
             <HelperSection />
           </Show>
@@ -168,6 +172,37 @@ function HelperSection() {
         )}
       </Show>
       <Show when={msg()}><p class="dim small" data-testid="set-helper-msg">{msg()}</p></Show>
+    </>
+  );
+}
+
+/** UI sound levels (lib/sound.ts). Each level multiplies the master volume. */
+function SoundSection() {
+  const s = settings;
+  const Level = (p: { title: string; hint: string; k: "soundVolume" | "soundHover" | "soundUi" | "soundAlerts"; sample: SoundName }) => (
+    <Row title={p.title} hint={p.hint}>
+      <span class="row vol">
+        <input type="range" min={0} max={100} step={1} value={Math.round(s()[p.k] * 100)} data-testid={`set-${p.k}`}
+          onInput={(e) => setSetting(p.k, Number(e.currentTarget.value) / 100)} onChange={() => play(p.sample)} />
+        <span class="dim small">{Math.round(s()[p.k] * 100)}%</span>
+      </span>
+    </Row>
+  );
+  return (
+    <>
+      <Row title="Mute" hint="Silences every UI sound.">
+        <input type="checkbox" data-testid="set-sound-mute" checked={s().soundMute} onChange={(e) => setSetting("soundMute", e.currentTarget.checked)} />
+      </Row>
+      <Level title="Master volume" hint="All sounds. Default 35%." k="soundVolume" sample="click" />
+      <Level title="Hover" hint="The soft tick over buttons, tabs and cards." k="soundHover" sample="hover" />
+      <Level title="Interface" hint="Clicks, tabs, toggles, popups." k="soundUi" sample="click" />
+      <Level title="Alerts" hint="Order filled or rejected, saves, chat replies." k="soundAlerts" sample="notify" />
+      <Row title="Preview" hint="Swap any of these for your own MP3 in System > Sounds.">
+        <span class="sound-previews" data-testid="set-sound-previews">
+          <For each={[...SOUND_NAMES]}>{(n) => <button class="btn mini" title={SOUND_LABELS[n]} data-testid={`set-sound-play-${n}`} onClick={() => play(n)}>{n}</button>}</For>
+        </span>
+      </Row>
+      <Show when={s().soundMute}><p class="dim small">Muted: previews are silent too.</p></Show>
     </>
   );
 }

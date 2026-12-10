@@ -188,6 +188,14 @@ const tabs = {
   system: async () => {
     await must(T("connections-web"));
     await must(T("connections") + " .conn-item");
+    // Sounds: every named sound with its drop-in file name and the folder.
+    await must(T("sounds-table") + " " + T("sound-notify"));
+    const rows = await page.locator(T("sounds-table") + " tbody tr").count();
+    if (rows !== 9) fail(`system: expected 9 sounds, got ${rows}`);
+    await page.locator(T("sounds-panel")).scrollIntoViewIfNeeded();
+    await page.locator(T("sounds-panel")).screenshot({ path: `${OUT}/system-sounds.png` });
+    await page.click(T("sound-play-success"));
+    await page.locator(T("connections")).scrollIntoViewIfNeeded();
     await page.waitForTimeout(800);
   },
   blend: async () => {
@@ -640,6 +648,12 @@ await setTheme([]);
 await page.waitForTimeout(300);
 await shot("settings");
 console.log("captured settings");
+await page.click(T("settings-sound"));
+await must(T("set-soundVolume"));
+await page.click(T("set-sound-play-notify"));
+await shot("settings-sound");
+console.log("captured settings-sound");
+await page.click(T("settings-appearance"));
 await page.click(T("set-theme-light"));
 await page.click(T("settings-close"));
 for (const name of ["news", "monitor", "trade", "analyze", "watchlist", "charts", "agents", "lab", "profiles", "research", "blend", "code", "system"]) {
