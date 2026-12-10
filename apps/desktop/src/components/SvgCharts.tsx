@@ -1,5 +1,5 @@
 // Hand-rolled SVG charts: equity curves and the option risk profile. Flat, no deps.
-import { For, Show, createMemo } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 import { dateStr, num, usd } from "../lib/fmt";
 import type { RiskProfile } from "../lib/types";
 
@@ -37,8 +37,21 @@ function Axes(p: { x: (v: number) => number; y: (v: number) => number; yt: numbe
 
 export interface Band { xs: number[]; lo: number[]; hi: number[]; color: string; opacity?: number }
 
-/** Equity vs benchmark. xs are unix seconds unless `xfmt` says otherwise; `bands` are shaded ranges. */
-export function LineChart(props: { series: Series[]; bands?: Band[]; testid?: string; yfmt?: (v: number) => string; xfmt?: (v: number) => string }) {
+/** A stretch of the first series to trace (e.g. a trade from entry to exit). */
+export interface Span { from: number; to: number; label?: string }
+
+/** Index of the x in sorted `xs` nearest to `v`. */
+function nearest(xs: number[], v: number) {
+  let lo = 0, hi = xs.length - 1;
+  while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (xs[mid] < v) lo = mid; else hi = mid; }
+  return Math.abs(xs[hi] - v) < Math.abs(xs[lo] - v) ? hi : lo;
+}
+
+/** Equity vs benchmark. xs are unix seconds unless `xfmt` says otherwise; `bands` are shaded ranges.
+ *  Hovering shows a dot on every line at the cursor with their values; `span` traces a stretch of
+ *  the first series with a dot running from its start to its end. Dots are HTML over the SVG so
+ *  they stay round although the SVG stretches. */
+export function LineChart(props: { series: Series[]; bands?: Band[]; testid?: string; yfmt?: (v: number) => string; xfmt?: (v: number) => string; span?: Span | null }) {
   const g = createMemo(() => {
     const bands = props.bands ?? [];
     const xs = [...props.series.flatMap((s) => s.xs), ...bands.flatMap((b) => b.xs)];
@@ -50,26 +63,96 @@ export function LineChart(props: { series: Series[]; bands?: Band[]; testid?: st
     y0 -= pad; y1 += pad;
     const x = (v: number) => M.l + ((v - x0) / (x1 - x0 || 1)) * (W - M.l - M.r);
     const y = (v: number) => H - M.b - ((v - y0) / (y1 - y0)) * (H - M.t - M.b);
+    const inv = (px: number) => x0 + ((px - M.l) / (W - M.l - M.r)) * (x1 - x0);
     const xf = props.xfmt ?? ((v: number) => dateStr(v).slice(0, 7));
     const xt = Array.from({ length: 5 }, (_, i) => { const v = x0 + ((x1 - x0) * i) / 4; return { v, label: xf(v) }; });
-    return { x, y, yt: ticks(y0, y1), xt };
+    return { x, y, inv, yt: ticks(y0, y1), xt };
   });
+  const yf = (v: number) => (props.yfmt ?? ((n: number) => num(n, 0)))(v);
+  const tipX = (v: number) => (props.xfmt ? props.xfmt(v) : dateStr(v));
+  const at = (px: number, py: number) => ({ left: `${(px / W) * 100}%`, top: `${(py / H) * 100}%` });
+
+  // Cursor hover: the data x under the mouse, then each series' nearest point.
+  const [hover, setHover] = createSignal<number | null>(null);
+  const onMove = (e: MouseEvent) => {
+    const c = g(); if (!c) return;
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const px = ((e.clientX - r.left) / r.width) * W;
+    setHover(px < M.l || px > W - M.r ? null : c.inv(px));
+  };
+  const points = createMemo(() => {
+    const c = g(), h = hover();
+    if (!c || h == null) return [];
+    return props.series.filter((s) => s.xs.length).map((s) => {
+      const i = nearest(s.xs, h);
+      return { name: s.name, color: s.color, t: s.xs[i], v: s.ys[i], px: c.x(s.xs[i]), py: c.y(s.ys[i]) };
+    });
+  });
+
+  // Span: the traced stretch of the first series and a dot that runs along it.
+  const seg = createMemo(() => {
+    const s = props.series[0], sp = props.span;
+    if (!s?.xs.length || !sp) return null;
+    const a = nearest(s.xs, sp.from), b = Math.max(a, nearest(s.xs, sp.to));
+    return { s, a, b };
+  });
+  const [run, setRun] = createSignal(0);
+  createEffect(() => {
+    if (!seg()) return;
+    let raf = 0;
+    const start = performance.now();
+    const step = (t: number) => { setRun(Math.min(1, (t - start) / 900)); if (t - start < 900) raf = requestAnimationFrame(step); };
+    setRun(0);
+    raf = requestAnimationFrame(step);
+    onCleanup(() => cancelAnimationFrame(raf));
+  });
+  const mover = createMemo(() => {
+    const z = seg(), c = g();
+    if (!z || !c) return null;
+    const i = z.a + Math.round(run() * (z.b - z.a));
+    return { px: c.x(z.s.xs[i]), py: c.y(z.s.ys[i]) };
+  });
+
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} class="chart" data-testid={props.testid} preserveAspectRatio="none">
-      <Show when={g()}>
-        {(c) => (
-          <>
-            <Axes x={c().x} y={c().y} yt={c().yt} xt={c().xt} yfmt={props.yfmt ?? ((v) => num(v, 0))} />
-            <For each={props.bands ?? []}>
-              {(b) => <polygon fill={b.color} fill-opacity={b.opacity ?? 0.18} stroke="none" points={[...b.xs.map((v, i) => [v, b.hi[i]]), ...b.xs.map((_, i) => [b.xs[b.xs.length - 1 - i], b.lo[b.xs.length - 1 - i]])].map(([px, py]) => `${c().x(px).toFixed(1)},${c().y(py).toFixed(1)}`).join(" ")} />}
-            </For>
-            <For each={props.series}>
-              {(s) => <polyline fill="none" stroke={s.color} stroke-width="1.5" stroke-dasharray={s.dash} points={s.xs.map((v, i) => `${c().x(v).toFixed(1)},${c().y(s.ys[i]).toFixed(1)}`).join(" ")} />}
-            </For>
-          </>
-        )}
+    <div class="lc" onMouseMove={onMove} onMouseLeave={() => setHover(null)}>
+      <svg viewBox={`0 0 ${W} ${H}`} class="chart" data-testid={props.testid} preserveAspectRatio="none">
+        <Show when={g()}>
+          {(c) => (
+            <>
+              <Axes x={c().x} y={c().y} yt={c().yt} xt={c().xt} yfmt={props.yfmt ?? ((v) => num(v, 0))} />
+              <For each={props.bands ?? []}>
+                {(b) => <polygon fill={b.color} fill-opacity={b.opacity ?? 0.18} stroke="none" points={[...b.xs.map((v, i) => [v, b.hi[i]]), ...b.xs.map((_, i) => [b.xs[b.xs.length - 1 - i], b.lo[b.xs.length - 1 - i]])].map(([px, py]) => `${c().x(px).toFixed(1)},${c().y(py).toFixed(1)}`).join(" ")} />}
+              </For>
+              <For each={props.series}>
+                {(s) => <polyline fill="none" stroke={s.color} stroke-width="1.5" stroke-dasharray={s.dash} points={s.xs.map((v, i) => `${c().x(v).toFixed(1)},${c().y(s.ys[i]).toFixed(1)}`).join(" ")} />}
+              </For>
+              <Show when={seg()}>
+                {(z) => (
+                  <>
+                    <rect class="lc-span" x={c().x(z().s.xs[z().a])} width={Math.max(1, c().x(z().s.xs[z().b]) - c().x(z().s.xs[z().a]))} y={M.t} height={H - M.t - M.b} />
+                    <polyline fill="none" stroke="var(--gold)" stroke-width="3" points={z().s.xs.slice(z().a, z().b + 1).map((v, k) => `${c().x(v).toFixed(1)},${c().y(z().s.ys[z().a + k]).toFixed(1)}`).join(" ")} />
+                  </>
+                )}
+              </Show>
+              <Show when={points()[0]}>{(p) => <line class="lc-guide" x1={p().px} x2={p().px} y1={M.t} y2={H - M.b} />}</Show>
+            </>
+          )}
+        </Show>
+      </svg>
+      <Show when={seg() && g()}>
+        <i class="lc-dot lc-entry" style={at(g()!.x(seg()!.s.xs[seg()!.a]), g()!.y(seg()!.s.ys[seg()!.a]))} data-tip="entry" />
+        <i class="lc-dot lc-exit" style={at(g()!.x(seg()!.s.xs[seg()!.b]), g()!.y(seg()!.s.ys[seg()!.b]))} data-tip="exit" />
       </Show>
-    </svg>
+      <Show when={mover()}>{(m) => <i class="lc-dot lc-mover" data-testid={props.testid ? `${props.testid}-mover` : undefined} style={at(m().px, m().py)} />}</Show>
+      <For each={points()}>{(p) => <i class="lc-dot" style={{ ...at(p.px, p.py), background: p.color }} />}</For>
+      <Show when={points().length}>
+        <div class="lc-tip" data-testid={props.testid ? `${props.testid}-tip` : undefined}
+          style={points()[0].px > W * 0.6 ? { right: `${(1 - points()[0].px / W) * 100 + 1}%` } : { left: `${(points()[0].px / W) * 100 + 1}%` }}>
+          <b>{tipX(points()[0].t)}</b>
+          <For each={points()}>{(p) => <span><i style={{ background: p.color }} />{p.name}<em>{yf(p.v)}</em></span>}</For>
+        </div>
+      </Show>
+    </div>
   );
 }
 

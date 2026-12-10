@@ -1,7 +1,7 @@
 import { For, Show, createEffect, createMemo, createSignal, on, onMount } from "solid-js";
 import { Heat, StatTable } from "../components/BtParts";
 import type { HeatCell, StatRow } from "../components/BtParts";
-import { LineChart } from "../components/SvgCharts";
+import { LineChart, type Span } from "../components/SvgCharts";
 import { call } from "../lib/backend";
 import { saveRun } from "../lib/btHistory";
 import { dateStr, dayTs, num, pct, pnlClass, usd } from "../lib/fmt";
@@ -90,6 +90,7 @@ export function Backtest() {
     setBusy(false);
   };
 
+  const [span, setSpan] = createSignal<Span | null>(null);
   const series = () => {
     const r = result();
     if (!r) return [];
@@ -292,15 +293,21 @@ export function Backtest() {
 
         <Show when={view() === "Trades" && result()}>
           {(r) => (
-            <div class="scroll tall bt-trades">
+            <div class="bt-trades">
+              <LineChart series={series()} testid="trades-chart" yfmt={(v) => usd(v, 0)} span={span()} />
+              <div class="dim small">hover a trade to trace it on the equity curve, from entry (green) to exit (red)</div>
+              <div class="scroll tall">
               <table class="grid" data-testid="trades-table">
                 <thead><tr><th>Entry</th><th>Exit</th><th>Symbol</th><th>Type</th><th class="r" data-tip="Profit or loss over the capital the trade put at risk.">Return</th><th class="r">P/L</th></tr></thead>
                 <tbody>
                   <For each={r().trades} fallback={<tr><td colSpan={6} class="empty">no trades</td></tr>}>
-                    {(t) => <tr><td>{dateStr(t.entry_t)}</td><td>{t.open ? "open" : dateStr(t.exit_t)}</td><td>{t.symbol}</td><td>{t.label}</td><td class={`r ${pnlClass(t.ret)}`}>{pct(t.ret)}</td><td class={`r ${pnlClass(t.pnl)}`}>{usd(t.pnl)}</td></tr>}
+                    {(t) => <tr classList={{ hl: span()?.from === t.entry_t && span()?.label === t.symbol }}
+                      onMouseEnter={() => setSpan({ from: t.entry_t, to: t.open ? r().t[r().t.length - 1] : t.exit_t, label: t.symbol })}
+                      onMouseLeave={() => setSpan(null)}><td>{dateStr(t.entry_t)}</td><td>{t.open ? "open" : dateStr(t.exit_t)}</td><td>{t.symbol}</td><td>{t.label}</td><td class={`r ${pnlClass(t.ret)}`}>{pct(t.ret)}</td><td class={`r ${pnlClass(t.pnl)}`}>{usd(t.pnl)}</td></tr>}
                   </For>
                 </tbody>
               </table>
+              </div>
             </div>
           )}
         </Show>

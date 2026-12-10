@@ -354,6 +354,15 @@ const tabs = {
     await must(T("bt-vs-benchmark") + " tr");
     await page.waitForTimeout(300);
     await shot("backtest-summary");
+    // Hover: a dot on each line at the cursor and a value tip.
+    {
+      const box = await page.locator(T("equity-chart")).boundingBox();
+      await page.mouse.move(box.x + box.width * 0.55, box.y + box.height * 0.5);
+      await must(T("equity-chart-tip"));
+      await page.waitForTimeout(200);
+      await shot("backtest-hover");
+      await page.mouse.move(5, 500);
+    }
     await page.click(T("bt-view-charts"));
     await must(T("underwater-chart") + " polygon");
     await must(T("monthly-heat") + " td");
@@ -364,7 +373,12 @@ const tabs = {
     await shot("backtest-monthly");
     await page.click(T("bt-view-trades"));
     await must(T("trades-table") + " tbody tr");
+    // Hovering a trade traces it on the equity curve: a dot runs from entry to exit.
+    await page.locator(T("trades-table") + " tbody tr").first().hover();
+    await must(T("trades-chart-mover"));
+    await page.waitForTimeout(1000);
     await shot("backtest-trades");
+    await page.mouse.move(5, 500);
     await page.click(T("bt-view-robustness"));
     await page.selectOption(T("sweep-y-key"), "risk.stop_loss_pct");
     await page.click(T("run-sweep"));

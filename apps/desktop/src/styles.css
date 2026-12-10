@@ -865,3 +865,19 @@ button.chip { cursor: pointer; }
 .st-row b { font: 500 var(--fs-sm) var(--font-mono); color: var(--cream); }
 .st-row b.up { color: var(--green); }
 .st-row b.down { color: var(--red); }
+
+/* Line chart hover: guide line, round dots over the stretched SVG, value tip, traced span */
+.lc { position: relative; }
+.lc .lc-guide { stroke: var(--faint); stroke-width: 1; stroke-dasharray: 3 3; }
+.lc .lc-span { fill: var(--gold); fill-opacity: 0.08; }
+.lc-dot { position: absolute; width: 12px; height: 12px; margin: -6px 0 0 -6px; background: var(--cream); border: 2px solid var(--cream); pointer-events: none; clip-path: circle(50%); z-index: 1; }
+.lc-entry { background: var(--green); border-color: var(--ink); }
+.lc-exit { background: var(--red); border-color: var(--ink); }
+.lc-mover { background: var(--gold); border-color: var(--cream); width: 14px; height: 14px; margin: -7px 0 0 -7px; z-index: 2; }
+.lc-tip { position: absolute; top: 10px; pointer-events: none; background: var(--tip-bg); color: var(--tip-fg); border: 1px solid var(--tip-line); padding: 5px 8px; font-size: var(--fs-xs); display: flex; flex-direction: column; gap: 2px; min-width: 150px; z-index: 2; }
+.lc-tip span { display: flex; align-items: center; gap: 6px; }
+.lc-tip span i { width: 8px; height: 8px; flex: none; }
+.lc-tip em { margin-left: auto; font-style: normal; font-family: var(--font-mono); }
+.bt-trades tr.hl td { background: var(--panel-2); }
+.bt-trades tbody tr { cursor: default; }
+.bt-trades { display: flex; flex-direction: column; gap: 6px; min-height: 0; }
