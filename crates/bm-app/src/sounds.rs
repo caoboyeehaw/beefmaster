@@ -11,7 +11,7 @@ use ts_rs::TS;
 use crate::research::{base64, open_with_os};
 use crate::{arg, to_value, AppService};
 
-/// Every sound the UI plays. Keep in step with `lib/sound.ts` and `scripts/gen-sounds.py`.
+/// Every sound the UI plays. Keep in step with `lib/sound.ts` and `scripts/kenney-sounds.py`.
 pub const SOUND_NAMES: [&str; 9] = [
     "hover", "click", "tab", "toggle", "open", "close", "success", "error", "notify",
 ];

@@ -73,6 +73,9 @@ export function SoundsPanel() {
         )}
       </Show>
       <Show when={msg()}><p class="dim small" data-testid="sounds-msg">{msg()}</p></Show>
+      <p class="dim small" data-testid="sounds-credits">
+        Default sounds: "Interface Sounds" by Kenney (kenney.nl/assets/interface-sounds), CC0 public domain. Per-file credits in <code>sounds/CREDITS.md</code>.
+      </p>
     </section>
   );
 }

@@ -192,7 +192,7 @@ runs in a plain browser (dev, Playwright screenshots) against the real backend. 
 `.beefmaster/` (db, cache, agent sessions).
 
 UI sounds (`sounds.rs`, `lib/sound.ts`): defaults ship in `apps/desktop/public/sounds/*.mp3`
-(made by `scripts/gen-sounds.py`); an MP3 of the same name in `<home>/sounds/` replaces one (fixed
+(Kenney's CC0 "Interface Sounds", converted by `scripts/kenney-sounds.py`; see `CREDITS.md` there); an MP3 of the same name in `<home>/sounds/` replaces one (fixed
 name list, 1 MB cap). Commands: `sounds`, `sound_data` (custom bytes as base64), `sound_reset`
 (renames the custom file to `.bak`), `sounds_open_folder`. The UI decodes with Web Audio, so the
 CSP needs no `media-src`. Levels live in Settings > Sound; the files in System > Sounds.
