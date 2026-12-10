@@ -548,6 +548,8 @@ const tabs = {
     await must(T("research-agents") + " article");
     const n = await page.locator(T("research-agents") + " article").count();
     if (n !== 7) fail(`lab: expected 7 research agent cards, got ${n}`);
+    await must(T("ragent-team-research-2"));
+    await must(T("rctx-research-2-cap"));
     await page.waitForTimeout(500);
     await shot("lab-crew");
     // Library: needs at least one document (run a research round first, see README).
@@ -566,6 +568,11 @@ const tabs = {
       await page.locator(T("doc-sheet") + " .writeup").first().scrollIntoViewIfNeeded();
       await page.waitForTimeout(200);
       await shot("lab-document-writeup");
+      // Sources: data and method derived for every paper, plus the author's citations.
+      await must(T("doc-sources") + " li");
+      await page.locator(T("doc-sources")).scrollIntoViewIfNeeded();
+      await page.waitForTimeout(200);
+      await shot("lab-document-sources");
       // Save PDF goes through a Blob download, which must work under the Tauri CSP.
       const [dl] = await Promise.all([page.waitForEvent("download", { timeout: 15000 }), page.click(T("doc-save-pdf"))]);
       const path = await dl.path();

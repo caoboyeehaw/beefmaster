@@ -8,7 +8,6 @@ use ts_rs::TS;
 use crate::AppService;
 
 /// Context window of the research models (Claude's standard window).
-const RESEARCH_CONTEXT: u64 = 200_000;
 const MAX_CONTRIBUTIONS: usize = 40;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
@@ -173,7 +172,7 @@ impl AppService {
                     enabled: true,
                     status: format!("{:?}", a.status).to_lowercase(),
                     context_tokens: a.context_tokens,
-                    context_cap: bm_agents::CONTEXT_CAP,
+                    context_cap: a.context_cap,
                     tokens_label: "Tokens today".into(),
                     tokens: a.tokens_today,
                     stats,
@@ -258,7 +257,7 @@ impl AppService {
                     enabled: a.enabled,
                     status: a.status.clone(),
                     context_tokens: a.context_tokens,
-                    context_cap: RESEARCH_CONTEXT,
+                    context_cap: if a.context_cap > 0 { a.context_cap } else { bm_agents::RESEARCH_CONTEXT },
                     tokens_label: "Lifetime tokens".into(),
                     tokens: a.total_tokens,
                     stats,

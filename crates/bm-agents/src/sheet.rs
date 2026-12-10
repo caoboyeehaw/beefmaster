@@ -393,6 +393,28 @@ pub fn render_pdf(d: &ResearchDoc) -> Vec<u8> {
             }
         }
     }
+    if !d.sources.is_empty() {
+        l.heading("Sources");
+        l.y -= 2.0;
+        for (n, s) in d.sources.iter().enumerate() {
+            let mut text = format!("{}. {}", n + 1, s.title);
+            if !s.detail.is_empty() {
+                text.push_str(&format!(" - {}", s.detail));
+            }
+            if s.kind == "reference" {
+                text.push_str(" (cited by the author, not verified)");
+            }
+            if let Some(u) = &s.url {
+                text.push_str(&format!(" {u}"));
+            }
+            let lines = wrap(&text, 8.5, WIDTH - 6.0);
+            l.ensure(12.0 * lines.len() as f64);
+            for line in &lines {
+                l.y -= 12.0;
+                l.page.text(MARGIN + 2.0, l.y, 8.5, false, INK, line);
+            }
+        }
+    }
     l.finish()
 }
 

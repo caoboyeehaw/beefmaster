@@ -1,6 +1,7 @@
 import { For, Show, createSignal, onMount } from "solid-js";
 import { AgentEditor, type RolePreset } from "../components/AgentEditor";
 import { AgentSprite } from "../components/AgentSprite";
+import { ContextMeter } from "../components/ContextMeter";
 import { ask } from "../components/Confirm";
 import { Md, PostBody } from "../components/PostBody";
 import { HiveView } from "../hive/HiveView";
@@ -12,7 +13,7 @@ import { createPoll } from "../lib/poll";
 import { accounts, blends, chatWith, loadBlends, openBlend, openChat, poolLabel, refresh, scheduler, setAccountId } from "../lib/store";
 import type { AgentInfo, BlackboardPost, CycleReport, ResearchAgent, SchedulerStatus } from "../lib/types";
 
-const CONTEXT_CAP = 50_000;
+const CONTEXT_CAP = 50_000; // crew default (bm-agents CONTEXT_CAP)
 const DEFAULT_TOKEN_BUDGET = 400_000; // crew-wide daily budget (bm-agents DEFAULT_DAILY_BUDGET)
 
 const speciesName = (a: AgentInfo) => speciesOf(a.id, a.animal).name.toLowerCase();
@@ -103,8 +104,10 @@ export function Agents() {
                       <span class="who"><AgentSprite id={a.id} size={48} /><span><b>{a.name}{a.chair ? " · chair" : ""}</b><span class="dim">{speciesName(a)} · {a.role} · {a.model}</span></span></span>
                       <span class={`badge st-${a.status}`} data-tip="idle, thinking (in a turn), paused (budget used up) or error">{a.status}</span>
                     </div>
-                    <div class="meter-l"><span>Context</span><span>{compact(a.context_tokens)} / 50K</span></div>
-                    <div class="meter" data-testid={`ctx-${a.id}`} data-tip="The trading session's context; at 50K it is summarized and a fresh session starts"><i classList={{ hot: a.context_tokens > CONTEXT_CAP * 0.8 }} style={{ width: `${Math.min(100, (a.context_tokens / CONTEXT_CAP) * 100)}%` }} /></div>
+                    <ContextMeter id={a.id} name={a.name} tokens={a.context_tokens} cap={a.context_cap || CONTEXT_CAP}
+                      own={a.context_cap === CONTEXT_CAP ? 0 : a.context_cap} defaultCap={CONTEXT_CAP} summary testid={`ctx-${a.id}`}
+                      tip={`The trading session's context; at ${compact(a.context_cap || CONTEXT_CAP)} it is summarized and a fresh session starts`}
+                      onCap={(context_cap) => call("update_agent", { id: a.id, patch: { context_cap } })} onDone={() => void agents.reload()} />
                     <div class="meter-l"><span>Tokens today</span><span>{compact(a.tokens_today)} / {compact(budget)}</span></div>
                     <div class="meter" data-tip="Share of today's crew token budget this agent used"><i style={{ width: `${Math.min(100, (a.tokens_today / budget) * 100)}%` }} /></div>
                     <div class="dim agent-blend">rotations {a.rotations}

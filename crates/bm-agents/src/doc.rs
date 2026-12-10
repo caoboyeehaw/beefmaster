@@ -66,6 +66,83 @@ pub struct ResearchDoc {
     /// The lead's review note.
     pub review: Option<String>,
     pub synthetic_options: bool,
+    /// Where the paper's evidence comes from: the price data and the backtest (derived from the
+    /// fields above, so older papers get them too) plus works the author cited.
+    pub sources: Vec<DocSource>,
+}
+
+/// One source behind a paper.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(default)]
+#[ts(export)]
+pub struct DocSource {
+    /// `data`, `method` or `reference` (cited by the author from memory, not verified).
+    pub kind: String,
+    pub title: String,
+    pub detail: String,
+    pub url: Option<String>,
+}
+
+impl ResearchDoc {
+    /// The data and method sources the paper's own fields prove.
+    pub fn derived_sources(&self) -> Vec<DocSource> {
+        let mut out = Vec::new();
+        let mut syms: Vec<&str> = self.symbols.iter().map(String::as_str).collect();
+        if !self.benchmark_symbol.is_empty() && !syms.contains(&self.benchmark_symbol.as_str()) {
+            syms.push(&self.benchmark_symbol);
+        }
+        for s in syms {
+            let role = if s == self.benchmark_symbol && !self.symbols.iter().any(|x| x == s) {
+                "benchmark"
+            } else {
+                "traded"
+            };
+            out.push(DocSource {
+                kind: "data".into(),
+                title: format!("Yahoo Finance daily bars: {s}"),
+                detail: format!(
+                    "Daily price history for {s} ({role}), {} to {}, from the Yahoo Finance chart API.",
+                    self.start, self.end
+                ),
+                url: Some(format!("https://finance.yahoo.com/quote/{s}/history")),
+            });
+        }
+        let params = if self.params.is_empty() {
+            "default parameters".to_string()
+        } else {
+            self.params
+                .iter()
+                .map(|(k, v)| format!("{k}={v}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let split = self
+            .split_date
+            .as_deref()
+            .map(|d| format!(" In-sample / out-of-sample split at {d}."))
+            .unwrap_or_default();
+        out.push(DocSource {
+            kind: "method".into(),
+            title: format!("Beefmaster backtest: {}", self.strategy_name),
+            detail: format!(
+                "Strategy `{}` with {params}, simulated on the daily bars above against buy-and-hold {}.{split}",
+                self.strategy, self.benchmark_symbol
+            ),
+            url: None,
+        });
+        out
+    }
+
+    /// Replace the derived sources with fresh ones, keeping the author's references.
+    pub fn refresh_sources(&mut self) {
+        let refs: Vec<DocSource> = self
+            .sources
+            .drain(..)
+            .filter(|s| s.kind == "reference")
+            .collect();
+        self.sources = self.derived_sources();
+        self.sources.extend(refs);
+    }
 }
 
 /// One row of the Library list.
@@ -187,6 +264,9 @@ impl Library {
         if !valid_id(&doc.id) {
             return Err(format!("bad document id `{}`", doc.id));
         }
+        let mut doc = doc.clone();
+        doc.refresh_sources();
+        let doc = &doc;
         std::fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
         let json = serde_json::to_string_pretty(doc).map_err(|e| e.to_string())?;
         std::fs::write(self.dir.join(format!("{}.json", doc.id)), json)
@@ -201,7 +281,16 @@ impl Library {
         }
         let s = std::fs::read_to_string(self.dir.join(format!("{id}.json")))
             .map_err(|_| format!("no document `{id}`"))?;
-        serde_json::from_str(&s).map_err(|e| format!("document `{id}`: {e}"))
+        let doc: ResearchDoc =
+            serde_json::from_str(&s).map_err(|e| format!("document `{id}`: {e}"))?;
+        // A paper from before sources existed: add them, and rebuild its PDF to match.
+        if !doc.sources.iter().any(|s| s.kind == "data") {
+            self.save(&doc)?;
+            let mut doc = doc;
+            doc.refresh_sources();
+            return Ok(doc);
+        }
+        Ok(doc)
     }
 
     pub fn pdf_path(&self, id: &str) -> PathBuf {
@@ -229,5 +318,28 @@ impl Library {
             .collect();
         v.sort_by_key(|d| std::cmp::Reverse(d.created_at));
         v
+    }
+
+    /// Whether `url` is a source of some paper: a derived Yahoo history page, or a link an
+    /// author cited in a saved paper. The app opens only such urls from the Library.
+    pub fn cites(&self, url: &str) -> bool {
+        if let Some(sym) = url
+            .strip_prefix("https://finance.yahoo.com/quote/")
+            .and_then(|r| r.strip_suffix("/history"))
+        {
+            return !sym.is_empty()
+                && sym.len() <= 12
+                && sym
+                    .chars()
+                    .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || "^.-=".contains(c));
+        }
+        std::fs::read_dir(&self.dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+            .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+            .filter_map(|s| serde_json::from_str::<ResearchDoc>(&s).ok())
+            .any(|d| d.sources.iter().any(|s| s.url.as_deref() == Some(url)))
     }
 }

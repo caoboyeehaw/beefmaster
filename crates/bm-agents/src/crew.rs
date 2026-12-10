@@ -14,6 +14,22 @@ use crate::contract::{parse_reply, AgentReply, CONTRACT_PROMPT};
 use crate::runner::{CliRunner, Runner, TurnRequest};
 
 pub const CONTEXT_CAP: u64 = 50_000;
+/// Range a custom per-agent context limit may take (0 = the crew default).
+pub const CONTEXT_CAP_MIN: u64 = 10_000;
+pub const CONTEXT_CAP_MAX: u64 = 1_000_000;
+
+/// Check a custom context limit: 0 (default) or within `CONTEXT_CAP_MIN..=CONTEXT_CAP_MAX`.
+pub fn valid_context_cap(t: u64) -> Result<u64, String> {
+    if t == 0 || (CONTEXT_CAP_MIN..=CONTEXT_CAP_MAX).contains(&t) {
+        Ok(t)
+    } else {
+        Err(format!(
+            "context limit must be between {}K and {}K tokens (or 0 for the default)",
+            CONTEXT_CAP_MIN / 1000,
+            CONTEXT_CAP_MAX / 1000
+        ))
+    }
+}
 pub const DEFAULT_DAILY_BUDGET: u64 = 400_000;
 const BOARD_WINDOW: usize = 20;
 const MAX_BACKTESTS_PER_AGENT: usize = 3;
@@ -50,6 +66,8 @@ pub struct AgentSpec {
     pub chair: bool,
     /// Blend id the agent follows; empty = its own judgment.
     pub blend: String,
+    /// Context limit in tokens; 0 = the crew default (`CONTEXT_CAP`).
+    pub context_cap: u64,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -76,6 +94,8 @@ pub struct RosterPatch {
     pub chair: Option<bool>,
     /// Blend id to follow; empty string = none.
     pub blend: Option<String>,
+    /// Context limit in tokens; 0 = the crew default.
+    pub context_cap: Option<u64>,
 }
 
 /// Role presets for new agents: (role, focus).
@@ -102,6 +122,7 @@ fn default_roster() -> Roster {
                 colors: vec![],
                 chair: i == 4,
                 blend: String::new(),
+                context_cap: 0,
             })
             .collect(),
         ensemble_pool: "ensemble".into(),
@@ -267,6 +288,7 @@ impl Crew {
                     AgentStatus::Idle
                 },
                 context_tokens: st.context_tokens,
+                context_cap: Self::cap_of(s, self.context_cap),
                 tokens_today: self.tokens_today_of(st),
                 rotations: st.rotations,
                 last_message: st.last_message.clone(),
@@ -336,7 +358,40 @@ impl Crew {
         if let Some(c) = p.chair {
             s.chair = c;
         }
+        if let Some(t) = p.context_cap {
+            s.context_cap = valid_context_cap(t)?;
+        }
         Ok(())
+    }
+
+    /// The agent's own limit, or the crew default.
+    fn cap_of(s: &AgentSpec, default: u64) -> u64 {
+        if s.context_cap > 0 {
+            s.context_cap
+        } else {
+            default
+        }
+    }
+
+    /// Start the agent's trading session over. Its skill file is untouched and opens the next
+    /// session as always. `keep_summary`: first ask the agent for a short summary that seeds the
+    /// next session (one turn); otherwise forget the session and any carried summary.
+    pub fn reset_context(&mut self, id: &str, keep_summary: bool) -> Result<AgentInfo, String> {
+        let i = self.index(id)?;
+        let st = &mut self.states[i];
+        if keep_summary {
+            if st.session_id.is_some() {
+                let system = system_prompt(&self.roster.agents[i], self.roster.agents.len());
+                rotate(&*self.runner, &system, st);
+            }
+        } else {
+            st.session_id = None;
+            st.pending_summary = None;
+            st.context_tokens = 0;
+        }
+        st.context_tokens = 0;
+        self.save();
+        Ok(self.agents().swap_remove(i))
     }
 
     /// Add an agent. Name and pool are required; role and focus default to the first preset.
@@ -462,7 +517,16 @@ impl Crew {
                 }
                 handles.push((
                     i,
-                    sc.spawn(move || agent_turn(runner, &specs[i], size, st, prompt, cap)),
+                    sc.spawn(move || {
+                        agent_turn(
+                            runner,
+                            &specs[i],
+                            size,
+                            st,
+                            prompt,
+                            Self::cap_of(&specs[i], cap),
+                        )
+                    }),
                 ));
             }
             for (i, h) in handles {
