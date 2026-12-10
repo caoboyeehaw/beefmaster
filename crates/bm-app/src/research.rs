@@ -201,7 +201,7 @@ impl ResearchTools for ResearchApp<'_> {
 }
 
 /// Standard base64 (RFC 4648) so the UI can save the PDF without another dependency.
-fn base64(data: &[u8]) -> String {
+pub(crate) fn base64(data: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut s = String::with_capacity(data.len().div_ceil(3) * 4);
     for c in data.chunks(3) {
@@ -233,7 +233,8 @@ pub(crate) fn open_with_os(target: &std::ffi::OsStr) -> Result<(), String> {
     let is_url = target
         .to_str()
         .is_some_and(|s| s.starts_with("https://") || s.starts_with("http://"));
-    if !is_url && !std::path::Path::new(target).is_file() {
+    let path = std::path::Path::new(target);
+    if !is_url && !path.is_file() && !path.is_dir() {
         return Err(format!("{} does not exist", target.to_string_lossy()));
     }
     let mut cmd;

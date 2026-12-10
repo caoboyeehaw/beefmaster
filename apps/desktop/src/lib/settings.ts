@@ -24,6 +24,14 @@ export interface Settings {
   helper: boolean;
   /** News world map: importance heat map over the map (toggled from the map itself). */
   newsHeat: boolean;
+  /** UI sounds (lib/sound.ts): all off when muted. */
+  soundMute: boolean;
+  /** Master volume, 0..1. */
+  soundVolume: number;
+  /** Levels per group, 0..1, multiplied by the master volume. */
+  soundHover: number;
+  soundUi: number;
+  soundAlerts: number;
 }
 
 export const DEFAULTS: Settings = {
@@ -37,6 +45,11 @@ export const DEFAULTS: Settings = {
   refreshSecs: 5,
   helper: true,
   newsHeat: true,
+  soundMute: false,
+  soundVolume: 0.35,
+  soundHover: 0.4,
+  soundUi: 0.8,
+  soundAlerts: 0.9,
 };
 
 const KEY = "beefmaster.settings.v1";

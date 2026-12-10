@@ -17,6 +17,7 @@ mod market_map;
 pub mod profiles;
 mod research;
 mod roster;
+pub mod sounds;
 pub use limits::ActionLimits;
 pub mod surface;
 
@@ -117,6 +118,8 @@ impl AppService {
     /// App with a given crew (tests inject a fake runner).
     pub fn with_crew(home: &Path, crew: Crew) -> Result<Self, String> {
         std::fs::create_dir_all(home).map_err(|e| e.to_string())?;
+        // Drop-in folder for custom UI sounds (see `sounds`).
+        let _ = std::fs::create_dir_all(sounds::dir(home));
         let broker = PaperBroker::open(&home.join("beefmaster.db")).map_err(|e| e.to_string())?;
         let limits = limits::load(home);
         let mut crew = crew;
@@ -410,6 +413,7 @@ impl AppService {
             {
                 self.research_dispatch(c, a)
             }
+            c if c.starts_with("sound") => self.sounds_dispatch(c, a),
             "run_cycle" => self.run_cycle(),
             "run_solo" => {
                 let agent: String = match opt_arg(a, "agent")? {

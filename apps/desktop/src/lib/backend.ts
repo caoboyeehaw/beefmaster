@@ -17,6 +17,13 @@ export const backendKind = () => (inTauri() ? "tauri" : "http");
 const [online, setOnline] = createSignal<boolean | null>(null);
 export { online };
 
+/** Told about every finished command (lib/sound.ts plays order and chat sounds from it). */
+export type CallListener = (cmd: string, out: unknown, error?: Error) => void;
+export const callListeners: CallListener[] = [];
+const notify = (cmd: string, out: unknown, error?: Error) => {
+  for (const l of callListeners) try { l(cmd, out, error); } catch { /* a listener never breaks a call */ }
+};
+
 export async function call<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
   try {
     let out: T;
@@ -46,9 +53,12 @@ export async function call<T>(cmd: string, args: Record<string, unknown> = {}): 
       out = env.ok as T;
     }
     setOnline(true);
+    notify(cmd, out);
     return out;
   } catch (e) {
     if (e instanceof BackendOffline) setOnline(false);
-    throw e instanceof Error ? e : new Error(String(e));
+    const err = e instanceof Error ? e : new Error(String(e));
+    notify(cmd, undefined, err);
+    throw err;
   }
 }
