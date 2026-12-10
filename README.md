@@ -1,23 +1,32 @@
 # Beefmaster
 
-**A paper-trading and backtesting desk where five Claude Haiku agents research, backtest and
-trade together, and a deterministic risk engine has the final say.**
+**A paper-trading desk where Claude agents research, backtest and trade together, and a
+deterministic risk engine has the final say.**
 
 Thinkorswim-style desktop app (Tauri 2 + Rust + SolidJS), built with the same layout and flat UI
-rules as [Anthro²](https://github.com/caoboyeehaw/anthro-bit).
+rules as [Anthro²](https://github.com/caoboyeehaw/anthro-bit). Fifteen tabs: News, Monitor, Trade,
+Analyze, Watchlist, Charts, Backtest, Research, Blend, Agents, Lab, Profiles, Education, System
+and Code. A pixel office (the Hive) shows the agents at work, and Claude, a small helper in the
+corner, shows you around.
 
-> **Paper money only.** Six in-app paper accounts ($100,000 each: `agent-1`…`agent-5` and a shared
-> `ensemble`) trade against live Yahoo Finance quotes. There is no real-money order path in this
-> code. An optional parity mirror copies fills to an **Alpaca paper** account and can only talk to
-> Alpaca's paper host. **Not financial advice.**
+> **Paper money only.** In-app paper accounts and pools ($100,000 each) trade against live Yahoo
+> Finance quotes. There is no real-money order path in this code. An optional parity mirror copies
+> fills to an **Alpaca paper** account and can only talk to Alpaca's paper host. **Not financial
+> advice.**
 
-![Backtest: iron condor vs buy-and-hold SPY](docs/screenshots/backtest-iron_condor.png)
+![News: world map with the importance heat map](docs/screenshots/news.png)
 
-| Monitor | Analyze (chain, calculator, risk profile) | Agents (crew, blackboard, Hive) |
+| News (heat map off) | Monitor | Trade |
 |---|---|---|
-| ![](docs/screenshots/monitor.png) | ![](docs/screenshots/analyze.png) | ![](docs/screenshots/agents.png) |
-| **Trade** | **Charts** | **Research** |
-| ![](docs/screenshots/trade.png) | ![](docs/screenshots/charts.png) | ![](docs/screenshots/research.png) |
+| ![](docs/screenshots/news-heat-off.png) | ![](docs/screenshots/monitor.png) | ![](docs/screenshots/trade.png) |
+| **Analyze (chain, calculator, risk profile)** | **Watchlist (market map by sector and industry)** | **Charts** |
+| ![](docs/screenshots/analyze.png) | ![](docs/screenshots/watchlist.png) | ![](docs/screenshots/charts-indicators.png) |
+| **Backtest** | **Research** | **Blend (behavior trees)** |
+| ![](docs/screenshots/backtest-summary.png) | ![](docs/screenshots/research.png) | ![](docs/screenshots/blend.png) |
+| **Agents and the Hive** | **Lab (research crew)** | **Profiles** |
+| ![](docs/screenshots/agents.png) | ![](docs/screenshots/lab.png) | ![](docs/screenshots/profiles.png) |
+| **Education** | **System (connections, sounds)** | **Code** |
+| ![](docs/screenshots/education.png) | ![](docs/screenshots/system.png) | ![](docs/screenshots/code.png) |
 
 ### Features
 
@@ -31,11 +40,96 @@ Options calculator (BSM / American, Greeks per day, per vol point, per 1% rate):
 
 ![Options calculator](docs/screenshots/analyze-calculator.png)
 
+### News and the market map
+
+The **News** tab places headlines on a world map (zoom, pan, a World button, click a country for
+its stories). The **heat map**, on by default, blends every located story into a smooth glow
+weighted by importance and recency, with a low-to-high legend; switch it off for the plain map.
+
+The **Watchlist** tab draws a market map of 231 large US companies in 11 sectors and 54
+industries (tile area = market cap, color = today's move). Click a sector or industry header to
+zoom in. The sector list expands into its industries, or ranks every industry flat, next to your
+own watchlist.
+
+| Country view | Zoomed into a sector | Sectors expanded into industries |
+|---|---|---|
+| ![](docs/screenshots/news-country.png) | ![](docs/screenshots/watchlist-zoom-sector.png) | ![](docs/screenshots/watchlist-sectors-open.png) |
+
+### Backtesting
+
+Every catalog strategy (and every blend) backtests against buy-and-hold with commission and
+slippage. Risk controls: stop-loss, take-profit, trailing stop, fixed-fraction or vol-target
+sizing, rebalance frequency. Analytics: drawdown table, alpha/beta, capture ratios, VaR/CVaR, trade
+stats, monthly-returns heat grid and rolling Sharpe. Robustness: a parameter sweep heat map,
+walk-forward folds and Monte Carlo bands; Compare overlays several runs. Hover any chart for a dot
+on every line; hover a trade to trace it on the equity curve from entry to exit.
+
+| Hover: a dot on every line | Trades traced on the curve | Sweep, walk-forward, Monte Carlo |
+|---|---|---|
+| ![](docs/screenshots/backtest-hover.png) | ![](docs/screenshots/backtest-trades.png) | ![](docs/screenshots/backtest-robustness-top.png) |
+
+### Charts
+
+Candles, Heikin-Ashi, line or area, linear or log, compare symbols, 25 indicators computed in Rust
+(`bm-chart`: moving averages, Bollinger, Keltner, Ichimoku, RSI, MACD, stochastics, ATR, ADX, OBV,
+VWAP and more), drawing tools (trend lines, horizontals, Fibonacci, rectangles, notes), crosshair
+and zoom, and a stats panel.
+
+| Indicators | Drawings | Compare on a log scale |
+|---|---|---|
+| ![](docs/screenshots/charts-indicators.png) | ![](docs/screenshots/charts-drawings.png) | ![](docs/screenshots/charts-compare-log.png) |
+
+### Blend: behavior trees for the agents
+
+A **blend** is a tree the agents follow, walked per symbol on daily bars: **If** nodes test
+indicators (price, SMA, EMA, RSI, returns, highs and lows, ATR, VIX) with greater-than, less-than and
+cross conditions; **Prompt** nodes tell the agent what to weigh with its own judgment; **Action**
+nodes buy, sell or hold with a weight. The first action reached wins. Each node shows today's
+live check, and the whole blend backtests (a prompt branch follows its written path). Assign a
+blend to an agent and it gets the evaluated tree in every prompt.
+
+Pools can be **mixed**: give blends and catalog strategies a percentage of a pool, the agents
+trade the rest, and Rebalance moves each sleeve to its target through the same risk checks.
+
+| Blend editor | Pool mix |
+|---|---|
+| ![](docs/screenshots/blend-edit.png) | ![](docs/screenshots/pool-mix.png) |
+
+### The Hive and the helper
+
+The Agents tab shows the crew as 8-bit animals in an office: desks for traders, lab benches for
+researchers, a lounge, a library and a blackboard. Click or box-select, drag an animal onto a desk
+to give it a job, right-click to send the selection (an agent left idle on the floor heads back to
+the lounge after 10 s), double-click to chat. Each agent can be renamed and given an animal,
+colors, a role, a pool and a blend.
+
+**Claude**, the helper in the bottom-right corner, answers questions about the app, switches tabs,
+opens popups and walks over to point at things (Sonnet at medium effort by default, through your
+own `claude` login). Drop Claude onto an agent, or let it wander over now and then while the
+Agents tab is open: the two trade bubbles while the real conversation (two short exchanges on Haiku)
+lands in that agent's chat window. Nothing said in any chat places an order.
+
+| Agent editor | A helper visit | The visit in the agent's chat |
+|---|---|---|
+| ![](docs/screenshots/agent-editor.png) | ![](docs/screenshots/helper-visit.png) | ![](docs/screenshots/helper-visit-chat.png) |
+
+### Sound
+
+Subtle UI sounds for hover, clicks, tabs, toggles, popups, success, errors and chat replies, from
+Kenney's [Interface Sounds](https://kenney.nl/assets/interface-sounds) pack (CC0; credits in
+`apps/desktop/public/sounds/CREDITS.md`). Settings has mute, a master volume and levels for hover,
+interface and alerts. To swap a sound, drop an MP3 with the same name (`hover.mp3`, `click.mp3`,
+...) into `%LOCALAPPDATA%\Beefmaster\sounds` and press Rescan in **System > Sounds**.
+
+![Sound settings](docs/screenshots/settings-sound.png)
+
 ### Settings, light mode, fonts
 
 Settings (gear in the title bar, or Ctrl+,): dark / light / system theme, five accent colors,
 VS Code fonts or **ALPHAZEFA** (the squared interface font from *Ashes Unto Shadows*, SIL OFL 1.1),
-text size, order confirmation, default account, start tab and refresh interval. Saved locally.
+text size, order confirmation, default account, start tab, refresh interval, sound levels and the
+helper's model, effort and visits. Saved locally. The title bar also holds the **info scheduler**
+(how often each feed refreshes) and the **action limiter** (risk limits and what agents may do).
 The desktop window is frameless: the top bar is the title bar (drag to move, double-click to
 maximize).
 
@@ -72,12 +166,12 @@ dependency), so it works under the strict Tauri CSP and follows the dark/light t
 
 ### Connections
 
-The Monitor tab opens on a connection web: the app in the middle, then the paper broker, its
+The **System** tab opens on a connection web: the app in the middle, then the paper broker, its
 SQLite ledger, the optional Alpaca paper mirror, Yahoo market data, the trading and research
 agents, the scheduler, the Claude CLI and your Claude login (plan and expiry; never keys or email).
 Green is linked, gold has a caveat, dashed red is missing; click a node for the fix.
 
-![Connection web](docs/screenshots/monitor-light.png)
+![Connection web](docs/screenshots/system.png)
 
 ### Strategy lab
 
@@ -233,8 +327,11 @@ crates/bm-data      Yahoo client + cache
 crates/bm-options   pricing, Greeks, IV, risk profile
 crates/bm-risk      deterministic risk rules
 crates/bm-broker    paper broker + SQLite journal
-crates/bm-backtest  engine, metrics, strategy catalog
-crates/bm-agents    claude CLI adapter, 5-agent crew, research crew + PDF sheets, rotation, budget, blackboard
+crates/bm-backtest  engine, metrics, strategy catalog, analytics, sweeps, walk-forward, Monte Carlo
+crates/bm-chart     chart indicators and stats
+crates/bm-blend     behavior trees (blends): evaluate, render for prompts, backtest
+crates/bm-lab       walk-forward strategy lab (bm-lab binary)
+crates/bm-agents    claude CLI adapter, trading crew, chats and helper visits, research crew + PDF sheets, rotation, budget, blackboard
 crates/bm-alpaca    Venue trait, Alpaca paper adapter, parity mirror
 crates/bm-app       AppService (one JSON dispatch), scheduler, bm-server
 apps/desktop        Tauri shell (one `call` command) + SolidJS UI
