@@ -60,6 +60,8 @@ export interface OptionChain {
 export interface AgentInfo {
   id: string; name: string; role: string; model: string; status: AgentStatus;
   context_tokens: number; tokens_today: number; rotations: number; last_message: string;
+  /** Effective context limit in tokens (its own, else the crew default). */
+  context_cap: number;
   /** Pool (paper account id) its orders go to; several agents may share one. */
   focus: string; pool: string; animal: string; colors: string[]; chair: boolean;
   /** Blend id the agent follows; empty = its own judgment. */
@@ -134,12 +136,23 @@ export interface ResearchAgent {
   last_run_at: number | null; round_tokens: number;
   /** Context the model read on its latest turn; lifetime totals across rounds. */
   context_tokens: number; total_tokens: number; turns: number;
+  /** Own context limit in tokens; 0 = default (200K). */
+  context_cap: number;
+  /** 0 = works alone (its own paper); 1-9 = team that writes one paper together. */
+  team: number;
+  /** Role id on its team (see research_team_roles); "" = generalist. */
+  team_role: string;
 }
+export interface TeamRole { id: string; label: string; job: string }
+export interface PhaseSecs { phase: string; secs: number; took: number | null }
 export interface ResearchLogLine { at: number; agent: string; kind: string; text: string }
 export interface RoundStatus {
   running: boolean; goal: string; phase: string; started_at: number | null; finished_at: number | null;
   lines: ResearchLogLine[]; docs: string[]; error: string | null; tokens: number; token_budget: number;
+  /** Estimate bar: when the phase began, steps (turns + backtests) done of expected, expected secs per phase. */
+  phase_started_at: number | null; steps_done: number; steps_total: number; phase_secs: PhaseSecs[];
 }
+export interface DocSource { kind: "data" | "method" | "reference" | string; title: string; detail: string; url: string | null }
 export interface DocMetrics {
   total_return: number; cagr: number; vol: number; sharpe: number; sortino: number; max_drawdown: number;
   calmar: number; win_rate: number | null; profit_factor: number | null; exposure: number; trades: number;
@@ -157,7 +170,7 @@ export interface ResearchDoc {
   benchmark_symbol: string; start: string; end: string; metrics: DocMetrics; benchmark_metrics: DocMetrics;
   is_metrics: DocMetrics | null; oos_metrics: DocMetrics | null; split_date: string | null;
   t: number[]; equity: number[]; benchmark: number[]; writeup: string; caveats: string[];
-  review: string | null; synthetic_options: boolean;
+  review: string | null; synthetic_options: boolean; sources: DocSource[];
 }
 
 // bm-app agent profiles (mirrors ./bindings/AgentProfile, with u64/i64 as number)

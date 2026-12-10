@@ -81,7 +81,113 @@ pub struct ResearchAgent {
     /// Lifetime totals across every round.
     pub total_tokens: u64,
     pub turns: u64,
+    /// Context limit in tokens; 0 = `RESEARCH_CONTEXT`. Round turns always start fresh, so it
+    /// bounds the agent's chat session and scales its context meter.
+    pub context_cap: u64,
+    /// 0 = works alone (its own paper each round); 1-9 = a team that writes one paper together.
+    pub team: u32,
+    /// Role on its team (an id from `TEAM_ROLES`); empty = generalist. Ignored when alone.
+    pub team_role: String,
 }
+
+/// Highest team number.
+pub const MAX_TEAM: u32 = 9;
+
+/// Roles a team member can take: (id, label, what the role does in a round).
+pub const TEAM_ROLES: [(&str, &str, &str); 8] = [
+    (
+        "",
+        "Generalist",
+        "contribute wherever the hypothesis needs it",
+    ),
+    (
+        "lead-author",
+        "Lead author",
+        "own the paper: pick the strongest evidence from the whole team and write the findings",
+    ),
+    (
+        "technical",
+        "Technical analyst",
+        "test price-based signals: indicators, breakouts, moving averages, chart setups",
+    ),
+    (
+        "quant",
+        "Quant / backtester",
+        "design the tests: parameter variations, symbols and periods that make the evidence robust",
+    ),
+    (
+        "risk",
+        "Risk analyst",
+        "measure the downside: drawdowns, losing streaks, costs, and how sizing changes the result",
+    ),
+    (
+        "macro",
+        "Macro / regime analyst",
+        "test how the idea behaves across regimes: volatility, rates, bull and bear markets",
+    ),
+    (
+        "skeptic",
+        "Devil's advocate",
+        "try to break the idea: overfitting, lucky periods, a benchmark it fails to beat",
+    ),
+    (
+        "writer",
+        "Writer / editor",
+        "turn the team's evidence into a clear, honest paper with caveats",
+    ),
+];
+
+fn role_label(id: &str) -> &'static str {
+    TEAM_ROLES
+        .iter()
+        .find(|r| r.0 == id)
+        .map_or("Generalist", |r| r.1)
+}
+
+fn role_job(id: &str) -> &'static str {
+    TEAM_ROLES
+        .iter()
+        .find(|r| r.0 == id)
+        .map_or(TEAM_ROLES[0].2, |r| r.2)
+}
+
+/// Who works on one paper this round: a researcher alone, or a team.
+struct Unit<'a> {
+    members: Vec<&'a ResearchAgent>,
+    team: u32,
+}
+
+impl<'a> Unit<'a> {
+    /// Id the lead assigns to and findings are keyed by.
+    fn key(&self) -> String {
+        if self.team == 0 {
+            self.members[0].id.clone()
+        } else {
+            format!("team-{}", self.team)
+        }
+    }
+
+    fn label(&self) -> String {
+        if self.team == 0 {
+            self.members[0].name.clone()
+        } else {
+            let names: Vec<&str> = self.members.iter().map(|m| m.name.as_str()).collect();
+            format!("Team {} ({})", self.team, names.join(", "))
+        }
+    }
+
+    /// The member who writes the paper: the lead author, else the writer, else the first.
+    fn writer(&self) -> &'a ResearchAgent {
+        ["lead-author", "writer"]
+            .iter()
+            .find_map(|r| self.members.iter().find(|m| m.team_role == *r))
+            .copied()
+            .unwrap_or(self.members[0])
+    }
+}
+
+/// Default context limit of a research agent (the models' window).
+pub const RESEARCH_CONTEXT: u64 = 200_000;
 
 struct Spec {
     id: &'static str,
@@ -218,6 +324,40 @@ pub struct RoundStatus {
     pub error: Option<String>,
     pub tokens: u64,
     pub token_budget: u64,
+    /// When the current phase began (the estimate bar counts down from here).
+    #[ts(type = "number | null")]
+    pub phase_started_at: Option<i64>,
+    /// Turns and backtests finished, and the expected total (refined as the round learns more).
+    pub steps_done: u32,
+    pub steps_total: u32,
+    /// Expected seconds per phase, learned from past rounds (defaults before the first).
+    pub phase_secs: Vec<PhaseSecs>,
+}
+
+/// How long a phase is expected to take (`secs`) and, once over, how long it took (`took`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PhaseSecs {
+    pub phase: String,
+    pub secs: u64,
+    #[ts(type = "number | null")]
+    pub took: Option<u64>,
+}
+
+/// Phases in order, with the expected seconds before any round has been timed.
+const PHASES: [(&str, f64); 5] = [
+    ("plan", 45.0),
+    ("research", 75.0),
+    ("backtest", 20.0),
+    ("write", 75.0),
+    ("review", 45.0),
+];
+
+/// Seconds per phase from past rounds (exponential average), in `<dir>/round_timing.json`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Timing {
+    secs: std::collections::BTreeMap<String, f64>,
 }
 
 /// Fields the UI may change on an agent; anything `None` stays as is.
@@ -226,6 +366,12 @@ pub struct AgentPatch {
     pub enabled: Option<bool>,
     pub model: Option<String>,
     pub effort: Option<String>,
+    /// 0 = default.
+    pub context_cap: Option<u64>,
+    /// 0 = alone, 1-9 = team number.
+    pub team: Option<u32>,
+    /// An id from `TEAM_ROLES`.
+    pub team_role: Option<String>,
 }
 
 pub struct ResearchCrew {
@@ -274,6 +420,11 @@ impl ResearchCrew {
                 // Lifetime counters arrived after the first rounds: never show less than the last round.
                 a.total_tokens = s.total_tokens.max(s.round_tokens);
                 a.turns = s.turns;
+                a.context_cap = crate::crew::valid_context_cap(s.context_cap).unwrap_or(0);
+                a.team = if a.lead { 0 } else { s.team.min(MAX_TEAM) };
+                if TEAM_ROLES.iter().any(|r| r.0 == s.team_role) {
+                    a.team_role = s.team_role.clone();
+                }
             }
         }
         Self {
@@ -333,6 +484,17 @@ impl ResearchCrew {
                 return Err(format!("effort must be one of {}", EFFORTS.join(", ")));
             }
         }
+        if let Some(t) = p.context_cap {
+            crate::crew::valid_context_cap(t)?;
+        }
+        if p.team.is_some_and(|t| t > MAX_TEAM) {
+            return Err(format!("team must be 0 (alone) to {MAX_TEAM}"));
+        }
+        if let Some(r) = &p.team_role {
+            if !TEAM_ROLES.iter().any(|x| x.0 == r) {
+                return Err(format!("unknown team role `{r}`"));
+            }
+        }
         {
             let mut v = self.agents_lock();
             let a = v
@@ -351,6 +513,43 @@ impl ResearchCrew {
             if let Some(e) = p.effort {
                 a.effort = e;
             }
+            if let Some(t) = p.context_cap {
+                a.context_cap = t;
+            }
+            if let Some(t) = p.team {
+                if a.lead && t > 0 {
+                    return Err("the lead reviews every paper and cannot join a team".into());
+                }
+                a.team = t;
+            }
+            if let Some(r) = p.team_role {
+                a.team_role = r;
+            }
+            self.save(&v);
+        }
+        Ok(self.agents())
+    }
+
+    /// The agent's context limit (its own or the default).
+    pub fn context_cap(&self, id: &str) -> u64 {
+        self.agents_lock()
+            .iter()
+            .find(|a| a.id == id)
+            .map(|a| a.context_cap)
+            .filter(|c| *c > 0)
+            .unwrap_or(RESEARCH_CONTEXT)
+    }
+
+    /// Zero the agent's context meter. Round turns are stateless, so nothing else carries over;
+    /// its skill file and lifetime counters stay.
+    pub fn reset_context(&self, id: &str) -> Result<Vec<ResearchAgent>, String> {
+        {
+            let mut v = self.agents_lock();
+            let a = v
+                .iter_mut()
+                .find(|a| a.id == id)
+                .ok_or_else(|| format!("unknown research agent `{id}`"))?;
+            a.context_tokens = 0;
             self.save(&v);
         }
         Ok(self.agents())
@@ -374,8 +573,55 @@ impl ResearchCrew {
         }
     }
 
+    /// Enter a phase: the one ending records how long it took.
     fn set_phase(&self, p: &str) {
-        self.round_lock().phase = p.into();
+        let now = now_secs();
+        let mut r = self.round_lock();
+        let (prev, since) = (r.phase.clone(), r.phase_started_at.unwrap_or(now));
+        if let Some(ps) = r.phase_secs.iter_mut().find(|x| x.phase == prev) {
+            ps.took = Some((now - since).max(0) as u64);
+        }
+        r.phase = p.into();
+        r.phase_started_at = Some(now);
+    }
+
+    /// One step finished (a turn or a backtest).
+    fn step(&self) {
+        let mut r = self.round_lock();
+        r.steps_done += 1;
+        r.steps_total = r.steps_total.max(r.steps_done);
+    }
+
+    /// Re-estimate the steps left (the round learns how many backtests and write-ups there are).
+    fn steps_left(&self, left: u32) {
+        let mut r = self.round_lock();
+        r.steps_total = r.steps_done + left;
+    }
+
+    fn timing(&self) -> Timing {
+        std::fs::read_to_string(self.dir.join("round_timing.json"))
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
+    }
+
+    /// Fold this round's phase times into the averages (newer rounds weigh 40%).
+    fn learn_timing(&self, took: &[(String, u64)]) {
+        if took.is_empty() {
+            return;
+        }
+        let mut t = self.timing();
+        for (ph, secs) in took {
+            let d = PHASES
+                .iter()
+                .find(|(p, _)| p == ph)
+                .map_or(60.0, |(_, d)| *d);
+            let old = t.secs.get(ph).copied().unwrap_or(d);
+            t.secs.insert(ph.clone(), old * 0.6 + *secs as f64 * 0.4);
+        }
+        if let Ok(j) = serde_json::to_string_pretty(&t) {
+            let _ = std::fs::write(self.dir.join("round_timing.json"), j);
+        }
     }
 
     fn set_agent_state(&self, id: &str, f: impl FnOnce(&mut ResearchAgent)) {
@@ -411,6 +657,7 @@ impl ResearchCrew {
             ..Default::default()
         };
         let res = self.runner.run(&req);
+        self.step();
         let out = match res {
             Ok(t) if !t.is_error => {
                 self.round_lock().tokens += t.usage.budget_tokens();
@@ -460,12 +707,31 @@ impl ResearchCrew {
             if r.running {
                 return Err("a research round is already running".into());
             }
+            let timing = self.timing();
+            let team = self
+                .agents_lock()
+                .iter()
+                .skip(1)
+                .filter(|a| a.enabled)
+                .count() as u32;
+            let bt = self.limits.max_backtests_per_researcher as u32;
             *r = RoundStatus {
                 running: true,
                 goal: clip(goal, 500),
                 phase: "plan".into(),
                 started_at: Some(now_secs()),
+                phase_started_at: Some(now_secs()),
                 token_budget: self.limits.round_token_budget,
+                // plan + one ask per researcher + their backtests + one write-up each + review
+                steps_total: 1 + team + team * bt + team + 1,
+                phase_secs: PHASES
+                    .iter()
+                    .map(|(ph, d)| PhaseSecs {
+                        phase: ph.to_string(),
+                        secs: timing.secs.get(*ph).copied().unwrap_or(*d).round() as u64,
+                        took: None,
+                    })
+                    .collect(),
                 ..Default::default()
             };
         }
@@ -473,14 +739,22 @@ impl ResearchCrew {
             a.round_tokens = 0;
         }
         let out = self.round(goal, tools);
+        self.set_phase("done");
         let mut r = self.round_lock();
         r.running = false;
-        r.phase = "done".into();
         r.finished_at = Some(now_secs());
         if let Err(e) = &out {
             r.error = Some(e.clone());
+        } else {
+            r.steps_done = r.steps_total;
         }
+        let took: Vec<(String, u64)> = r
+            .phase_secs
+            .iter()
+            .filter_map(|p| p.took.map(|t| (p.phase.clone(), t)))
+            .collect();
         drop(r);
+        self.learn_timing(&took);
         if let Err(e) = &out {
             self.log("app", "error", e.clone());
         }
@@ -522,24 +796,53 @@ impl ResearchCrew {
                     .join(", ")
             ),
         );
-        let roster: Vec<String> = team
+        // Units: each researcher alone is one paper; each team (same number) is one paper.
+        let mut units: Vec<Unit> = Vec::new();
+        for a in &team {
+            match units.iter_mut().find(|u| a.team > 0 && u.team == a.team) {
+                Some(u) => u.members.push(a),
+                None => units.push(Unit {
+                    members: vec![a],
+                    team: a.team,
+                }),
+            }
+        }
+        let roster: Vec<String> = units
             .iter()
-            .map(|a| {
-                format!(
-                    "{{\"agent\":\"{}\",\"name\":\"{}\",\"focus\":\"{}\"}}",
-                    a.id,
-                    a.name,
-                    spec_focus(&a.id)
-                )
+            .map(|u| {
+                if u.team == 0 {
+                    let a = u.members[0];
+                    format!(
+                        "{{\"unit\":\"{}\",\"name\":\"{}\",\"focus\":\"{}\"}}",
+                        a.id,
+                        a.name,
+                        spec_focus(&a.id)
+                    )
+                } else {
+                    let m: Vec<String> = u
+                        .members
+                        .iter()
+                        .map(|a| {
+                            format!(
+                                "{{\"name\":\"{}\",\"role\":\"{}\",\"focus\":\"{}\"}}",
+                                a.name,
+                                role_label(&a.team_role),
+                                spec_focus(&a.id)
+                            )
+                        })
+                        .collect();
+                    format!("{{\"unit\":\"{}\",\"team\":[{}]}}", u.key(), m.join(","))
+                }
             })
             .collect();
         let prompt = format!(
             "RESEARCH ROUND - PLAN. You lead this round. Goal from the user: {goal}\n{dates}\n\n\
-             Researchers (assign each ONE concrete, testable hypothesis, in line with their focus):\n[{}]\n\n\
-             Each researcher may request up to {} backtests and will write up their best {} results. \
+             Units (a researcher alone, or a team that writes one paper together). Assign EVERY unit ONE concrete, testable hypothesis \
+             in line with its focus; give units different angles so the papers do not overlap:\n[{}]\n\n\
+             Each member may request up to {} backtests; each unit writes up its best {} results. \
              Use only strategy ids from the catalog below.\n\n== STRATEGY CATALOG ==\n{catalog}\n\n\
              Reply with brief reasoning, then exactly ONE fenced json block:\n```json\n\
-             {{\"plan\":\"1-3 sentences\",\"assignments\":[{{\"agent\":\"research-2\",\"hypothesis\":\"what to test and why\"}}]}}\n```",
+             {{\"plan\":\"1-3 sentences\",\"assignments\":[{{\"unit\":\"research-2\",\"hypothesis\":\"what to test and why\"}}]}}\n```",
             roster.join(","),
             lim.max_backtests_per_researcher,
             lim.max_findings_per_researcher,
@@ -553,31 +856,68 @@ impl ResearchCrew {
             "plan",
             clip(v["plan"].as_str().unwrap_or("(no plan text)"), 600),
         );
-        let mut assigned: Vec<(&ResearchAgent, String)> = Vec::new();
+        // One hypothesis per unit. The lead may name a unit, or any member of it.
+        let mut hyps: Vec<Option<String>> = units.iter().map(|_| None).collect();
         for a in v["assignments"].as_array().into_iter().flatten() {
-            let id = a["agent"].as_str().unwrap_or_default();
+            let id = a["unit"]
+                .as_str()
+                .or_else(|| a["agent"].as_str())
+                .unwrap_or_default();
             let hyp = a["hypothesis"].as_str().unwrap_or_default().trim();
-            match team.iter().find(|t| t.id == id) {
-                Some(t) if !hyp.is_empty() && !assigned.iter().any(|(x, _)| x.id == id) => {
-                    self.log(&lead.id, "plan", format!("{}: {}", t.name, clip(hyp, 400)));
-                    assigned.push((t, hyp.to_string()));
+            let u = units
+                .iter()
+                .position(|u| u.key() == id || u.members.iter().any(|m| m.id == id));
+            match u {
+                Some(i) if !hyp.is_empty() && hyps[i].is_none() => {
+                    self.log(
+                        &lead.id,
+                        "plan",
+                        format!("{}: {}", units[i].label(), clip(hyp, 400)),
+                    );
+                    hyps[i] = Some(hyp.to_string());
                 }
                 _ => self.log("app", "info", format!("ignored assignment for `{id}`")),
             }
         }
-        if assigned.is_empty() {
-            return Err("the lead assigned no hypotheses to enabled researchers".into());
+        // Every enabled researcher works the round: a unit the lead skipped takes the goal
+        // itself, through its own focus.
+        let mut assigned: Vec<(&ResearchAgent, String)> = Vec::new();
+        for (u, h) in units.iter().zip(hyps) {
+            let hyp = h.unwrap_or_else(|| {
+                let hyp = format!(
+                    "{} (approach it through your focus: {})",
+                    clip(goal, 300),
+                    spec_focus(&u.writer().id)
+                );
+                self.log(
+                    &lead.id,
+                    "plan",
+                    format!("{}: {} (the goal itself)", u.label(), clip(&hyp, 400)),
+                );
+                hyp
+            });
+            // The writer represents the unit from here on.
+            assigned.push((u.writer(), hyp));
         }
+        let members = team.len() as u32;
+        let n = units.len() as u32;
+        self.steps_left(members + members * lim.max_backtests_per_researcher as u32 + n + 1);
 
         // ---- research: researchers request backtests (parallel turns) -------------------
         self.set_phase("research");
-        let asks: Vec<(usize, Result<String, String>)> = std::thread::scope(|sc| {
-            let hs: Vec<_> = assigned
+        let asks: Vec<(usize, &ResearchAgent, Result<String, String>)> = std::thread::scope(|sc| {
+            let jobs: Vec<(usize, &ResearchAgent)> = units
                 .iter()
                 .enumerate()
-                .map(|(i, (a, hyp))| {
+                .flat_map(|(i, u)| u.members.iter().map(move |m| (i, *m)))
+                .collect();
+            let hs: Vec<_> = jobs
+                .into_iter()
+                .map(|(i, a)| {
+                    let hyp = &assigned[i].1;
+                    let crew_note = team_note(&units[i], a);
                     let prompt = format!(
-                        "RESEARCH ROUND - TEST REQUEST. Your hypothesis from the lead: {hyp}\nGoal of the round: {goal}\n{dates}\n\n\
+                        "RESEARCH ROUND - TEST REQUEST. Your hypothesis from the lead: {hyp}\nGoal of the round: {goal}\n{dates}\n{crew_note}\n\
                          Request {}-{} backtests that test it (vary a parameter or symbol so the evidence is not one lucky run). \
                          Use strategy ids and parameter keys exactly as in the catalog; leave params empty for defaults.\n\n\
                          == STRATEGY CATALOG ==\n{catalog}\n\n\
@@ -586,13 +926,14 @@ impl ResearchCrew {
                         2.min(lim.max_backtests_per_researcher),
                         lim.max_backtests_per_researcher,
                     );
-                    (i, sc.spawn(move || self.turn(&a.id, prompt)))
+                    (i, a, sc.spawn(move || self.turn(&a.id, prompt)))
                 })
                 .collect();
             hs.into_iter()
-                .map(|(i, h)| {
+                .map(|(i, a, h)| {
                     (
                         i,
+                        a,
                         h.join()
                             .unwrap_or_else(|_| Err("agent thread panicked".into())),
                     )
@@ -604,10 +945,36 @@ impl ResearchCrew {
         struct Ran {
             req: Value,
             result: Value,
+            by: String,
         }
+        // Each member's reasoning (the prose before its json), for its team's writer.
+        let mut notes: Vec<Vec<String>> = units.iter().map(|_| Vec::new()).collect();
         let mut ran: Vec<Vec<Ran>> = assigned.iter().map(|_| Vec::new()).collect();
-        for (i, res) in asks {
-            let a = assigned[i].0;
+        self.set_phase("backtest");
+        let planned: u32 = asks
+            .iter()
+            .map(|(_, _, r)| {
+                r.as_ref()
+                    .ok()
+                    .and_then(|t| reply_json(t).ok())
+                    .and_then(|v| v["backtests"].as_array().map(|a| a.len()))
+                    .unwrap_or(0)
+                    .min(lim.max_backtests_per_researcher) as u32
+            })
+            .sum();
+        self.steps_left(planned + assigned.len() as u32 + 1);
+        for (i, a, res) in asks {
+            if let Ok(t) = &res {
+                let prose = t.split("```").next().unwrap_or_default().trim();
+                if units[i].team > 0 && !prose.is_empty() {
+                    notes[i].push(format!(
+                        "{} ({}): {}",
+                        a.name,
+                        role_label(&a.team_role),
+                        clip(prose, 400)
+                    ));
+                }
+            }
             let reqs = match res.and_then(|t| reply_json(&t)) {
                 Ok(v) => v["backtests"].as_array().cloned().unwrap_or_default(),
                 Err(e) => {
@@ -625,8 +992,13 @@ impl ResearchCrew {
                     continue;
                 }
                 let result = tools.backtest(&req);
+                self.step();
                 self.log(&a.id, "backtest", backtest_line(a, &req, &result));
-                ran[i].push(Ran { req, result });
+                ran[i].push(Ran {
+                    req,
+                    result,
+                    by: a.name.clone(),
+                });
             }
         }
 
@@ -635,6 +1007,7 @@ impl ResearchCrew {
         let jobs: Vec<usize> = (0..assigned.len())
             .filter(|&i| ran[i].iter().any(|r| r.result.get("error").is_none()))
             .collect();
+        self.steps_left(jobs.len() as u32 + 1);
         let writes: Vec<(usize, Result<String, String>)> = std::thread::scope(|sc| {
             let hs: Vec<_> = jobs
                 .iter()
@@ -643,15 +1016,32 @@ impl ResearchCrew {
                     let digest: Vec<String> = ran[i]
                         .iter()
                         .enumerate()
-                        .map(|(k, r)| format!("[{k}] {}", digest_line(&r.req, &r.result)))
+                        .map(|(k, r)| {
+                            if units[i].team > 0 {
+                                format!("[{k}] (run by {}) {}", r.by, digest_line(&r.req, &r.result))
+                            } else {
+                                format!("[{k}] {}", digest_line(&r.req, &r.result))
+                            }
+                        })
                         .collect();
+                    let team_ctx = if units[i].team > 0 {
+                        format!(
+                            "You write the paper for {}. Use the whole team's evidence; credit who ran what.\nTeam notes:\n{}\n\n",
+                            units[i].label(),
+                            notes[i].join("\n")
+                        )
+                    } else {
+                        String::new()
+                    };
                     let prompt = format!(
-                        "RESEARCH ROUND - WRITE-UP. Your hypothesis: {hyp}\nGoal of the round: {goal}\n\n\
+                        "RESEARCH ROUND - WRITE-UP. Your hypothesis: {hyp}\nGoal of the round: {goal}\n{team_ctx}\n\
                          Backtest results (numbers are exact; buy-and-hold in brackets; IS/OOS is a 70/30 sub-period split with the same parameters):\n{}\n\n\
                          Write up at most {} findings, each tied to one backtest by its index. Be honest: say when the strategy trails buy-and-hold, \
                          when trades are few, or when out-of-sample disagrees. Never invent numbers.\n\
+                         Under sources, cite up to 4 published works the idea rests on (author, year, title) that you are certain exist; \
+                         add a url only if you are sure of it; leave sources empty rather than guess. The data and backtest are credited automatically.\n\
                          Reply with brief reasoning, then exactly ONE fenced json block:\n```json\n\
-                         {{\"findings\":[{{\"backtest\":0,\"title\":\"short title\",\"writeup\":\"120-220 words\",\"caveats\":[\"...\"]}}]}}\n```",
+                         {{\"findings\":[{{\"backtest\":0,\"title\":\"short title\",\"writeup\":\"120-220 words\",\"caveats\":[\"...\"],\"sources\":[{{\"title\":\"Author (year), Title\",\"url\":\"\"}}]}}]}}\n```",
                         digest.join("\n"),
                         lim.max_findings_per_researcher,
                     );
@@ -676,6 +1066,7 @@ impl ResearchCrew {
             title: String,
             writeup: String,
             caveats: Vec<String>,
+            sources: Vec<crate::doc::DocSource>,
         }
         let mut findings: Vec<Finding> = Vec::new();
         for (i, res) in writes {
@@ -704,7 +1095,7 @@ impl ResearchCrew {
                     title
                 };
                 findings.push(Finding {
-                    key: format!("{}/{n}", a.id),
+                    key: format!("{}/{n}", units[i].key()),
                     agent: i,
                     bt,
                     title: clip(title, 120),
@@ -716,6 +1107,24 @@ impl ResearchCrew {
                         .filter_map(|c| c.as_str().map(|c| clip(c.trim(), 300)))
                         .filter(|c| !c.is_empty())
                         .take(5)
+                        .collect(),
+                    sources: f["sources"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|s| {
+                            let title = s["title"].as_str().or(s.as_str())?.trim();
+                            let url = s["url"].as_str().map(str::trim).filter(|u| {
+                                u.starts_with("https://") && !u.contains(char::is_whitespace)
+                            });
+                            (!title.is_empty()).then(|| crate::doc::DocSource {
+                                kind: "reference".into(),
+                                title: clip(title, 200),
+                                detail: String::new(),
+                                url: url.map(|u| clip(u, 300)),
+                            })
+                        })
+                        .take(4)
                         .collect(),
                 });
                 self.log(
@@ -744,7 +1153,7 @@ impl ResearchCrew {
                     "{} \"{}\" by {}: {}\n   write-up: {}",
                     f.key,
                     f.title,
-                    assigned[f.agent].0.name,
+                    units[f.agent].label(),
                     digest_line(&r.req, &r.result),
                     clip(&f.writeup, 500)
                 )
@@ -807,11 +1216,12 @@ impl ResearchCrew {
             doc.id = self.unique_id(&a.id, &doc.strategy);
             doc.title = f.title.clone();
             doc.author = a.id.clone();
-            doc.author_name = a.name.clone();
+            doc.author_name = units[f.agent].label();
             doc.author_model = format!("{}/{}", a.model, a.effort);
             doc.goal = clip(goal, 300);
             doc.writeup = f.writeup.clone();
             doc.caveats = f.caveats.clone();
+            doc.sources = f.sources.clone();
             doc.review = (!note.is_empty()).then(|| clip(&note, 1200));
             match self.library.save(&doc) {
                 Ok(()) => {
@@ -856,6 +1266,26 @@ impl ResearchCrew {
         debug_assert!(valid_id(&id));
         id
     }
+}
+
+/// What a member of a team is told about its team and role (empty when alone).
+fn team_note(u: &Unit, me: &ResearchAgent) -> String {
+    if u.team == 0 {
+        return String::new();
+    }
+    let mates: Vec<String> = u
+        .members
+        .iter()
+        .filter(|m| m.id != me.id)
+        .map(|m| format!("{} ({})", m.name, role_label(&m.team_role)))
+        .collect();
+    format!(
+        "You are on Team {} with {}; the team writes ONE paper together. Your role: {}: {}. Request backtests that serve your role.",
+        u.team,
+        if mates.is_empty() { "nobody else yet".to_string() } else { mates.join(", ") },
+        role_label(&me.team_role),
+        role_job(&me.team_role)
+    )
 }
 
 fn spec_focus(id: &str) -> &'static str {

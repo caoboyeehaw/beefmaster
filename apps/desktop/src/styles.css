@@ -952,3 +952,24 @@ button.chip { cursor: pointer; }
 .speech-bar i { display: block; height: 100%; background: var(--coral); }
 .ind-menu .mic-row { margin-bottom: 4px; }
 .ind-menu .mic-row input { margin-bottom: 0; }
+/* context meter controls (Agents, Lab) */
+.ctx-ctl { display: inline-flex; align-items: center; gap: 2px; }
+.cap-in { width: 56px; padding: 0 4px; font-size: var(--fs-xs); }
+.ctx-row { gap: 6px; margin-top: 4px; }
+
+/* research teams, estimate bar and paper sources (Lab) */
+.badge.team { background: var(--panel-2); border: 1px solid var(--teal); color: var(--teal); margin-left: 4px; }
+.estimate { margin: 6px 0; }
+.est-bar { height: 10px; }
+.est-bar i { background: var(--coral); transition: width 0.9s linear; }
+.est-phases { display: flex; gap: 2px; margin-top: 3px; font-size: var(--fs-xs); color: var(--dim); }
+.est-phases span { border-top: 2px solid var(--line); padding-top: 1px; text-align: center; overflow: hidden; white-space: nowrap; min-width: 0; }
+.est-phases span.done { border-top-color: var(--teal); }
+.est-phases span.on { border-top-color: var(--coral); color: var(--cream); }
+.doc-sources { padding-left: 20px; }
+.doc-sources li { margin: 3px 0; }
+.badge.src-data { border: 1px solid var(--teal); color: var(--teal); }
+.badge.src-method { border: 1px solid var(--gold); color: var(--gold); }
+.badge.src-reference { border: 1px solid var(--line); color: var(--dim); }
+.hive-zoom { position: absolute; right: 6px; top: 6px; display: flex; gap: 2px; z-index: 2; }
+.hive-zoom .btn.mini { min-width: 24px; }

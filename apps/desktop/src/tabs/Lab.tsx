@@ -1,15 +1,16 @@
 // Lab: the research crew (Opus lead + Sonnet researchers) and the Library of the strategy
 // performance sheets they publish. Research runs only when you press Run (it spends your
 // Claude subscription usage); it is backtest-only and never touches the broker.
-import { For, Show, createMemo, createSignal } from "solid-js";
+import { For, Show, createMemo, createSignal, onCleanup } from "solid-js";
 import { AgentSprite } from "../components/AgentSprite";
+import { ContextMeter } from "../components/ContextMeter";
 import { Md } from "../components/PostBody";
 import { LineChart } from "../components/SvgCharts";
 import { call } from "../lib/backend";
 import { compact, dateStr, num, pct, timeStr, usd } from "../lib/fmt";
 import { createPoll } from "../lib/poll";
 import { setChatWith, setTab } from "../lib/store";
-import type { DocMetrics, DocSummary, ResearchAgent, ResearchDoc, RoundStatus } from "../lib/types";
+import type { DocMetrics, DocSummary, ResearchAgent, ResearchDoc, RoundStatus, TeamRole } from "../lib/types";
 import { MicButton } from "../components/MicButton";
 
 const MODELS = ["opus", "sonnet", "haiku"];
@@ -25,6 +26,46 @@ const showDoc = (id: string) => { setOpenDoc(id); setView("library"); };
 export const openLabDoc = (id: string) => { showDoc(id); setTab("Lab"); };
 /** Context window of the research models; the meter shows the latest turn against it. */
 const RESEARCH_CONTEXT = 200_000;
+const TEAMS = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+const PHASE_LABEL: Record<string, string> = { plan: "lead plans", research: "researchers request tests", backtest: "running backtests", write: "writing papers", review: "lead reviews" };
+
+/** Progress and time left for a running round, from expected seconds per phase (learned from
+ *  past rounds) and how long the current phase has run. */
+export function roundEstimate(st: RoundStatus, nowSec: number): { frac: number; left: number } {
+  const ph = st.phase_secs ?? [];
+  const cur = ph.findIndex((p) => p.phase === st.phase);
+  if (!st.running || cur < 0) return { frac: st.running ? 0 : 1, left: 0 };
+  const done = ph.slice(0, cur).reduce((s, p) => s + (p.took ?? p.secs), 0);
+  const inPhase = Math.max(0, nowSec - (st.phase_started_at ?? nowSec));
+  // A phase running long is assumed to be nearly done, never finished, until it moves on.
+  const curLeft = Math.max(ph[cur].secs - inPhase, Math.min(ph[cur].secs, 10) * 0.5);
+  const left = curLeft + ph.slice(cur + 1).reduce((s, p) => s + p.secs, 0);
+  const total = done + inPhase + left;
+  return { frac: total > 0 ? (done + inPhase) / total : 0, left };
+}
+
+const mmss = (s: number) => { const m = Math.floor(s / 60); return m ? `${m}m ${String(Math.round(s % 60)).padStart(2, "0")}s` : `${Math.round(s)}s`; };
+
+function EstimateBar(props: { st: RoundStatus }) {
+  const [now, setNow] = createSignal(Date.now() / 1000);
+  const t = window.setInterval(() => setNow(Date.now() / 1000), 1000);
+  onCleanup(() => window.clearInterval(t));
+  const est = () => roundEstimate(props.st, now());
+  return (
+    <div class="estimate" data-testid="round-estimate">
+      <div class="meter-l">
+        <span>{PHASE_LABEL[props.st.phase] ?? props.st.phase} · step {Math.min(props.st.steps_done + 1, props.st.steps_total)} of {props.st.steps_total} · {mmss(now() - (props.st.started_at ?? now()))} elapsed</span>
+        <span data-tip="Estimate from how long each phase took in past rounds">about {mmss(est().left)} left · {Math.round(est().frac * 100)}%</span>
+      </div>
+      <div class="meter est-bar"><i style={{ width: `${est().frac * 100}%` }} /></div>
+      <div class="est-phases">
+        <For each={props.st.phase_secs}>{(p) => (
+          <span classList={{ on: p.phase === props.st.phase, done: p.took != null }} style={{ flex: `${Math.max(1, p.took ?? p.secs)} 1 0` }}>{p.phase}</span>
+        )}</For>
+      </div>
+    </div>
+  );
+}
 
 export function Lab() {
   const agents = createPoll(() => call<ResearchAgent[]>("research_agents"), 3000);
@@ -59,6 +100,13 @@ function Crew(props: {
   const st = () => props.status.data();
   const running = () => starting() || !!st()?.running;
   const lead = () => props.agents.data()?.find((a) => a.lead);
+  const [roles, setRoles] = createSignal<TeamRole[]>([]);
+  void call<TeamRole[]>("research_team_roles").then(setRoles).catch(() => {});
+  /** Who writes papers this round: each researcher alone, plus one per team. */
+  const papers = () => {
+    const on = (props.agents.data() ?? []).filter((a) => a.enabled && !a.lead);
+    return on.filter((a) => !a.team).length + new Set(on.filter((a) => a.team).map((a) => a.team)).size;
+  };
 
   const run = async () => {
     if (!goal().trim()) return;
@@ -67,7 +115,7 @@ function Crew(props: {
     setStarting(false);
     void props.agents.reload(); void props.status.reload(); void props.docs.reload();
   };
-  const patch = async (id: string, p: { enabled?: boolean; model?: string; effort?: string }) => {
+  const patch = async (id: string, p: { enabled?: boolean; model?: string; effort?: string; team?: number; team_role?: string; context_cap?: number }) => {
     setError("");
     try { await call<ResearchAgent[]>("set_research_agent", { id, ...p }); } catch (e) { setError(msg(e)); }
     void props.agents.reload();
@@ -80,6 +128,7 @@ function Crew(props: {
         <input data-testid="research-goal" placeholder="Research goal" value={goal()} onInput={(e) => setGoal(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === "Enter" && !running()) void run(); }} /><MicButton testid="research-goal-mic" />
         <button class="btn primary" data-testid="run-research" disabled={running() || !goal().trim() || lead()?.enabled === false} onClick={() => void run()}>{running() ? "Round running…" : "Run research"}</button>
       </div>
+      <div class="lab-note" data-testid="round-plan-note">Run research puts every enabled researcher on the goal: {papers()} paper{papers() === 1 ? "" : "s"} this round ({(props.agents.data() ?? []).filter((a) => a.enabled && !a.lead && !a.team).length} alone, {new Set((props.agents.data() ?? []).filter((a) => a.enabled && !a.lead && a.team).map((a) => a.team)).size} team{new Set((props.agents.data() ?? []).filter((a) => a.enabled && !a.lead && a.team).map((a) => a.team)).size === 1 ? "" : "s"}), reviewed by the lead.</div>
       <div class="lab-note">On demand only: a round spends your Claude subscription usage (about {compact(st()?.token_budget || 400_000)} tokens at most). Backtests only: these agents never trade and never see credentials.</div>
       <Show when={error() || props.agents.error()}><div class="err">{error() || props.agents.error()}</div></Show>
       <div class="cards" data-testid="research-agents">
@@ -87,7 +136,7 @@ function Crew(props: {
           {(a) => (
             <article class="card ragent" classList={{ off: !a.enabled }} data-testid={`ragent-${a.id}`}>
               <div class="card-h">
-                <span class="who"><AgentSprite id={a.id} size={48} /><span><b>{a.name} <Show when={a.lead}><span class="badge lead">lead</span></Show></b><span class="dim">{a.role}</span></span></span>
+                <span class="who"><AgentSprite id={a.id} size={48} /><span><b>{a.name} <Show when={a.lead}><span class="badge lead">lead</span></Show><Show when={a.team}><span class="badge team" data-testid={`ragent-teambadge-${a.id}`}>team {a.team}</span></Show></b><span class="dim">{a.role}{a.team ? ` · ${roles().find((r) => r.id === a.team_role)?.label ?? "Generalist"}` : ""}</span></span></span>
                 <span class={`badge st-${a.status}`}>{a.status}</span>
               </div>
               <div class="ctl">
@@ -103,11 +152,30 @@ function Crew(props: {
                   </select>
                 </label>
               </div>
+              <Show when={!a.lead}>
+                <div class="ctl">
+                  <label data-tip="Alone: writes its own paper each round. Same team number: the team writes one paper together, each member in a role">works
+                    <select data-testid={`ragent-team-${a.id}`} value={a.team} onChange={(e) => void patch(a.id, { team: Number(e.currentTarget.value) })}>
+                      <option value={0} selected={!a.team}>alone</option>
+                      <For each={TEAMS}>{(n) => <option value={n} selected={n === a.team}>on team {n}</option>}</For>
+                    </select>
+                  </label>
+                  <Show when={a.team}>
+                    <label data-tip={roles().find((r) => r.id === a.team_role)?.job ?? ""}>role
+                      <select data-testid={`ragent-role-${a.id}`} value={a.team_role} onChange={(e) => void patch(a.id, { team_role: e.currentTarget.value })}>
+                        <For each={roles()}>{(r) => <option value={r.id} selected={r.id === a.team_role} title={r.job}>{r.label}</option>}</For>
+                      </select>
+                    </label>
+                  </Show>
+                </div>
+              </Show>
               <Show when={a.last_error}><div class="errbox" data-testid={`ragent-error-${a.id}`}>{a.last_error}</div></Show>
               <button class="btn" onClick={() => setChatWith(a.id)} data-testid={`chat-${a.id}`} data-tip={`Open a chat window with ${a.name}`}>Chat</button>
               <div class="last" title={a.last_message}>{a.last_message ? <Md text={a.last_message} /> : <span class="dim">no turns yet</span>}</div>
-              <div class="meter-l"><span>Context (latest turn)</span><span>{compact(a.context_tokens)} / {compact(RESEARCH_CONTEXT)}</span></div>
-              <div class="meter" data-testid={`rctx-${a.id}`}><i classList={{ hot: a.context_tokens > RESEARCH_CONTEXT * 0.8 }} style={{ width: `${Math.min(100, (a.context_tokens / RESEARCH_CONTEXT) * 100)}%` }} /></div>
+              <ContextMeter id={a.id} name={a.name} tokens={a.context_tokens} cap={a.context_cap || RESEARCH_CONTEXT} own={a.context_cap}
+                defaultCap={RESEARCH_CONTEXT} summary={false} testid={`rctx-${a.id}`}
+                tip="Context the model read on its latest turn. Round turns start fresh; the limit also bounds its chat session"
+                onCap={(context_cap) => patch(a.id, { context_cap })} onDone={() => void props.agents.reload()} />
               <div class="meter-l"><span>Tokens last round</span><span>{compact(a.round_tokens)} / {compact(props.status.data()?.token_budget || 400_000)}</span></div>
               <div class="meter"><i style={{ width: `${Math.min(100, (a.round_tokens / (props.status.data()?.token_budget || 400_000)) * 100)}%` }} /></div>
               <div class="dim">{a.last_run_at ? `last turn ${timeStr(a.last_run_at * 1000)}` : "never ran"} · {a.turns} turns · {compact(a.total_tokens)} tokens lifetime</div>
@@ -120,6 +188,8 @@ function Crew(props: {
         <h3>Round</h3>
         <Show when={st()?.goal} fallback={<div class="empty">no round yet: set a goal and press Run research</div>}>
           <div class="dim">{st()!.goal}</div>
+          <div class="meta" data-testid="round-date">{st()!.started_at ? `started ${new Date(st()!.started_at! * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC` : ""}{st()!.finished_at ? ` · finished after ${mmss(st()!.finished_at! - (st()!.started_at ?? st()!.finished_at!))}` : ""}</div>
+          <Show when={st()!.running && st()!.phase_secs?.length}><EstimateBar st={st()!} /></Show>
           <div class="meter-l"><span>{st()!.running ? `phase: ${st()!.phase}` : st()!.error ? "ended with an error" : "finished"}</span><span>{compact(st()!.tokens)} / {compact(st()!.token_budget)} tokens</span></div>
           <div class="meter"><i classList={{ hot: st()!.tokens > st()!.token_budget * 0.8 }} style={{ width: `${Math.min(100, (st()!.tokens / (st()!.token_budget || 1)) * 100)}%` }} /></div>
           <Show when={st()!.error}><div class="err" data-testid="round-error">{st()!.error}</div></Show>
@@ -280,7 +350,7 @@ function Sheet(props: { id: string; rating?: number; onBack: () => void }) {
           return (
             <article class="pane sheet" data-testid="doc-sheet">
               <h2>{d().title} <Show when={props.rating != null}><Rating value={props.rating} /></Show></h2>
-              <div class="meta">{d().author_name} ({d().author_model}) · {new Date(d().created_at * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC{d().review ? " · reviewed by the lead" : ""}</div>
+              <div class="meta" data-testid="doc-date">Researched {new Date(d().created_at * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC · {d().author_name} ({d().author_model}){d().review ? " · reviewed by the lead" : ""}</div>
               <Show when={d().goal}><div class="meta">Round goal: {d().goal}</div></Show>
               <h4>Setup</h4>
               <div class="setup">
@@ -308,6 +378,19 @@ function Sheet(props: { id: string; rating?: number; onBack: () => void }) {
               <div class="writeup"><Md text={d().writeup} /></div>
               <Show when={d().review}><h4>Lead review</h4><div class="writeup"><Md text={d().review!} /></div></Show>
               <Show when={caveats().length}><h4>Caveats</h4><ul><For each={caveats()}>{(c) => <li>{c}</li>}</For></ul></Show>
+              <Show when={d().sources?.length}>
+                <h4>Sources</h4>
+                <ol class="doc-sources" data-testid="doc-sources">
+                  <For each={d().sources}>{(s) => (
+                    <li>
+                      <span class={`badge src-${s.kind}`}>{s.kind === "reference" ? "cited" : s.kind}</span>{" "}
+                      <Show when={s.url} fallback={<b>{s.title}</b>}><button class="linkish" data-tip={s.url!} onClick={() => void call("open_url", { url: s.url }).catch((e) => setInfo(msg(e)))}><b>{s.title}</b></button></Show>
+                      <Show when={s.detail}><span class="dim"> {s.detail}</span></Show>
+                      <Show when={s.kind === "reference"}><span class="dim"> (cited by the author from memory, not verified)</span></Show>
+                    </li>
+                  )}</For>
+                </ol>
+              </Show>
             </article>
           );
         }}

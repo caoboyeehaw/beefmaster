@@ -300,8 +300,10 @@ pub struct AgentInfo {
     pub blend: String,
     pub model: String,
     pub status: AgentStatus,
-    /// Tokens in the current context window (cap 50_000, then rotate).
+    /// Tokens in the current context window (rotates at `context_cap`).
     pub context_tokens: u64,
+    /// This agent's context limit: past it the session is summarized and restarted.
+    pub context_cap: u64,
     /// Tokens spent today across rotations (daily budget).
     pub tokens_today: u64,
     pub rotations: u32,

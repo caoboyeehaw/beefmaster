@@ -385,6 +385,12 @@ impl AppService {
             }
             "helper_settings" => to_value(self.helper_settings()),
             "helper_visit" => to_value(self.helper_visit(&arg::<String>(a, "agent")?)?),
+            "reset_agent_context" => {
+                let agent: String = arg(a, "agent")?;
+                let keep: Option<bool> = opt_arg(a, "keep_summary")?;
+                self.reset_agent_context(&agent, keep.unwrap_or(false))?;
+                Ok(serde_json::json!({ "agent": agent }))
+            }
             "set_helper_settings" => to_value(self.set_helper_settings(arg(a, "settings")?)?),
             "agent_chat_clear" => to_value(self.chat_clear(&arg::<String>(a, "agent")?)?),
             "schedule" => to_value(self.schedule()),
@@ -399,7 +405,10 @@ impl AppService {
                 // Only the catalog's cited sources and cached news links: never an arbitrary
                 // URL from the UI.
                 let news = url.starts_with("https://") && self.is_news_link(&url);
-                if !news && !about::known_urls().contains(&url) {
+                if !news
+                    && !about::known_urls().contains(&url)
+                    && !(url.starts_with("https://") && self.research.library().cites(&url))
+                {
                     return Err("open_url: not one of the catalog's sources".into());
                 }
                 research::open_with_os(std::ffi::OsStr::new(&url))?;
@@ -763,6 +772,11 @@ impl AppService {
     }
 
     pub fn backtest(&self, req: &BacktestRequest) -> Result<BacktestResult, String> {
+        // `blend:<id>`: a saved blend, run through the same engine (costs, risk controls,
+        // benchmark), so every backtest view and the research crew can test blends.
+        if let Some(id) = req.strategy.strip_prefix("blend:") {
+            return self.backtest_blend(self.blend(id)?, req.clone());
+        }
         let (req, data) = self.backtest_data(req)?;
         bm_backtest::run(&req, &data).map_err(|e| e.to_string())
     }
@@ -772,6 +786,9 @@ impl AppService {
         &self,
         req: &BacktestRequest,
     ) -> Result<(BacktestRequest, HashMap<String, Vec<bm_core::Bar>>), String> {
+        if req.strategy.starts_with("blend:") {
+            return Err("a blend has no parameters to sweep or refit: use the backtest, Monte Carlo or Compare".into());
+        }
         let info: StrategyInfo = bm_backtest::catalog()
             .into_iter()
             .find(|s| s.id == req.strategy)

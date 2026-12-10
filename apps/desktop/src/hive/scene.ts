@@ -18,6 +18,7 @@
 import "pixi.js/unsafe-eval";
 import { Application, Container, Graphics, RenderTexture, Sprite } from "pixi.js";
 import { C, syncPalette } from "./palette";
+import { EXCUSES } from "./excuses";
 import { Hud } from "./hud";
 import { ANIMAL_H, ANIMAL_W, animalTexture, bubble } from "./sprites";
 
@@ -36,6 +37,8 @@ export interface HiveAgent {
   /** Species id and color overrides (roster); empty = the default for the id. */
   animal?: string;
   colors?: string[];
+  /** No brain to work with: out of Claude usage, or no Claude CLI / login at all. */
+  mood?: "dementia" | "unemployed";
 }
 const lookKey = (a: HiveAgent) => `${a.nickname}|${a.animal ?? ""}|${(a.colors ?? []).join(",")}`;
 
@@ -75,6 +78,33 @@ type Order = { x: number; y: number; station?: string; idleSince?: number };
 // Survive a theme rebuild of the scene.
 const orders = new Map<string, Order>();
 const selected = new Set<string>();
+/** Where each agent stood when the Hive was last shown: the view picks up where it left off. */
+const saved = new Map<string, { x: number; y: number }>();
+
+/** Camera: zoom and the view's top-left in world pixels. Survives switching tabs. */
+const MIN_ZOOM = 1;
+const MAX_ZOOM = 4;
+const cam = { z: 1, x: 0, y: 0 };
+const clampCam = () => {
+  cam.z = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, cam.z));
+  cam.x = Math.max(0, Math.min(W - W / cam.z, cam.x));
+  cam.y = Math.max(0, Math.min(H - H / cam.z, cam.y));
+};
+/** Zoom by `f` keeping world point (px, py) under the same screen spot (default: the view's center). */
+const zoomAt = (f: number, px = cam.x + W / cam.z / 2, py = cam.y + H / cam.z / 2) => {
+  const fx = (px - cam.x) / (W / cam.z), fy = (py - cam.y) / (H / cam.z);
+  cam.z *= f;
+  clampCam();
+  cam.x = px - fx * (W / cam.z);
+  cam.y = py - fy * (H / cam.z);
+  clampCam();
+};
+/** Zoom buttons over the Hive. */
+export const hiveCamera = {
+  zoom: (f: number) => zoomAt(f),
+  reset: () => { cam.z = 1; cam.x = 0; cam.y = 0; },
+  zoomLevel: () => cam.z,
+};
 
 /** Agents in a chat with the helper: they stand still and show a speech bubble. */
 const talking = new Set<string>();
@@ -108,6 +138,11 @@ type Ent = {
   tick: number;
   wanderAt: number;
   arrivedAt: number;
+  /** "DEMENTIA" / "UNEMPLOYED" tag over the head, and a refusal line when clicked. */
+  mood: Container | null;
+  moodKey: string;
+  say: Container | null;
+  sayUntil: number;
 };
 
 export async function createHive(host: HTMLElement, deps: HiveDeps) {
@@ -168,7 +203,11 @@ export async function createHive(host: HTMLElement, deps: HiveDeps) {
   const kill = (e: Ent) => {
     e.root.destroy({ children: true });
     e.tag.destroy({ children: true });
+    e.mood?.destroy({ children: true });
+    e.say?.destroy({ children: true });
   };
+  const moods = new Map<string, string>();
+  let firstFrame = true;
 
   const spawn = (a: HiveAgent): Ent => {
     const root = new Container();
@@ -181,7 +220,7 @@ export async function createHive(host: HTMLElement, deps: HiveDeps) {
     root.addChild(body, bub);
     actors.addChild(root);
     const y = DOOR.y - ANIMAL_H;
-    return { id: a.id, key: lookKey(a), team: a.team ?? "trading", root, tag, body, bubble: bub, x: DOOR.x, y, tx: DOOR.x, ty: y, tick: 0, wanderAt: 0, arrivedAt: 0 };
+    return { id: a.id, key: lookKey(a), team: a.team ?? "trading", root, tag, body, bubble: bub, x: DOOR.x, y, tx: DOOR.x, ty: y, tick: 0, wanderAt: 0, arrivedAt: 0, mood: null, moodKey: "", say: null, sayUntil: 0 };
   };
 
   const wanderIn = (r: Rect) => ({ x: r.x + 4 + Math.random() * (r.w - ANIMAL_W - 8), y: r.y + 10 + Math.random() * (r.h - ANIMAL_H - 14) });
@@ -217,7 +256,8 @@ export async function createHive(host: HTMLElement, deps: HiveDeps) {
   // Pointer state, in world pixels.
   type Drag =
     | { kind: "agent"; id: string; ox: number; oy: number; moved: boolean; sx: number; sy: number }
-    | { kind: "box"; sx: number; sy: number; x: number; y: number; add: boolean };
+    | { kind: "box"; sx: number; sy: number; x: number; y: number; add: boolean }
+    | { kind: "pan"; sx: number; sy: number; cx: number; cy: number; moved: boolean };
   let drag: Drag | null = null;
   let hoverStation: Station | undefined;
 
@@ -268,7 +308,18 @@ export async function createHive(host: HTMLElement, deps: HiveDeps) {
       if (!e) {
         e = spawn(a);
         ents.set(a.id, e);
+        if (firstFrame) {
+          // The Hive was just shown: agents are where they were, and anyone with a job is
+          // already at it (no walking in from the door every time the tab opens).
+          const was = saved.get(a.id);
+          const busy = a.activity === "working" || a.activity === "alert" || orders.has(a.id);
+          const p = was && !busy ? was : targetFor(a, e, teams[e.team], now);
+          e.x = e.tx = p.x;
+          e.y = e.ty = p.y;
+          e.wanderAt = now + 1500 + Math.random() * 4000;
+        }
       }
+      moods.set(a.id, a.mood ?? "");
       const grabbed = drag?.kind === "agent" && drag.moved && drag.id === a.id;
       let moving = false;
       if (!grabbed) {
@@ -299,6 +350,19 @@ export async function createHive(host: HTMLElement, deps: HiveDeps) {
       e.root.position.set(Math.round(e.x), Math.round(e.y));
       e.root.zIndex = grabbed ? 10_000 : Math.round(e.y);
       e.tag.position.set(e.root.x + ANIMAL_W / 2, e.root.y - 2);
+      saved.set(a.id, { x: e.x, y: e.y });
+      const mood = a.mood ?? "";
+      if (mood !== e.moodKey) {
+        e.mood?.destroy({ children: true });
+        e.mood = mood ? hud.chip(mood.toUpperCase(), mood === "dementia" ? C.ink : C.cream, mood === "dementia" ? C.gold : C.red) : null;
+        if (e.mood) tags.addChild(e.mood);
+        e.moodKey = mood;
+      }
+      if (e.mood) e.mood.position.set(e.root.x + ANIMAL_W / 2, e.root.y - 10);
+      if (e.say) {
+        if (now > e.sayUntil) { e.say.destroy({ children: true }); e.say = null; }
+        else { e.say.position.set(e.root.x + ANIMAL_W / 2, e.root.y - (e.mood ? 18 : 10)); e.say.zIndex = 1; }
+      }
 
       if (selected.has(a.id)) {
         // Selection: a flat bracket under the feet.
@@ -330,14 +394,29 @@ export async function createHive(host: HTMLElement, deps: HiveDeps) {
       over.rect(x, y, Math.abs(drag.x - drag.sx), Math.abs(drag.y - drag.sy)).fill({ color: C.teal, alpha: 0.12 }).stroke({ color: C.tealHi, width: 1, alpha: 0.9 });
     }
 
+    clampCam();
+    scene.scale.set(cam.z);
+    scene.position.set(-cam.x * cam.z, -cam.y * cam.z);
+    hud.setCamera(cam.z, cam.x, cam.y);
+    firstFrame = false;
     app.renderer.render({ container: scene, target: rt, clear: true });
   });
+
+  /** A refusal line over an agent with no Claude to think with. */
+  const sayNo = (id: string) => {
+    const e = ents.get(id);
+    if (!e) return;
+    e.say?.destroy({ children: true });
+    e.say = hud.chip(`"${EXCUSES[Math.floor(Math.random() * EXCUSES.length)]}"`, C.ink, C.cream);
+    tags.addChild(e.say);
+    e.sayUntil = performance.now() + 4500;
+  };
 
   // Hit-testing in world pixels (the scene lives in a texture, so Pixi's own
   // event system can't see it). Front-most agent wins.
   const toWorld = (ev: { clientX: number; clientY: number }) => {
     const r = canvas.getBoundingClientRect();
-    return { x: ((ev.clientX - r.left) / r.width) * W, y: ((ev.clientY - r.top) / r.height) * H };
+    return { x: cam.x + ((ev.clientX - r.left) / r.width) * (W / cam.z), y: cam.y + ((ev.clientY - r.top) / r.height) * (H / cam.z) };
   };
   const hitAt = (p: { x: number; y: number }): string | null => {
     const bot = [...ents.values()]
@@ -373,6 +452,12 @@ export async function createHive(host: HTMLElement, deps: HiveDeps) {
       if (selected.size) moveTo([...selected], p);
       return;
     }
+    if (ev.button === 1) {
+      ev.preventDefault();
+      canvas.setPointerCapture(ev.pointerId);
+      drag = { kind: "pan", sx: ev.clientX, sy: ev.clientY, cx: cam.x, cy: cam.y, moved: false };
+      return;
+    }
     if (ev.button !== 0) return;
     canvas.setPointerCapture(ev.pointerId);
     const id = hitAt(p);
@@ -386,11 +471,24 @@ export async function createHive(host: HTMLElement, deps: HiveDeps) {
       }
       const e = ents.get(id)!;
       drag = { kind: "agent", id, ox: p.x - e.x, oy: p.y - e.y, moved: false, sx: p.x, sy: p.y };
+    } else if (ev.shiftKey) {
+      drag = { kind: "box", sx: p.x, sy: p.y, x: p.x, y: p.y, add: true };
     } else {
-      drag = { kind: "box", sx: p.x, sy: p.y, x: p.x, y: p.y, add: ev.shiftKey };
+      // Drag the floor to move around the map; a click on the floor clears the selection.
+      drag = { kind: "pan", sx: ev.clientX, sy: ev.clientY, cx: cam.x, cy: cam.y, moved: false };
     }
   };
   const onMove = (ev: PointerEvent) => {
+    if (drag?.kind === "pan") {
+      const r = canvas.getBoundingClientRect();
+      if (!drag.moved && Math.hypot(ev.clientX - drag.sx, ev.clientY - drag.sy) < 4) return;
+      drag.moved = true;
+      cam.x = drag.cx - ((ev.clientX - drag.sx) / r.width) * (W / cam.z);
+      cam.y = drag.cy - ((ev.clientY - drag.sy) / r.height) * (H / cam.z);
+      clampCam();
+      canvas.style.cursor = "move";
+      return;
+    }
     const p = toWorld(ev);
     if (drag?.kind === "agent") {
       if (!drag.moved && Math.hypot(p.x - drag.sx, p.y - drag.sy) < 3) return;
@@ -415,8 +513,16 @@ export async function createHive(host: HTMLElement, deps: HiveDeps) {
     hoverStation = undefined;
     canvas.style.cursor = "default";
     if (!d) return;
+    if (d.kind === "pan") {
+      if (!d.moved && ev.button === 0) selected.clear();
+      return;
+    }
     if (d.kind === "agent") {
-      if (!d.moved) return;
+      if (!d.moved) {
+        // No Claude behind it: it tells you why it won't work.
+        if (moods.get(d.id)) sayNo(d.id);
+        return;
+      }
       const e = ents.get(d.id);
       // The carried agent leads; the rest of the selection follows.
       const ids = selected.has(d.id) ? [d.id, ...[...selected].filter((x) => x !== d.id)] : [d.id];
@@ -438,6 +544,11 @@ export async function createHive(host: HTMLElement, deps: HiveDeps) {
     if (id) deps.onAgentClick(id);
   };
   const onMenu = (ev: MouseEvent) => ev.preventDefault();
+  const onWheel = (ev: WheelEvent) => {
+    ev.preventDefault();
+    const p = toWorld(ev);
+    zoomAt(ev.deltaY < 0 ? 1.2 : 1 / 1.2, p.x, p.y);
+  };
   const onKey = (ev: KeyboardEvent) => {
     if (ev.key === "Escape") selected.clear();
   };
@@ -447,12 +558,13 @@ export async function createHive(host: HTMLElement, deps: HiveDeps) {
   canvas.addEventListener("pointercancel", onUp);
   canvas.addEventListener("dblclick", onDbl);
   canvas.addEventListener("contextmenu", onMenu);
+  canvas.addEventListener("wheel", onWheel, { passive: false });
   window.addEventListener("keydown", onKey);
 
   // Test lever (pstack "build the lever"): lets Playwright and agents inspect the scene.
   const toClient = (x: number, y: number) => {
     const r = canvas.getBoundingClientRect();
-    return { x: r.left + (x / W) * r.width, y: r.top + (y / H) * r.height };
+    return { x: r.left + ((x - cam.x) / (W / cam.z)) * r.width, y: r.top + ((y - cam.y) / (H / cam.z)) * r.height };
   };
   (window as unknown as { __bm: unknown }).__bm = {
     fps: () => (frameTimes.length < 2 ? 0 : (1000 * (frameTimes.length - 1)) / (frameTimes[frameTimes.length - 1] - frameTimes[0])),
@@ -460,6 +572,8 @@ export async function createHive(host: HTMLElement, deps: HiveDeps) {
       [...ents.values()].map((e) => ({ id: e.id, team: e.team, x: Math.round(e.x), y: Math.round(e.y), client: toClient(e.x + ANIMAL_W / 2, e.y + ANIMAL_H / 2), station: orders.get(e.id)?.station ?? null, floor: !!orders.get(e.id) && !orders.get(e.id)!.station })),
     stations: () => STATIONS.map((s) => ({ id: s.id, label: s.label, client: toClient(s.x + s.w / 2, s.y + 4) })),
     selected: () => [...selected],
+    camera: () => ({ ...cam }),
+    saying: () => [...ents.values()].filter((e) => e.say).map((e) => e.id),
   };
   hiveLink.agents = () => [...ents.values()].map((e) => ({ id: e.id, team: e.team }));
   hiveLink.locate = (id) => {
@@ -485,6 +599,7 @@ export async function createHive(host: HTMLElement, deps: HiveDeps) {
     canvas.removeEventListener("pointercancel", onUp);
     canvas.removeEventListener("dblclick", onDbl);
     canvas.removeEventListener("contextmenu", onMenu);
+    canvas.removeEventListener("wheel", onWheel);
     window.removeEventListener("keydown", onKey);
     scene.destroy({ children: true });
     hud.root.destroy({ children: true });

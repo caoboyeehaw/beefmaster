@@ -31,9 +31,13 @@ chair: boolean,
  */
 blend: string, model: string, status: AgentStatus, 
 /**
- * Tokens in the current context window (cap 50_000, then rotate).
+ * Tokens in the current context window (rotates at `context_cap`).
  */
 context_tokens: bigint, 
+/**
+ * This agent's context limit: past it the session is summarized and restarted.
+ */
+context_cap: bigint, 
 /**
  * Tokens spent today across rotations (daily budget).
  */

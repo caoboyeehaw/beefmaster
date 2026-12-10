@@ -112,11 +112,38 @@ impl AppService {
             return Ok(chat::helper_persona(&h.model, &h.effort, dir));
         }
         if let Some(a) = self.agents().into_iter().find(|a| a.id == agent) {
-            return Ok(chat::trading_persona(&a.id, &a.name, &a.role));
+            let mut p = chat::trading_persona(&a.id, &a.name, &a.role);
+            p.context_cap = a.context_cap;
+            return Ok(p);
         }
-        chat::persona(agent)
+        let mut p = chat::persona(agent)
             .filter(|_| agent.starts_with("research-"))
-            .ok_or_else(|| format!("unknown agent `{agent}`"))
+            .ok_or_else(|| format!("unknown agent `{agent}`"))?;
+        // A researcher's own limit bounds its chat; unset keeps the chat default.
+        p.context_cap = self
+            .research
+            .agents()
+            .into_iter()
+            .find(|r| r.id == agent)
+            .map_or(0, |r| r.context_cap);
+        Ok(p)
+    }
+
+    /// Reset an agent's context: a fresh crew session (trading) or a zeroed meter (research),
+    /// and a fresh chat session; skill files and the messages on screen stay. `keep_summary`
+    /// (trading only) has the agent summarize first so the next session starts with its notes.
+    pub fn reset_agent_context(&self, agent: &str, keep_summary: bool) -> Result<(), String> {
+        let persona = self.persona(agent)?;
+        if agent == HELPER_ID {
+            return Err("the helper has no crew context; clear its chat instead".into());
+        }
+        if agent.starts_with("research-") {
+            self.research.reset_context(agent)?;
+        } else {
+            self.crew_edit(|crew| crew.reset_context(agent, keep_summary))?;
+        }
+        chat::reset_session(&self.chat_dir(), &persona)?;
+        Ok(())
     }
 
     pub fn chat_thread(&self, agent: &str) -> Result<ChatThread, String> {
