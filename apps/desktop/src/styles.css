@@ -255,16 +255,33 @@ table.grid { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); fo
 .heat-pane { display: flex; flex-direction: column; min-height: 0; }
 .heatmap { position: relative; flex: 1; min-height: 420px; overflow: hidden; background: var(--ink); }
 .heat-sector { position: absolute; border: 1px solid var(--ink); pointer-events: none; }
-.heat-sector-h { position: absolute; left: 3px; top: 0; height: 14px; line-height: 14px; font-size: var(--fs-xs); font-weight: 600; color: var(--cream); white-space: nowrap; overflow: hidden; max-width: calc(100% - 6px); text-transform: uppercase; letter-spacing: 0.3px; }
+.heat-sector-h { position: absolute; left: 3px; top: 0; height: 14px; line-height: 14px; font-size: var(--fs-xs); font-weight: 600; color: var(--cream); white-space: nowrap; overflow: hidden; max-width: calc(100% - 6px); text-transform: uppercase; letter-spacing: 0.3px; pointer-events: auto; text-align: left; }
+.heat-sector-h:hover, .heat-industry-h:hover { text-decoration: underline; }
+.heat-industry-h { position: absolute; height: 13px; line-height: 13px; padding: 0 2px; font-size: 10px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+.heat-industry-h:hover { color: var(--cream); }
+.heatmap.zoomed .heat-industry-h { font-size: var(--fs-xs); }
+.heat-crumbs { display: inline-flex; align-items: center; gap: 6px; text-transform: none; letter-spacing: 0; font-weight: 400; }
+.heat-crumbs button { color: var(--link); }
+.heat-crumbs button:hover { text-decoration: underline; }
+.heat-crumbs b { font-weight: 600; }
 .heat-tile { position: absolute; border: 1px solid var(--ink); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; color: #ffffff; overflow: hidden; line-height: 1.1; padding: 0; }
 .heat-tile b { font-weight: 700; }
 .heat-tile span { font-size: 0.75em; opacity: 0.92; font-family: var(--font-mono); }
+.heat-tile small { font-size: max(9px, 0.42em); opacity: 0.85; max-width: 94%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .heat-tile:hover { outline: 2px solid var(--cream); outline-offset: -2px; z-index: 2; }
 :root[data-theme="light"] .heat-tile { color: #1f1e1d; }
 .heat-stat { font-size: var(--fs-sm); text-transform: none; letter-spacing: 0; font-weight: 400; }
 .watch-side { display: flex; flex-direction: column; gap: 8px; min-height: 0; overflow: auto; }
 .sector-bars { display: flex; flex-direction: column; gap: 3px; }
-.sector-bar { display: grid; grid-template-columns: 120px 1fr 62px; gap: 8px; align-items: center; font-size: var(--fs-sm); }
+.sector-bar { display: grid; grid-template-columns: 150px 1fr 62px; gap: 8px; align-items: center; font-size: var(--fs-sm); text-align: left; padding: 1px 2px; }
+.sector-bar:hover { background: var(--panel-2); }
+.sector-bar.on { background: var(--panel-3); }
+.sector-name { display: flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.sector-bar.ind { font-size: var(--fs-xs); }
+.sector-bar.ind .sector-name { display: block; }
+.sector-bar.nested .sector-name { padding-left: 16px; }
+.chev { width: 10px; height: 10px; flex: none; fill: none; stroke: var(--dim); stroke-width: 1.4; }
+.sector-bar.open .chev { transform: rotate(90deg); }
 .sector-bar b { text-align: right; font-family: var(--font-mono); font-weight: 500; }
 .sector-track { position: relative; height: 10px; background: var(--ink); border: 1px solid var(--line); }
 .sector-track i { position: absolute; top: 0; bottom: 0; }

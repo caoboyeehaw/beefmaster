@@ -212,7 +212,41 @@ const tabs = {
     if (n < 50) fail(`watchlist: expected the market map, got ${n} tiles`);
     await must(T("sector-bars") + " .sector-bar");
     await must(T("watch-table") + " tbody tr");
-    await page.waitForTimeout(500);
+    // Industries nest inside sectors; a tile's tooltip names its sector and industry.
+    await must(T("heat-industry-Semiconductors"));
+    await page.hover(T("tile-NVDA"));
+    await must(".tipbubble");
+    const tip = await page.textContent(".tipbubble");
+    if (!tip.includes("Technology › Semiconductors")) fail(`watchlist: tile tooltip lacks sector › industry: ${tip}`);
+    // Expanded sector bars: Technology opens to its industries.
+    await page.click(T("sector-row-Technology"));
+    await must(T("industry-row-Software"));
+    await page.waitForTimeout(400);
+    await shot("watchlist-sectors-open");
+    // Zoom into a sector from its header, then an industry, then back out.
+    await page.click(T("heat-sector-Technology"));
+    await must(T("heat-crumbs"));
+    if ((await page.locator(T("heatmap") + " .heat-sector").count()) !== 1) fail("watchlist: sector zoom should show one sector");
+    await page.mouse.move(0, 0);
+    await page.waitForTimeout(400);
+    await shot("watchlist-zoom-sector");
+    await page.click(T("heat-industry-Software"));
+    await must(T("heat-industry-Software"));
+    if ((await page.locator(T("heatmap") + " .heat-industry-h").count()) !== 1) fail("watchlist: industry zoom should show one industry");
+    await page.mouse.move(0, 0);
+    await page.waitForTimeout(400);
+    await shot("watchlist-zoom-industry");
+    await page.click(T("heat-all"));
+    await page.waitForSelector(T("heat-crumbs"), { state: "detached" });
+    // Every industry ranked flat.
+    await page.click(T("sector-view-industries"));
+    await must(T("industry-row-Banks"));
+    await page.waitForTimeout(300);
+    await shot("watchlist-industries");
+    await page.click(T("sector-view-sectors"));
+    await page.click(T("sector-row-Technology"));
+    await page.waitForSelector(T("industry-row-Software"), { state: "detached" });
+    await page.waitForTimeout(300);
   },
   charts: async () => {
     // Charts workstation: stats, indicators (Rust), drawing tools, chart types, compare, zoom, panes.
