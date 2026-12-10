@@ -165,7 +165,9 @@ button that opens a full page with original, interactive diagrams (sliders, orde
 curves, drawdown). Option numbers come from `bm-options` through the `option_surface` command, never
 from TypeScript; stock-market illustrations use seeded made-up data.
 
-The **3D options visualizer** (last card) draws a rotatable surface of a strategy's P&L, value or any
+The **options visualizer** (last card) has a 3D and a 2D view. In 2D the same grid shows as price
+curves at four dates (today to expiry, with a hover readout per contract) and a heat map of every
+price x date. In 3D it draws a rotatable surface of a strategy's P&L, value or any
 Greek over stock price x days to expiry: drag to rotate, wheel to zoom, hover for exact values, with
 sliders for strikes, volatility and rate. It is a small canvas renderer (no WebGL, no extra
 dependency), so it works under the strict Tauri CSP and follows the dark/light theme.

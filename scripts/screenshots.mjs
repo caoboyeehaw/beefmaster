@@ -806,6 +806,19 @@ for (const id of pages) {
     await page.selectOption(T("s3d-metric"), "theta");
     await page.waitForTimeout(1200);
     await shot("education-surface3d-theta");
+    // The same grid in 2D: price curves at a few dates, and a heat map with hover readouts.
+    await page.click(T("s3d-mode-2d"));
+    await must(T("surface2d-curves") + " path.ln");
+    await must(T("surface2d-heat") + " rect");
+    const cv = await page.locator(T("surface2d-curves")).boundingBox();
+    await page.mouse.move(cv.x + cv.width * 0.55, cv.y + cv.height * 0.5);
+    await must(T("surface2d-read"), 5000);
+    const hm = await page.locator(T("surface2d-heat")).boundingBox();
+    await page.mouse.move(hm.x + hm.width * 0.4, hm.y + hm.height * 0.3);
+    await page.waitForTimeout(200);
+    if (!(await page.textContent(T("surface2d-cell")))?.includes("days left")) fail("surface 2D: heat map hover should read out the cell");
+    await shot("education-surface2d");
+    await page.click(T("s3d-mode-3d"));
     await page.selectOption(T("s3d-strategy"), "condor");
     await page.selectOption(T("s3d-metric"), "pnl");
     await page.click(T("s3d-reset"));

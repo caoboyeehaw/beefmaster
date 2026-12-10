@@ -241,10 +241,10 @@ export const CONCEPTS: Concept[] = [
   },
   {
     id: "surface3d",
-    title: "3D options visualizer",
+    title: "Options visualizer (3D and 2D)",
     group: "Visual",
     summary:
-      "Rotate a 3D surface of a strategy's profit, value or any Greek across stock price and days to expiry. Move the strikes, volatility and rate and watch the shape change. Every point is priced by the Rust options engine.",
+      "Rotate a 3D surface of a strategy's profit, value or any Greek across stock price and days to expiry. Switch to 2D for the same numbers as price curves at a few dates and a heat map. Move the strikes, volatility and rate and watch the shape change. Every point is priced by the Rust options engine.",
     body: [
       "The surface shows what the 2D payoff diagram hides: how the whole position evolves as time passes. The far edge is today, the near edge is expiry (the familiar hockey stick). Pick a Greek and the surface becomes that sensitivity: for example theta of a short iron condor is a ridge near the short strikes that steepens toward expiry.",
     ],

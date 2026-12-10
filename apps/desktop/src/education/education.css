@@ -107,3 +107,15 @@
 .s3d-ctl { background: var(--panel); border: 1px solid var(--line); padding: 8px; }
 
 .edu-demo > .seg, .edu-bar .seg { align-self: flex-start; }
+
+/* Option visualizer, 2D view */
+.s2d { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.s2d-h { font-size: var(--fs-sm); }
+.s2d-chart { position: relative; }
+.s2d-read { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: var(--fs-xs); min-height: 18px; }
+.s2d-heat rect.s2d-cell { fill: none; stroke: var(--cream); stroke-width: 1.5; pointer-events: none; }
+.edu-svg .c-gold { stroke: var(--gold); fill: var(--gold); }
+.edu-svg .c-link { stroke: var(--link); fill: var(--link); }
+.edu-svg .ln.c-gold, .edu-svg .ln.c-link { fill: none; }
+.edu-legend i.ln-gold { border-color: var(--gold); }
+.edu-legend i.ln-link { border-color: var(--link); }

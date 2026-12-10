@@ -1,11 +1,12 @@
-// 3D option visualizer: a rotatable, zoomable surface of a strategy's P&L, value or one Greek
-// over underlying price x days to expiry. Every number is a grid from Rust (`option_surface`,
+// Option visualizer: a rotatable, zoomable 3D surface of a strategy's P&L, value or one Greek
+// over underlying price x days to expiry, or the same grid in 2D (price curves at a few
+// dates, and a heat map). Every number is a grid from Rust (`option_surface`,
 // bm-options). Rendering is a small canvas-2D painter (perspective projection, depth-sorted
 // quads): no WebGL, no eval, no dependency, so it runs under the strict Tauri CSP.
 import { For, Show, createEffect, createResource, createSignal, onCleanup, onMount } from "solid-js";
 import { themeKey } from "../lib/settings";
 import { STRATEGIES, UNITS, fetchSurface, reorderStrikes, type Metric, type Surface } from "./api";
-import { Offline, Slider, niceTicks } from "./charts";
+import { Chart, Offline, Seg, Slider, niceTicks, pathD } from "./charts";
 
 const SPOT = 100;
 const SPAN = 0.3;
@@ -45,6 +46,21 @@ const readPalette = (): Pal => {
 const mix = (a: RGB, b: RGB, t: number): RGB => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 const css = (c: RGB, a = 1) => `rgba(${Math.round(c[0])},${Math.round(c[1])},${Math.round(c[2])},${a})`;
 
+/** The value range shown (always contains 0) and its color scale, shared by the 3D and 2D views:
+ *  green/red around zero when the values cross it, else teal to coral. */
+const scaleOf = (sf: Surface, p: Pal) => {
+  let zlo = Math.min(0, sf.min), zhi = Math.max(0, sf.max);
+  if (zhi - zlo < 1e-9) { zlo -= 0.5; zhi += 0.5; }
+  const neutral = mix(p.ink, p.dim, 0.35);
+  const diverging = zlo < -0.06 * (zhi - zlo) && zhi > 0.06 * (zhi - zlo);
+  const colorAt = (v: number): RGB => {
+    if (diverging) return v >= 0 ? mix(neutral, p.green, Math.min(1, v / zhi) ** 0.8) : mix(neutral, p.red, Math.min(1, v / zlo) ** 0.8);
+    const t = (v - zlo) / (zhi - zlo);
+    return t < 0.5 ? mix(p.teal, mix(p.teal, p.acc, 0.5), t * 2) : mix(mix(p.teal, p.acc, 0.5), p.acc, (t - 0.5) * 2);
+  };
+  return { zlo, zhi, colorAt };
+};
+
 const fmtVal = (m: Metric, v: number) => {
   const d = m === "gamma" ? 4 : m === "value" || m === "pnl" ? 2 : 3;
   const s = Math.abs(v) < 0.5 * 10 ** -d ? (0).toFixed(d) : v.toFixed(d);
@@ -63,6 +79,7 @@ export function Surface3D() {
   const [rate, setRate] = createSignal(4);
   const [days, setDays] = createSignal(60);
   const [hover, setHover] = createSignal<Hover | null>(null);
+  const [mode, setMode] = createSignal<"3d" | "2d">("3d");
   const [res] = createResource(
     () => ({
       legs: def().legs(ks(), SPOT), spot: SPOT, vol: vol() / 100, rate: rate() / 100, metric: metric(), spot_span: SPAN,
@@ -102,8 +119,7 @@ export function Surface3D() {
     const nx = sf.spots.length, nt = sf.days.length;
 
     // z range always contains 0 so the floor means "nothing".
-    let zlo = Math.min(0, sf.min), zhi = Math.max(0, sf.max);
-    if (zhi - zlo < 1e-9) { zlo -= 0.5; zhi += 0.5; }
+    const { zlo, zhi, colorAt } = scaleOf(sf, p);
     const ZH = 1.2, FLOOR = -ZH / 2;
     const zm = (v: number) => ((v - zlo) / (zhi - zlo) - 0.5) * ZH;
     const X = (i: number) => -1 + (2 * i) / (nx - 1);
@@ -131,14 +147,6 @@ export function Surface3D() {
     proj = { x: vx, y: vy, d: vd };
     nxLast = nx;
 
-    // colors
-    const neutral = mix(p.ink, p.dim, 0.35);
-    const diverging = zlo < -0.06 * (zhi - zlo) && zhi > 0.06 * (zhi - zlo);
-    const colorAt = (v: number): RGB => {
-      if (diverging) return v >= 0 ? mix(neutral, p.green, Math.min(1, v / zhi) ** 0.8) : mix(neutral, p.red, Math.min(1, v / zlo) ** 0.8);
-      const t = (v - zlo) / (zhi - zlo);
-      return t < 0.5 ? mix(p.teal, mix(p.teal, p.acc, 0.5), t * 2) : mix(mix(p.teal, p.acc, 0.5), p.acc, (t - 0.5) * 2);
-    };
     const LX = -0.35, LY = -0.45, LZ = 0.82;
 
     // faces, far to near
@@ -330,7 +338,10 @@ export function Surface3D() {
   return (
     <div class="edu-demo s3d" data-testid="surface3d">
       <div class="s3d-main">
-        <div class="s3d-stage" ref={wrap}>
+        <Show when={mode() === "2d"}>
+          <Show when={res.latest}>{(sf) => <Surface2D sf={sf()} strikes={ks()} perContract={perContract()} />}</Show>
+        </Show>
+        <div class="s3d-stage" ref={wrap} style={{ display: mode() === "3d" ? undefined : "none" }}>
           <canvas ref={canvas} tabindex="0" aria-label="3D surface of option value over stock price and days to expiry. Drag to rotate, scroll to zoom, arrow keys also rotate." data-testid="surface-canvas"
             onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} onPointerLeave={onLeave} onDblClick={resetView} onKeyDown={onKey} />
           <Show when={hv()}>
@@ -344,9 +355,11 @@ export function Surface3D() {
           <Show when={res.loading && !res.latest}><div class="s3d-wait dim">Pricing in Rust…</div></Show>
         </div>
         <Show when={res.error}><Offline err={res.error} /></Show>
-        <div class="s3d-hint dim small">Drag to rotate · wheel to zoom · hover for exact values · double-click (or press 0) to reset · arrow keys and +/− also work. Dashed teal lines on the floor mark your strikes; the grey dotted one marks the stock at $100.</div>
+        <div class="s3d-hint dim small" style={{ display: mode() === "3d" ? undefined : "none" }}>Drag to rotate · wheel to zoom · hover for exact values · double-click (or press 0) to reset · arrow keys and +/− also work. Dashed teal lines on the floor mark your strikes; the grey dotted one marks the stock at $100.</div>
       </div>
       <div class="s3d-ctl edu-ctl">
+        <label class="edu-slider"><span class="sl-l">View</span>
+          <Seg value={mode()} onChange={setMode} testid="s3d-mode" options={[{ id: "3d", label: "3D" }, { id: "2d", label: "2D" }]} /></label>
         <label class="edu-slider"><span class="sl-l">Strategy</span>
           <select value={sid()} data-testid="s3d-strategy" onChange={(e) => setSid(e.currentTarget.value)}>
             <For each={STRATEGIES}>{(s) => <option value={s.id} selected={s.id === sid()}>{s.name}</option>}</For>
@@ -359,7 +372,7 @@ export function Surface3D() {
         <Slider label="Volatility" value={vol()} min={5} max={120} onInput={setVol} fmt={(v) => `${v}%`} testid="s3d-vol" />
         <Slider label="Interest rate" value={rate()} min={0} max={10} step={0.25} onInput={setRate} fmt={(v) => `${v.toFixed(2)}%`} testid="s3d-rate" />
         <Slider label="Longest expiry" value={days()} min={7} max={180} onInput={setDays} fmt={(v) => `${v} days`} testid="s3d-days" />
-        <div class="row"><button class="btn" onClick={resetView} data-testid="s3d-reset">Reset view</button></div>
+        <Show when={mode() === "3d"}><div class="row"><button class="btn" onClick={resetView} data-testid="s3d-reset">Reset view</button></div></Show>
         <Show when={res.latest}>
           {(sf) => (
             <dl class="edu-read">
@@ -369,6 +382,96 @@ export function Surface3D() {
           )}
         </Show>
         <p class="dim small">Prices are Black-Scholes-Merton (European, no dividends) from bm-options, per share; one contract is 100 shares. Theta is per calendar day, vega per volatility point, rho per 1% rate.</p>
+      </div>
+    </div>
+  );
+}
+
+/** Slices shown in the 2D curve chart: today, two dates in between, and the last day. */
+const SLICE_CLASS = ["c-acc", "c-gold", "c-link", "c-teal"];
+
+/** The same grid in 2D: the metric against the stock price at a few dates (today to the last
+ *  day), and a heat map of every price x date with the same colors as the 3D surface. */
+function Surface2D(props: { sf: Surface; strikes: number[]; perContract: boolean }) {
+  const sf = () => props.sf;
+  const pal = () => { void themeKey(); return readPalette(); };
+  const sc = () => scaleOf(sf(), pal());
+  const label = () => `${METRICS.find((m) => m.id === sf().metric)?.label} (${UNITS[sf().metric]})`;
+  /** Row indexes by days left, most first: today, 2/3, 1/3, the last day. */
+  const slices = () => {
+    const d = sf().days, n = d.length;
+    const order = [...d.keys()].sort((a, b) => d[b] - d[a]);
+    return [...new Set([0, Math.round((n - 1) / 3), Math.round((2 * (n - 1)) / 3), n - 1].map((k) => order[k]))];
+  };
+  const dayLabel = (j: number) => {
+    const v = sf().days[j];
+    return v < 0.5 ? "at expiry" : `${Math.round(v)} days left`;
+  };
+  const shortDay = (j: number) => (sf().days[j] < 0.5 ? "expiry" : `${Math.round(sf().days[j])}d left`);
+  const [hx, setHx] = createSignal<number | null>(null);
+  const [cell, setCell] = createSignal<{ i: number; j: number } | null>(null);
+  const nearest = (xs: number[], v: number) => xs.reduce((b, x, i) => (Math.abs(x - v) < Math.abs(xs[b] - v) ? i : b), 0);
+  // Heat map geometry (SVG units).
+  const HW = 640, HH = 260, L = 64, R = 14, T = 10, B = 30;
+  const byDays = () => [...sf().days.keys()].sort((a, b) => sf().days[b] - sf().days[a]);
+  const cw = () => (HW - L - R) / sf().spots.length;
+  const ch = () => (HH - T - B) / sf().days.length;
+  const xOf = (spot: number) => L + ((spot - sf().spots[0]) / (sf().spots[sf().spots.length - 1] - sf().spots[0])) * (HW - L - R - cw()) + cw() / 2;
+  return (
+    <div class="s2d" data-testid="surface2d">
+      <div class="s2d-h"><b>{label()}</b> <span class="dim">against the stock price, at a few dates</span></div>
+      <div class="edu-legend">
+        <For each={slices()}>{(j, k) => <span><i class={`ln-${["acc", "gold", "link", "teal"][k()]}`} />{dayLabel(j)}</span>}</For>
+        <span><i class="ln-faint" />strikes</span>
+      </div>
+      <div class="s2d-chart" onMouseLeave={() => setHx(null)} onMouseMove={(e) => {
+        const r = e.currentTarget.getBoundingClientRect();
+        const fx = (e.clientX - r.left) / r.width * 640;
+        const s0 = sf().spots[0], s1 = sf().spots[sf().spots.length - 1];
+        const v = s0 + ((fx - 54) / (640 - 54 - 14)) * (s1 - s0);
+        setHx(v >= s0 && v <= s1 ? nearest(sf().spots, v) : null);
+      }}>
+        <Chart x={[sf().spots[0], sf().spots[sf().spots.length - 1]]} y={[sc().zlo, sc().zhi]} xfmt={(v) => `$${v}`} yfmt={(v) => fmtVal(sf().metric, v).replace("+", "")} xlabel="stock price" h={280} testid="surface2d-curves">
+          {(s) => (
+            <>
+              <For each={props.strikes}>{(k) => <line class="ln thin dash faint" x1={s.X(k)} x2={s.X(k)} y1={s.Y(sc().zlo)} y2={s.Y(sc().zhi)} />}</For>
+              <line class="ln thin c-dim" x1={s.X(SPOT)} x2={s.X(SPOT)} y1={s.Y(sc().zlo)} y2={s.Y(sc().zhi)} stroke-dasharray="2 3" />
+              <For each={slices()}>{(j, k) => <path class={`ln ${SLICE_CLASS[k()]}`} d={pathD(sf().spots, sf().z[j], s.X, s.Y)} />}</For>
+              <Show when={hx() != null}>
+                <line class="ln thin c-dim" x1={s.X(sf().spots[hx()!])} x2={s.X(sf().spots[hx()!])} y1={s.Y(sc().zlo)} y2={s.Y(sc().zhi)} />
+                <For each={slices()}>{(j, k) => <circle class={`dot ${SLICE_CLASS[k()]}`} r={4} cx={s.X(sf().spots[hx()!])} cy={s.Y(sf().z[j][hx()!])} />}</For>
+              </Show>
+            </>
+          )}
+        </Chart>
+        <Show when={hx() != null}>
+          <div class="s2d-read" data-testid="surface2d-read">
+            <span>stock <b>${sf().spots[hx()!].toFixed(2)}</b></span>
+            <For each={slices()}>{(j) => <span>{dayLabel(j)}: <b>{fmtVal(sf().metric, sf().z[j][hx()!])}</b>{props.perContract ? ` (${fmtVal(sf().metric, sf().z[j][hx()!] * 100)}/contract)` : ""}</span>}</For>
+          </div>
+        </Show>
+      </div>
+      <div class="s2d-h"><b>Heat map</b> <span class="dim">every stock price (across) and date (down, today at the top)</span></div>
+      <svg class="edu-svg s2d-heat" viewBox={`0 0 ${HW} ${HH}`} role="img" data-testid="surface2d-heat" onMouseLeave={() => setCell(null)}>
+        <For each={byDays()}>{(j, row) => (
+          <For each={sf().spots}>{(_, i) => (
+            <rect x={L + i() * cw()} y={T + row() * ch()} width={cw() + 0.5} height={ch() + 0.5} fill={css(sc().colorAt(sf().z[j][i()]))}
+              onMouseEnter={() => setCell({ i: i(), j })} />
+          )}</For>
+        )}</For>
+        <For each={props.strikes}>{(k) => <line class="ln thin dash c-teal" x1={xOf(k)} x2={xOf(k)} y1={T} y2={HH - B} />}</For>
+        <For each={[70, 85, 100, 115, 130]}>{(v) => <text class="tk" x={xOf(v)} y={HH - B + 14} text-anchor="middle">${v}</text>}</For>
+        <For each={[0, Math.floor(byDays().length / 2), byDays().length - 1]}>{(row) => <text class="tk" x={L - 6} y={T + (row + 0.5) * ch() + 4} text-anchor="end">{shortDay(byDays()[row])}</text>}</For>
+        <text class="al" x={HW - R} y={HH - 4} text-anchor="end">stock price</text>
+        <Show when={cell()}>{(c) => {
+          const row = () => byDays().indexOf(c().j);
+          return <rect class="s2d-cell" x={L + c().i * cw()} y={T + row() * ch()} width={cw()} height={ch()} />;
+        }}</Show>
+      </svg>
+      <div class="s2d-read dim" data-testid="surface2d-cell">
+        <Show when={cell()} fallback={<span>Hover the map for exact values. Same colors as the 3D surface{sc().zlo < 0 && sc().zhi > 0 ? ": green above zero, red below" : ""}.</span>}>
+          {(c) => <span>stock <b>${sf().spots[c().i].toFixed(2)}</b> · <b>{Math.round(sf().days[c().j] * 10) / 10}</b> days left · {label()}: <b>{fmtVal(sf().metric, sf().z[c().j][c().i])}</b>{props.perContract ? ` (${fmtVal(sf().metric, sf().z[c().j][c().i] * 100)}/contract)` : ""}</span>}
+        </Show>
       </div>
     </div>
   );
