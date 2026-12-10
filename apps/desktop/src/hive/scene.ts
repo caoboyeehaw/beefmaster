@@ -13,6 +13,7 @@
 // RTS controls: click selects (shift adds), drag on the floor box-selects, drag an agent onto a
 // desk or bench to station it there (the caller opens its chat), right-click sends the
 // selection, double-click opens a chat. Dropping an agent in the lounge or library releases it.
+// An agent sent to a bare spot on the floor walks home after 10 s there with nothing to do.
 // Tauri CSP forbids eval; this swaps Pixi's generated shader code for static versions.
 import "pixi.js/unsafe-eval";
 import { Application, Container, Graphics, RenderTexture, Sprite } from "pixi.js";
@@ -24,6 +25,7 @@ export const W = 560;
 export const H = 320;
 const SPEED = 34; // px per second
 const TOP = 26; // wall height
+const IDLE_HOME_MS = 10_000; // a trader sent to the floor with nothing to do heads home after this
 
 /** What the Hive needs to know about one agent (trading crew or research team). */
 export interface HiveAgent {
@@ -68,7 +70,8 @@ const spot = (s: Station, k = 0) => ({ x: s.x + s.w / 2 - ANIMAL_W / 2 + (k % 3)
 const inRect = (r: Rect, x: number, y: number) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
 const stationAt = (x: number, y: number) => STATIONS.find((s) => x >= s.x - 6 && x <= s.x + s.w + 6 && y >= s.y - 16 && y <= s.y + 28);
 
-type Order = { x: number; y: number; station?: string };
+/** Where an agent was sent. Floor orders (no station) count `idleSince` and lapse after IDLE_HOME_MS. */
+type Order = { x: number; y: number; station?: string; idleSince?: number };
 // Survive a theme rebuild of the scene.
 const orders = new Map<string, Order>();
 const selected = new Set<string>();
@@ -168,7 +171,15 @@ export async function createHive(host: HTMLElement, deps: HiveDeps) {
 
   const targetFor = (a: HiveAgent, e: Ent, team: HiveAgent[], now: number) => {
     const o = orders.get(a.id);
-    if (o) return o;
+    if (o && !o.station) {
+      // Sent to a spot on the floor: once there with nothing to do for IDLE_HOME_MS, walk home.
+      const busy = a.activity === "working" || a.activity === "alert";
+      const here = Math.hypot(o.x - e.x, o.y - e.y) < 1;
+      if (busy || !here) o.idleSince = 0;
+      else if (!o.idleSince) o.idleSince = now;
+      else if (now - o.idleSince > IDLE_HOME_MS) orders.delete(a.id);
+    }
+    if (orders.has(a.id)) return o!;
     const research = e.team === "research";
     if (a.activity === "working" || a.activity === "alert") {
       const list = research ? BENCHES : DESKS;
@@ -427,7 +438,7 @@ export async function createHive(host: HTMLElement, deps: HiveDeps) {
   (window as unknown as { __bm: unknown }).__bm = {
     fps: () => (frameTimes.length < 2 ? 0 : (1000 * (frameTimes.length - 1)) / (frameTimes[frameTimes.length - 1] - frameTimes[0])),
     entities: () =>
-      [...ents.values()].map((e) => ({ id: e.id, team: e.team, x: Math.round(e.x), y: Math.round(e.y), client: toClient(e.x + ANIMAL_W / 2, e.y + ANIMAL_H / 2), station: orders.get(e.id)?.station ?? null })),
+      [...ents.values()].map((e) => ({ id: e.id, team: e.team, x: Math.round(e.x), y: Math.round(e.y), client: toClient(e.x + ANIMAL_W / 2, e.y + ANIMAL_H / 2), station: orders.get(e.id)?.station ?? null, floor: !!orders.get(e.id) && !orders.get(e.id)!.station })),
     stations: () => STATIONS.map((s) => ({ id: s.id, label: s.label, client: toClient(s.x + s.w / 2, s.y + 4) })),
     selected: () => [...selected],
   };

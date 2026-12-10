@@ -163,7 +163,7 @@ export function Agents() {
           {(ed) => <AgentEditor agent={ed() === "new" ? undefined : (ed() as AgentInfo)} presets={crewCfg().role_presets} onClose={(saved) => { setEditing(null); if (saved) reloadAll(); }} />}
         </Show>
         <section class="pane agents-hive" data-testid="agents-hive">
-          <div class="hive-h"><h3>Hive</h3><span class="dim">click or drag a box to select · drag an animal onto a desk or lab bench to give it a job · right-click sends the selection · double-click to chat · drop in the lounge to release</span></div>
+          <div class="hive-h"><h3>Hive</h3><span class="dim">click or drag a box to select · drag an animal onto a desk or lab bench to give it a job · right-click sends the selection (idle on the floor 10 s, they head back) · double-click to chat · drop in the lounge to release</span></div>
           <HiveView crew={crew} terminal={terminal} onAgentClick={(id) => openChat(id)} onOrder={onOrder} />
         </section>
       </div>
