@@ -8,6 +8,7 @@ import { catalog, catalogError, loadCatalog, setBacktestSeed, setTab, viewCode }
 import type { StrategyAbout, StrategyInfo } from "../lib/types";
 import { Rating, openLabDoc } from "./Lab";
 import { SkillDoc } from "./Profiles";
+import { MicButton } from "../components/MicButton";
 
 // Module-level so the open page and filters survive switching tabs.
 const [selected, setSelected] = createSignal("");
@@ -106,6 +107,7 @@ export function Research() {
       <Show when={catalogError() || aboutError()}><div class="err">{catalogError() || aboutError()}</div></Show>
       <div class="cat">
         <aside class="cat-list" data-testid="catalog-list">
+          <div class="mic-row">
           <input
             class="cat-search"
             type="search"
@@ -114,6 +116,8 @@ export function Research() {
             onInput={(e) => setQuery(e.currentTarget.value)}
             data-testid="catalog-search"
           />
+          <MicButton testid="catalog-mic" />
+          </div>
           <div class="cat-filters">
             <select value={category()} onChange={(e) => setCategory(e.currentTarget.value as never)} data-testid="filter-category">
               <option value="">Type: all</option>

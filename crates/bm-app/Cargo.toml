@@ -19,6 +19,7 @@ bm-blend.workspace = true
 bm-agents.workspace = true
 bm-alpaca.workspace = true
 bm-chart.workspace = true
+bm-speech.workspace = true
 bm-lab = { path = "../bm-lab" }
 
 [[bin]]
@@ -28,3 +29,6 @@ path = "src/bin/bm-server.rs"
 [[bin]]
 name = "bm-lab"
 path = "src/bin/bm-lab.rs"
+
+[dev-dependencies]
+base64 = "0.22"

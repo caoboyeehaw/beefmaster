@@ -6,8 +6,12 @@ import { HelperSprite } from "./Helper";
 import { type Accent, DEFAULTS, type Settings as S, resetSettings, setSetting, settings } from "../lib/settings";
 import { TABS, accounts } from "../lib/store";
 import { SOUND_LABELS, SOUND_NAMES, type SoundName, play } from "../lib/sound";
+import { SHORTCUT, refreshSpeech, speechStatus, takeSettingsSection } from "../lib/speech";
+import type { SpeechStatus } from "../lib/bindings/SpeechStatus";
+import { ask } from "./Confirm";
+import { MicButton } from "./MicButton";
 
-const SECTIONS = ["Appearance", "Trading", "Data", "Sound", "Helper", "About"] as const;
+const SECTIONS = ["Appearance", "Trading", "Data", "Sound", "Speech", "Helper", "About"] as const;
 type Section = (typeof SECTIONS)[number];
 
 const ACCENTS: [Accent, string, string][] = [
@@ -28,9 +32,9 @@ function Seg<T extends string>(props: { value: T; options: [T, string][]; onChan
   );
 }
 
-function Row(props: { title: string; hint?: string; children: JSX.Element }) {
+function Row(props: { title: string; hint?: string; children: JSX.Element; stack?: boolean }) {
   return (
-    <div class="set-row">
+    <div class="set-row" classList={{ stack: !!props.stack }}>
       <b>{props.title}</b>
       <Show when={props.hint}><p>{props.hint}</p></Show>
       <div>{props.children}</div>
@@ -39,7 +43,8 @@ function Row(props: { title: string; hint?: string; children: JSX.Element }) {
 }
 
 export function Settings(props: { onClose: () => void }) {
-  const [section, setSection] = createSignal<Section>("Appearance");
+  const asked = takeSettingsSection();
+  const [section, setSection] = createSignal<Section>(SECTIONS.find((x) => x === asked) ?? "Appearance");
   const s = settings;
   const set = <K extends keyof S>(k: K) => (v: S[K]) => setSetting(k, v);
 
@@ -109,6 +114,9 @@ export function Settings(props: { onClose: () => void }) {
           </Show>
           <Show when={section() === "Sound"}>
             <SoundSection />
+          </Show>
+          <Show when={section() === "Speech"}>
+            <SpeechSection />
           </Show>
           <Show when={section() === "Helper"}>
             <HelperSection />
@@ -209,6 +217,92 @@ function SoundSection() {
         </span>
       </Row>
       <Show when={s().soundMute}><p class="dim small">Muted: previews are silent too.</p></Show>
+    </>
+  );
+}
+
+const mb = (n: number) => (n >= 1e9 ? `${(n / 1e9).toFixed(2)} GB` : `${Math.round(n / 1e6)} MB`);
+
+/** Local speech to text (bm-speech): pick, download and delete models; dictation options. */
+function SpeechSection() {
+  const s = settings;
+  const [msg, setMsg] = createSignal("");
+  const st = speechStatus;
+  let timer = 0;
+  const poll = async () => {
+    const x = await refreshSpeech();
+    clearTimeout(timer);
+    if (x?.download?.running) timer = window.setTimeout(() => void poll(), 500);
+  };
+  onMount(() => void poll());
+  onCleanup(() => clearTimeout(timer));
+  const act = async (cmd: string, model: string) => {
+    setMsg("");
+    try {
+      await call<SpeechStatus>(cmd, { model });
+      await poll();
+    } catch (e) {
+      setMsg(String(e));
+    }
+  };
+  const remove = async (id: string, name: string) => {
+    if (await ask(`Delete ${name}?`, "The model files are removed from this computer. Download again to use it.")) await act("speech_delete", id);
+  };
+  return (
+    <>
+      <p class="dim small">Speak instead of typing in chats and search boxes. Speech is transcribed on this computer: audio is never sent anywhere. The model is downloaded once, from Hugging Face, when you click Download.</p>
+      <Row stack title="Model" hint="NVIDIA Parakeet TDT 0.6B on ONNX Runtime (CPU). Files are checked (size and SHA-256) before use.">
+        <div class="speech-models" data-testid="speech-models">
+          <For each={st()?.models ?? []}>
+            {(m) => {
+              const job = () => (st()?.download?.model === m.id ? st()!.download : null);
+              const running = () => !!job()?.running;
+              const pctDone = () => (job() ? (job()!.done_bytes / Math.max(1, job()!.total_bytes)) * 100 : 0);
+              return (
+                <label class="speech-model" classList={{ on: s().speechModel === m.id }} data-testid={`speech-model-${m.id}`}>
+                  <input type="radio" name="speech-model" checked={s().speechModel === m.id} onChange={() => setSetting("speechModel", m.id)} />
+                  <div>
+                    <b>{m.name}</b> <span class="dim small">{m.languages}</span>
+                    <p>{m.hint} {mb(m.bytes)}. License {m.license}.</p>
+                    <Show when={job()?.error && !running()}><p class="err" data-testid={`speech-err-${m.id}`}>{job()!.error === "cancelled" ? "Stopped. Download again to resume." : job()!.error}</p></Show>
+                  </div>
+                  <div class="acts">
+                    <Show when={m.downloaded} fallback={
+                      <Show when={running()} fallback={
+                        <button class="btn primary" data-testid={`speech-download-${m.id}`} disabled={!!st()?.download?.running} onClick={(e) => { e.preventDefault(); void act("speech_download", m.id); }}>
+                          {m.bytes_on_disk > 0 ? `Resume (${mb(m.bytes - m.bytes_on_disk)} left)` : `Download (${mb(m.bytes)})`}
+                        </button>
+                      }>
+                        <span class="dim small" data-testid={`speech-progress-${m.id}`}>{Math.floor(pctDone())}%</span>
+                        <button class="btn" data-testid={`speech-cancel-${m.id}`} onClick={(e) => { e.preventDefault(); void act("speech_cancel", m.id); }}>Stop</button>
+                      </Show>
+                    }>
+                      <span class="small up" data-testid={`speech-ready-${m.id}`}>Downloaded</span>
+                    </Show>
+                    <Show when={(m.downloaded || m.bytes_on_disk > 0) && !running()}>
+                      <button class="btn" data-testid={`speech-delete-${m.id}`} onClick={(e) => { e.preventDefault(); void remove(m.id, m.name); }}>Delete</button>
+                    </Show>
+                  </div>
+                  <Show when={running()}><div class="speech-bar"><i style={{ width: `${pctDone()}%` }} /></div></Show>
+                </label>
+              );
+            }}
+          </For>
+        </div>
+      </Row>
+      <Row title="Language" hint="Parakeet takes no language hint: English uses v2, Auto uses v3, which detects the language (25 European languages).">
+        <Seg testid="set-speech-lang" value={s().speechModel === "parakeet-v3" ? "auto" : "en"} onChange={(v) => setSetting("speechModel", v === "auto" ? "parakeet-v3" : "parakeet-v2")} options={[["en", "English"], ["auto", "Auto"]]} />
+      </Row>
+      <Row title="Mic button" hint={`Toggle: click to start, click again to transcribe. Push to talk: hold while you speak. ${SHORTCUT} works the same in any text field. Esc cancels.`}>
+        <Seg testid="set-speech-mode" value={s().speechMode} onChange={(v) => setSetting("speechMode", v)} options={[["toggle", "Toggle"], ["hold", "Push to talk"]]} />
+      </Row>
+      <Row stack title="Try it" hint="Dictate here to test the microphone and the model.">
+        <span class="mic-row"><input class="grow" data-testid="set-speech-try" placeholder="Click the mic and speak" /><MicButton testid="set-speech-mic" /></span>
+      </Row>
+      <Row stack title="Folder" hint={st()?.dir ?? ""}>
+        <button class="btn" data-testid="set-speech-folder" onClick={() => void call("speech_open_folder").catch((e) => setMsg(String(e)))}>Open folder</button>
+      </Row>
+      <Show when={msg()}><p class="err small" data-testid="set-speech-msg">{msg()}</p></Show>
     </>
   );
 }

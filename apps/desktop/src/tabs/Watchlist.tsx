@@ -9,6 +9,7 @@ import { setSymbol, setTab } from "../lib/store";
 import { squarify } from "../lib/treemap";
 import type { MapTile } from "../lib/bindings/MapTile";
 import type { Quote } from "../lib/types";
+import { MicButton } from "../components/MicButton";
 
 const KEY = "beefmaster.watchlist";
 const DEFAULT_LIST = ["SPY", "QQQ", "DIA", "IWM", "^VIX", "TLT", "GLD", "BTC-USD", "AAPL", "NVDA", "TSLA"];
@@ -260,6 +261,7 @@ export function Watchlist() {
           <h3>Your watchlist</h3>
           <form class="watch-add" onSubmit={(e) => { e.preventDefault(); add(); }}>
             <input placeholder="Add symbol (e.g. AMD)" value={input()} onInput={(e) => setInput(e.currentTarget.value)} data-testid="watch-input" />
+            <MicButton symbol testid="watch-mic" />
             <button class="btn" type="submit" data-testid="watch-add">Add</button>
           </form>
           <Show when={quotes.error()}><div class="err">{quotes.error()}</div></Show>
