@@ -79,7 +79,7 @@ pub struct Market {
     pub(crate) cal: Vec<i64>,
     pub(crate) day: Vec<i64>,
     pub(crate) series: HashMap<String, Series>,
-    /// Forward-filled closes of `^VIX` / `^VIX3M` / `^IRX`, NaN before the first print.
+    /// Forward-filled closes of `^VIX` / `^VIX3M` / `^IRX` / `^TNX`, NaN before the first print.
     pub(crate) aux: HashMap<String, Vec<f64>>,
     /// Month boundaries per bar (calendar knowledge, not prices).
     last_of_month: Vec<usize>,
@@ -161,7 +161,7 @@ impl Market {
         let day: Vec<i64> = cal.iter().map(|t| t.div_euclid(86_400)).collect();
 
         let mut aux = HashMap::new();
-        for name in ["^VIX", "^VIX3M", "^IRX"] {
+        for name in ["^VIX", "^VIX3M", "^IRX", "^TNX"] {
             let Some(bars) = data.get(name) else { continue };
             let mut v: Vec<(i64, f64)> = bars
                 .iter()
@@ -343,7 +343,7 @@ impl<'a> BarContext<'a> {
             },
         }
     }
-    /// Latest close of an auxiliary index (`^VIX`, `^VIX3M`, `^IRX`), if supplied.
+    /// Latest close of an auxiliary index (`^VIX`, `^VIX3M`, `^IRX`, `^TNX`), if supplied.
     pub fn aux(&self, name: &str) -> Option<f64> {
         self.m
             .aux
@@ -399,6 +399,20 @@ impl<'a> BarContext<'a> {
     pub fn close_combo(&mut self, id: u64) {
         self.orders.push(Order::Close(id));
     }
+    /// Orders queued so far on this bar (tests check what a strategy asked for).
+    #[cfg(test)]
+    pub(crate) fn queued(&self) -> &[Order] {
+        self.orders.as_slice()
+    }
+    /// Remove and return the orders queued so far on this bar (wrappers such as the crash
+    /// guard rewrite what an inner strategy asked for, then queue the result again).
+    pub(crate) fn take_orders(&mut self) -> Vec<Order> {
+        std::mem::take(self.orders)
+    }
+    /// Queue an order as is (the other half of `take_orders`).
+    pub(crate) fn push_order(&mut self, o: Order) {
+        self.orders.push(o);
+    }
 
     /// Listed strike with |delta| nearest `delta` for an option `dte` days out.
     pub fn strike_for_delta(&self, sym: &str, right: OptionRight, delta: f64, dte: u32) -> f64 {
@@ -414,6 +428,18 @@ impl<'a> BarContext<'a> {
     }
     pub fn round_strike(&self, k: f64) -> f64 {
         round_strike(k)
+    }
+    /// Model mid price per share of an option `dte` calendar days out at this close (the
+    /// fill comes at the next open, so this is an estimate, used for sizing).
+    pub fn option_mid(&self, sym: &str, right: OptionRight, strike: f64, dte: u32) -> f64 {
+        mid_price(
+            right,
+            self.bars(sym).last(),
+            strike,
+            f64::from(dte) / 365.0,
+            self.m.atm_vol(sym, self.i),
+            self.m.rate(self.i),
+        )
     }
     /// Open option combos valued at this close.
     pub fn combos(&self) -> Vec<ComboView> {

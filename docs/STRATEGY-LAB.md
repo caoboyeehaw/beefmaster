@@ -9,6 +9,12 @@ Walk-forward research over the whole `bm-backtest` catalog: every single-symbol 
 - Today's tickers only: the universes are survivors and winners (NVDA, META, MSTR, MU...). B&H on them is flattered, and so is anything that stays long them.
 - Paper money only. Nothing in this lab has a real-money path.
 
+## Reports and progress
+
+Research progress and reports are posted as GitHub issues labelled `research report`
+(see the README). Each issue links the files here that hold the evidence; this document and
+`docs/lab/` stay the source of truth for the numbers.
+
 ## Headline findings
 
 Medians across all 37 single symbols (`docs/lab/summary.md` has the full table; per-universe tables follow below).
@@ -1020,3 +1026,101 @@ to `bm_blend::search::run` (up to 3 strategies, SMA 0/200, VIX 0/30), and the to
 (source `lab_daily`, in-sample and out-of-sample metrics, split date), with the report in
 `docs/lab/zoo/daily/`. Other flags: `--to`, `--score`, `--max-sleeves`, `--strategies`,
 `--symbols`, `--threads`, `--allow-puts`. Only tested on synthetic bars here.
+
+## Holdout robustness (`bm-lab study`)
+
+`bm-lab study` (report and CSVs in `docs/lab/study/`) picks methods on 2008-2020 and scores
+them on 2021-2026. Its robustness section asks whether the return choice (top 5 by trailing
+CAGR, lookback 3: 26.5% a year vs SPY 13.5%, Sharpe 0.74 vs 0.82) survives. Mostly it does
+not:
+
+- **Leave-out.** Rerun without MU: 18.0%; without MU and NVDA: 12.4% (below SPY); without
+  the top three names: 3.2%; without every semiconductor row: 16.0%. Its Sharpe stays below
+  SPY's in every cut. With one held name out it still beat SPY's return 7 of 8 times.
+- **Costs** do not decide it: 26.6% at 0 bps, 26.0% at 50 bps per unit traded (about one
+  unit a year). At 50 bps the 2020 CAGR rule would have chosen the high-beta top-4 method
+  instead (20.7%).
+- **Family-balanced** (equal money per no-put family, top rows by trailing CAGR inside each,
+  now a holdout method): the 2020 rules picked top 2 per family, lookback 3: 18.4%, Sharpe
+  0.87, ahead of SPY on both with a 14.8% drawdown, but 5.8% without semiconductors. Rows in a
+  family get equal money (no momentum tilt, as in the app's templates; the stress report's
+  stand-in sets tilt 2, see below).
+- **Luck baseline.** Random 5- and 10-row sets from the same pool made a median 9.3% and 9.9%
+  a year (20% and 16% beat SPY's return). The return choice is at the 99th percentile on
+  return and the 58th on Sharpe: the rule concentrated money in the few survivors that rose
+  most, which is the survivor bias, not a robust edge.
+- **Concentration caps** (`caps.rs`; at most 1 or 2 rows per symbol, 25% of the money per
+  symbol, 40% per sector from a small explicit sector map; every ranked method at every grid
+  setting; `caps_*.csv`): caps changed the holdout return by -0.8% a year on average (from
+  -15.3% to +16.1% for single configs, as the next row in line is close to a coin toss). They
+  softened the MU/NVDA dependence (without both, 6 of 10 configs beat SPY under either cap set
+  vs 3 of 10 uncapped) but not the semiconductor one (without semis: 5 and 7 of 10 vs 6
+  uncapped), and beat SPY's Sharpe less often (3 and 2 of 10 vs 4). The return choice capped:
+  26.6%, 14.1% without MU and NVDA (Sharpe 0.35), 20.1% without semis. The capped
+  family-balanced 2020 choice: 14.2% (uncapped 18.4%), 4.9% without semis (uncapped 5.8%).
+  The 2020 rules prefer capped variants (best CAGR: stock-only aggressive, capped, 25.2%,
+  Sharpe 0.58). Semis held 40-80% of the return choice's money each year after 2020 and
+  56-68% of the published family-balanced method's; the eligible pool itself is about 24%
+  semis.
+
+Treat trailing-CAGR ranking as a bet on a few of today's winners staying in the pool. Caps
+cost return without fixing the dependence on semiconductors.
+
+## Synthetic crash stress test (`bm-lab stress`)
+
+**Synthetic prices, not market data.** `bm-lab stress` (`crates/bm-lab/src/stress.rs`; report
+and CSV in `docs/lab/stress/`) runs all 71 no-put catalog strategies at default parameters
+through six generated scenarios, 10 seeds each: steady bull, a 2008-like slow crash (credit
+spread 3% to 17%, falling yields), a 2020-like V crash (-34% in 23 bars), a 2022-like stock and
+bond selloff (10-year yield 1.5% to 4.2%), sideways chop and a tech-only crash (semiconductors
+-60%, value -5%). The generator is a seeded five-factor model (market, tech, rates,
+commodities, credit) with leveraged funds rebuilt from their index's daily return less fees and
+financing. It tests reactions to crash shapes, not returns; it has no gaps or fat tails, and its
+^VIX3M is a fixed function of ^VIX, which flatters VIX rules. Median results:
+
+- **Held 3x funds are the blow-ups.** UPRO and TQQQ lose 98% in the 2008 shape and 80-85% in
+  the 2020 and 2022 shapes; SOXL loses 99% in the tech crash; TMF loses 82% in the 2022 shape.
+  Rules that stay in 3x funds through a crash do the same: `daily_momentum`, `daily_reversal`,
+  `iv_rank_covered_call` (calls do not protect), `breakout_runner`, `gap_go` and
+  `momentum_calls` blew up (75%+ drawdown) in most seeds of most crashes. `lev_rotation` (-7% to
+  -43% over the crash windows) and `lev_dual_momentum` (+3% in the 2008 shape, -76% in the V
+  crash) cut exposure, but whipsaw to 75%+ drawdowns in chop (9 and 10 of 10 seeds).
+- **Leveraged rules that survived**: `vol_regime_leverage` (-7% to -17% over the crash windows,
+  +18% in the bull vs SPY +44%), `lev_dip_buyer` (in the market 15% of the time) and
+  `lev_tsmom_vol` (always cut, still -19% to -29%).
+- **Protected in all four crash shapes** (loss under half of the crash asset's): the trend and
+  risk-managed core (`donchian`, `tsmom`, `trend_ensemble`, `chandelier_breakout`,
+  `atr_trail_reentry`, `drawdown_floor_trend`, `multi_tsmom_vol`, `vol_scaled_momentum`,
+  `managed_futures_trend`, `value_dividend_trend`, `momentum_overwrite`), the diversifiers
+  `bond_trend_rotation` (+41% in 2008, -6% in 2022) and `gold_commodity_trend`, and mean-reversion
+  rules that are simply in cash two-thirds of the time or more. The price: the trend core made
+  +10% to +32% in the steady bull and the diversifiers +1% to +3%, vs SPY +44%.
+- **Shape matters.** Monthly rules are too slow for the V crash: `dual_momentum` -36%,
+  `diversified_dual_momentum` -37%, `intl_em_momentum` -38%, `golden_cross` -36% (vs SPY -41%),
+  against -3% to -16% in the 2008 shape. In the 2022 shape bonds are no haven:
+  `credit_curve_switch` -21% and `sixty_forty` -33%.
+- **Did not protect**: covered-call and call-overlay rules keep the shares (`covered_call` -41%,
+  `adaptive_overwrite` -54%, `call_spread_overlay` -67%, `itm_call_replacement` -63% in the 2008
+  shape), and the stock momentum baskets (`high52_momentum` -80%, `xs_momentum` -47%).
+- Equal weight of every no-put rule lost 35%, 27%, 23% and 22% over the four crash windows
+  (SPY -65%, -41%, -36%; QQQ -44% in the tech crash).
+- **Crash guard** (round 9; the nine rules above with `guard` 1 and 2, same worlds; section at
+  the top of `stress.md`, `stress_guard.csv`): blow-ups fell from 245 of 540 runs to 27 and 18,
+  and the median crash-window loss from -39%..-85% to +1%..-13%. The price is the bull: six of
+  nine gave up over 5 points (`daily_momentum` +69% to +1%), `iv_rank_covered_call` (chop -9% to
+  -47%) and `lev_dual_momentum` pay only if a crash comes about every other run, and
+  `lev_rotation` still blew up in 7 of 10 chop seeds. The synthetic VIX and the lack of gaps
+  flatter the guard, so read this as an upper bound.
+- **Guard 3 and 4** (round 11; scaled exposure, and guard 1's exits with a fast re-entry above
+  the 20-bar SMA): cheaper in the bull (`daily_momentum` +34% and +25% vs +1% and +6% at guard
+  1 and 2) but weaker in the crash: 46 and 45 blow-ups of 540 (vs 27 and 18), median
+  crash-window loss -9%..-38% and -2%..-24%. Judged by one fixed rule (one crash run in four,
+  the other three at the costlier calm outcome; pays if the crash gain beats 3x the calm
+  cost): guard 3 for `daily_momentum` and `daily_reversal`, guard 2 for `breakout_runner` and
+  `gap_go`, guard 4 for `high52_momentum` and `lev_rotation`, guard 1 for `momentum_calls`
+  (several of these are ties within 0.02 log points a run), none for `iv_rank_covered_call`
+  and `lev_dual_momentum` (they need a crash every 2.6 and 3.3 runs).
+- **Tilt inside a family**: the stress report's two family-balanced sets use the weighting's
+  default tilt of 2 inside each family; the app's templates and the study's holdout split each
+  family evenly (tilt 0). Rerun at tilt 0 on the same worlds they moved by at most 4.7 points
+  (median return or drawdown); the published rows are unchanged.

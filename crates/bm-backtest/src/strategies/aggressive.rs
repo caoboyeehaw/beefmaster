@@ -7,9 +7,11 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use super::{equity_info, make_info, p, Def, Meta};
+use super::equity::rebalance_due;
+use super::guard::{guarded, with_guard, IndexSyms};
+use super::{equity_info, make_info, p, with_aux, Def, Meta};
 use crate::engine::{BarContext, LegSpec, OpenCombo, Params, Sizing, Strategy};
-use crate::indicators::{highest, log_returns, lowest, sma, stdev_sample};
+use crate::indicators::{atr, highest, log_returns, lowest, rsi, sma, stdev_sample};
 use crate::types::{StrategyCategory, StrategyInfo};
 use bm_core::OptionRight::{self, Call, Put};
 
@@ -24,19 +26,47 @@ macro_rules! def {
 
 pub(crate) fn defs() -> Vec<Def> {
     vec![
-        def!(daily_momentum_info, DailyMomentum),
-        def!(daily_reversal_info, DailyReversal),
-        def!(breakout_runner_info, BreakoutRunner),
-        def!(gap_go_info, GapGo),
+        Def {
+            info: daily_momentum_info,
+            build: |p| guarded(DailyMomentum::new(p.clone()), &p, IndexSyms::All),
+        },
+        Def {
+            info: daily_reversal_info,
+            build: |p| guarded(DailyReversal::new(p.clone()), &p, IndexSyms::All),
+        },
+        Def {
+            info: breakout_runner_info,
+            build: |p| guarded(BreakoutRunner::new(p.clone()), &p, IndexSyms::All),
+        },
+        Def {
+            info: gap_go_info,
+            build: |p| guarded(GapGo::new(p.clone()), &p, IndexSyms::All),
+        },
         def!(levered_trend_info, LeveredTrend),
         Def {
             info: momentum_calls_info,
-            build: |p| Box::new(TrendOption::new(Call, p)),
+            build: |p| guarded(TrendOption::new(Call, p.clone()), &p, IndexSyms::All),
         },
         Def {
             info: breakdown_puts_info,
             build: |p| Box::new(TrendOption::new(Put, p)),
         },
+        Def {
+            info: lev_rotation_info,
+            build: |p| guarded(LevRotation::new(p.clone()), &p, IndexSyms::All),
+        },
+        Def {
+            info: lev_dual_momentum_info,
+            build: |p| {
+                guarded(
+                    LevDualMomentum::new(p.clone()),
+                    &p,
+                    IndexSyms::FirstN("n_risk"),
+                )
+            },
+        },
+        def!(high52_breakout_info, High52Breakout),
+        def!(lev_dip_buyer_info, LevDipBuyer),
     ]
 }
 
@@ -130,7 +160,7 @@ fn ranked(mut v: Vec<(String, f64)>, descending: bool) -> Vec<String> {
 // ------------------------------------------------------------------ S62
 
 fn daily_momentum_info() -> StrategyInfo {
-    equity_info(
+    with_guard(equity_info(
         Meta {
             id: "daily_momentum",
             name: "Daily top-mover momentum",
@@ -146,7 +176,7 @@ fn daily_momentum_info() -> StrategyInfo {
         ],
         LEVERED,
         (1, 100),
-    )
+    ))
 }
 
 struct DailyMomentum {
@@ -188,7 +218,7 @@ impl Strategy for DailyMomentum {
 // ------------------------------------------------------------------ S63
 
 fn daily_reversal_info() -> StrategyInfo {
-    equity_info(
+    with_guard(equity_info(
         Meta {
             id: "daily_reversal",
             name: "Short-term reversal on the biggest losers",
@@ -204,7 +234,7 @@ fn daily_reversal_info() -> StrategyInfo {
         ],
         LEVERED,
         (1, 100),
-    )
+    ))
 }
 
 struct DailyReversal {
@@ -244,7 +274,7 @@ impl Strategy for DailyReversal {
 // ------------------------------------------------------------------ S64
 
 fn breakout_runner_info() -> StrategyInfo {
-    equity_info(
+    with_guard(equity_info(
         Meta {
             id: "breakout_runner",
             name: "Short-window breakout runner",
@@ -260,7 +290,7 @@ fn breakout_runner_info() -> StrategyInfo {
         ],
         LEVERED,
         (1, 100),
-    )
+    ))
 }
 
 struct BreakoutRunner {
@@ -312,7 +342,7 @@ impl Strategy for BreakoutRunner {
 // ------------------------------------------------------------------ S65
 
 fn gap_go_info() -> StrategyInfo {
-    equity_info(
+    with_guard(equity_info(
         Meta {
             id: "gap_go",
             name: "Gap and go / gap-down recovery",
@@ -327,7 +357,7 @@ fn gap_go_info() -> StrategyInfo {
         ],
         LEVERED,
         (1, 100),
-    )
+    ))
 }
 
 struct GapGo {
@@ -562,12 +592,12 @@ impl Strategy for TrendOption {
 // ------------------------------------------------------------------ S67
 
 fn momentum_calls_info() -> StrategyInfo {
-    trend_option_info(Meta {
+    with_guard(trend_option_info(Meta {
         id: "momentum_calls",
         name: "Long calls on the strongest name",
         citation: "Coval & Shumway (2001), Expected Option Returns, JF 56(3); Jegadeesh & Titman (1993), JF 48(1)",
         description: "Buy one call (chosen delta and expiry) on the basket's best `lookback`-bar performer that is above its SMA, with the debit sized to `risk_pct` of equity. Close at a gain of `profit_take` x debit, a loss of `stop` x debit, after `hold` bars, or a day before expiry. One position at a time. Prices are synthetic (vol model, not quotes): short-dated out-of-the-money results are the most model-sensitive.",
-    })
+    }))
 }
 
 // ------------------------------------------------------------------ S68
@@ -579,4 +609,313 @@ fn breakdown_puts_info() -> StrategyInfo {
         citation: "Coval & Shumway (2001), Expected Option Returns, JF 56(3); Moskowitz, Ooi & Pedersen (2012), JFE 104(2)",
         description: "Mirror of momentum_calls: buy one put on the basket's worst `lookback`-bar performer that is below its SMA, debit sized to `risk_pct` of equity, same exits. Defined risk (the debit). Prices are synthetic (vol model, not quotes): short-dated out-of-the-money results are the most model-sensitive.",
     })
+}
+
+// ------------------------------------------------------------------ S69
+
+fn lev_rotation_info() -> StrategyInfo {
+    with_guard(with_aux(
+        equity_info(
+            Meta {
+                id: "lev_rotation",
+                name: "Leveraged-ETF rotation with trend and VIX filters",
+                citation: "Moskowitz, Ooi & Pedersen (2012), Time Series Momentum, JFE 104(2); Whaley (2000), The Investor Fear Gauge, JPM 26(3); Cheng & Madhavan (2009), The Dynamics of Leveraged and Inverse ETFs, J. Investment Management 7(4)",
+                description: "Every `hold` bars, rank the basket (3x ETFs by default) by `lookback`-bar return and hold the `top_k` strongest at 1/top_k of equity each. A name qualifies only if it gained over the lookback and closes above its own `sma`-bar SMA, and nothing is held while the VIX closes above `vix_max`. Checked every bar: a holding that closes below its SMA, or a VIX close above the cap, is sold at the next open and its slot waits in cash until the next re-rank. With `vix_max` > 0 and no ^VIX series it stays in cash. Leveraged ETFs decay in sideways markets and can gap through any filter in a crash week: the filters are exits, not insurance.",
+            },
+            vec![
+                p("lookback", "Ranking lookback (bars)", 63.0, 5.0, 252.0),
+                p("sma", "Own trend SMA (0 = off)", 50.0, 0.0, 250.0),
+                p("vix_max", "Hold only while VIX <= (0 = off)", 30.0, 0.0, 80.0),
+                p("hold", "Re-rank every N bars", 5.0, 1.0, 63.0),
+                p("top_k", "Names held", 1.0, 1.0, 5.0),
+            ],
+            LEVERED,
+            (1, 100),
+        ),
+        &["^VIX"],
+    ))
+}
+
+struct LevRotation {
+    p: Params,
+    bar: usize,
+}
+impl LevRotation {
+    fn new(p: Params) -> Self {
+        Self { p, bar: 0 }
+    }
+}
+impl Strategy for LevRotation {
+    fn info(&self) -> StrategyInfo {
+        lev_rotation_info()
+    }
+    fn on_bar(&mut self, ctx: &mut BarContext) {
+        let p = &self.p;
+        let (l, sma_n) = (p.get("lookback") as usize, p.get("sma") as usize);
+        let k = p.get("top_k").max(1.0) as usize;
+        let vix_max = p.get("vix_max");
+        let vix_ok = vix_max <= 0.0 || ctx.aux("^VIX").is_some_and(|v| v <= vix_max);
+        let rerank = self.bar.is_multiple_of(p.get("hold").max(1.0) as usize);
+        self.bar += 1;
+        let held: Vec<String> = ctx
+            .symbols()
+            .iter()
+            .filter(|s| ctx.shares(s) > 0.0)
+            .cloned()
+            .collect();
+        if !vix_ok {
+            for s in &held {
+                ctx.set_weight(s, 0.0);
+            }
+            return;
+        }
+        if !rerank {
+            for s in &held {
+                if !above_sma(ctx.bars(s).close, sma_n) {
+                    ctx.set_weight(s, 0.0);
+                }
+            }
+            return;
+        }
+        let scored: Vec<(String, f64)> = ctx
+            .symbols()
+            .iter()
+            .filter_map(|s| {
+                let c = ctx.bars(s).close;
+                let r = ret(c, l)?;
+                (r > 0.0 && above_sma(c, sma_n)).then(|| (s.clone(), r))
+            })
+            .collect();
+        let picks: Vec<String> = ranked(scored, true).into_iter().take(k).collect();
+        if held.len() == picks.len() && picks.iter().all(|x| held.contains(x)) {
+            return;
+        }
+        let w = 1.0 / k as f64;
+        for s in ctx.symbols() {
+            ctx.set_weight(s, if picks.contains(s) { w } else { 0.0 });
+        }
+    }
+}
+
+// ------------------------------------------------------------------ S70
+
+fn lev_dual_momentum_info() -> StrategyInfo {
+    with_guard(equity_info(
+        Meta {
+            id: "lev_dual_momentum",
+            name: "Leveraged dual momentum (3x equity vs Treasuries vs cash)",
+            citation: "Antonacci (2014), Dual Momentum Investing, McGraw-Hill; Moskowitz, Ooi & Pedersen (2012), Time Series Momentum, JFE 104(2); Asness, Moskowitz & Pedersen (2013), Value and Momentum Everywhere, JF 68(3)",
+            description: "Symbols: the first `n_risk` are risk assets (3x equity ETFs by default), the rest defensive (3x and plain long Treasuries by default). At each month end hold, fully invested, the risk asset with the best `lookback`-bar return if it beats cash over the same span (and, with `sma` > 0, closes above its SMA); otherwise the best defensive asset if it beats cash; otherwise cash. With `sma` > 0 the SMA is also checked every bar and a failing risk asset is swapped at the next open. Absolute momentum on the bonds matters: leveraged Treasuries fell about 90% from 2020 to 2023.",
+        },
+        vec![
+            p("lookback", "Momentum lookback (bars)", 126.0, 21.0, 252.0),
+            p("n_risk", "Risk assets (first N symbols)", 2.0, 1.0, 10.0),
+            p("sma", "Risk-asset trend SMA (0 = off)", 0.0, 0.0, 250.0),
+        ],
+        &["TQQQ", "UPRO", "TMF", "TLT"],
+        (2, 20),
+    ))
+}
+
+struct LevDualMomentum(Params);
+impl LevDualMomentum {
+    fn new(p: Params) -> Self {
+        Self(p)
+    }
+    /// The asset to hold now, or `None` for cash.
+    fn choose(&self, ctx: &BarContext) -> Option<String> {
+        let l = self.0.get("lookback") as usize;
+        let sma_n = self.0.get("sma") as usize;
+        let n_risk = (self.0.get("n_risk") as usize).min(ctx.symbols().len());
+        let cash = ctx.rate() * l as f64 / 252.0;
+        let (risk, safe) = ctx.symbols().split_at(n_risk);
+        let best = |set: &[String], trend: bool| {
+            let scored: Vec<(String, f64)> = set
+                .iter()
+                .filter_map(|s| {
+                    let c = ctx.bars(s).close;
+                    let r = ret(c, l)?;
+                    (r > cash && (!trend || above_sma(c, sma_n))).then(|| (s.clone(), r))
+                })
+                .collect();
+            ranked(scored, true).into_iter().next()
+        };
+        best(risk, true).or_else(|| best(safe, false))
+    }
+}
+impl Strategy for LevDualMomentum {
+    fn info(&self) -> StrategyInfo {
+        lev_dual_momentum_info()
+    }
+    fn on_bar(&mut self, ctx: &mut BarContext) {
+        let n_risk = (self.0.get("n_risk") as usize).min(ctx.symbols().len());
+        let sma_n = self.0.get("sma") as usize;
+        let held: Vec<String> = ctx
+            .symbols()
+            .iter()
+            .filter(|s| ctx.shares(s) > 0.0)
+            .cloned()
+            .collect();
+        let broken = sma_n > 0
+            && held.iter().any(|s| {
+                ctx.symbols()[..n_risk].contains(s) && !above_sma(ctx.bars(s).close, sma_n)
+            });
+        if !(rebalance_due(ctx) || broken) {
+            return;
+        }
+        let pick = self.choose(ctx);
+        if held.len() == usize::from(pick.is_some())
+            && pick.as_ref().is_none_or(|x| held.contains(x))
+        {
+            return;
+        }
+        for s in ctx.symbols() {
+            ctx.set_weight(s, if pick.as_ref() == Some(s) { 1.0 } else { 0.0 });
+        }
+    }
+}
+
+// ------------------------------------------------------------------ S71
+
+fn high52_breakout_info() -> StrategyInfo {
+    equity_info(
+        Meta {
+            id: "high52_breakout_atr",
+            name: "52-week-high breakout with an ATR trailing stop",
+            citation: "George & Hwang (2004), The 52-Week High and Momentum Investing, JF 59(5); Wilder (1978), New Concepts in Technical Trading Systems; LeBeau & Lucas (1992), Technical Traders Guide to Computer Analysis of the Futures Markets (chandelier exit)",
+            description: "Buy a name on the close that sets a new `window`-bar closing high, strongest 63-bar return first, up to `top_k` names at 1/top_k of equity each (the rest waits in cash). Each holding is sold when it closes more than `atr_mult` x ATR(`atr_n`) below its highest close since entry (a chandelier stop), or after `max_hold` bars if that is set. Built for high-beta names: expect many small stopped-out losses and a few long runs. ATR is Wilder's, seeded on the last 4 x `atr_n` bars.",
+        },
+        vec![
+            p("window", "New-high window (bars)", 252.0, 20.0, 504.0),
+            p("atr_n", "ATR period (bars)", 14.0, 5.0, 60.0),
+            p("atr_mult", "Stop distance (x ATR)", 3.0, 1.0, 8.0),
+            p("top_k", "Names held", 3.0, 1.0, 10.0),
+            p("max_hold", "Max hold (bars, 0 = no limit)", 0.0, 0.0, 504.0),
+        ],
+        &["NVDA", "AMD", "TSLA", "META", "AVGO", "NFLX", "MU", "AMZN"],
+        (1, 100),
+    )
+}
+
+/// Wilder ATR over the last `4 n` bars (bounded work per bar; the seed is the window's mean).
+fn recent_atr(ctx: &BarContext, s: &str, n: usize) -> Option<f64> {
+    let b = ctx.bars(s);
+    let from = b.len().saturating_sub(4 * n + 1);
+    atr(&b.high[from..], &b.low[from..], &b.close[from..], n)
+}
+
+struct High52Breakout {
+    p: Params,
+    slots: Slots,
+}
+impl High52Breakout {
+    fn new(p: Params) -> Self {
+        Self {
+            p,
+            slots: Slots::default(),
+        }
+    }
+}
+impl Strategy for High52Breakout {
+    fn info(&self) -> StrategyInfo {
+        high52_breakout_info()
+    }
+    fn on_bar(&mut self, ctx: &mut BarContext) {
+        let p = &self.p;
+        let (w, an) = (p.get("window") as usize, p.get("atr_n") as usize);
+        let (k, max_hold) = (p.get("top_k") as usize, p.get("max_hold") as usize);
+        let mult = p.get("atr_mult");
+        let scored: Vec<(String, f64)> = ctx
+            .symbols()
+            .iter()
+            .filter_map(|s| {
+                let c = ctx.bars(s).close;
+                let hi = highest(&c[..c.len().saturating_sub(1)], w)?;
+                (c[c.len() - 1] > hi).then(|| (s.clone(), ret(c, 63).unwrap_or(0.0)))
+            })
+            .collect();
+        let exit = |ctx: &BarContext, s: &str, age: usize| {
+            let c = ctx.bars(s).close;
+            let n = c.len();
+            let peak = c[n - 1 - age.min(n - 1)..]
+                .iter()
+                .copied()
+                .fold(f64::MIN, f64::max);
+            (max_hold > 0 && age >= max_hold)
+                || recent_atr(ctx, s, an).is_some_and(|a| c[n - 1] < peak - mult * a)
+        };
+        self.slots.step(ctx, k, exit, ranked(scored, true));
+    }
+}
+
+// ------------------------------------------------------------------ S72
+
+fn lev_dip_buyer_info() -> StrategyInfo {
+    equity_info(
+        Meta {
+            id: "lev_dip_buyer",
+            name: "Leveraged-ETF dip buyer in an uptrend (RSI-2)",
+            citation: "Connors & Alvarez (2009), Short Term Trading Strategies That Work, TradingMarkets; Lehmann (1990), Fads, Martingales, and Market Efficiency, QJE 105(1); Cheng & Madhavan (2009), J. Investment Management 7(4)",
+            description: "Symbols: (signal index, leveraged ETF). While the index closes above its `trend`-bar SMA, buy the leveraged ETF with all equity when the index's 2-day RSI, averaged over the last `days` closes, falls below `entry`. Sell at the next open after the index's RSI(2) closes above `exit_rsi` or after `max_hold` bars. No stop: a dip that keeps falling is held until the RSI recovers or time runs out, at 3x. RSI is Wilder's, seeded on the last 30 bars.",
+        },
+        vec![
+            p("trend", "Index trend SMA (0 = off)", 200.0, 0.0, 300.0),
+            p("days", "RSI(2) averaged over (bars)", 2.0, 1.0, 5.0),
+            p("entry", "Buy when average RSI(2) <", 15.0, 1.0, 50.0),
+            p("exit_rsi", "Sell when RSI(2) >", 70.0, 50.0, 95.0),
+            p("max_hold", "Max hold (bars)", 10.0, 1.0, 30.0),
+        ],
+        &["QQQ", "TQQQ"],
+        (2, 2),
+    )
+}
+
+/// RSI(2) of the close `back` bars ago, from a 30-bar tail.
+fn rsi2_at(c: &[f64], back: usize) -> Option<f64> {
+    let end = c.len().checked_sub(back)?;
+    rsi(&c[end.saturating_sub(30)..end], 2)
+}
+
+struct LevDipBuyer {
+    p: Params,
+    /// Bar the current entry was ordered on.
+    entered: Option<usize>,
+}
+impl LevDipBuyer {
+    fn new(p: Params) -> Self {
+        Self { p, entered: None }
+    }
+}
+impl Strategy for LevDipBuyer {
+    fn info(&self) -> StrategyInfo {
+        lev_dip_buyer_info()
+    }
+    fn on_bar(&mut self, ctx: &mut BarContext) {
+        let p = &self.p;
+        let (sig, lev) = (ctx.sym(0), ctx.sym(1));
+        let c = ctx.bars(sig).close;
+        if let Some(at) = self.entered {
+            if at < ctx.i && ctx.shares(lev) <= 0.0 {
+                // Never filled, or sold by a risk control.
+                self.entered = None;
+            } else {
+                let age = ctx.i - at;
+                let strong = rsi2_at(c, 0).is_some_and(|r| r > p.get("exit_rsi"));
+                if age > 0 && (strong || age >= p.get("max_hold") as usize) {
+                    ctx.set_weight(lev, 0.0);
+                    self.entered = None;
+                }
+                return;
+            }
+        }
+        let days = p.get("days").max(1.0) as usize;
+        let rs: Vec<f64> = (0..days).filter_map(|b| rsi2_at(c, b)).collect();
+        if rs.len() < days || !above_sma(c, p.get("trend") as usize) {
+            return;
+        }
+        if rs.iter().sum::<f64>() / (days as f64) < p.get("entry") {
+            ctx.set_weight(lev, 1.0);
+            self.entered = Some(ctx.i);
+        }
+    }
 }

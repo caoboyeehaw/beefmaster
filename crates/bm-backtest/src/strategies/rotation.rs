@@ -2,7 +2,8 @@
 //! published long-short factor spreads cannot be traded here, so only the long leg is tested.
 //! Every ranking uses closes up to the current bar.
 
-use super::equity::rebalance_due;
+use super::equity::{month_return, rebalance_due};
+use super::guard::{guarded, with_guard, IndexSyms};
 use super::{equity_info, p, Def, Meta};
 use crate::engine::{BarContext, Params, Strategy};
 use crate::indicators::{highest, month_end_closes, returns, sma, stdev_pop, stdev_sample};
@@ -20,10 +21,15 @@ macro_rules! def {
 pub(crate) fn defs() -> Vec<Def> {
     vec![
         def!(xs_momentum_info, XsMomentum),
-        def!(high52_info, High52),
+        Def {
+            info: high52_info,
+            build: |p| guarded(High52::new(p.clone()), &p, IndexSyms::All),
+        },
         def!(low_vol_info, LowVol),
         def!(st_reversal_info, StReversal),
         def!(pairs_info, Pairs),
+        def!(sector_crash_info, SectorCrash),
+        def!(accel_info, AccelMomentum),
     ]
 }
 
@@ -122,7 +128,7 @@ impl Strategy for XsMomentum {
 // ------------------------------------------------------------------ S44
 
 fn high52_info() -> StrategyInfo {
-    equity_info(
+    with_guard(equity_info(
         Meta {
             id: "high52_momentum",
             name: "52-week-high momentum",
@@ -135,7 +141,7 @@ fn high52_info() -> StrategyInfo {
         ],
         LARGE_CAPS,
         (5, 100),
-    )
+    ))
 }
 
 struct High52(Params);
@@ -350,6 +356,172 @@ impl Strategy for Pairs {
             } else if z > entry {
                 ctx.set_weight(b, 1.0);
             }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ S73
+
+fn sector_crash_info() -> StrategyInfo {
+    equity_info(
+        Meta {
+            id: "sector_momentum_crash",
+            name: "Sector and industry momentum with a crash filter",
+            citation: "Moskowitz & Grinblatt (1999), Do Industries Explain Momentum?, JF 54(4); Daniel & Moskowitz (2016), Momentum Crashes, JFE 122(2); Faber (2007), A Quantitative Approach to Tactical Asset Allocation",
+            description: "The first symbol is the market filter (not traded); the rest are sector and industry ETFs. At each month end, if the filter allows, hold the `top_n` ETFs with the best `lookback_months` return that beats cash, at 1/top_n each (an unfilled slot stays in cash). The filter is off when the market closes below its `crash_sma`-bar SMA (checked every bar: everything is sold at the next open) or, with `bear_months` > 0, when the market's trailing `bear_months` return is negative (the bear-market state in which momentum crashes, checked at month ends). After a crash exit it re-enters only at a month end.",
+        },
+        vec![
+            p("lookback_months", "Lookback (months)", 6.0, 1.0, 12.0),
+            p("top_n", "ETFs held", 2.0, 1.0, 10.0),
+            p("crash_sma", "Market SMA filter (bars, 0 = off)", 200.0, 0.0, 300.0),
+            p("bear_months", "Bear-market lookback (months, 0 = off)", 0.0, 0.0, 36.0),
+        ],
+        &[
+            "SPY", "XLK", "XLY", "XLF", "XLE", "XLV", "XLI", "XLB", "XLU", "XLP", "SMH", "XBI",
+        ],
+        (3, 30),
+    )
+}
+
+struct SectorCrash {
+    p: Params,
+    /// Market's bear-month return was negative at the last month end.
+    bear: bool,
+}
+impl SectorCrash {
+    fn new(p: Params) -> Self {
+        Self { p, bear: false }
+    }
+}
+impl Strategy for SectorCrash {
+    fn info(&self) -> StrategyInfo {
+        sector_crash_info()
+    }
+    fn on_bar(&mut self, ctx: &mut BarContext) {
+        let market = ctx.sym(0);
+        let month_end = rebalance_due(ctx);
+        let bear_m = self.p.get("bear_months") as usize;
+        if month_end {
+            self.bear = bear_m > 0 && month_return(ctx, market, bear_m).is_some_and(|r| r < 0.0);
+        }
+        let m = ctx.bars(market).close;
+        let sma_n = self.p.get("crash_sma") as usize;
+        let crash = self.bear || (sma_n > 0 && !sma(m, sma_n).is_some_and(|x| m[m.len() - 1] > x));
+        let cands = &ctx.symbols()[1..];
+        if crash {
+            for s in cands {
+                if ctx.shares(s) > 0.0 {
+                    ctx.set_weight(s, 0.0);
+                }
+            }
+            return;
+        }
+        if !month_end {
+            return;
+        }
+        let l = self.p.get("lookback_months") as usize;
+        let cash = ctx.rate() * l as f64 / 12.0;
+        let mut scored: Vec<(&String, f64)> = cands
+            .iter()
+            .filter_map(|s| {
+                month_return(ctx, s, l)
+                    .filter(|r| *r > cash)
+                    .map(|r| (s, r))
+            })
+            .collect();
+        scored.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(b.0)));
+        let top = (self.p.get("top_n") as usize).clamp(1, cands.len().max(1));
+        let picks: Vec<&String> = scored.into_iter().take(top).map(|x| x.0).collect();
+        for s in cands {
+            ctx.set_weight(
+                s,
+                if picks.contains(&s) {
+                    1.0 / top as f64
+                } else {
+                    0.0
+                },
+            );
+        }
+    }
+}
+
+// ------------------------------------------------------------------ S74
+
+fn accel_info() -> StrategyInfo {
+    equity_info(
+        Meta {
+            id: "accel_momentum",
+            name: "Accelerating momentum (12-1 plus 3-month acceleration)",
+            citation: "Jegadeesh & Titman (1993), JF 48(1); Gettleman & Marks (2006), Acceleration Strategies, working paper (SSRN); practitioner rule, no independent test of this exact score",
+            description: "Monthly. For each name, momentum is the return from `lookback_months` ago to `skip_months` ago, and acceleration is the return over the last `accel_months` (ending `skip_months` ago) minus the return over the `accel_months` before that. Score = momentum + `accel_w` x acceleration. A name qualifies when its momentum beats cash and its recent `accel_months` return is positive; hold the `top_n` best scores at 1/top_n each, the rest in cash. Concentrated in whatever is rising fastest, so expect deep drawdowns at trend reversals.",
+        },
+        vec![
+            p("lookback_months", "Momentum lookback (months)", 12.0, 3.0, 12.0),
+            p("skip_months", "Skip most recent (months)", 1.0, 0.0, 2.0),
+            p("accel_months", "Acceleration window (months)", 3.0, 1.0, 6.0),
+            p("accel_w", "Acceleration weight", 1.0, 0.0, 3.0),
+            p("top_n", "Names held", 3.0, 1.0, 10.0),
+        ],
+        &["AAPL", "MSFT", "NVDA", "GOOGL", "AMZN", "META", "TSLA", "AMD", "AVGO", "NFLX"],
+        (3, 100),
+    )
+}
+
+struct AccelMomentum(Params);
+impl AccelMomentum {
+    fn new(p: Params) -> Self {
+        Self(p)
+    }
+}
+impl Strategy for AccelMomentum {
+    fn info(&self) -> StrategyInfo {
+        accel_info()
+    }
+    fn on_bar(&mut self, ctx: &mut BarContext) {
+        if !rebalance_due(ctx) {
+            return;
+        }
+        let g = |k: &str| self.0.get(k) as usize;
+        let (l, skip, a) = (
+            g("lookback_months"),
+            g("skip_months"),
+            g("accel_months").max(1),
+        );
+        if skip >= l {
+            return;
+        }
+        let w = self.0.get("accel_w");
+        let cash = ctx.rate() * (l - skip) as f64 / 12.0;
+        let mut scored: Vec<(&String, f64)> = ctx
+            .symbols()
+            .iter()
+            .filter_map(|s| {
+                let b = ctx.bars(s);
+                let mc = month_end_closes(b.t, b.close);
+                let n = mc.len();
+                if n <= l || n <= skip + 2 * a {
+                    return None;
+                }
+                let e = n - 1 - skip;
+                let mom = mc[e] / mc[n - 1 - l] - 1.0;
+                let recent = mc[e] / mc[e - a] - 1.0;
+                let prior = mc[e - a] / mc[e - 2 * a] - 1.0;
+                (mom > cash && recent > 0.0).then_some((s, mom + w * (recent - prior)))
+            })
+            .filter(|x| x.1.is_finite())
+            .collect();
+        scored.sort_by(|x, y| y.1.total_cmp(&x.1).then(x.0.cmp(y.0)));
+        let top = g("top_n").clamp(1, ctx.symbols().len());
+        let picks: Vec<&String> = scored.into_iter().take(top).map(|x| x.0).collect();
+        for s in ctx.symbols() {
+            ctx.set_weight(
+                s,
+                if picks.contains(&s) {
+                    1.0 / top as f64
+                } else {
+                    0.0
+                },
+            );
         }
     }
 }

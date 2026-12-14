@@ -11,7 +11,9 @@
 //! An ALLOCATE may also re-weight its strategies ([`crate::Weighting`]: equal, inverse
 //! volatility or a momentum tilt, read from each strategy's own trailing equity) on a cadence,
 //! and carry a drawdown guard ([`crate::Guard`]) that holds cash or another ALLOCATE after the
-//! blend falls too far below its peak. [`simulate`] runs all of it; live, [`live`] runs the same
+//! blend falls too far below its peak, and cap the money per underlying symbol and per sector
+//! ([`crate::Caps`], applied after the weighting whenever the split is set). [`simulate`] runs
+//! all of it; live, [`live`] runs the same
 //! simulation over a recent window and reads the split it ends on.
 
 use std::collections::HashMap;
@@ -24,9 +26,11 @@ use bm_core::Bar;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use crate::caps::{self, Exposure};
+use crate::signals::{self, Aux};
 use crate::{
-    evaluate, Act, Blend, Cadence, Cond, Guard, Inputs, Node, Op, Operand, SleeveSpec, Src, Trace,
-    WeightMode, Weighting, VOL_FLOOR,
+    evaluate, Act, Blend, Cadence, Caps, Cond, Guard, Inputs, Node, Op, Operand, SleeveSpec, Src,
+    Trace, WeightMode, Weighting, VOL_FLOOR,
 };
 
 /// A strategy that never trades: its run gives the calendar, the benchmark and the cash yield.
@@ -94,6 +98,9 @@ pub struct Frame {
     close: Vec<f64>,
     vix_days: Vec<i64>,
     vix: Vec<f64>,
+    /// Market-signal series ([`signals::SIGNAL_SYMBOLS`] found in the data), aligned to the
+    /// regime series: index i = the last close on or before the regime's bar i.
+    aux: Aux,
 }
 
 impl Frame {
@@ -128,6 +135,7 @@ impl Frame {
         }
         let (r_days, high, low, close) = adjusted(data.get(regime).map_or(&[][..], |v| v));
         let (vix_days, _, _, vix) = data.get("^VIX").map(|v| adjusted(v)).unwrap_or_default();
+        let aux = signals::aux_for_days(&r_days, signals::SIGNAL_SYMBOLS, data);
         Ok(Self {
             days: base.t.iter().map(|t| day(*t)).collect(),
             base,
@@ -139,6 +147,7 @@ impl Frame {
             close,
             vix_days,
             vix,
+            aux,
         })
     }
 
@@ -167,6 +176,7 @@ impl Frame {
                 low: &self.low[..n],
                 close: &self.close[..n],
                 vix: &self.vix[..v],
+                aux: Some(&self.aux),
             },
             1,
         )
@@ -237,6 +247,10 @@ impl Book {
     fn grow(&mut self, f: &Frame, ratios: &[Vec<f64>], k: usize) {
         self.cash *= f.cash[k];
         for (s, r) in ratios.iter().enumerate() {
+            // Most sleeves of a wide pool hold nothing: skip them (same result, less work).
+            if self.v[s] == 0.0 {
+                continue;
+            }
             let g = self.v[s] * (r[k] - 1.0);
             self.v[s] += g;
             if let Some(o) = self.open[s].as_mut() {
@@ -291,9 +305,9 @@ impl Book {
         self.cash = after - self.v.iter().sum::<f64>();
     }
 
-    /// The trades, sleeves still held closing as open trades at the last bar.
-    fn finish(mut self, f: &Frame, labels: &[String]) -> Vec<TradeRecord> {
-        let last = f.t(f.len().saturating_sub(1));
+    /// The trades, sleeves still held closing as open trades at bar `last`.
+    fn finish(mut self, f: &Frame, labels: &[String], last: usize) -> Vec<TradeRecord> {
+        let last = f.t(last);
         for (s, o) in std::mem::take(&mut self.open).into_iter().enumerate() {
             if let Some((t0, cap, pnl)) = o {
                 self.trades.push(TradeRecord {
@@ -351,10 +365,65 @@ pub fn combine(
     }
     Combined {
         equity,
-        trades: book.finish(f, labels),
+        trades: book.finish(f, labels, n.saturating_sub(1)),
         exposure: invested as f64 / n.max(1) as f64,
         switches,
     }
+}
+
+/// Follow splits set at given closes from bar `from` to bar `to` (exclusive): `moves[k]` is the
+/// split set at the close of bar k (`None` = leave it). Unlike [`combine`], a split set again
+/// is traded back to even when unchanged (its shares drifted). Pays `cost_bps` on every dollar
+/// moved; a change of split counts as a switch. Equity starts at bar `from`; the second vector
+/// is the value at each close before that close's move (so a move's cost shows).
+#[allow(clippy::too_many_arguments)]
+pub fn replay(
+    f: &Frame,
+    ratios: &[Vec<f64>],
+    moves: &[Option<Vec<f64>>],
+    labels: &[String],
+    initial: f64,
+    cost_bps: f64,
+    from: usize,
+    to: usize,
+) -> (Combined, Vec<f64>) {
+    let to = to.min(f.len());
+    let m = ratios.len();
+    let mut book = Book::new(m, initial);
+    let mut target: Vec<f64> = vec![0.0; m];
+    let mut equity = Vec::with_capacity(to.saturating_sub(from));
+    let mut before = Vec::with_capacity(to.saturating_sub(from));
+    let (mut invested, mut switches) = (0usize, 0u32);
+    for k in from..to {
+        if k > from {
+            book.grow(f, ratios, k);
+        }
+        let total = book.total();
+        before.push(total);
+        if let Some(Some(w)) = moves.get(k) {
+            if w.len() == m {
+                let changed = differs(w, &target);
+                if changed || book.moved(w, total) > 1e-9 * total.abs().max(1.0) {
+                    if changed {
+                        switches += 1;
+                    }
+                    book.set(f, w, total, k, cost_bps, labels);
+                    target = w.clone();
+                }
+            }
+        }
+        if target.iter().any(|w| *w > 0.0) {
+            invested += 1;
+        }
+        equity.push(book.total());
+    }
+    let c = Combined {
+        equity,
+        trades: book.finish(f, labels, to.max(from + 1) - 1),
+        exposure: invested as f64 / to.saturating_sub(from).max(1) as f64,
+        switches,
+    };
+    (c, before)
 }
 
 /// What the tree decided at one close, for [`simulate`].
@@ -378,6 +447,13 @@ pub struct NodePlan {
     pub guard: Option<Guard>,
     /// Node held while the guard is tripped (`None` = cash).
     pub fallback: Option<usize>,
+    /// Strategy family of each sleeve ([`crate::family`]), read by the `family` weighting
+    /// (empty = every sleeve its own family).
+    pub family: Vec<&'static str>,
+    /// Concentration caps applied after the weighting (`None` = none).
+    pub caps: Option<Caps>,
+    /// Where each sleeve's money sits, read by the caps (empty = every sleeve `broad`).
+    pub exposure: Vec<Exposure>,
 }
 
 /// The nodes and what the tree decided at each close.
@@ -392,12 +468,22 @@ impl Plan {
     pub fn of(b: &Blend, sleeves: &[SleeveSpec], f: &Frame) -> Self {
         let mut nodes: Vec<NodePlan> = Vec::new();
         let mut fallbacks: Vec<String> = Vec::new();
+        let capped = b
+            .all_nodes()
+            .iter()
+            .any(|n| matches!(n, Node::Allocate { caps: Some(c), .. } if c.is_on()));
+        let exposure = if capped {
+            caps::exposures(sleeves)
+        } else {
+            Vec::new()
+        };
         for n in b.all_nodes() {
             if let Node::Allocate {
                 id,
                 sleeves: own,
                 weighting,
                 guard,
+                caps,
                 ..
             } = n
             {
@@ -419,6 +505,9 @@ impl Plan {
                     weighting: weighting.clone(),
                     guard: guard.clone(),
                     fallback: None,
+                    family: sleeves.iter().map(|x| crate::family(&x.strategy)).collect(),
+                    caps: caps.filter(|c| c.is_on()),
+                    exposure: exposure.clone(),
                 });
             }
         }
@@ -447,9 +536,18 @@ impl Plan {
 }
 
 /// A node's split at the close of bar k: its total (the sum of its shares) divided by its
-/// weighting, read from each sleeve's growth over the trailing `lookback` bars up to k. Too
-/// little history keeps the shares as written.
+/// weighting, read from each sleeve's growth over the trailing `lookback` bars up to k (too
+/// little history keeps the shares as written), then held to its caps ([`caps::apply`]).
 pub fn node_weights(node: &NodePlan, ratios: &[Vec<f64>], k: usize) -> Vec<f64> {
+    let w = weighted(node, ratios, k);
+    match &node.caps {
+        Some(c) => caps::apply(&w, &node.exposure, c),
+        None => w,
+    }
+}
+
+/// [`node_weights`] before the caps.
+fn weighted(node: &NodePlan, ratios: &[Vec<f64>], k: usize) -> Vec<f64> {
     let base = &node.base;
     let Some(w) = node.weighting.as_ref() else {
         return base.clone();
@@ -494,6 +592,43 @@ pub fn node_weights(node: &NodePlan, ratios: &[Vec<f64>], k: usize) -> Vec<f64> 
                 .collect(),
         ),
         WeightMode::InverseVol | WeightMode::Momentum => base.clone(),
+        WeightMode::Family => {
+            let fam = |i: usize| node.family.get(i).copied().unwrap_or("");
+            // Families in order of first appearance; a missing family map = each its own.
+            let mut groups: Vec<Vec<usize>> = Vec::new();
+            for &i in &held {
+                match groups
+                    .iter_mut()
+                    .find(|g| !node.family.is_empty() && fam(g[0]) == fam(i))
+                {
+                    Some(g) => g.push(i),
+                    None => groups.push(vec![i]),
+                }
+            }
+            let part = total / groups.len() as f64;
+            let mut out = vec![0.0; base.len()];
+            for g in &groups {
+                let raw: Vec<f64> = if w.tilt > 0.0 && k >= l {
+                    g.iter()
+                        .map(|&i| {
+                            let ret = window(i).iter().product::<f64>() - 1.0;
+                            (1.0 + w.tilt * ret).max(0.0)
+                        })
+                        .collect()
+                } else {
+                    vec![1.0; g.len()]
+                };
+                let sum: f64 = raw.iter().sum();
+                for (j, &i) in g.iter().enumerate() {
+                    out[i] = if sum > 1e-12 {
+                        part * raw[j] / sum
+                    } else {
+                        part / g.len() as f64
+                    };
+                }
+            }
+            out
+        }
     }
 }
 
@@ -517,6 +652,8 @@ pub struct State {
 pub struct Simulated {
     pub combined: Combined,
     pub state: State,
+    /// Every close the split was set (a switch or a rebalance) and the split set there.
+    pub sets: Vec<(usize, Vec<f64>)>,
     /// Moves back to a node's weighting on its cadence (switches not counted).
     pub rebalances: u32,
     pub guard_trips: u32,
@@ -543,12 +680,31 @@ pub fn simulate(
     initial: f64,
     cost_bps: f64,
 ) -> Simulated {
-    let n = f.len();
+    simulate_range(f, ratios, plan, labels, initial, cost_bps, 0, f.len())
+}
+
+/// [`simulate`] from bar `from` to bar `to` (exclusive), starting in cash at `from`: what the
+/// plan would have done had it started there. Equity is indexed from `from`; weightings still
+/// read trailing bars before it (they are in the past).
+#[allow(clippy::too_many_arguments)]
+pub fn simulate_range(
+    f: &Frame,
+    ratios: &[Vec<f64>],
+    plan: &Plan,
+    labels: &[String],
+    initial: f64,
+    cost_bps: f64,
+    from: usize,
+    to: usize,
+) -> Simulated {
+    let to = to.min(f.len());
+    let span = to.saturating_sub(from);
     let m = ratios.len();
+    let mut sets: Vec<(usize, Vec<f64>)> = Vec::new();
     let nodes = &plan.nodes;
     let mut book = Book::new(m, initial);
     let mut target: Vec<f64> = vec![0.0; m];
-    let mut equity = Vec::with_capacity(n);
+    let mut equity = Vec::with_capacity(span);
     let (mut invested, mut switches, mut rebalances, mut trips) = (0usize, 0u32, 0u32, 0u32);
     let mut decided: Option<Option<usize>> = None;
     let mut held: Option<Option<usize>> = None;
@@ -558,8 +714,8 @@ pub fn simulate(
     let mut guarded: Option<usize> = None;
     let mut peak = initial;
     let mut tripped: Option<Tripped> = None;
-    for k in 0..n {
-        if k > 0 {
+    for k in from..to {
+        if k > from {
             book.grow(f, ratios, k);
         }
         let total = book.total();
@@ -630,6 +786,7 @@ pub fn simulate(
                         rebalances += 1;
                     }
                     book.set(f, &w, total, k, cost_bps, labels);
+                    sets.push((k, w.clone()));
                     target = w;
                 }
                 held = Some(sel);
@@ -657,11 +814,12 @@ pub fn simulate(
     Simulated {
         combined: Combined {
             equity,
-            trades: book.finish(f, labels),
-            exposure: invested as f64 / n.max(1) as f64,
+            trades: book.finish(f, labels, to.max(from + 1) - 1),
+            exposure: invested as f64 / span.max(1) as f64,
             switches,
         },
         state,
+        sets,
         rebalances,
         guard_trips: trips,
     }
@@ -780,6 +938,13 @@ pub fn backtest(
         if let Some(g) = &n.guard {
             notes.push(format!("ALLOCATE `{}`: {}.", n.id, g.text()));
         }
+        if let Some(c) = &n.caps {
+            notes.push(format!(
+                "ALLOCATE `{}`: {} (leveraged index ETFs count as their index; a strategy on several symbols counts an equal part on each, one with unknown symbols as broad index), trimmed after the weighting and the excess moved pro rata to strategies with room, else held in cash.",
+                n.id,
+                c.text()
+            ));
+        }
     }
     if sim.rebalances > 0 {
         notes.push(format!(
@@ -808,6 +973,7 @@ pub fn backtest(
             }
         }
     }
+    notes.extend(crate::missing_notes(b, data));
     if b.uses_puts() {
         notes.push("This blend holds a strategy that trades puts.".into());
     }
@@ -864,7 +1030,11 @@ pub fn live(
                 .as_ref()
                 .filter(|w| w.is_dynamic())
                 .map(|w| format!(" ({})", w.text()))
-                .unwrap_or_default();
+                .unwrap_or_default()
+                + &plan.nodes[i]
+                    .caps
+                    .map(|c| format!(" ({})", c.text()))
+                    .unwrap_or_default();
             let since = st
                 .last_set
                 .map(|k| format!(", split set at the close of {}", date(f.t(k))))
@@ -915,10 +1085,149 @@ pub struct RegimeSpec {
     /// How the risk-on strategies are weighted (absent = their fixed shares).
     #[ts(optional = nullable)]
     pub weighting: Option<Weighting>,
-    /// Drawdown guard while risk is on; its `fallback` may be `off` (the risk-off strategies)
-    /// or empty (cash).
+    /// Drawdown guard while risk is on; its `fallback` may be `off` (the risk-off strategies),
+    /// `neutral` (three-state only) or empty (cash).
     #[ts(optional = nullable)]
     pub guard: Option<Guard>,
+    /// More risk-on filters (two-state only): risk is on only while every one holds too.
+    pub filters: Vec<RegimeFilter>,
+    /// Three states instead of two: the risk-on score (trend over SMA `sma` or 200, VIX term
+    /// structure, credit, breadth) picks bull (`risk_on`), neutral or bear (`risk_off`).
+    /// `vix_max` and `filters` do not apply then.
+    #[ts(optional = nullable)]
+    pub three_state: Option<ThreeState>,
+    /// Concentration caps on the risk-on strategies (absent = none).
+    #[ts(optional = nullable)]
+    pub caps: Option<Caps>,
+    /// How the risk-off strategies are weighted (every risk-off ALLOCATE; absent = their fixed
+    /// shares), e.g. inverse volatility across a diversified risk-off side.
+    #[ts(optional = nullable)]
+    pub risk_off_weighting: Option<Weighting>,
+}
+
+/// A market-condition filter for a two-state regime switch: risk is on only while it holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum RegimeFilter {
+    /// VIX below VIX3M (volatility term structure in contango).
+    VixTerm,
+    /// HYG / IEF above its 50-day average.
+    Credit,
+    /// RSP / SPY above its 50-day average.
+    Breadth,
+    /// 10-year yield above the 13-week T-bill (curve not inverted).
+    Curve,
+}
+
+impl RegimeFilter {
+    pub const ALL: [RegimeFilter; 4] = [
+        RegimeFilter::VixTerm,
+        RegimeFilter::Credit,
+        RegimeFilter::Breadth,
+        RegimeFilter::Curve,
+    ];
+
+    /// `vix_term`, as in node ids and JSON.
+    pub fn key(self) -> &'static str {
+        match self {
+            RegimeFilter::VixTerm => "vix_term",
+            RegimeFilter::Credit => "credit",
+            RegimeFilter::Breadth => "breadth",
+            RegimeFilter::Curve => "curve",
+        }
+    }
+
+    /// `credit risk on (HYG/IEF above its 50-day average)`.
+    pub fn text(self) -> &'static str {
+        match self {
+            RegimeFilter::VixTerm => "VIX below VIX3M",
+            RegimeFilter::Credit => "credit risk on (HYG/IEF above its 50-day average)",
+            RegimeFilter::Breadth => "breadth broad (RSP/SPY above its 50-day average)",
+            RegimeFilter::Curve => "yield curve not inverted (10y above 3m)",
+        }
+    }
+
+    /// The condition that holds while risk may be on.
+    pub fn cond(self) -> Cond {
+        let op = |src, period| Operand {
+            src,
+            period,
+            value: 0.0,
+        };
+        let val = |v| Operand {
+            src: Src::Value,
+            period: 1,
+            value: v,
+        };
+        let avg = signals::SCORE_AVG as u32;
+        match self {
+            RegimeFilter::VixTerm => Cond {
+                left: op(Src::VixTerm, 1),
+                op: Op::Lt,
+                right: val(1.0),
+            },
+            RegimeFilter::Credit => Cond {
+                left: op(Src::Credit, avg),
+                op: Op::Gt,
+                right: val(0.0),
+            },
+            RegimeFilter::Breadth => Cond {
+                left: op(Src::Breadth, avg),
+                op: Op::Gt,
+                right: val(0.0),
+            },
+            RegimeFilter::Curve => Cond {
+                left: op(Src::Curve, 1),
+                op: Op::Gt,
+                right: val(0.0),
+            },
+        }
+    }
+}
+
+/// Bull / neutral / bear on the risk-on score (0..4): bull at `bull_at` or more, bear at
+/// `bear_at` or fewer, neutral between. A score that cannot be read (missing data) is bear.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(default)]
+pub struct ThreeState {
+    /// 1..=4, default 4.
+    pub bull_at: u32,
+    /// 0..bull_at, default 1.
+    pub bear_at: u32,
+    /// Held while neutral (empty = cash).
+    pub neutral: Vec<SleeveSpec>,
+}
+
+impl Default for ThreeState {
+    fn default() -> Self {
+        Self {
+            bull_at: 4,
+            bear_at: 1,
+            neutral: Vec::new(),
+        }
+    }
+}
+
+impl ThreeState {
+    pub fn check(&self) -> Result<(), String> {
+        if !(1..=4).contains(&self.bull_at) || self.bear_at >= self.bull_at {
+            return Err(
+                "a three-state regime needs 0 <= bear_at < bull_at <= 4 (risk-on signals counted)"
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+
+    /// `bull at a score of 4, bear at 1 or less, neutral between`.
+    pub fn text(&self) -> String {
+        format!(
+            "bull at a risk-on score of {} or more, bear at {} or less, neutral between",
+            self.bull_at, self.bear_at
+        )
+    }
 }
 
 impl RegimeSpec {
@@ -938,16 +1247,32 @@ impl RegimeSpec {
             },
             description: self.description.chars().take(500).collect(),
             symbols: vec![regime],
-            nodes: regime_nodes_with(
-                self.sma,
-                self.vix_max,
-                &self.risk_on,
-                &self.risk_off,
-                self.weighting.clone(),
-                self.guard.clone(),
-            ),
+            nodes: match &self.three_state {
+                Some(ts) => {
+                    ts.check()?;
+                    regime_nodes3(
+                        if self.sma > 0 { self.sma } else { 200 },
+                        ts,
+                        &self.risk_on,
+                        &self.risk_off,
+                        self.weighting.clone(),
+                        self.guard.clone(),
+                    )
+                }
+                None => regime_nodes_full(
+                    self.sma,
+                    self.vix_max,
+                    &self.filters,
+                    &self.risk_on,
+                    &self.risk_off,
+                    self.weighting.clone(),
+                    self.guard.clone(),
+                ),
+            },
             updated: 0,
         };
+        set_caps(&mut b.nodes, "on", self.caps);
+        set_weighting_where(&mut b.nodes, &is_off_id, self.risk_off_weighting.clone());
         b.validate()?;
         Ok(b)
     }
@@ -969,23 +1294,94 @@ pub fn regime_nodes_with(
     weighting: Option<Weighting>,
     guard: Option<Guard>,
 ) -> Vec<Node> {
-    let alloc = |id: &str, s: &[SleeveSpec], note: &str| Node::Allocate {
+    regime_nodes_full(sma, vix_max, &[], on, off, weighting, guard)
+}
+
+fn alloc_node(id: &str, s: &[SleeveSpec], note: &str) -> Node {
+    Node::Allocate {
         id: id.into(),
         sleeves: s.to_vec(),
         note: note.into(),
         weighting: None,
         guard: None,
+        caps: None,
+    }
+}
+
+/// Set the caps of every ALLOCATE `id` in `nodes` (at any depth).
+pub fn set_caps(nodes: &mut [Node], id: &str, caps: Option<Caps>) {
+    for n in nodes {
+        match n {
+            Node::Allocate {
+                id: own, caps: c, ..
+            } if own == id => *c = caps,
+            Node::If {
+                then, otherwise, ..
+            } => {
+                set_caps(then, id, caps);
+                set_caps(otherwise, id, caps);
+            }
+            Node::Prompt { children, .. } => set_caps(children, id, caps),
+            _ => {}
+        }
+    }
+}
+
+/// A risk-off ALLOCATE of the regime builders: `off`, `off-vix` or `off-<filter>`.
+pub fn is_off_id(id: &str) -> bool {
+    id == "off" || id.starts_with("off-")
+}
+
+/// Set the weighting of every ALLOCATE whose id `pick` accepts (at any depth).
+pub fn set_weighting_where(nodes: &mut [Node], pick: &dyn Fn(&str) -> bool, w: Option<Weighting>) {
+    for n in nodes {
+        match n {
+            Node::Allocate {
+                id, weighting: x, ..
+            } if pick(id) => *x = w.clone(),
+            Node::If {
+                then, otherwise, ..
+            } => {
+                set_weighting_where(then, pick, w.clone());
+                set_weighting_where(otherwise, pick, w.clone());
+            }
+            Node::Prompt { children, .. } => set_weighting_where(children, pick, w.clone()),
+            _ => {}
+        }
+    }
+}
+
+/// [`regime_nodes_with`] with market-condition filters inside the trend and VIX filters: an IF
+/// `f-<filter>` per filter, each falling to its own risk-off ALLOCATE `off-<filter>`. A guard
+/// falling back to `off` uses the outermost risk-off ALLOCATE (none: cash).
+pub fn regime_nodes_full(
+    sma: u32,
+    vix_max: f64,
+    filters: &[RegimeFilter],
+    on: &[SleeveSpec],
+    off: &[SleeveSpec],
+    weighting: Option<Weighting>,
+    guard: Option<Guard>,
+) -> Vec<Node> {
+    let mut fs: Vec<RegimeFilter> = Vec::new();
+    for f in filters {
+        if !fs.contains(f) {
+            fs.push(*f);
+        }
+    }
+    let outer_off = if sma > 0 {
+        "off".to_string()
+    } else if vix_max > 0.0 {
+        "off-vix".to_string()
+    } else {
+        fs.first()
+            .map(|f| format!("off-{}", f.key()))
+            .unwrap_or_default()
     };
     let guard = guard.map(|mut g| {
         let f = g.fallback.trim();
-        if f == "off" || f == "off-vix" {
-            g.fallback = if sma > 0 {
-                "off".into()
-            } else if vix_max > 0.0 {
-                "off-vix".into()
-            } else {
-                String::new()
-            };
+        if f == "off" || f.starts_with("off-") {
+            g.fallback = outer_off.clone();
         }
         g
     });
@@ -995,7 +1391,20 @@ pub fn regime_nodes_with(
         note: "risk on".into(),
         weighting,
         guard,
+        caps: None,
     };
+    for f in fs.iter().rev() {
+        inner = Node::If {
+            id: format!("f-{}", f.key()),
+            cond: f.cond(),
+            then: vec![inner],
+            otherwise: vec![alloc_node(
+                &format!("off-{}", f.key()),
+                off,
+                &format!("risk off: not {}", f.text()),
+            )],
+        };
+    }
     if vix_max > 0.0 {
         inner = Node::If {
             id: "vix".into(),
@@ -1013,7 +1422,7 @@ pub fn regime_nodes_with(
                 },
             },
             then: vec![inner],
-            otherwise: vec![alloc("off-vix", off, "fear: VIX high")],
+            otherwise: vec![alloc_node("off-vix", off, "fear: VIX high")],
         };
     }
     if sma > 0 {
@@ -1029,10 +1438,74 @@ pub fn regime_nodes_with(
                 },
             },
             then: vec![inner],
-            otherwise: vec![alloc("off", off, "downtrend")],
+            otherwise: vec![alloc_node("off", off, "downtrend")],
         };
     }
     vec![inner]
+}
+
+/// The risk-on score operand (trend over SMA(`sma`)).
+pub fn score_operand(sma: u32) -> Operand {
+    Operand {
+        src: Src::RiskScore,
+        period: sma.max(2),
+        value: 0.0,
+    }
+}
+
+/// Three states on the risk-on score: `IF score > bull_at - 0.5 -> ALLOCATE on (bull); else IF
+/// score > bear_at + 0.5 -> ALLOCATE neutral; else ALLOCATE off (bear)`. Missing data makes
+/// both conditions false: bear. The weighting and guard go on the bull ALLOCATE; the guard may
+/// fall back to `off`, `neutral` or cash.
+pub fn regime_nodes3(
+    sma: u32,
+    ts: &ThreeState,
+    bull: &[SleeveSpec],
+    bear: &[SleeveSpec],
+    weighting: Option<Weighting>,
+    guard: Option<Guard>,
+) -> Vec<Node> {
+    let guard = guard.map(|mut g| {
+        let f = g.fallback.trim();
+        if f.starts_with("off") {
+            g.fallback = "off".into();
+        } else if f == "neutral" {
+            g.fallback = "neutral".into();
+        }
+        g
+    });
+    let at = |id: &str, v: f64, then: Node, otherwise: Node| Node::If {
+        id: id.into(),
+        cond: Cond {
+            left: score_operand(sma),
+            op: Op::Gt,
+            right: Operand {
+                src: Src::Value,
+                period: 1,
+                value: v,
+            },
+        },
+        then: vec![then],
+        otherwise: vec![otherwise],
+    };
+    vec![at(
+        "bull",
+        ts.bull_at as f64 - 0.5,
+        Node::Allocate {
+            id: "on".into(),
+            sleeves: bull.to_vec(),
+            note: "bull: most risk-on signals agree".into(),
+            weighting,
+            guard,
+            caps: None,
+        },
+        at(
+            "bear",
+            ts.bear_at as f64 + 0.5,
+            alloc_node("neutral", &ts.neutral, "neutral: signals mixed"),
+            alloc_node("off", bear, "bear: few risk-on signals"),
+        ),
+    )]
 }
 
 #[cfg(test)]

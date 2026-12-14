@@ -131,14 +131,52 @@ that sleeve. Agent orders in the pool are held when they would put more than the
 (100% minus the sleeves) at risk or sell shares a sleeve owns.
 
 Allocate options (`bm-blend/src/alloc.rs`, `simulate`): an ALLOCATE may carry `weighting`
-(`fixed` | `equal` | `inverse_vol` | `momentum` tilt, over a trailing `lookback` of each strategy's
+(`fixed` | `equal` | `inverse_vol` | `momentum` tilt | `family`, equal money per strategy family from
+`bm_blend::family()`, split evenly or by trailing return inside a family, over a trailing `lookback` of each strategy's
 own equity, recomputed on a `rebalance` cadence `never` | `weekly` | `monthly` | `quarterly`, cost on
-every dollar moved) and a drawdown `guard` (below `max_drawdown` from the peak, hold cash or another
-ALLOCATE until the left split, followed on paper, is up `recover` or `cooldown_days` pass). Both are
-optional (`null` = the old behavior, so saved blends load unchanged). Live, `blend_eval` runs such a
+every dollar moved), a drawdown `guard` (below `max_drawdown` from the peak, hold cash or another
+ALLOCATE until the left split, followed on paper, is up `recover` or `cooldown_days` pass) and
+`caps` (`bm-blend/src/caps.rs`: `max_per_symbol` per underlying, leveraged index ETFs counting as
+their index, and `max_per_sector` over an explicit map of semis, tech, broad, bonds and commodities;
+a sleeve counts an equal part on each of its own or catalog-default symbols, unknown = `broad`;
+after the weighting at each set, shares over a cap are trimmed and the excess goes pro rata to
+sleeves with room, iterated until stable, else cash). All are optional (`null` = the old
+behavior, so saved blends load unchanged). Live, `blend_eval` runs such a
 blend over the last two years and its trace carries the split that run ends on, so the pool's
 rebalance and the agents' brief use the backtest's own weights. `blend_search` takes
-`weightings` (default `["equal"]`), `lookback` and `rebalance` as one more dimension.
+`weightings` (default `["equal"]`), `lookback` and `rebalance` as one more dimension, and
+`caps` (default `null`) to try each blend capped too; above
+`MAX_SETS` (4,096) sleeve sets it keeps every one- and two-strategy set and samples larger ones at
+an even stride.
+Risk off holds cash or a side of `defensive_pool()` (9 no-put diversifiers: dual momentum, bond
+and gold/commodity trend, managed futures, credit/curve switch, diversified and defensive-sector
+momentum, VAA breadth, risk parity), one strategy or, with `max_defensive` 2-3, sets of up to that
+many in equal and inverse-vol shares; (risk-on set, risk-off side) pairs are capped at `MAX_PAIRS`
+(8,192, the old cost) keeping every small set with cash or a single defensive and sampling the rest
+at an even stride. `core_shares` (e.g. `[0.5, 0.6, 0.7]`) adds core-plus-satellite blends: that
+share in a family-balanced core of up to `MAX_CORE` (8) defensives in every state, the rest in the
+risk-on set, traded back on `rebalance`; `RegimeSpec.risk_off_weighting` weights risk-off ALLOCATEs.
+
+Market signals (`bm-blend/src/signals.rs`): IF operands `vix_term` (^VIX/^VIX3M), `credit` (HYG/IEF
+vs its N-day average, %), `curve` (^TNX - ^IRX), `breadth` (RSP/SPY vs its average, %), `trend_atr`,
+`vol_pct`, `drawdown` and `risk_score` (0-4: trend, VIX term, credit, breadth). Their series load as
+optional data (`Blend::signal_symbols`, in `data_symbols`), aligned to the decided bars (last close on
+or before that day); missing data makes the condition NO with a fact naming the symbol. `RegimeSpec`
+adds `filters` (two-state, ANDed) and `three_state {bull_at, bear_at, neutral}` (`regime_nodes3`:
+bull = risk_on, neutral, bear = risk_off on the score). `SearchSpec` adds `filter_sets`, `three_state`,
+`bull_at`, `bear_at` (defaults change nothing; neutral holds half of each side).
+
+Walk-forward search (`bm-blend/src/search_wf.rs`, `search::walk_forward(spec, wf, data)`): every
+strategy runs once, then each window ranks the same candidate blends on its training bars only
+(`train_days`, rolling or `anchored`), holds the best through the next `test_days` (the step), and
+the test windows are stitched into one out-of-sample curve that pays the switching cost whenever
+the pick changes (`alloc::replay`). `top_k` > 1 also holds the K best of each window in equal
+shares. It reports both curves vs buy-and-hold, each window's pick with its in-sample score and
+what it then did, how often the pick changed, the strategies picked most, and the pick of the
+window ending at the last close (`latest`, ready for `save_blend`). App: `blend_walk_forward
+{spec, wf}` (`bm-app/src/blend_wf.rs`) records the stitched curve in the history under
+`wf-<hash of the search>`; research requests `{"strategy":"blend_walk_forward","search":{..},"wf":{..}}`
+(at most 8 candidates, one per round).
 
 Backtest history (`bm-app/src/blend_history.rs`, `<home>/blends/history/<blend id>/`): one
 `bm_blend::history::BlendRun` JSON per run plus an `index.json` of summaries, newest 200 per blend.
@@ -151,6 +189,83 @@ candidate moves its runs to the new id; deleting a blend keeps its history. Comm
 `blend_history {blend_id?}`, `blend_run {id}`, `delete_blend_run {id}`, `delete_blend_history {blend_id}`.
 The Blend tab's History view lists them (equity vs benchmark with the IS/OOS split, drawdown,
 metrics, per-strategy contribution, compare up to 4 runs).
+
+Crash tests (`bm-app/src/blend_stress.rs`, **synthetic scenarios, not market data**): `blend_stress {id,
+seeds?}` backtests a saved blend (tree or allocating, `bm_blend::backtest`) on worlds from
+`bm_lab::stress::generate` for each of `bm_lab::stress::scenarios()` (seeds 1..=5 by default) and returns
+per scenario the median return, median and worst-seed max drawdown, blow-ups (drawdown >= `BLOWUP_DD`) and
+SPY's median return and drawdown on the same worlds. It is saved as a history run with source `stress`
+(no curve, `synthetic_data`, never the best run; metrics are the worst scenario's) and the table beside
+it in `<home>/blends/stress/<blend id>/<run id>.json` (`blend_stress_report {run_id}`).
+`SearchSpec.max_stress_dd` (off by default; `bm-blend` ignores it) makes `blend_search` crash-test its top
+20 candidates (3 seeds) and drop those whose worst scenario's median drawdown is deeper, with a note.
+The History view's Crash test button shows the table; the Search panel has the filter field.
+Round 9: `aggressive_pool()` appends a `guard` = 1 twin of each of its seven crash-guardable members
+(`search::GUARDED`, 35 strategies, sampled to `MAX_SETS` three at a time), the templates add "Guarded
+aggressive" and "Guarded core and satellite (60/40)", and the Blend tab has a "Crash-safe 50%" filter
+preset and a guard toggle on every ALLOCATE strategy whose catalog params include `guard`.
+The allocator templates have one source, `bm_blend::templates::allocator_specs()`: the app's
+`blend_templates` and `bm-lab stress` both build from it (the lab adds a shape label per name), and a
+`bm-app` test fails if the lab's stressed set drifts from the app's list.
+
+Forward paper tracks (`bm-app/src/blend_track.rs`, `<home>/blends/track/<blend id>.jsonl`): every saved
+blend (on by default, `set_blend_track {blend_id, on}`) gets an append-only ledger that starts when it is
+saved. The `blend_track` feed (data only, no Claude calls, on by default, hourly) books each US close 30 min
+after 16:00 New York: the decision from bars up to that close exactly as `blend_eval` makes it (tree blends:
+the per-symbol walk; allocating blends: the regime walk, or `alloc::run` over the last two years when the
+blend re-weights or guards), and the return of the previous close's weights over the day (tree blends:
+adjusted close-to-close returns of the symbols; allocating blends: each strategy's own return from a
+150-day trailing backtest), cash at the engine's T-bill yield, minus slippage + commission bps on every
+weight change; weights drift between changes. Lines are `start` (the blend's JSON), `day` and `end`;
+none is ever rewritten. A track is keyed by a hash of the blend's symbols and tree: an edit, a delete or
+turning it off ends it, and a new one starts (a rename keeps it). Missed closes are booked in order on the
+next run; holidays have no line. It places no orders and never calls the broker. Each track shows in the
+backtest history as a `BlendRun` with source `paper` (id `paper:<blend id>:<track>`, metrics after 20
+closes, append-only so it cannot be deleted). Commands: `blend_tracks`, `blend_track {blend_id}` (the
+ledger), `set_blend_track`, `run_blend_tracks` (book due closes now).
+
+Blend report (`bm-app/src/blend_report.rs`, read-only): `blend_report {id}` gathers one blend's evidence
+into a typed `BlendReport` (saved blend, else as its newest run or track stored it): the latest backtest
+vs its benchmark (market data before test data; the IS/OOS split from the newest run that has one), the
+best walk-forward whose latest pick has the blend's content hash, the latest crash test table (labelled
+synthetic), the forward track (open, else newest; return vs SPY over the same closes) and the latest run's
+per-sleeve contribution. Flags by fixed rules: model option prices, leveraged funds (`caps::underlying`
+plus a list of inverse/leveraged ETFs, or a `lever*` strategy), a crash blow-up, out-of-sample Sharpe
+0.5 below in-sample or under half of it, under `MIN_YEARS` (5) of backtest, test data only; a headline and
+one verdict sentence per section ("No forward record yet", "Crash test (synthetic): wiped out in sideways
+chop"), no model calls. `blend_report_markdown {id}` returns the same as Markdown text. The History view's
+Report button shows it (`BlendReport.tsx`) with a Markdown view to select and copy.
+
+Blend leaderboard (`bm-app/src/blend_board.rs`, read-only): `blend_board {sort?, include_deleted?}` returns
+one typed `BoardRow` per saved blend, each cut from that blend's `blend_report::build` (so flags and the
+one-line verdict match the report): kind, strategies, latest backtest CAGR / Sharpe / max drawdown vs its
+benchmark, out-of-sample Sharpe, latest crash test (worst scenario's median drawdown, blow-ups, the synthetic
+label), forward track (closes, return, vs SPY). Missing evidence is `null`, never 0. The history and the
+walk-forward runs are read once for the whole board (`blend_report::wf_pool`, `evidence_from`); nothing is
+re-run. Sorts: `cagr`, `sharpe` (default), `oos_sharpe`, `crash_safety` (fewest blow-ups, then shallowest),
+`forward_return`, rows without that evidence last. Deleted blends (history or ledgers left behind; drafts,
+search candidates and walk-forwards never count) show only with `include_deleted`. The Blend tab's
+Leaderboard button shows it (`BlendBoard.tsx`); a row opens that blend's report.
+
+Strategy zoo (`bm-app/src/zoo.rs`): `zoo_leaderboard {dir?, filter?}` reads `docs/lab/zoo/leaderboard.csv`
+(found like `import_lab_blends`; rows with bootstrap intervals, PSR and the deflated Sharpe ratio that
+`bm-lab zoo` writes; text filter, sort, puts hidden by default) and `zoo_blend {rows, weighting?,
+regime_sma?, vix_max?, regime?, allow_puts?}` turns up to 12 picked rows into an unsaved allocating blend
+(equal shares, catalog defaults, optional trend/VIX filter, put rows refused unless allowed, validated).
+The Blend tab's Zoo view lists the leaderboard and opens the built blend in the editor.
+
+Catalog sweep (`bm-app/src/sweep.rs`, the Zoo view's "Run every strategy"): `catalog_sweep {from?,
+strategies?, max_configs?}` backtests every catalog strategy (or a subset) on its default symbols over
+this machine's daily data (from 2012-01-01 by default): up to `max_configs` grid points (default 6, max
+24, defaults first), rolling 3 y in-sample / 1 y out-of-sample folds picking the best in-sample Sharpe
+(a 70/30 split when the history is shorter), then the leaderboard's metrics from the full yearly folds
+(CAGR, Sharpe, fold-end drawdown, B&H CAGR, hit rate, bootstrap intervals, PSR, DSR against the sweep's
+own rows). Put strategies run and are flagged; a symbol without data skips its strategy with the reason.
+It blocks like `run_research` (one per home); `catalog_sweep_status` gives progress and the last sweep,
+`catalog_sweep_cancel` stops it after the running backtest (finished rows are kept, marked cancelled).
+Saved as `<home>/zoo/sweep/sweep-<unix>.json` (newest 20 kept); `zoo_leaderboard` merges the newest
+sweep after the lab's rows, each row's `source` "lab folds" or "app sweep, <date>" (`filter.source`:
+`all` | `lab` | `sweep`). Backtests only: no orders, no broker.
 
 ### bm-agents
 ```rust
@@ -189,9 +304,15 @@ pub trait ResearchTools: Sync { fn backtest(&self, req: &Value) -> Value; fn cat
 Defaults: lead Opus/medium, two researchers Sonnet/high, two more disabled. Round: lead plans ->
 researchers request backtests (structured json, bounded) -> app runs them -> researchers write
 findings -> lead reviews and publishes. Requests are catalog ids, `{"strategy":"blend","blend":RegimeSpec}`
-allocating blends, or `{"strategy":"blend_search","search":SearchSpec}` (two per round), each reported
+allocating blends, `{"strategy":"blend_search","search":SearchSpec}` (two per round) or
+`{"strategy":"blend_walk_forward","search":SearchSpec,"wf":WfSpec}` (one per round), each reported
 in-sample (first 70%) vs out-of-sample (last 30%); the lead ranks findings by out-of-sample score and
-every round sees the Library's best out-of-sample results so far. Put strategies
+every round sees the Library's best out-of-sample results so far. Two more requests feed context, never
+findings: `{"strategy":"stress","backtest":k | "blend":RegimeSpec | "blend_id"}` (two per round; a crash test
+through `blend_stress`, recorded in the blend history, a proposed blend under its content key) and
+`{"strategy":"sweep","strategies":[..]}` (one per round, at most 6 strategies x 6 configs, saved like
+`catalog_sweep`, skipped symbols reported); a blend with a crash blow-up ranks below every finding without one,
+and `<research>/tool_memory.json` carries the best sweep rows and the crash tests into later rounds' prompts. Put strategies
 (`bm_blend::uses_puts`) are dropped unless the goal asks for puts. Runs on demand, or from the
 scheduler's `research` feed ("Auto research": off by default, every 3 h, 30 min to 1 day, at most
 `AUTO_ROUNDS_PER_DAY` = 6 rounds a New York day, rotating `bm_agents::AUTO_GOALS`, in its own thread);

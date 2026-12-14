@@ -6,9 +6,14 @@
 //! 5%-a-day search over the last six months (see `target`). `bm-lab fold-blend` and
 //! `bm-lab blend` write the blend-mode proof-of-profit reports (see `foldblend`, `daily`);
 //! `bm-lab zoo` ranks and blends every strategy x symbol the lab has tested (see `zoo`,
-//! `zoo_daily`).
+//! `zoo_daily`). `bm-lab stress` runs every no-put strategy through synthetic crash
+//! scenarios (see `stress`; generated prices, not market data), and the allocating blends
+//! with it (see `stress_blends`) and each crash-guarded strategy at guard 0 to 4 (see
+//! `stress_guard`).
 
+pub mod caps;
 pub mod check;
+pub mod ci;
 pub mod cli;
 pub mod daily;
 pub mod foldblend;
@@ -16,7 +21,12 @@ pub mod grid;
 pub mod lab;
 pub mod proof;
 pub mod report;
+pub mod robust;
 pub mod stats;
+pub mod stress;
+pub mod stress_blends;
+pub mod stress_guard;
+pub mod study;
 pub mod target;
 pub mod universe;
 pub mod wf;

@@ -3,4 +3,4 @@
 /**
  * Where a run came from.
  */
-export type RunSource = "app" | "search" | "research" | "lab_daily" | "lab_folds";
+export type RunSource = "app" | "search" | "research" | "lab_daily" | "lab_folds" | "paper" | "stress";

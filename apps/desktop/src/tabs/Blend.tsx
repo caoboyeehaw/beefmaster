@@ -10,8 +10,13 @@ import { createStore, produce, reconcile } from "solid-js/store";
 import { AgentSprite } from "../components/AgentSprite";
 import { ask } from "../components/Confirm";
 import { LineChart } from "../components/SvgCharts";
+import { BlendBoard } from "./BlendBoard";
 import { BlendHistory } from "./BlendHistory";
+import { BlendZoo } from "./BlendZoo";
 import { AllocateOptions } from "./blend/AllocateOptions";
+import { GuardToggle } from "./blend/GuardToggle";
+import "./blend/crash.css";
+import { WalkForward } from "./blend/WalkForward";
 import { call } from "../lib/backend";
 import { dateStr, dayTs, num, pct, pnlClass, usd } from "../lib/fmt";
 import { agents, blendTarget, blends, catalog, loadBlends, loadCatalog, poolLabel, poolMixes, refresh, setBlendTarget, setTab } from "../lib/store";
@@ -42,6 +47,19 @@ const SRC: [Src, string, boolean][] = [
   ["ret", "Return %", true], ["high", "N-day high", true], ["low", "N-day low", true],
   ["atr", "ATR %", true], ["vix", "VIX", false], ["value", "Value", false],
 ];
+/** Market-condition operands: label, has a lookback, help, lookback set when picked. Series
+ *  they read load as optional data; a missing one makes the condition NO (the trace says so). */
+const SIGNALS: [Src, string, boolean, string, number][] = [
+  ["vix_term", "VIX / VIX3M", false, "Spot VIX over 3-month VIX (reads ^VIX, ^VIX3M). Below 1 = calm contango, above 1 = acute fear.", 1],
+  ["credit", "Credit HYG/IEF %", true, "High-yield over Treasuries vs its own N-day average, % (reads HYG, IEF). Above 0 = credit taking risk.", 50],
+  ["breadth", "Breadth RSP/SPY %", true, "Equal-weight over cap-weight S&P 500 vs its own N-day average, % (reads RSP, SPY). Above 0 = broad rally.", 50],
+  ["curve", "Yield curve 10y-3m", false, "10-year minus 13-week T-bill yield, percentage points (reads ^TNX, ^IRX). Below 0 = inverted.", 1],
+  ["trend_atr", "Trend in ATRs", true, "Price minus its N-day SMA, in 14-day ATRs. Above 1 = firm uptrend, below -1 = firm downtrend.", 50],
+  ["vol_pct", "Vol percentile", true, "Today's N-day realized volatility ranked against the last 252 days, 0-100. Above 80 = turbulent.", 20],
+  ["drawdown", "Drawdown %", true, "Percent below the highest close of the last N days. 0 = new high, 20 = bear market.", 252],
+  ["risk_score", "Risk-on score 0-4", true, "Counts: price above its N-day SMA, VIX below VIX3M, credit and breadth above their 50-day averages (reads ^VIX, ^VIX3M, HYG, IEF, RSP, SPY).", 200],
+];
+const signal = (src: Src) => SIGNALS.find((x) => x[0] === src);
 const OPS: [Op, string][] = [["gt", ">"], ["lt", "<"], ["cross_above", "crosses above"], ["cross_below", "crosses below"]];
 const ACTS: [Act, string][] = [["buy", "BUY"], ["sell", "SELL"], ["hold", "HOLD"]];
 const METRICS: [keyof Metrics, string, (v: number) => string][] = [
@@ -116,7 +134,7 @@ export function BlendTab() {
   // Allocating blends: templates, put-strategy tags and the blend search.
   const [templates, setTemplates] = createSignal<Blend[]>([]);
   const [puts, setPuts] = createSignal<string[]>([]);
-  const [view, setView] = createSignal<"tree" | "search" | "history">("tree");
+  const [view, setView] = createSignal<"tree" | "search" | "history" | "zoo" | "board">("tree");
   // Backtest history: runs per blend id, and the blend the History view opens on.
   const [runCount, setRunCount] = createSignal<Record<string, number>>({});
   const [histFocus, setHistFocus] = createSignal<string | null>(null);
@@ -127,7 +145,15 @@ export function BlendTab() {
   const [srMax, setSrMax] = createSignal(3);
   const [srPuts, setSrPuts] = createSignal(false);
   const [srWeights, setSrWeights] = createSignal(false);
+  const [srFamily, setSrFamily] = createSignal(false);
   const [srRegime, setSrRegime] = createSignal("SPY");
+  const [srWf, setSrWf] = createSignal(false);
+  const [srSignals, setSrSignals] = createSignal(false);
+  const [srCaps, setSrCaps] = createSignal(false);
+  const [srDefensive, setSrDefensive] = createSignal(1);
+  const [srCore, setSrCore] = createSignal(false);
+  /** Crash filter: drop top candidates whose worst synthetic scenario's median drawdown is deeper (percent; 0 = off). */
+  const [srStressDd, setSrStressDd] = createSignal(0);
   const [srBusy, setSrBusy] = createSignal(false);
   const [srError, setSrError] = createSignal("");
   const [found, setFound] = createSignal<SearchResult | null>(null);
@@ -189,23 +215,32 @@ export function BlendTab() {
     } catch (e) { setError(String(e)); setTraces([]); }
     setChecking(false);
   };
+  /** The search panel's settings, shared by the plain search and the walk-forward. */
+  const searchSpec = () => ({
+    request: { start: dayTs(btStart()), initial_cash: btCash() }, regime: srRegime().trim().toUpperCase() || "SPY", max_sleeves: srMax(), score: srScore(), allow_puts: srPuts(), weightings: [...(srWeights() ? ["equal", "inverse_vol", "momentum"] : ["equal"]), ...(srFamily() ? ["family"] : [])],
+    ...(srSignals() ? { filter_sets: [[], ["credit"], ["vix_term", "credit", "breadth"]], three_state: true } : {}),
+    ...(srCaps() ? { caps: { max_per_symbol: 0.25, max_per_sector: 0.4 } } : {}),
+    max_defensive: srDefensive(),
+    ...(srCore() ? { core_shares: [0.5, 0.6, 0.7] } : {}),
+    ...(srStressDd() > 0 ? { max_stress_dd: srStressDd() / 100 } : {}),
+  });
   const search = async () => {
     setSrBusy(true); setSrError("");
     try {
-      setFound(await call<SearchResult>("blend_search", {
-        spec: { request: { start: dayTs(btStart()), initial_cash: btCash() }, regime: srRegime().trim().toUpperCase() || "SPY", max_sleeves: srMax(), score: srScore(), allow_puts: srPuts(), weightings: srWeights() ? ["equal", "inverse_vol", "momentum"] : ["equal"] },
-      }));
+      setFound(await call<SearchResult>("blend_search", { spec: searchSpec() }));
     } catch (e) { setSrError(String(e)); setFound(null); }
     setSrBusy(false);
   };
+  /** Save a found blend and open it (throws on failure). */
+  const saveFound = async (found: Blend) => {
+    const b = await call<Blend>("save_blend", { blend: plain(found) });
+    await loadBlends();
+    void loadRunCounts();
+    open(b);
+  };
   const saveCandidate = async (c: Candidate) => {
     setSrError("");
-    try {
-      const b = await call<Blend>("save_blend", { blend: plain(c.blend) });
-      await loadBlends();
-      void loadRunCounts();
-      open(b);
-    } catch (e) { setSrError(String(e)); }
+    try { await saveFound(c.blend); } catch (e) { setSrError(String(e)); }
   };
   const backtest = async () => {
     setBtBusy(true); setError("");
@@ -241,11 +276,15 @@ export function BlendTab() {
 
   // ------------------------------------------------------------------ tree views
   const OperandEd = (p: { o: Operand; set: (f: (o: Operand) => void) => void; tid: string }) => {
-    const hasPeriod = () => SRC.find((s) => s[0] === p.o.src)?.[2];
+    const hasPeriod = () => (SRC.find((s) => s[0] === p.o.src) ?? signal(p.o.src))?.[2];
     return (
       <span class="bl-operand">
-        <select value={p.o.src} data-testid={`${p.tid}-src`} onChange={(e) => p.set((o) => { o.src = e.currentTarget.value as Src; })}>
+        <select value={p.o.src} data-testid={`${p.tid}-src`} data-tip={signal(p.o.src)?.[3]}
+          onChange={(e) => { const v = e.currentTarget.value as Src; const sig = signal(v); p.set((o) => { o.src = v; if (sig) o.period = sig[4]; }); }}>
           <For each={SRC}>{([v, l]) => <option value={v} selected={v === p.o.src}>{l}</option>}</For>
+          <optgroup label="Market signals">
+            <For each={SIGNALS}>{([v, l, , help]) => <option value={v} selected={v === p.o.src} title={help}>{l}</option>}</For>
+          </optgroup>
         </select>
         <Show when={hasPeriod()}>
           <input type="number" min={1} max={400} class="bl-num" value={p.o.period} data-tip="Lookback in daily bars" data-testid={`${p.tid}-period`}
@@ -300,6 +339,7 @@ export function BlendTab() {
           onChange={(e) => { const v = e.currentTarget.value.split(/[\s,]+/).map((x) => x.trim().toUpperCase()).filter(Boolean); set((s) => { s.symbols = v; }); }} />
         <input class="bl-sparams" placeholder="params key=value" value={paramText(p.s.params)} classList={{ bad: bad() }} data-tip={`Parameter overrides, key=value${info()?.params.length ? ` (${info()!.params.map((x) => x.key).join(", ")})` : ""}`} data-testid={`${tid}-params`}
           onChange={(e) => { const v = parseParams(e.currentTarget.value); setBad(!v); if (v) set((s) => { s.params = v; }); }} />
+        <GuardToggle strategy={p.s.strategy} params={p.s.params} tid={tid} set={(v) => { setBad(false); set((s) => { s.params = v; }); }} />
         <input type="number" min={1} max={100} step={5} class="bl-num" value={Math.round(p.s.weight * 100)} data-tip="Share of the blend's capital" data-testid={`${tid}-weight`}
           onInput={(e) => { const v = Number(e.currentTarget.value); if (v > 0 && v <= 100) set((s) => { s.weight = v / 100; }); }} />
         <span class="dim">%</span>
@@ -402,6 +442,8 @@ export function BlendTab() {
           </select>
           <button class="btn" classList={{ sel: view() === "search" }} data-testid="blend-search-open" data-tip="Build and rank allocating blends out of catalog strategies" onClick={() => setView(view() === "search" ? "tree" : "search")}>Search</button>
           <button class="btn" classList={{ sel: view() === "history" }} data-testid="blend-history-open" data-tip="Every backtest of every blend, deleted ones included" onClick={() => (view() === "history" ? setView("tree") : openHistory(draft.id || null))}>History</button>
+          <button class="btn" classList={{ sel: view() === "zoo" }} data-testid="blend-zoo-open" data-tip="The lab's leaderboard of every strategy it tested: pick rows and build a blend" onClick={() => setView(view() === "zoo" ? "tree" : "zoo")}>Zoo</button>
+          <button class="btn" classList={{ sel: view() === "board" }} data-testid="blend-board-open" data-tip="Every saved blend side by side: backtest, out-of-sample Sharpe, crash test, forward track, flags and verdict" onClick={() => setView(view() === "board" ? "tree" : "board")}>Leaderboard</button>
         </div>
         <div class="bl-items" data-testid="blend-list">
           <For each={blends()}>
@@ -429,7 +471,8 @@ export function BlendTab() {
           <h3>Search allocating blends <div class="grow" /><button class="btn" onClick={() => setView("tree")}>Back to the tree</button></h3>
           <p class="dim small">
             Runs each catalog strategy once, then tries regime switches on the regime symbol (trend filter, VIX ceiling) holding up to N strategies in equal shares while risk is on,
-            cash or dual momentum while it is off. Ranked on the first 70% of the window (in-sample); the out-of-sample columns are the last 30%, which the ranking never saw.
+            cash or diversifying strategies (dual momentum, bond and gold trend, managed futures, credit timing, risk parity) while it is off. With market signals it also tries credit, VIX term structure and breadth filters, and bull / neutral / bear rules on a 0-4 risk-on score.
+            Ranked on the first 70% of the window (in-sample); the out-of-sample columns are the last 30%, which the ranking never saw.
             Uses the backtest's From date and cash.
           </p>
           <div class="bl-bt">
@@ -441,10 +484,25 @@ export function BlendTab() {
             <label>From <input type="date" value={btStart()} onInput={(e) => setBtStart(e.currentTarget.value)} /></label>
             <label class="bl-check"><span><input type="checkbox" checked={srPuts()} data-testid="search-puts" onChange={(e) => setSrPuts(e.currentTarget.checked)} /> allow put strategies</span></label>
             <label class="bl-check" title="Also try inverse volatility and momentum weights (three times slower)"><span><input type="checkbox" checked={srWeights()} data-testid="search-weightings" onChange={(e) => setSrWeights(e.currentTarget.checked)} /> try weighting modes</span></label>
-            <button class="btn primary" data-testid="search-run" disabled={srBusy()} onClick={() => void search()}>{srBusy() ? "Searching… (every strategy runs; can take a minute)" : "Run search"}</button>
+            <label class="bl-check" title="Also try family-balanced weights: each strategy family (trend, momentum, mean reversion, seasonal, risk-managed, calls) gets the same money, split evenly inside it. Only for blends that hold two or more families with two strategies in one"><span><input type="checkbox" checked={srFamily()} data-testid="search-family" onChange={(e) => setSrFamily(e.currentTarget.checked)} /> try family weights</span></label>
+            <label class="bl-check" title="Also try credit (HYG/IEF), VIX term structure and breadth (RSP/SPY) filters, and three-state bull / neutral / bear rules on the risk-on score (about three times slower)"><span><input type="checkbox" checked={srSignals()} data-testid="search-signals" onChange={(e) => setSrSignals(e.currentTarget.checked)} /> try market signals</span></label>
+            <label class="bl-check" title="Also try every blend with concentration caps on its risk-on strategies: at most 25% in one underlying (QQQ and TQQQ count as one) and 40% in one sector (semis, tech, broad index, bonds, commodities); the excess goes to strategies with room, else cash (twice as slow)"><span><input type="checkbox" checked={srCaps()} data-testid="search-caps" onChange={(e) => setSrCaps(e.currentTarget.checked)} /> try concentration caps</span></label>
+            <label title="What risk off may hold besides cash: one diversifying strategy, or sets of up to two or three of them in equal and inverse-volatility shares (more sides; the pairs of risk-on sets and risk-off sides are capped, so the search costs about the same)">Risk off <select value={srDefensive()} data-testid="search-defensive" onChange={(e) => setSrDefensive(Number(e.currentTarget.value))}>
+              <For each={[[1, "1 diversifier"], [2, "up to 2"], [3, "up to 3"]] as const}>{([v, l]) => <option value={v} selected={v === srDefensive()}>{l}</option>}</For>
+            </select></label>
+            <label class="bl-check" title="Also try core plus satellite: 50%, 60% or 70% in a diversifying core (up to eight defensive strategies, equal money per family) held in every state, the rest in the risk-on strategies; risk off moves the rest to cash or into the core; traded back monthly (adds up to six blends per strategy set and rule)"><span><input type="checkbox" checked={srCore()} data-testid="search-core" onChange={(e) => setSrCore(e.currentTarget.checked)} /> try core and satellite</span></label>
+            <label title="Crash filter: run the top 20 candidates through six synthetic stress scenarios (generated prices, not market data; 3 seeds each) and drop those whose worst scenario's median max drawdown is deeper than this. Empty or 0 = off. Plain search only">Crash filter max DD % <input type="number" min={0} max={100} step={5} value={srStressDd() || ""} placeholder="off (try 50)" data-testid="search-stress-dd" onInput={(e) => { const v = Number(e.currentTarget.value); if (Number.isFinite(v) && v >= 0 && v <= 100) setSrStressDd(v); }} /></label>
+            <button class="btn bl-preset" classList={{ sel: srStressDd() === 50 }} aria-pressed={srStressDd() === 50} data-testid="search-stress-preset" data-tip="Crash filter preset: drop top candidates that lose more than half (median) in their worst synthetic crash scenario. The pool's guarded strategies (guard=1) usually pass more often. Press again to turn it off" onClick={() => setSrStressDd(srStressDd() === 50 ? 0 : 50)}>Crash-safe 50%</button>
+            <label class="bl-check" title="Re-pick the blend on rolling training windows and stitch the test windows into one out-of-sample curve"><span><input type="checkbox" checked={srWf()} data-testid="search-wf" onChange={(e) => setSrWf(e.currentTarget.checked)} /> walk-forward</span></label>
+            <Show when={!srWf()}>
+              <button class="btn primary" data-testid="search-run" disabled={srBusy()} onClick={() => void search()}>{srBusy() ? "Searching… (every strategy runs; can take a minute)" : "Run search"}</button>
+            </Show>
           </div>
           <Show when={srError()}><div class="err" data-testid="search-error">{srError()}</div></Show>
-          <Show when={found()}>
+          <Show when={srWf()}>
+            <WalkForward spec={searchSpec} onOpen={(b) => open(b, false)} onSave={saveFound} onHistory={(id) => openHistory(id)} />
+          </Show>
+          <Show when={!srWf() && found()}>
             {(r) => {
               const cells = (m: SMetrics) => [num(m.sharpe), pct(m.cagr, 1), pct(m.max_drawdown, 1)];
               return (
@@ -490,6 +548,8 @@ export function BlendTab() {
           </Show>
         </section>
       </Show>
+      <Show when={view() === "board"}><BlendBoard onBack={() => setView("tree")} /></Show>
+      <Show when={view() === "zoo"}><BlendZoo onBack={() => setView("tree")} onOpen={(b) => open(b, false)} /></Show>
       <Show when={view() === "history"}>
         <BlendHistory focus={histFocus()} onBack={() => { setView("tree"); void loadRunCounts(); }}
           onOpenBlend={(id) => { const b = blends().find((x) => x.id === id); if (b) open(b); }} />
@@ -516,7 +576,7 @@ export function BlendTab() {
         </div>
       </section>
 
-      <section class="pane bl-right" classList={{ hidden: view() === "history" }}>
+      <section class="pane bl-right" classList={{ hidden: view() === "history" || view() === "zoo" || view() === "board" }}>
         <h3>Today <div class="grow" /><button class="btn" data-testid="blend-check" disabled={checking()} onClick={() => void check()}>{checking() ? "Checking…" : "Check now"}</button></h3>
         <div class="bl-traces" data-testid="blend-traces">
           <For each={traces()} fallback={<div class="empty">walk the tree on the latest daily bars</div>}>

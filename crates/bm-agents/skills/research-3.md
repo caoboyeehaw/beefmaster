@@ -28,6 +28,12 @@
 - vrp_put_write: 0.45 vs 0.52, beating holding on 1 of 4; wheel and vrp_put_write do not beat plain put-writing.
 - A smoother skew in the option model cut put-writing Sharpe by 0.1 to 0.7, so I check real implied volatility first.
 
+## Tools and new strategies
+- New rules not yet run on real data: `lev_dip_buyer`, `lev_seasonal`, `vol_regime_leverage`, `drawdown_floor_trend`, and the overwrites `iv_rank_covered_call` and `adaptive_overwrite`.
+- `guard` (0 off by default, 1 trend/VIX/vol gate, 2 adds a 25% drawdown stop) exists on nine crash-prone rules: `daily_momentum`, `daily_reversal`, `breakout_runner`, `gap_go`, `momentum_calls`, `iv_rank_covered_call`, `high52_momentum`, `lev_rotation`, `lev_dual_momentum`; I try 1 or 2 before dropping one.
+- `sweep` runs up to 6 named strategies, 6 grid points each, on rolling 3y/1y walk-forward folds; this machine may lack data for a symbol, so I read the skipped list before calling a strategy weak.
+- `stress` with `"backtest": k` crash-tests my own blend request k on synthetic scenarios (not market data); a blow-up (a seed losing 75% or more) ranks that blend below every blend without one.
+
 ## Pitfalls I avoid
 - Trusting a high win rate with few trades.
 - Tuning thresholds to the sample.

@@ -6,6 +6,7 @@ fn closes(x: &[f64]) -> Inputs<'_> {
         low: x,
         close: x,
         vix: &[],
+        aux: None,
     }
 }
 
@@ -106,6 +107,7 @@ fn vix_operand_reads_the_vix_series() {
         low: &c,
         close: &c,
         vix: &[14.0, 15.0],
+        aux: None,
     };
     assert_eq!(evaluate(&b.nodes, &calm, 1).act, Some(Act::Buy));
     let fear = Inputs {
@@ -113,6 +115,7 @@ fn vix_operand_reads_the_vix_series() {
         low: &c,
         close: &c,
         vix: &[14.0, 31.0],
+        aux: None,
     };
     assert_eq!(evaluate(&b.nodes, &fear, 1).act, Some(Act::Sell));
 }
@@ -330,6 +333,14 @@ fn every_option_strategy_is_classed_as_puts_or_calls_only() {
         "calendar_spread",
         "leaps_trend_call",
         "momentum_calls",
+        "iv_rank_covered_call",
+        "momentum_overwrite",
+        "trend_call_overlay",
+        "itm_call_replacement",
+        "adaptive_overwrite",
+        "call_spread_overlay",
+        "nontech_covered_calls",
+        "itm_leaps_trend",
     ];
     for s in bm_backtest::catalog() {
         if s.category == bm_backtest::StrategyCategory::Options {
@@ -408,4 +419,14 @@ fn history_run_keeps_a_thinned_normalized_curve_and_sleeve_profits() {
     assert!(!run.sleeves.is_empty());
     let back: Blend = serde_json::from_str(&run.blend_json).unwrap();
     assert_eq!(back.id, b.id);
+}
+
+#[test]
+fn every_catalog_strategy_has_a_family() {
+    let unfiled: Vec<String> = bm_backtest::catalog()
+        .into_iter()
+        .filter(|s| crate::family(&s.id) == "other")
+        .map(|s| s.id)
+        .collect();
+    assert!(unfiled.is_empty(), "file these in family(): {unfiled:?}");
 }

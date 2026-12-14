@@ -35,7 +35,7 @@ These come up repeatedly in the catalog. Each needs an explicit owner decision r
 
 ---
 
-## 1. Strategy catalog (36 strategies, plus 15 added in section G and 11 in section H)
+## 1. Strategy catalog (36 strategies, plus 15 added in section G, 11 in section H and 37 in section I)
 
 Legend for each entry: **Src** = origin and citation. **Rules** = entry, exit and sizing. **Data** = data required.
 **YD** = Yahoo daily OHLCV is enough. **Pit** = known pitfalls. **LLM** = overlay suitability.
@@ -544,6 +544,232 @@ General evidence behind the short-premium family (S51, S53, S54, S56, S57, S60):
 Summary: 36 entries in sections A-F; section G adds 15 more (S36-S50) and section H adds 11 defined-risk option spreads (S51-S61). 24 (S01-S24) are YD-backtestable. Some of those (S13, S14, S18, S24) carry the survivorship caveat.
 S27-S35 (9) are synthetic-only. S25, S26 and S36 are not backtestable with free data.
 The best LLM-overlay candidates are S13-S19, S25, S26 and S30-S32.
+
+### 1.I Aggressive, risk-managed and diversifying additions, no puts (S69-S105)
+
+Added for the user's request for the most aggressive, highest-return rules the engine can run without puts: leveraged ETFs, concentrated momentum, covered calls and small long-call overlays. Long only, no margin, short calls only against shares. None of these has been through the walk-forward lab yet (no market data where they were written): the only evidence so far is the cited work and unit tests on synthetic bars. Leveraged ETFs reset daily, so they decay in sideways markets and can lose most of their value in a crash week (Cheng & Madhavan 2009); every result on them is also survivor-biased (today's surviving 3x funds).
+
+S79-S88 (round five) follow a holdout study in which three families kept their edge beyond what luck explains: risk-managed rules (volatility targeting, drawdown control), trend rules, and call-only option overlays. They stay inside the same limits: long only, no margin, no puts in any form (no put buying or selling, no collars, no spreads with a put leg); a short call is written only against shares or as the upper leg of a bull call spread whose long call covers it. Code: `crates/bm-backtest/src/strategies/riskmanaged.rs`. Like S69-S78, none has been run on real data yet.
+
+S89-S98 (round six) answer a finding from the blend studies: the catalog's best blends leaned on technology and semiconductors, so a tech selloff would hit most of them at once. These rules trade the other asset classes instead (Treasury duration, gold and commodities, international and emerging markets, defensive sectors, value and dividend funds, credit and the yield curve) and none has QQQ, XLK, a semiconductor fund or a single stock among its default symbols. Same limits: long only, no margin, no puts in any form; the one option rule writes calls only against shares it holds. `credit_curve_switch` reads `^TNX` as an optional series (the backtest engine now loads it beside `^VIX`, `^VIX3M` and `^IRX`); without it the curve vote counts as on. Code: `crates/bm-backtest/src/strategies/diversifiers.rs`. None has been run on real data yet: the only evidence is the cited work and unit tests on synthetic bars. Diversifying assets earn less than equities in long bull markets, so expect lower standalone returns and judge them by what they add to a blend (correlation to the tech-heavy blends, drawdown overlap).
+
+Optional crash guard (round eight). The synthetic crash study (`docs/lab/stress/stress.md`) found nine rules that hold 3x funds or concentrated baskets outright losing 75% or more in most crash shapes: `daily_momentum`, `daily_reversal`, `breakout_runner`, `gap_go`, `momentum_calls`, `iv_rank_covered_call`, `high52_momentum` (2008-like), and `lev_rotation`, `lev_dual_momentum` (sideways chop). Each now takes a `guard` parameter, off (0) by default, so default results and the pinned baselines are unchanged (a test pins them). With `guard` = 1, a shared wrapper (`crates/bm-backtest/src/strategies/guard.rs`) scales the stock weights the rule asks for by a multiplier in [0, 1] read from past bars only: cash when an equal-weight index of the rule's own symbols (`lev_dual_momentum`: its risk assets) closes below its `guard_sma`-bar SMA (200), when the VIX is above `guard_vix` (35) or above VIX3M (each only when the caller supplies the series; the guard adds no data needs), and a vol scale (threshold / vol) when the index's 20-bar realised vol tops the `guard_vol` quantile (0.9) of its past year. `guard` = 2 adds an equity drawdown stop (`guard_dd` 25%, then `guard_cool` 21 bars in cash, then the peak resets). A fall in the multiplier closes the rule's option positions and debit-sized call buys are scaled by it; at 0 the rule is not consulted and re-enters on its own next signal once the guard lifts. The grids search `guard` in {0, 1, 2} with the thresholds at their defaults. Why: these filters are the ones that kept the protected rules in the same study out of the crashes (trend, VIX term structure, vol targeting, drawdown control; Moreira & Muir 2017, Faber 2007, Grossman & Zhou 1993, cited above). Unit tests on synthetic bars show it cutting a 74-80% drawdown to 16-20% in a synthetic crash, never looking ahead and never raising a weight; it has not been run on real data, the thresholds are round numbers rather than fitted, and a trend or vol exit gives up part of every sharp V-shaped rebound.
+
+Cheaper guard modes (round ten). The stress study found guard 1 giving up more than 5 points in a steady bull for six of the nine rules (`daily_momentum` +69% to +1%): it is binary, and a close below the 200-bar SMA keeps it in cash until the long average is reclaimed. Two more `guard` values, also off by default and leaving guards 0, 1 and 2 bit-for-bit unchanged (tests pin their checksums), are searched in the same grids (`guard` in {0, 1, 2, 3, 4}). `guard` = 3 (scaled) never exits on its own: the multiplier is a vol factor (`guard_tvol` = 1.5 times the median of the index's 20-bar vol over the past year, divided by the vol now, capped at 1) times a trend factor (1 at or above the `guard_sma` SMA, falling linearly to `guard_floor` = 0.25 at `guard_band` = 10% below it) times 0.5 for each VIX signal (above `guard_vix`, above VIX3M), so only extreme readings stacked together reach cash. `guard` = 4 (fast re-entry) exits exactly as guard 1 but also re-enters once the index closes above its `guard_fast` = 20-bar SMA with its 20-bar vol below the exit bar's reading and no VIX signal; while back in below the long SMA it exits again on a close under the short SMA, and it is never out on a bar where guard 1 is in. The defaults are round numbers, not fitted to the synthetic worlds. On synthetic bars, a 44% V crash with a 40-bar rebound had guard 4 invested again 22 bars after the trough against 34 for guard 1 (a guarded fixed-weight probe held shares again 10 bars sooner), and on a steady 1,500-bar rise the mean multiplier was 0.94 at guard 3 and 0.81 at guard 4 against 0.79 at guard 1; guard 4 still cut a synthetic-crash drawdown from 80% to 20% (`high52_momentum`). Guard 4 inherits guard 1's 90th-percentile vol scale, which is most of its steady-bull cost; guard 3 trades crash protection for that exposure. Neither has been through the stress study or real data yet.
+
+Crash-aware aggressive rules (round eleven, S99-S105). The stress study's survivors among the leveraged rules (`vol_regime_leverage`, `lev_dip_buyer`, `lev_tsmom_vol`) had three things in common: a trend gate on the market, sizing by realised vol, and little time in the market when vol is high. The seven rules below are built that way from the start instead of relying on the optional guard: each holds 3x funds, high-beta names or deep calls for return, sizes the traded fund by its own realised vol, and has its own exits (a market trend gate, plus one or more of a VIX term-structure exit, an ATR stop, a stock-bond correlation switch, a breadth filter or a premium cap). Four also scale every weight by a drawdown governor, a TIPP floor on the strategy's own equity (Estep & Kritzman 1988, cited at S80): exposure (1 - floor / equity) / `dd_budget` with the floor at 1 - `dd_budget` (0.4) of the past year's peak equity, so a losing run, whether a crash or the chop that ground the round-four rules down, shrinks the book before the budget is spent. Same limits as the rest of 1.I: long only, no margin, no puts in any form; the one option rule only buys calls. Code: `crates/bm-backtest/src/strategies/crashaware.rs`. Not yet run on real data or through the stress study. Unit tests on synthetic bars only: in a synthetic world where the market falls about 60% in 150 bars at three times its calm vol and the 3x funds lose more than 85% (five seeds), every rule's default drawdown stayed under 60% (worst 48%, `lev_trend_atr`), and on an exploratory 32 seeds the governor cut the worst drawdown of the three trend rules from 56-66% to 41-49% at about the same mean log return. Those seeds were also used to pick the defaults (`dd_budget` 0.4, `target_vol` 0.5 on `lev_sector_momentum`), so the synthetic numbers flatter them.
+
+**S69 Leveraged-ETF rotation with trend and VIX filters (`lev_rotation`)** - evidence B for the momentum and trend parts, C for the combination
+- Idea: hold the strongest 3x ETF by trailing return, only while it is above its own SMA and the VIX is below a cap; a broken trend or a VIX spike sends it to cash before the next re-rank. Code: `crates/bm-backtest/src/strategies/aggressive.rs`.
+- Src: Moskowitz, Ooi & Pedersen (2012), Time Series Momentum, J. Financial Economics 104(2); Whaley (2000), The Investor Fear Gauge, J. Portfolio Management 26(3); Cheng & Madhavan (2009), The Dynamics of Leveraged and Inverse Exchange-Traded Funds, J. Investment Management 7(4).
+- Not yet run in the lab.
+
+**S70 Leveraged dual momentum (`lev_dual_momentum`)** - evidence C
+- Idea: Antonacci's dual momentum with 3x equity ETFs as the risk assets and 3x and plain long Treasuries as the defensive ones, each needing to beat cash (absolute momentum), else cash. The absolute test on the bonds matters: leveraged Treasuries lost about 90% from 2020 to 2023.
+- Src: Antonacci (2014), Dual Momentum Investing, McGraw-Hill; Asness, Moskowitz & Pedersen (2013), Value and Momentum Everywhere, J. Finance 68(3).
+- Not yet run in the lab.
+
+**S71 52-week-high breakout with an ATR trailing stop (`high52_breakout_atr`)** - evidence B for the 52-week-high effect, C for the stop
+- Idea: buy high-beta names on a new 252-day closing high, exit on a chandelier stop (a multiple of ATR below the highest close since entry).
+- Src: George & Hwang (2004), The 52-Week High and Momentum Investing, J. Finance 59(5); Wilder (1978), New Concepts in Technical Trading Systems; LeBeau & Lucas (1992), Technical Traders Guide to Computer Analysis of the Futures Markets.
+- Not yet run in the lab.
+
+**S72 Leveraged-ETF dip buyer (`lev_dip_buyer`)** - evidence C
+- Idea: Connors-style RSI(2) dip buying, signalled on the index and traded in its 3x ETF, only above the index's 200-day SMA; out on RSI(2) strength or after 10 bars. No stop.
+- Src: Connors & Alvarez (2009), Short Term Trading Strategies That Work, TradingMarkets; Lehmann (1990), Fads, Martingales, and Market Efficiency, Quarterly J. Economics 105(1).
+- Not yet run in the lab. The unlevered `rsi2` is in the lab: median OOS Sharpe 0.31 from 1.03 in-sample, so expect most of any backtest edge to shrink.
+
+**S73 Sector and industry momentum with a crash filter (`sector_momentum_crash`)** - evidence A for industry momentum, B for the crash filter
+- Idea: hold the top sector or industry ETFs by 6-month return, but only while the market is above its 200-day SMA (checked daily) and, optionally, not in a bear state (negative 24-month market return), the state in which momentum crashes.
+- Src: Moskowitz & Grinblatt (1999), Do Industries Explain Momentum?, J. Finance 54(4); Daniel & Moskowitz (2016), Momentum Crashes, J. Financial Economics 122(2).
+- Not yet run in the lab. The unfiltered `sector_rotation` is in the catalog for comparison.
+
+**S74 Accelerating momentum (`accel_momentum`)** - evidence C
+- Idea: rank by 12-1 momentum plus a weight times the change in 3-month momentum, holding names whose momentum beats cash and is still rising.
+- Src: Jegadeesh & Titman (1993), Returns to Buying Winners and Selling Losers, J. Finance 48(1); Gettleman & Marks (2006), Acceleration Strategies, working paper (SSRN).
+- Not yet run in the lab.
+
+**S75 Turn-of-month and pre-holiday on a leveraged ETF (`lev_seasonal`)** - evidence B for the effects, C on 3x ETFs
+- Idea: hold a 3x ETF only over the turn of the month and the session before US market holidays (rule-based NYSE calendar, one-off closures left out).
+- Src: Ariel (1987), A Monthly Effect in Stock Returns, J. Financial Economics 18(1); Ariel (1990), High Stock Returns before Holidays, J. Finance 45(5); Lakonishok & Smidt (1988), Are Seasonal Anomalies Real? A Ninety-Year Perspective, Rev. Financial Studies 1(4).
+- Not yet run in the lab. The unlevered `turn_of_month` showed no stable edge.
+
+**S76 Covered call with delta set by IV rank (`iv_rank_covered_call`)** - evidence B for covered calls, C for the rank rule, †
+- Idea: on a 3x or high-vol ETF, write the covered call nearer the money when the volatility rank is high and further out (or not at all) when it is low. The model's IV is a multiple of realised vol, so the rank is a realised-vol rank.
+- Src: Israelov & Nielsen (2015), Covered Calls Uncovered, Financial Analysts J. 71(6); Whaley (2002), Return and Risk of CBOE Buy Write Monthly Index, J. Derivatives 10(2).
+- Not yet run in the lab. Synthetic option prices.
+
+**S77 Trend-held stock with calls written when momentum fades (`momentum_overwrite`)** - evidence C, †
+- Idea: hold the shares above a long SMA and write covered calls only after short-term momentum fades, leaving the upside open in strong runs; a trend exit buys back the call with the shares.
+- Src: Moskowitz, Ooi & Pedersen (2012), J. Financial Economics 104(2); Israelov & Nielsen (2015), Financial Analysts J. 71(6).
+- Not yet run in the lab. Synthetic option prices.
+
+**S78 Stock plus small OTM calls in strong trends (`trend_call_overlay`)** - evidence C, †
+- Idea: hold about 90% in the shares and, in a strong trend (close above a rising 50/200 SMA stack with positive 20-day momentum), buy a 30-delta call with a debit of about 3% of equity, closed at a 100% gain, near expiry or on a trend break.
+- Src: Coval & Shumway (2001), Expected Option Returns, J. Finance 56(3): long calls lose on average, so this is a bet on trend persistence, not on a premium.
+- Not yet run in the lab. Synthetic option prices.
+
+**S79 Volatility-targeted trend ensemble on a leveraged ETF (`lev_tsmom_vol`)** - evidence A for vol targeting and trend, C on 3x ETFs
+- Hypothesis: three time-series momentum votes on the index (1, 3 and 12 months over cash) decide how much of the 3x ETF to hold, and an EWMA vol target on the ETF itself cuts exposure when the fund is most volatile, which is when daily-reset decay and crash losses are worst. Scaling by vol should raise the Sharpe ratio over the plain switch in `levered_trend`.
+- Rules: weight = (share of votes up) x min(1, 0.35 / EWMA vol of the ETF over 126 bars, lambda 0.94); trade when it moves by more than 0.1, or to or from zero. Fill at the next open.
+- Src: Moreira & Muir (2017), Volatility-Managed Portfolios, J. Finance 72(4); Hurst, Ooi & Pedersen (2017), A Century of Evidence on Trend-Following Investing, J. Portfolio Management 44(1).
+- Not yet run on real data; unit tests on synthetic bars only.
+
+**S80 Drawdown floor with a trend filter (`drawdown_floor_trend`)** - evidence B
+- Hypothesis: a TIPP floor on the strategy's own equity (80% of the highest equity of the last year) caps the drawdown near 20% without giving up most of the trend's return; the rolling peak keeps the floor from locking the account in cash for good.
+- Rules: weight in SPY = min(1, 4 x (equity - floor) / equity) while the close is above its 200-day SMA, else 0; rebalance when the weight moves by more than 0.1. A gap through the floor is not protected.
+- Src: Grossman & Zhou (1993), Optimal Investment Strategies for Controlling Drawdowns, Mathematical Finance 3(3); Estep & Kritzman (1988), TIPP: Insurance without Complexity, J. Portfolio Management 14(4); Black & Perold (1992), Theory of Constant Proportion Portfolio Insurance, J. Economic Dynamics and Control 16(3).
+- Not yet run on real data; unit tests on synthetic bars only.
+
+**S81 Trend with an ATR trailing stop and re-entry (`atr_trail_reentry`)** - evidence C
+- Hypothesis: a chandelier stop (3 x ATR(20) below the highest close since entry) leaves a falling market sooner than an SMA cross, and a quick re-entry rule (5 bars later, on a 20-day closing high above the 100-day SMA) avoids missing the rest of a trend after a shake-out.
+- Rules: all in when the close is above the SMA and above the prior 20-bar high; all out on the stop (optionally also below the SMA); wait the cooldown, then the same entry rule. Fill at the next open.
+- Src: LeBeau & Lucas (1992), Technical Traders Guide to Computer Analysis of the Futures Markets; Wilder (1978), New Concepts in Technical Trading Systems; Clenow (2013), Following the Trend, Wiley.
+- Not yet run on real data; unit tests on synthetic bars only.
+
+**S82 Multi-asset trend ensemble with inverse-vol sizing (`multi_tsmom_vol`)** - evidence A
+- Hypothesis: the long-only half of managed-futures trend across stocks, bonds, gold and commodities, each asset sized to a similar risk and held in proportion to how many of four lookbacks agree, keeps most of the diversified trend premium with lower drawdowns than any one asset.
+- Rules: at month end, weight = (share of 21/63/126/252-bar returns above cash) x 0.15 / (63-day realised vol) / number of assets, scaled down together if the total passes 100%; the rest in cash. Default basket SPY, EFA, TLT, GLD, DBC.
+- Src: Moskowitz, Ooi & Pedersen (2012), Time Series Momentum, J. Financial Economics 104(2); Hurst, Ooi & Pedersen (2017), J. Portfolio Management 44(1); Harvey et al. (2018), The Impact of Volatility Targeting, J. Portfolio Management 45(1).
+- Not yet run on real data; unit tests on synthetic bars only.
+
+**S83 Volatility-scaled momentum with a crash brake (`vol_scaled_momentum`)** - evidence A for the scaling, B for the brake
+- Hypothesis: momentum's crashes come in high-volatility rebounds, so scaling the winner basket by its own realised vol (and stepping out when its 21-day vol spikes) keeps the momentum premium while cutting the worst months, as Barroso and Santa-Clara found for the long-short factor.
+- Rules: at month end hold the top 3 sector ETFs by 12-1 month return (positive only) at min(1, 0.15 / basket vol over 126 bars) split three ways; any bar on which the held basket's 21-day vol exceeds 35% sells everything until the next month end.
+- Src: Barroso & Santa-Clara (2015), Momentum Has Its Moments, J. Financial Economics 116(1); Daniel & Moskowitz (2016), Momentum Crashes, J. Financial Economics 122(2).
+- Not yet run on real data; unit tests on synthetic bars only. Long-only sector baskets carry far more market beta than the long-short factor the papers test.
+
+**S84 Donchian breakout with a chandelier exit and ATR sizing (`chandelier_breakout`)** - evidence B for the breakout, C for the combination
+- Hypothesis: the Turtle-style breakout on a small multi-asset list, with each position sized so a stop-out costs about 1% of equity, gives trend exposure whose risk per trade does not depend on how volatile the asset is.
+- Rules: per symbol, buy on a close above the prior 55-bar high at weight min(1/N, 1% x close / (3 x ATR(22))); sell on a close below the highest high since entry minus 3 x ATR. Default list SPY, QQQ, EFA, TLT, GLD.
+- Src: Donchian (1960), High Finance in Copper, Financial Analysts J. 16(6); LeBeau & Lucas (1992); Faith (2007), Way of the Turtle, McGraw-Hill.
+- Not yet run on real data; unit tests on synthetic bars only.
+
+**S85 Deep in-the-money call stock replacement (`itm_call_replacement`)** - evidence C, †
+- Hypothesis: one 85-delta call about six months out, sized for 1x notional, tracks the shares while most of the account earns the T-bill rate, and the loss is capped at the premium in a crash. Whether that beats the shares depends on the financing and time value in the call, which synthetic prices can only approximate.
+- Rules: hold the call; roll to a new 85-delta strike and expiry at 45 days to expiry or after a 15% move in the shares; optionally only above a trend SMA. Long calls only. Differs from `leaps_trend_call` (S61) in its sizing (notional, not a premium budget) and its delta-keeping rolls.
+- Src: Black & Scholes (1973), The Pricing of Options and Corporate Liabilities, J. Political Economy 81(3); McMillan (2002), Options as a Strategic Investment; Coval & Shumway (2001), Expected Option Returns, J. Finance 56(3).
+- Not yet run on real data; unit tests on synthetic bars only. Synthetic option prices.
+
+**S86 Covered call written only when the trend is weak (`adaptive_overwrite`)** - evidence B for covered calls, C for the gate, †
+- Hypothesis: covered calls lose most of what they give up in strong rallies; writing only when a 0-3 trend score (close over the 20-day SMA, 20 over 100, positive 3-month return) is at most 1, and buying the call back when the score returns to 3, should keep most of the premium and less of the capped upside.
+- Rules: shares always held; one 30-delta call per 100 shares 30 days out when the score allows; closed at 80% of the credit kept, on a score of 3, or if the shares behind it are sold. Unlike `momentum_overwrite` (S77) the shares are never sold on a trend break.
+- Src: Israelov & Nielsen (2015), Covered Calls Uncovered, Financial Analysts J. 71(6); Israelov & Nielsen (2014), Covered Call Strategies: One Fact and Eight Myths, Financial Analysts J. 70(6).
+- Not yet run on real data; unit tests on synthetic bars only. Synthetic option prices.
+
+**S87 Stock plus a bull call spread in uptrends (`call_spread_overlay`)** - evidence C, †
+- Hypothesis: the same trend bet as `trend_call_overlay` (S78) at a lower premium: selling the upper call funds part of the long call, so less is lost to implied vol above realised, at the price of a capped payoff.
+- Rules: 90% in the shares; above the 100-day SMA with a positive 20-day return, buy a 50/25-delta call spread 45 days out for at most 3% of equity; close at a 100% gain, 10 days to expiry, or below the SMA. Calls only; the short call is covered by the long one.
+- Src: Coval & Shumway (2001), J. Finance 56(3); Brock, Lakonishok & LeBaron (1992), Simple Technical Trading Rules and the Stochastic Properties of Stock Returns, J. Finance 47(5).
+- Not yet run on real data; unit tests on synthetic bars only. Synthetic option prices.
+
+**S88 Volatility-regime leverage ladder (`vol_regime_leverage`)** - evidence B for the vol effect, C for the ladder
+- Hypothesis: low realised vol tends to persist and comes with better risk-adjusted returns, and a 3x fund's decay grows with the square of vol, so leverage only pays in calm uptrends. Hold the 3x ETF below 12% index vol, the index from 12% to 25%, and cash above 25% or below the 200-day SMA.
+- Rules: the regime must read the same on 3 straight closes before the holding changes; all-in on the chosen asset, filled at the next open. Default pair SPY and UPRO.
+- Src: Moreira & Muir (2017), J. Finance 72(4); Avellaneda & Zhang (2010), Path-Dependence of Leveraged ETF Returns, SIAM J. Financial Mathematics 1(1); Cheng & Madhavan (2009), J. Investment Management 7(4).
+- Not yet run on real data; unit tests on synthetic bars only.
+
+**S89 Treasury duration rotation by momentum (`bond_trend_rotation`)** - evidence B
+- Hypothesis: bond returns trend with rates, so holding the long fund while it beats cash and stepping down to intermediate or short funds when rates rise keeps most of the long-duration gain without the 2022-style loss.
+- Rules: at month end score TLT, IEF and SHY by the average of their 63- and 126-bar returns over cash; hold the best one (`top_n` = 1) if it beats cash; an empty slot goes to the last (shortest) fund if it beats cash, else cash.
+- Src: Asness, Moskowitz & Pedersen (2013), Value and Momentum Everywhere, J. Finance 68(3); Moskowitz, Ooi & Pedersen (2012), Time Series Momentum, J. Financial Economics 104(2); Ilmanen (2011), Expected Returns, Wiley.
+- Not yet run on real data; unit tests on synthetic bars only.
+
+**S90 Gold and commodity trend with vol sizing (`gold_commodity_trend`)** - evidence B
+- Hypothesis: gold and broad commodities move apart from stocks and trend over months, but also fall for years at a time (DBC lost more than half from 2008 to 2020), so a trend and momentum gate matters more than the asset.
+- Rules: at month end hold each of GLD and DBC at 1/2 x min(1, 15% / 63-bar vol) while the close is above its 200-day SMA and the 126-bar return beats cash; between month ends sell a holding that closes more than 2% below its SMA.
+- Src: Erb & Harvey (2006), The Strategic and Tactical Value of Commodity Futures, Financial Analysts J. 62(2); Miffre & Rallis (2007), Momentum Strategies in Commodity Futures Markets, J. Banking & Finance 31(6); Faber (2007), J. Wealth Management 9(4).
+- Not yet run on real data; unit tests on synthetic bars only. DBC holds futures and suffers roll costs in contango.
+
+**S91 Multi-asset dual momentum without tech-heavy funds (`diversified_dual_momentum`)** - evidence A for the momentum effects, C for this universe
+- Hypothesis: Antonacci's relative plus absolute momentum works across asset classes, so a universe of US value, small caps, developed and emerging markets, REITs, gold and commodities, with IEF as the safe asset, should keep the trend premium while staying out of the tech concentration.
+- Rules: at month end rank VTV, IWM, EFA, EEM, VNQ, GLD and DBC by 12-month return; hold the top 2 that beat cash, half each; each empty slot goes to IEF if its 12-month return beats cash, else cash.
+- Src: Antonacci (2014), Dual Momentum Investing, McGraw-Hill; Asness, Moskowitz & Pedersen (2013), J. Finance 68(3); Faber (2007), J. Wealth Management 9(4).
+- Not yet run on real data; unit tests on synthetic bars only.
+
+**S92 Defensive sector rotation by risk-adjusted momentum (`defensive_sector_rotation`)** - evidence B for industry momentum, C for the sector list
+- Hypothesis: within the low-beta sectors (utilities, staples, health care) plus energy and financials, momentum measured per unit of volatility picks steady leaders and avoids the whipsaw of raw-return ranking; leaving out technology and discretionary lowers the overlap with the tech-heavy blends.
+- Rules: at month end score XLU, XLP, XLV, XLE and XLF by 126-bar excess return / 126-bar vol; hold the top 2 with a positive excess return that close above their 200-day SMA, half each; else cash.
+- Src: Moskowitz & Grinblatt (1999), Do Industries Explain Momentum?, J. Finance 54(4); Baker, Bradley & Wurgler (2011), Benchmarks as Limits to Arbitrage: Understanding the Low-Volatility Anomaly, Financial Analysts J. 67(1); Barroso & Santa-Clara (2015), Momentum Has Its Moments, J. Financial Economics 116(1).
+- Not yet run on real data; unit tests on synthetic bars only.
+
+**S93 International and emerging-market momentum with a vol target (`intl_em_momentum`)** - evidence B
+- Hypothesis: country and regional equity indices show momentum, and scaling the chosen basket to a vol target cuts exposure in the emerging-market crashes that do most of the damage.
+- Rules: at month end score EFA, EEM, VWO, EWA and EWC by 13612W momentum (12 x 1-month + 4 x 3-month + 2 x 6-month + 12-month return); hold the top 2 with a positive score, scaled by min(1, 15% / basket vol over 63 bars); each empty slot goes to IEF if its own score is positive.
+- Src: Rouwenhorst (1998), International Momentum Strategies, J. Finance 53(1); Keller & Keuning (2016), Protective Asset Allocation (PAA), SSRN working paper; Moreira & Muir (2017), Volatility-Managed Portfolios, J. Finance 72(4).
+- Not yet run on real data; unit tests on synthetic bars only. EEM and VWO track nearly the same market, so they often rank together.
+
+**S94 Managed-futures-style trend across asset classes (`managed_futures_trend`)** - evidence A for trend following, C for the long-only ETF version
+- Hypothesis: the CTA recipe (EMA crossover signals at three speeds, inverse-vol weights, a portfolio-level vol target that counts correlations) on asset-class ETFs keeps much of the trend premium; long only, it cannot profit from falling markets but steps aside from them.
+- Rules: every 5 bars, per asset signal = share of the 8/24, 16/48 and 32/96 EMA pairs pointing up; raw weight = signal / 63-bar vol; scale the book so the portfolio's realised vol is 10%, capped at 100% invested. Default list IWM, EFA, EEM, TLT, IEF, GLD, DBC, VNQ. Differs from `multi_tsmom_vol` (S82) in its signals, its rebalance speed and its portfolio-level (not per-asset) vol target.
+- Src: Hurst, Ooi & Pedersen (2013), Demystifying Managed Futures, J. Investment Management 11(3); Baz, Granger, Harvey, Le Roux & Rattray (2015), Dissecting Investment Strategies in the Cross Section and Time Series, SSRN working paper; Hurst, Ooi & Pedersen (2017), J. Portfolio Management 44(1).
+- Not yet run on real data; unit tests on synthetic bars only.
+
+**S95 Credit- and yield-curve-timed equity/bond switch (`credit_curve_switch`)** - evidence B for credit spreads and the curve as recession signals, C for the switch
+- Hypothesis: high-yield bonds lagging Treasuries and an inverted yield curve both warn of a downturn; with the equity trend as a third vote, holding equities only when two of three agree avoids part of the bear markets that credit leads.
+- Rules: daily votes: HYG / IEF above its 50-bar average, VTV above its 200-day SMA, ^TNX - ^IRX above 0 (counted as on without ^TNX); two or more votes hold VTV, else IEF (optionally cash when IEF is below its own SMA). HYG is a signal only. The signals match the blend engine's credit and curve signals (`bm-blend` signals.rs).
+- Src: Gilchrist & Zakrajsek (2012), Credit Spreads and Business Cycle Fluctuations, American Economic Review 102(4); Estrella & Mishkin (1998), Predicting U.S. Recessions: Financial Variables as Leading Indicators, Rev. Economics and Statistics 80(1); Faber (2007), J. Wealth Management 9(4).
+- Not yet run on real data; unit tests on synthetic bars only. The curve inverted in 2022 well before any equity loss of note, so the curve vote may cost more than it saves; the grid tests `need` = 3 against 2.
+
+**S96 Value and dividend ETF trend with a hysteresis band (`value_dividend_trend`)** - evidence A for value and trend separately, C for the combination
+- Hypothesis: value and dividend funds hold little technology and earn the value premium; a 200-day trend filter with a band around the SMA keeps them out of the deep bear markets with fewer whipsaws than a plain crossover.
+- Rules: per fund (VTV, SCHD, DVY) every bar: buy at 1/3 (or less if the others have grown) when the close is more than 1% above its 200-day SMA, sell when more than 1% below; trim back to equal weight at month ends when a weight drifts by more than 0.1.
+- Src: Fama & French (1992), The Cross-Section of Expected Stock Returns, J. Finance 47(2); Asness, Moskowitz & Pedersen (2013), J. Finance 68(3); Faber (2007), J. Wealth Management 9(4).
+- Not yet run on real data; unit tests on synthetic bars only. SCHD starts in late 2011, which shortens any backtest that includes it.
+
+**S97 Covered calls on a non-tech ETF basket (`nontech_covered_calls`)** - evidence B for buy-writes, C for this basket, †
+- Hypothesis: the buy-write premium found on the S&P 500 and the Russell 2000 also exists on energy and financials, whose implied vol runs higher; an equal-weight basket of XLE, XLF and IWM writes calls on markets that move apart from tech.
+- Rules: hold a third in each fund (rebalanced at month ends past a 0.1 drift, closing a fund's calls before its shares are trimmed); write one 30-delta call per 100 shares 30 days out; buy back at 70% of the credit kept, else hold to expiry. Calls only, always covered.
+- Src: Whaley (2002), Return and Risk of CBOE Buy Write Monthly Index, J. Derivatives 10(2); Kapadia & Szado (2007), The Risk and Return Characteristics of the Buy-Write Strategy on the Russell 2000 Index, J. Alternative Investments 9(4); Israelov & Nielsen (2014), Covered Call Strategies: One Fact and Eight Myths, Financial Analysts J. 70(6).
+- Not yet run on real data; unit tests on synthetic bars only. Synthetic option prices (model vol 1.1 x 20-day realised vol on non-SPY funds, fixed skew).
+
+**S98 Breadth-momentum asset allocation, VAA style (`vaa_breadth`)** - evidence C (practitioner papers, out-of-sample record short)
+- Hypothesis: the number of risk assets with negative momentum (breadth) is an early crash signal; moving to defence as soon as a few markets weaken avoids most bear markets at the cost of some false alarms.
+- Rules: at month end score VTV, IWM, EFA, EEM, VNQ, GLD, DBC and TLT, and the defensive SHY and IEF, by 13612W; defence share = min(1, bad / 2), where bad counts risk assets with a score at or below zero; the rest goes to the top 3 risk assets with a positive score; the defence to the best defensive fund with a positive score, else cash.
+- Src: Keller & Keuning (2017), Breadth Momentum and Vigilant Asset Allocation (VAA): Winning More by Losing Less, SSRN working paper; Keller & Keuning (2018), Breadth Momentum and the Canary Universe: Defensive Asset Allocation (DAA), SSRN working paper.
+- Not yet run on real data; unit tests on synthetic bars only. The original VAA universe includes SPY and QQQ-like growth funds; this one leaves them out by design.
+
+**S99 Leveraged sector momentum with vol targeting and a VIX-term exit (`lev_sector_momentum`)** - evidence A for industry momentum, B for vol scaling, C on 3x sector funds
+- Hypothesis: industry momentum carries over to 3x sector funds if each holding is sized by its own vol and the book goes to cash on the signals that came before the worst leveraged losses: the market below its 200-day SMA and an inverted VIX term structure (VIX above VIX3M, which marked the acute phase of 2008, 2011, 2018 Q4, 2020 and 2022).
+- Rules: symbols SPY (signal only), TECL, SOXL, FAS, CURE, DRN, UTSL, LABU. Every 5 bars rank the funds by 63-bar return per unit of 63-bar vol; hold the top 2 that gained and close above their 50-day SMA at min(1, 0.5 / 21-bar vol) / 2 each. Daily: sell a holding below its SMA; all to cash while SPY is below its 200-day SMA or VIX >= VIX3M; every weight times the drawdown governor (`dd_budget` 0.4). Needs ^VIX and ^VIX3M (cash without them unless `term` = 0).
+- Src: Moskowitz & Grinblatt (1999), Do Industries Explain Momentum?, J. Finance 54(4); Moreira & Muir (2017), Volatility-Managed Portfolios, J. Finance 72(4); Simon & Campasano (2014), The VIX Futures Basis: Evidence and Trading Strategies, J. Derivatives 21(3); Cheng & Madhavan (2009), J. Investment Management 7(4).
+- Not yet run on real data; unit tests on synthetic bars only. Several 3x sector funds are young (DRN, CURE, UTSL) or were reverse-split after deep losses, so real backtests are short and survivor-biased.
+
+**S100 Leveraged-ETF trend with an ATR stop and fast re-entry (`lev_trend_atr`)** - evidence B for trend, C for the stop on a 3x fund
+- Hypothesis: a chandelier stop measured on the 3x fund itself leaves a crash after one bad week rather than after the index's 150-day average turns, and re-entering on a 10-day breakout as soon as the trend resumes keeps most of the upside that a cooldown gives away.
+- Rules: QQQ and TQQQ by default. Enter when QQQ is above its 150- and 20-day SMAs and its 21-day vol is under 35%, at min(1, 0.6 / TQQQ 21-bar vol). Exit on a close 3 x ATR(14) of TQQQ below its highest close since entry, QQQ below the 150-day SMA, or vol above 35%. After any exit re-enter on the same rule plus a close above the prior 10-bar high. Weights times the drawdown governor (0.4).
+- Src: LeBeau & Lucas (1992), Technical Traders Guide to Computer Analysis of the Futures Markets; Wilder (1978), New Concepts in Technical Trading Systems; Moreira & Muir (2017), J. Finance 72(4); Cheng & Madhavan (2009), J. Investment Management 7(4).
+- Not yet run on real data; unit tests on synthetic bars only. The weakest of the seven in synthetic chop: repeated stops at 3 x a 3x fund's ATR cost 5-20% a trade, which the governor limits but does not prevent.
+
+**S101 Leveraged dip buyer with VIX contango and a stop (`lev_dip_contango`)** - evidence B for short-term reversal in uptrends, C for the contango gate on 3x funds
+- Hypothesis: `lev_dip_buyer` (S72) survived the stress study except one V-crash seed (-79%) because it holds a falling dip at 3x until the RSI recovers. Buying dips only while the VIX curve is in contango (the market prices the stress as passing), with a 5% index stop and an exit when the curve inverts, keeps the bounce trades and cuts the ones that turn into crashes.
+- Rules: SPY and UPRO by default. Buy UPRO at min(1, 0.6 / its 21-bar vol) when SPY's RSI(2) is below 10, SPY is above a 200-day SMA that is higher than 21 bars ago, and VIX < 0.95 x VIX3M. Sell after RSI(2) > 70, 10 bars, a SPY close 5% under the signal close, or VIX > VIX3M. Needs ^VIX and ^VIX3M (never buys without them unless `term` = 0).
+- Src: Connors & Alvarez (2009), Short Term Trading Strategies That Work; Simon & Campasano (2014), J. Derivatives 21(3); Whaley (2000), The Investor Fear Gauge, J. Portfolio Management 26(3).
+- Not yet run on real data; unit tests on synthetic bars only. ^VIX3M starts in 2006, so real tests cannot cover earlier crashes. Expect few trades a year.
+
+**S102 Dual-speed trend on leveraged ETFs (`lev_dual_speed`)** - evidence B for trend, C for the asymmetric speeds
+- Hypothesis: a slow, demanding entry (200-day SMA rising, six-month momentum above cash, three closes above the 20-day SMA) avoids whipsaw re-entries in a bear market, while a fast exit (a close 1% under the 20-day SMA) takes a 3x fund out before the slow average's lag compounds three times over.
+- Rules: pairs SPY/UPRO and QQQ/TQQQ by default, half each, each fund at min(1, 0.6 / its 21-bar vol) / 2 while in, times the drawdown governor (0.4).
+- Src: Faber (2007), A Quantitative Approach to Tactical Asset Allocation, J. Wealth Management 9(4); Moskowitz, Ooi & Pedersen (2012), Time Series Momentum, J. Financial Economics 104(2); Avellaneda & Zhang (2010), Path-Dependence of Leveraged ETF Returns, SIAM J. Financial Mathematics 1(1).
+- Not yet run on real data; unit tests on synthetic bars only.
+
+**S103 Leveraged risk parity with vol caps and a rates-regime switch (`lev_risk_parity`)** - evidence B for risk parity, C for the switch
+- Hypothesis: the popular 3x stock / 3x Treasury mix (UPRO/TMF) relies on bonds rising when stocks fall; in 2022 both fell and the mix lost most of its value. Dropping the bond sleeve when the 63-day stock-bond correlation turns positive (or the bond fund breaks its trend), and targeting portfolio vol with a mid-month emergency resize, keeps the diversification when it exists and sidesteps it when it does not.
+- Rules: UPRO, TMF, UGL by default. At month ends, sleeves above their 200-day SMA get inverse 63-day-vol weights (TMF only at correlation <= 0.3 with UPRO); scale to 25% realised portfolio vol, each sleeve <= 60%, total <= 100%. Daily: sell a sleeve below its SMA; resize the book if its 21-day vol tops 1.5 x the target.
+- Src: Asness, Frazzini & Pedersen (2012), Leverage Aversion and Risk Parity, Financial Analysts J. 68(1); Qian (2005), Risk Parity Portfolios, PanAgora; Johnson, Pruitt & Stevens (2023), The Stock-Bond Correlation, Annual Review of Financial Economics 15; Moreira & Muir (2017), J. Finance 72(4).
+- Not yet run on real data; unit tests on synthetic bars only. TMF and UGL start in 2009 and 2008.
+
+**S104 High-beta momentum with per-name vol sizing and a drawdown governor (`beta_momentum_brake`)** - evidence A for momentum, B for vol scaling and the brake
+- Hypothesis: concentrated momentum in high-beta large caps earns the most in bull markets and crashes the worst; sizing each name by its own vol, selling names that break their 50-day SMA, going to cash when fewer than half the names are above their 200-day SMAs, and a TIPP governor on equity keep the upside with a bounded drawdown.
+- Rules: NVDA, AMD, TSLA, META, AVGO, NFLX, MU, AMZN by default. At month ends hold the top 3 by the return from 126 to 5 bars ago that beat cash and are above their 50-day SMA, each at min(1, 0.4 / 63-bar vol) / 3, times the governor (`dd_budget` 0.4).
+- Src: Jegadeesh & Titman (1993), J. Finance 48(1); Barroso & Santa-Clara (2015), Momentum Has Its Moments, J. Financial Economics 116(1); Daniel & Moskowitz (2016), Momentum Crashes, J. Financial Economics 122(2); Grossman & Zhou (1993), Mathematical Finance 3(3).
+- Not yet run on real data; unit tests on synthetic bars only. Today's high-beta winners chosen with hindsight: the default list is survivor-biased.
+
+**S105 Levered deep in-the-money LEAPS calls with a trend filter (`itm_leaps_trend`)** - evidence C, †
+- Hypothesis: deep in-the-money calls about ten months out give up to 2x the index's exposure with the loss capped at the premium; holding them only in a confirmed uptrend (close and 50-day SMA above the 200-day) with realised vol under 35%, and capping the premium at 40% of equity, bounds the crash loss by construction while the rest of the account earns T-bills.
+- Rules: QQQ by default; one 80-delta call 300 days out sized for 1.5x notional, premium <= 40% of equity; rolled at 90 days to expiry or a 20% move; closed when the trend or vol test fails. Long calls only. Differs from `itm_call_replacement` (S85) in its leverage, premium cap and vol exit, and from `leaps_trend_call` (S61) in its notional sizing.
+- Src: McMillan (2002), Options as a Strategic Investment; Faber (2007), J. Wealth Management 9(4); Moreira & Muir (2017), J. Finance 72(4); Coval & Shumway (2001), Expected Option Returns, J. Finance 56(3).
+- Not yet run on real data; unit tests on synthetic bars only. Synthetic option prices; the financing cost inside a deep call's strike is the main thing synthetic prices may get wrong.
 
 ---
 

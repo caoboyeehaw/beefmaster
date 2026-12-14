@@ -25,6 +25,12 @@ pub enum RunSource {
     LabDaily,
     /// The strategy lab's yearly walk-forward folds (`bm-lab fold-blend` / `zoo`).
     LabFolds,
+    /// A forward paper track: recorded close by close after the blend was saved, never a
+    /// backtest (`bm-app` `blend_track`).
+    Paper,
+    /// A crash test on `bm-lab`'s synthetic stress scenarios (generated prices, not market
+    /// data; `bm-app` `blend_stress`). No curve; the per-scenario table is stored beside it.
+    Stress,
 }
 
 /// One strategy's share of a run.

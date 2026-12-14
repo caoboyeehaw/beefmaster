@@ -82,12 +82,35 @@ fn index_series(seed: u64, n: usize, level: f64, spread: f64) -> Vec<Bar> {
 fn market(n: usize) -> HashMap<String, Vec<Bar>> {
     let mut m = HashMap::new();
     let mut seed = 1;
-    let mut all: Vec<String> = catalog()
-        .iter()
-        .flat_map(|i| i.required_symbols.clone())
-        .collect();
-    all.sort();
-    all.dedup();
+    // Symbols of the S69-S78 additions, then of the S89-S98 ones, then of the S99-S105 ones,
+    // get seeds after the rest, so the older symbols keep the exact paths the pinned baseline
+    // was recorded on.
+    let group = |id: &str| {
+        if ROUND11.contains(&id) {
+            3
+        } else if ROUND6.contains(&id) {
+            2
+        } else if AGGRESSIVE_NEW.contains(&id) {
+            1
+        } else {
+            0
+        }
+    };
+    let syms = |g: u8| {
+        let mut v: Vec<String> = catalog()
+            .iter()
+            .filter(|i| group(i.id.as_str()) == g)
+            .flat_map(|i| i.required_symbols.clone())
+            .collect();
+        v.sort();
+        v.dedup();
+        v
+    };
+    let mut all = syms(0);
+    for g in [1, 2, 3] {
+        let extra: Vec<String> = syms(g).into_iter().filter(|s| !all.contains(s)).collect();
+        all.extend(extra);
+    }
     for s in all {
         seed += 1;
         let (drift, vol) = match s.as_str() {
@@ -100,6 +123,7 @@ fn market(n: usize) -> HashMap<String, Vec<Bar>> {
     m.insert("^VIX".into(), index_series(7, n, 18.0, 1.0));
     m.insert("^VIX3M".into(), index_series(9, n, 19.0, 0.6));
     m.insert("^IRX".into(), index_series(8, n, 2.0, 0.02));
+    m.insert("^TNX".into(), index_series(10, n, 3.0, 0.03));
     m
 }
 
@@ -1587,4 +1611,2543 @@ fn old_requests_without_risk_fields_still_deserialize_to_defaults() {
     assert_eq!(r.risk.stop_loss_pct, Some(7.5));
     assert_eq!(r.risk.rebalance, Rebalance::Monthly);
     assert_eq!(r.risk.max_position_pct, 100.0);
+}
+
+// ------------------------------------------------------------ aggressive additions (S69-S78)
+
+const AGGRESSIVE_NEW: [&str; 10] = [
+    "lev_rotation",
+    "lev_dual_momentum",
+    "high52_breakout_atr",
+    "lev_dip_buyer",
+    "sector_momentum_crash",
+    "accel_momentum",
+    "lev_seasonal",
+    "iv_rank_covered_call",
+    "momentum_overwrite",
+    "trend_call_overlay",
+];
+
+/// What a strategy did that it must not do, plus every stock weight it asked for
+/// (`(bar, symbol, weight)`) so tests can check position caps.
+#[derive(Default)]
+struct Breaches(Vec<String>, Vec<(usize, String, f64)>);
+
+/// Short calls inside one combo are covered by its long calls: at least as many long calls,
+/// none struck above the lowest short strike, none expiring before the shorts (a bull call
+/// spread or a call diagonal, never a naked call).
+fn calls_cover_shorts(legs: &[crate::engine::LegSpec]) -> bool {
+    type Legs<'a> = Vec<&'a crate::engine::LegSpec>;
+    let (long, short): (Legs, Legs) = legs.iter().partition(|l| l.qty > 0.0);
+    let q = |v: &[&crate::engine::LegSpec]| v.iter().map(|l| l.qty.abs()).sum::<f64>();
+    let lo_short = short.iter().map(|l| l.strike).fold(f64::INFINITY, f64::min);
+    let short_days = short.iter().map(|l| l.extra_days).max().unwrap_or(0);
+    !long.is_empty()
+        && q(&long) >= q(&short) - 1e-9
+        && long
+            .iter()
+            .all(|l| l.strike <= lo_short && l.extra_days >= short_days)
+}
+
+/// Runs a catalog strategy and checks, every bar: no negative cash (no margin), no short
+/// stock, no put legs, every short call opened against shares, and a short call left
+/// uncovered by the engine's cash cover is closed on that bar.
+struct Watch {
+    inner: Box<dyn Strategy>,
+    short_tags: std::collections::BTreeSet<String>,
+    out: std::rc::Rc<std::cell::RefCell<Breaches>>,
+}
+
+impl Strategy for Watch {
+    fn info(&self) -> StrategyInfo {
+        self.inner.info()
+    }
+    fn on_bar(&mut self, ctx: &mut BarContext) {
+        use crate::engine::Order;
+        let mut bad = Vec::new();
+        let combos = ctx.combos();
+        let stock: f64 = ctx
+            .symbols()
+            .iter()
+            .map(|s| ctx.shares(s) * ctx.bars(s).last())
+            .sum();
+        let opts: f64 = combos.iter().map(|c| c.pnl - c.entry_cash).sum();
+        let cash = ctx.equity() - stock - opts;
+        if cash < -1e-6 * ctx.equity().abs().max(1.0) {
+            bad.push(format!("bar {}: cash {cash:.2}", ctx.i));
+        }
+        if ctx.symbols().iter().any(|s| ctx.shares(s) < 0.0) {
+            bad.push(format!("bar {}: short stock", ctx.i));
+        }
+        let uncovered: Vec<u64> = combos
+            .iter()
+            .filter(|c| self.short_tags.contains(&c.tag))
+            .filter(|c| c.units * 100.0 > ctx.shares(&c.underlying) + 1e-6)
+            .map(|c| c.id)
+            .collect();
+        self.inner.on_bar(ctx);
+        for o in ctx.queued() {
+            match o {
+                Order::Open(c, _) => {
+                    if c.legs.iter().any(|l| l.right != bm_core::OptionRight::Call) {
+                        bad.push(format!("bar {}: put leg in {}", ctx.i, c.tag));
+                    }
+                    if c.legs.iter().any(|l| l.qty < 0.0) && !calls_cover_shorts(&c.legs) {
+                        self.short_tags.insert(c.tag.clone());
+                        if c.sizing != Sizing::CoveredShares {
+                            bad.push(format!("bar {}: short call not covered", ctx.i));
+                        }
+                    }
+                }
+                Order::Weight(s, w) => {
+                    if !(0.0..=1.0).contains(w) {
+                        bad.push(format!("bar {}: weight {w}", ctx.i));
+                    }
+                    self.out.borrow_mut().1.push((ctx.i, s.clone(), *w));
+                }
+                _ => {}
+            }
+        }
+        for id in uncovered {
+            if !ctx
+                .queued()
+                .iter()
+                .any(|o| matches!(o, Order::Close(x) if *x == id))
+            {
+                bad.push(format!(
+                    "bar {}: uncovered short call {id} left open",
+                    ctx.i
+                ));
+            }
+        }
+        self.out.borrow_mut().0.extend(bad);
+    }
+}
+
+/// Run `r` under `Watch`; panics on any breach.
+fn watched(r: &BacktestRequest, data: &HashMap<String, Vec<Bar>>) -> BacktestResult {
+    watched_weights(r, data).0
+}
+
+/// `watched`, also returning every stock weight the strategy queued.
+fn watched_weights(
+    r: &BacktestRequest,
+    data: &HashMap<String, Vec<Bar>>,
+) -> (BacktestResult, Vec<(usize, String, f64)>) {
+    let (info, inner) = strategy(&r.strategy, &r.params).unwrap();
+    let out = std::rc::Rc::new(std::cell::RefCell::new(Breaches::default()));
+    let mut w = Watch {
+        inner,
+        short_tags: Default::default(),
+        out: out.clone(),
+    };
+    let universe = if r.symbols.is_empty() {
+        info.required_symbols.clone()
+    } else {
+        r.symbols.clone()
+    };
+    let res = run_strategy(r, &mut w, &universe, data).unwrap();
+    let b = out.borrow();
+    assert!(
+        b.0.is_empty(),
+        "{}: {:?}",
+        r.strategy,
+        &b.0[..b.0.len().min(5)]
+    );
+    assert!(
+        res.equity.iter().all(|e| e.is_finite() && *e > 0.0),
+        "{}: equity not positive",
+        r.strategy
+    );
+    (res, b.1.clone())
+}
+
+fn bars_of(px: &[f64]) -> Vec<Bar> {
+    path_bars(px, 0.004)
+}
+
+/// A flat index level (VIX) for `n` weekdays.
+fn level(n: usize, x: f64) -> Vec<Bar> {
+    index_series(1, n, x, 0.0)
+}
+
+/// `n` closes rising `g` a day with a small two-day wobble (so RSI and ranges are defined).
+fn trend_px(n: usize, start: f64, g: f64) -> Vec<f64> {
+    (0..n)
+        .map(|k| start * (1.0 + g).powi(k as i32) * if k % 2 == 0 { 1.0 } else { 0.995 })
+        .collect()
+}
+
+fn with_syms(id: &str, syms: &[&str], params: &[(&str, f64)]) -> BacktestRequest {
+    let mut r = req(id);
+    r.symbols = syms.iter().map(|s| s.to_string()).collect();
+    r.benchmark = Some(syms[0].to_string());
+    r.params = params.iter().map(|(k, v)| (k.to_string(), *v)).collect();
+    r
+}
+
+#[test]
+fn aggressive_additions_are_cited_bounded_and_call_only() {
+    let cat = catalog();
+    for id in AGGRESSIVE_NEW {
+        let i = cat
+            .iter()
+            .find(|i| i.id == id)
+            .unwrap_or_else(|| panic!("{id} missing"));
+        assert!(
+            i.citation.contains("19") || i.citation.contains("20"),
+            "{id}"
+        );
+        assert!(i.description.len() > 150, "{id}: describe it");
+        // Params validate: defaults resolve, out-of-range values and unknown keys do not.
+        assert!(strategy(id, &HashMap::new()).is_ok(), "{id}");
+        for spec in &i.params {
+            for bad in [spec.min - 1.0, spec.max + 1.0, f64::NAN] {
+                let o = HashMap::from([(spec.key.clone(), bad)]);
+                assert!(strategy(id, &o).is_err(), "{id}.{} = {bad}", spec.key);
+            }
+        }
+        assert!(strategy(id, &HashMap::from([("nope".to_string(), 1.0)])).is_err());
+        // Every grid value is inside the bounds (also covered by the grid test) and the
+        // grid is small (`lev_rotation`'s 36 points times the guard's 5 levels is the largest).
+        let ax = crate::grid::axes(
+            id,
+            crate::grid::GridCtx {
+                median_price: 100.0,
+                n_symbols: i.required_symbols.len(),
+            },
+        );
+        let n = crate::grid::configs(id, &ax).len();
+        assert!((2..=200).contains(&n), "{id}: {n} grid configs");
+    }
+    let opts: Vec<&str> = AGGRESSIVE_NEW
+        .iter()
+        .copied()
+        .filter(|id| {
+            cat.iter()
+                .any(|i| i.id == *id && i.category == StrategyCategory::Options)
+        })
+        .collect();
+    assert_eq!(
+        opts,
+        [
+            "iv_rank_covered_call",
+            "momentum_overwrite",
+            "trend_call_overlay"
+        ]
+    );
+    let rot = cat.iter().find(|i| i.id == "lev_rotation").unwrap();
+    assert!(rot.optional_symbols.iter().any(|s| s == "^VIX"));
+}
+
+#[test]
+fn aggressive_additions_trade_on_the_synthetic_market_within_the_rules() {
+    let data = market(1500);
+    for id in AGGRESSIVE_NEW {
+        let res = watched(&req(id), &data);
+        assert!(res.metrics.trades > 0, "{id} never traded");
+        if res.synthetic_option_prices {
+            assert!(
+                res.trades.iter().any(|t| t.label != "long"),
+                "{id}: no option trades"
+            );
+        }
+    }
+}
+
+#[test]
+fn covered_call_additions_stay_covered_through_a_rally_and_crash() {
+    // 3x rally then an 80% collapse: short calls go deep in the money, cash settlement drives
+    // cash negative and the engine sells shares; the strategies must buy those calls back.
+    let px: Vec<f64> = (0..700)
+        .map(|k| {
+            if k < 350 {
+                100.0 * 1.0032f64.powi(k)
+            } else {
+                100.0 * 1.0032f64.powi(350) * 0.995f64.powi(k - 350)
+            }
+        })
+        .collect();
+    let mut data = one_symbol("XYZ", bars_of(&px));
+    data.insert("^VIX".into(), index_series(7, px.len(), 25.0, 0.5));
+    for (id, params) in [
+        (
+            "iv_rank_covered_call",
+            vec![("hi_delta", 0.7), ("lo_delta", 0.5)],
+        ),
+        (
+            "momentum_overwrite",
+            vec![("trend", 0.0), ("fade", 0.2), ("delta", 0.6)],
+        ),
+        ("trend_call_overlay", vec![("min_mom", 0.0), ("delta", 0.6)]),
+    ] {
+        let res = watched(&with_syms(id, &["XYZ"], &params), &data);
+        assert!(res.trades.iter().any(|t| t.label != "long"), "{id}");
+    }
+}
+
+#[test]
+fn lev_rotation_holds_the_riser_and_respects_the_vix_cap() {
+    let n = 300;
+    let mut data = one_symbol("UPP", bars_of(&trend_px(n, 50.0, 0.004)));
+    data.insert("DWN".into(), bars_of(&trend_px(n, 50.0, -0.004)));
+    data.insert("^VIX".into(), level(n, 15.0));
+    let r = with_syms("lev_rotation", &["UPP", "DWN"], &[("hold", 1.0)]);
+    let res = watched(&r, &data);
+    assert!(res.metrics.trades > 0);
+    assert!(res.trades.iter().all(|t| t.symbol == "UPP"));
+    // Fear above the cap: stays in cash.
+    data.insert("^VIX".into(), level(n, 45.0));
+    assert_eq!(watched(&r, &data).metrics.trades, 0);
+    // A cap without a VIX series: cash too; with the cap off it trades.
+    data.remove("^VIX");
+    assert_eq!(watched(&r, &data).metrics.trades, 0);
+    let off = with_syms("lev_rotation", &["UPP", "DWN"], &[("vix_max", 0.0)]);
+    assert!(watched(&off, &data).metrics.trades > 0);
+}
+
+#[test]
+fn lev_dual_momentum_picks_equity_then_bonds_then_cash() {
+    let n = 400;
+    let up = trend_px(n, 50.0, 0.003);
+    let down = trend_px(n, 50.0, -0.003);
+    let flat: Vec<f64> = vec![50.0; n];
+    let p = [("lookback", 63.0), ("n_risk", 1.0)];
+    // Equity rising: hold it, never the bonds.
+    let mut data = one_symbol("EQ", bars_of(&up));
+    data.insert("BND".into(), bars_of(&up));
+    let res = watched(&with_syms("lev_dual_momentum", &["EQ", "BND"], &p), &data);
+    assert!(res.metrics.trades > 0 && res.trades.iter().all(|t| t.symbol == "EQ"));
+    // Equity falling, bonds rising: the bonds.
+    data.insert("EQ".into(), bars_of(&down));
+    let res = watched(&with_syms("lev_dual_momentum", &["EQ", "BND"], &p), &data);
+    assert!(res.metrics.trades > 0 && res.trades.iter().all(|t| t.symbol == "BND"));
+    // Both lose to cash: flat.
+    data.insert("BND".into(), bars_of(&flat));
+    let res = watched(&with_syms("lev_dual_momentum", &["EQ", "BND"], &p), &data);
+    assert_eq!(res.metrics.trades, 0);
+}
+
+#[test]
+fn high52_breakout_buys_new_highs_and_trails_an_atr_stop() {
+    // 300 bars of rise, then a 15% gap down and drift: bought on the new highs, stopped out.
+    let mut px = trend_px(300, 50.0, 0.003);
+    let top = px[px.len() - 1];
+    px.extend((0..60).map(|k| top * 0.85 * 0.999f64.powi(k)));
+    let mut data = one_symbol("RUN", bars_of(&px));
+    data.insert("SAG".into(), bars_of(&trend_px(px.len(), 50.0, -0.002)));
+    let r = with_syms("high52_breakout_atr", &["RUN", "SAG"], &[("window", 100.0)]);
+    let res = watched(&r, &data);
+    let run: Vec<&TradeRecord> = res.trades.iter().collect();
+    assert!(!run.is_empty() && run.iter().all(|t| t.symbol == "RUN"));
+    assert!(
+        run.iter().any(|t| !t.open),
+        "the gap down must trip the trailing stop"
+    );
+    // A name that only falls never makes a new high.
+    let r = with_syms("high52_breakout_atr", &["SAG"], &[("window", 100.0)]);
+    assert_eq!(watched(&r, &data).metrics.trades, 0);
+}
+
+/// An uptrend with a sharp three-day dip every 40 bars.
+fn dips(n: usize, g: f64) -> Vec<f64> {
+    let mut v = vec![100.0];
+    for k in 1..n {
+        let step = if k % 40 < 3 && k > 220 { -0.03 } else { g };
+        v.push(v[k - 1] * (1.0 + step));
+    }
+    v
+}
+
+#[test]
+fn lev_dip_buyer_buys_dips_only_in_an_uptrend() {
+    let n = 500;
+    let mut data = one_symbol("IDX", bars_of(&dips(n, 0.003)));
+    data.insert("LEV".into(), bars_of(&dips(n, 0.009)));
+    let r = with_syms("lev_dip_buyer", &["IDX", "LEV"], &[]);
+    let res = watched(&r, &data);
+    assert!(res.metrics.trades >= 3, "{}", res.metrics.trades);
+    assert!(res.trades.iter().all(|t| t.symbol == "LEV"));
+    assert!(
+        res.metrics.exposure < 0.5,
+        "it should be out most of the time"
+    );
+    // Index in a downtrend (below its 200-day SMA): never buys.
+    let down: Vec<f64> = dips(n, 0.003).iter().rev().copied().collect();
+    data.insert("IDX".into(), bars_of(&down));
+    assert_eq!(watched(&r, &data).metrics.trades, 0);
+}
+
+#[test]
+fn sector_crash_filter_holds_the_best_sector_and_steps_aside() {
+    let n = 400;
+    let mut data = one_symbol("MKT", bars_of(&trend_px(n, 100.0, 0.001)));
+    data.insert("AAA".into(), bars_of(&trend_px(n, 50.0, 0.003)));
+    data.insert("BBB".into(), bars_of(&trend_px(n, 50.0, 0.0005)));
+    let r = with_syms(
+        "sector_momentum_crash",
+        &["MKT", "AAA", "BBB"],
+        &[("top_n", 1.0), ("crash_sma", 100.0)],
+    );
+    let res = watched(&r, &data);
+    assert!(res.metrics.trades > 0 && res.trades.iter().all(|t| t.symbol == "AAA"));
+    // Market below its SMA: flat, however strong the sector.
+    data.insert("MKT".into(), bars_of(&trend_px(n, 100.0, -0.001)));
+    assert_eq!(watched(&r, &data).metrics.trades, 0);
+}
+
+#[test]
+fn accel_momentum_prefers_the_accelerating_name() {
+    // Both end ~2.1x over 300 bars; STEADY rises evenly, LATE is flat then rises fast.
+    let n = 300;
+    let steady = trend_px(n, 50.0, 0.0025);
+    let late: Vec<f64> = (0..n)
+        .map(|k| {
+            let k0 = k.saturating_sub(200) as i32;
+            50.0 * 1.0075f64.powi(k0) * if k % 2 == 0 { 1.0 } else { 0.995 }
+        })
+        .collect();
+    let falling = trend_px(n, 50.0, -0.002);
+    let mut data = one_symbol("STEADY", bars_of(&steady));
+    data.insert("LATE".into(), bars_of(&late));
+    data.insert("FALL".into(), bars_of(&falling));
+    let p = [("top_n", 1.0), ("accel_w", 2.0), ("lookback_months", 6.0)];
+    let res = watched(
+        &with_syms("accel_momentum", &["STEADY", "LATE", "FALL"], &p),
+        &data,
+    );
+    let last = res.trades.iter().max_by_key(|t| t.entry_t).unwrap();
+    assert_eq!(last.symbol, "LATE");
+    assert!(res.trades.iter().all(|t| t.symbol != "FALL"));
+    // Only falling names: cash.
+    data.insert("STEADY".into(), bars_of(&falling));
+    data.insert("LATE".into(), bars_of(&falling));
+    let res = watched(
+        &with_syms("accel_momentum", &["STEADY", "LATE", "FALL"], &p),
+        &data,
+    );
+    assert_eq!(res.metrics.trades, 0);
+}
+
+#[test]
+fn lev_seasonal_trades_the_calendar_only() {
+    let n = 600;
+    let data = one_symbol("LEV", bars_of(&trend_px(n, 50.0, 0.001)));
+    let ymd = |t: i64| crate::indicators::civil_from_days(t.div_euclid(86_400));
+    // Pre-holiday only: each entry fills on a pre-holiday session. 2010-11-24 is the
+    // Wednesday before Thanksgiving; 2011-05-27 the Friday before Memorial Day.
+    let r = with_syms(
+        "lev_seasonal",
+        &["LEV"],
+        &[("days_before", 0.0), ("days_after", 0.0)],
+    );
+    let res = watched(&r, &data);
+    let entries: Vec<(i64, u32, u32)> = res.trades.iter().map(|t| ymd(t.entry_t)).collect();
+    assert!(entries.contains(&(2010, 11, 24)), "{entries:?}");
+    assert!(entries.contains(&(2011, 5, 27)), "{entries:?}");
+    assert!(res.metrics.exposure < 0.1);
+    // Turn of month only: entries fill in the last days of a month.
+    let r = with_syms(
+        "lev_seasonal",
+        &["LEV"],
+        &[
+            ("days_before", 2.0),
+            ("days_after", 0.0),
+            ("pre_holiday", 0.0),
+        ],
+    );
+    let res = watched(&r, &data);
+    assert!(res.metrics.trades > 10);
+    // (The last bar is a month end to the engine's calendar, so skip the trade still open.)
+    let early: Vec<(i64, u32, u32)> = res
+        .trades
+        .iter()
+        .filter(|t| !t.open)
+        .map(|t| ymd(t.entry_t))
+        .filter(|d| d.2 < 25)
+        .collect();
+    assert!(early.is_empty(), "late-month entries only: {early:?}");
+    // Below its trend: flat.
+    let down = one_symbol("LEV", bars_of(&trend_px(n, 50.0, -0.001)));
+    let r = with_syms("lev_seasonal", &["LEV"], &[("trend", 100.0)]);
+    let res = watched(&r, &down);
+    assert!(res.trades.iter().all(|t| t.entry_t < res.t[100]));
+}
+
+#[test]
+fn iv_rank_covered_call_writes_less_when_the_rank_floor_is_high() {
+    let data = market(1200);
+    let count = |min_rank: f64| {
+        let r = with_syms("iv_rank_covered_call", &["SPY"], &[("min_rank", min_rank)]);
+        let res = watched(&r, &data);
+        res.trades.iter().filter(|t| t.label == "ivcc").count()
+    };
+    let (all, few) = (count(0.0), count(0.9));
+    assert!(all > 0 && few < all, "{all} vs {few}");
+}
+
+#[test]
+fn momentum_overwrite_writes_only_after_momentum_fades() {
+    // A clean run: momentum never fades, so no call is written.
+    let n = 400;
+    let up: Vec<f64> = (0..n).map(|k| 50.0 * 1.003f64.powi(k)).collect();
+    let data = one_symbol("RUN", bars_of(&up));
+    let r = with_syms("momentum_overwrite", &["RUN"], &[("trend", 50.0)]);
+    let res = watched(&r, &data);
+    assert!(res.metrics.trades > 0);
+    assert!(res.trades.iter().all(|t| t.label == "long"));
+    // A threshold above every 20-bar return: calls are written.
+    let r = with_syms(
+        "momentum_overwrite",
+        &["RUN"],
+        &[("trend", 50.0), ("fade", 0.2)],
+    );
+    assert!(watched(&r, &data).trades.iter().any(|t| t.label == "mocc"));
+    // Below the trend: no shares, no calls.
+    let down: Vec<f64> = up.iter().rev().copied().collect();
+    let r = with_syms(
+        "momentum_overwrite",
+        &["RUN"],
+        &[("trend", 50.0), ("fade", 0.2)],
+    );
+    let res = watched(&r, &one_symbol("RUN", bars_of(&down)));
+    assert!(res.trades.iter().all(|t| t.entry_t < res.t[50]));
+    assert!(res.trades.iter().all(|t| t.label == "long"));
+}
+
+#[test]
+fn trend_call_overlay_buys_calls_only_in_a_strong_trend() {
+    let n = 400;
+    let up = trend_px(n, 50.0, 0.004);
+    let r = with_syms("trend_call_overlay", &["RUN"], &[]);
+    let res = watched(&r, &one_symbol("RUN", bars_of(&up)));
+    let calls: Vec<&TradeRecord> = res.trades.iter().filter(|t| t.label == "tco").collect();
+    assert!(!calls.is_empty());
+    // Long premium only: a call never loses more than its debit.
+    assert!(
+        calls.iter().all(|t| t.ret >= -1.0 - 1e-9),
+        "lost more than the debit"
+    );
+    let down = trend_px(n, 50.0, -0.004);
+    let res = watched(&r, &one_symbol("RUN", bars_of(&down)));
+    assert!(res.trades.iter().all(|t| t.label == "long"));
+}
+
+// ------------------------------------------------------------ round five (S79-S88)
+
+const ROUND5: [&str; 10] = [
+    "lev_tsmom_vol",
+    "drawdown_floor_trend",
+    "atr_trail_reentry",
+    "multi_tsmom_vol",
+    "vol_scaled_momentum",
+    "chandelier_breakout",
+    "itm_call_replacement",
+    "adaptive_overwrite",
+    "call_spread_overlay",
+    "vol_regime_leverage",
+];
+
+/// Closes of a random walk: `drift` and `vol` per bar.
+fn walk(seed: u64, n: usize, start: f64, drift: f64, vol: f64) -> Vec<f64> {
+    let mut rng = Lcg(seed);
+    let mut x = start;
+    (0..n)
+        .map(|_| {
+            x *= 1.0 + drift + vol * rng.gauss();
+            x
+        })
+        .collect()
+}
+
+/// Largest weight queued for each symbol.
+fn max_weight(ws: &[(usize, String, f64)]) -> HashMap<String, f64> {
+    let mut m: HashMap<String, f64> = HashMap::new();
+    for (_, s, w) in ws {
+        let e = m.entry(s.clone()).or_insert(0.0);
+        *e = e.max(*w);
+    }
+    m
+}
+
+#[test]
+fn round5_additions_are_cited_bounded_and_call_only() {
+    let cat = catalog();
+    for id in ROUND5 {
+        let i = cat
+            .iter()
+            .find(|i| i.id == id)
+            .unwrap_or_else(|| panic!("{id} missing"));
+        assert!(
+            i.citation.contains("19") || i.citation.contains("20"),
+            "{id}"
+        );
+        assert!(i.description.len() > 150, "{id}: describe it");
+        assert!(strategy(id, &HashMap::new()).is_ok(), "{id}");
+        for spec in &i.params {
+            for bad in [spec.min - 1.0, spec.max + 1.0, f64::NAN] {
+                let o = HashMap::from([(spec.key.clone(), bad)]);
+                assert!(strategy(id, &o).is_err(), "{id}.{} = {bad}", spec.key);
+            }
+        }
+        let ax = crate::grid::axes(
+            id,
+            crate::grid::GridCtx {
+                median_price: 100.0,
+                n_symbols: i.required_symbols.len(),
+            },
+        );
+        assert!(!ax.is_empty(), "{id}: no grid");
+        let n = crate::grid::configs(id, &ax).len();
+        assert!((10..=120).contains(&n), "{id}: {n} grid configs");
+        if i.category == StrategyCategory::Options {
+            assert!(i.description.contains("Synthetic"), "{id} must say so");
+        }
+    }
+    let opts: Vec<&str> = ROUND5
+        .iter()
+        .copied()
+        .filter(|id| {
+            cat.iter()
+                .any(|i| i.id == *id && i.category == StrategyCategory::Options)
+        })
+        .collect();
+    assert_eq!(
+        opts,
+        [
+            "itm_call_replacement",
+            "adaptive_overwrite",
+            "call_spread_overlay"
+        ]
+    );
+}
+
+#[test]
+fn round5_additions_trade_on_the_synthetic_market_within_the_rules() {
+    // `watched` fails on margin, short stock, any put leg, a naked short call or a weight
+    // outside [0, 1].
+    let data = market(1500);
+    for id in ROUND5 {
+        let (res, ws) = watched_weights(&req(id), &data);
+        assert!(res.metrics.trades > 0, "{id} never traded");
+        assert!(!ws.is_empty() || res.synthetic_option_prices, "{id}");
+        if res.synthetic_option_prices {
+            assert!(
+                res.trades.iter().any(|t| t.label != "long"),
+                "{id}: no option trades"
+            );
+            // Long premium is capped at the debit, plus the exit half-spreads and commissions
+            // of an early close (two legs for the spread).
+            let worst = res
+                .trades
+                .iter()
+                .filter(|t| t.label == "itmc" || t.label == "csov")
+                .map(|t| t.ret)
+                .fold(0.0, f64::min);
+            assert!(worst > -1.25, "{id}: lost {worst:.3}x the debit");
+        }
+    }
+}
+
+#[test]
+fn round5_additions_do_not_look_ahead() {
+    // Trending data (so every rule is active), then the future is rewritten: a crash and a
+    // spike in every series. Equity before the cut must not move.
+    let data = market(1300);
+    let cut = 1000;
+    let mut poisoned = data.clone();
+    for (sym, bars) in poisoned.iter_mut() {
+        if sym.starts_with('^') {
+            continue;
+        }
+        for (k, b) in bars[cut..].iter_mut().enumerate() {
+            let f = if k % 7 < 3 { 0.4 } else { 2.5 };
+            b.open *= f;
+            b.high *= f * 1.1;
+            b.low *= f * 0.9;
+            b.close *= f;
+            b.adj_close *= f;
+        }
+    }
+    for id in ROUND5 {
+        let a = run(&req(id), &data).unwrap();
+        let b = run(&req(id), &poisoned).unwrap();
+        for k in 0..cut {
+            assert_eq!(a.equity[k], b.equity[k], "{id}: bar {k}");
+        }
+        // And cutting the data short changes nothing before the cut either.
+        let short = truncate(&data, cut);
+        let c = run(&req(id), &short).unwrap();
+        assert_eq!(&a.equity[..cut - 1], &c.equity[..cut - 1], "{id}");
+    }
+}
+
+#[test]
+fn lev_tsmom_vol_scales_the_etf_by_its_volatility() {
+    let n = 500;
+    let idx = walk(3, n, 100.0, 0.0015, 0.005);
+    let calm = walk(4, n, 50.0, 0.0045, 0.015);
+    let wild = walk(4, n, 50.0, 0.0045, 0.06);
+    let p = [("target_vol", 0.3), ("band", 0.02)];
+    let mut data = one_symbol("IDX", bars_of(&idx));
+    let mut cap = |lev: &[f64]| {
+        data.insert("LEV".into(), bars_of(lev));
+        let (res, ws) = watched_weights(&with_syms("lev_tsmom_vol", &["IDX", "LEV"], &p), &data);
+        assert!(res.metrics.trades > 0);
+        assert!(ws.iter().all(|(_, s, _)| s == "LEV"));
+        max_weight(&ws)["LEV"]
+    };
+    let (w_calm, w_wild) = (cap(&calm), cap(&wild));
+    assert!(
+        w_calm <= 1.0 && w_wild < 0.5 * w_calm,
+        "{w_calm} vs {w_wild}"
+    );
+    // Index falling on every lookback: never in.
+    let mut data = one_symbol("IDX", bars_of(&trend_px(n, 100.0, -0.0015)));
+    data.insert("LEV".into(), bars_of(&calm));
+    let res = watched(&with_syms("lev_tsmom_vol", &["IDX", "LEV"], &p), &data);
+    assert_eq!(res.metrics.trades, 0);
+}
+
+#[test]
+fn drawdown_floor_limits_the_loss_in_a_long_slide() {
+    // 300 bars up, then 250 bars down 0.8% a day (about -87%).
+    let mut px = walk(5, 300, 100.0, 0.001, 0.008);
+    let top = px[px.len() - 1];
+    px.extend((1..=250).map(|k| top * 0.992f64.powi(k)));
+    let data = one_symbol("XYZ", bars_of(&px));
+    let r = with_syms(
+        "drawdown_floor_trend",
+        &["XYZ"],
+        &[("trend", 0.0), ("floor", 0.8), ("peak_window", 1000.0)],
+    );
+    let (res, ws) = watched_weights(&r, &data);
+    assert!(res.metrics.trades > 0);
+    assert!(ws.iter().all(|(_, _, w)| *w <= 1.0));
+    assert!(
+        res.metrics.max_drawdown < 0.25,
+        "drawdown {}",
+        res.metrics.max_drawdown
+    );
+    let hold = run(&with_syms("buy_hold", &["XYZ"], &[]), &data).unwrap();
+    assert!(hold.metrics.max_drawdown > 0.8);
+}
+
+#[test]
+fn atr_trail_stops_out_and_re_enters() {
+    // Rise, a sharp 15% break, then a new rise: stopped out once, then back in.
+    let mut px = trend_px(250, 50.0, 0.003);
+    let top = px[px.len() - 1];
+    px.extend((1..=10).map(|k| top * (1.0 - 0.015 * k as f64)));
+    let low = px[px.len() - 1];
+    px.extend(trend_px(200, low, 0.004).into_iter().skip(1));
+    let data = one_symbol("XYZ", bars_of(&px));
+    let r = with_syms("atr_trail_reentry", &["XYZ"], &[("trend", 50.0)]);
+    let res = watched(&r, &data);
+    assert!(res.trades.len() >= 2, "{} trades", res.trades.len());
+    assert!(!res.trades[0].open, "the break must trip the stop");
+    let exit = res.trades[0].exit_t;
+    assert!(res.trades.iter().any(|t| t.entry_t > exit), "no re-entry");
+    // A falling market never qualifies.
+    let down: Vec<f64> = trend_px(400, 50.0, -0.002);
+    let res = watched(&r, &one_symbol("XYZ", bars_of(&down)));
+    assert_eq!(res.metrics.trades, 0);
+}
+
+#[test]
+fn multi_tsmom_weights_trends_by_inverse_vol_and_skips_downtrends() {
+    let n = 600;
+    let mut data = one_symbol("CALM", bars_of(&walk(6, n, 50.0, 0.001, 0.004)));
+    data.insert("WILD".into(), bars_of(&walk(7, n, 50.0, 0.003, 0.02)));
+    data.insert("FALL".into(), bars_of(&trend_px(n, 50.0, -0.002)));
+    let r = with_syms("multi_tsmom_vol", &["CALM", "WILD", "FALL"], &[]);
+    let (res, ws) = watched_weights(&r, &data);
+    assert!(res.metrics.trades > 0);
+    let mx = max_weight(&ws);
+    assert!(mx.get("FALL").copied().unwrap_or(0.0) == 0.0, "{mx:?}");
+    assert!(mx["CALM"] > mx["WILD"], "{mx:?}");
+    // Never levered: the weights queued on one bar add up to at most 1.
+    let mut per_bar: HashMap<usize, f64> = HashMap::new();
+    for (i, _, w) in &ws {
+        *per_bar.entry(*i).or_insert(0.0) += w;
+    }
+    assert!(per_bar.values().all(|t| *t <= 1.0 + 1e-9));
+}
+
+#[test]
+fn vol_scaled_momentum_holds_winners_and_brakes_on_volatility() {
+    let n = 600;
+    let mut data = one_symbol("AAA", bars_of(&trend_px(n, 50.0, 0.002)));
+    data.insert("BBB".into(), bars_of(&trend_px(n, 50.0, 0.0005)));
+    data.insert("CCC".into(), bars_of(&trend_px(n, 50.0, -0.001)));
+    let syms = ["AAA", "BBB", "CCC"];
+    let r = with_syms("vol_scaled_momentum", &syms, &[("top_n", 1.0)]);
+    let (res, ws) = watched_weights(&r, &data);
+    assert!(res.metrics.trades > 0);
+    assert!(res.trades.iter().all(|t| t.symbol == "AAA"));
+    assert!(ws.iter().all(|(_, _, w)| *w <= 1.0));
+    // Two slots: each name at most half the book.
+    let r2 = with_syms("vol_scaled_momentum", &syms, &[("top_n", 2.0)]);
+    let (_, ws) = watched_weights(&r2, &data);
+    assert!(ws.iter().all(|(_, _, w)| *w <= 0.5 + 1e-9));
+    // A brake below the basket's own vol: never invested.
+    let r = with_syms(
+        "vol_scaled_momentum",
+        &syms,
+        &[("top_n", 1.0), ("crash_vol", 0.02)],
+    );
+    assert_eq!(watched(&r, &data).metrics.trades, 0);
+}
+
+#[test]
+fn chandelier_breakout_sizes_by_atr_and_trails_the_high() {
+    let mut px = trend_px(300, 50.0, 0.003);
+    let top = px[px.len() - 1];
+    px.extend((1..=60).map(|k| top * 0.85 * 0.999f64.powi(k)));
+    let mut data = one_symbol("RUN", bars_of(&px));
+    data.insert("SAG".into(), bars_of(&trend_px(px.len(), 50.0, -0.002)));
+    let r = with_syms(
+        "chandelier_breakout",
+        &["RUN", "SAG"],
+        &[("risk_pct", 0.05)],
+    );
+    let (res, ws) = watched_weights(&r, &data);
+    assert!(!res.trades.is_empty() && res.trades.iter().all(|t| t.symbol == "RUN"));
+    assert!(
+        res.trades.iter().any(|t| !t.open),
+        "the drop must hit the stop"
+    );
+    // Capped at one slot of two.
+    assert!(ws.iter().all(|(_, _, w)| *w <= 0.5 + 1e-9));
+    // A small risk budget buys a small position.
+    let r = with_syms(
+        "chandelier_breakout",
+        &["RUN", "SAG"],
+        &[("risk_pct", 0.0025)],
+    );
+    let (_, ws) = watched_weights(&r, &data);
+    let big = ws.iter().map(|x| x.2).fold(0.0, f64::max);
+    assert!(big > 0.0 && big < 0.5, "{big}");
+}
+
+#[test]
+fn itm_call_replacement_tracks_the_shares_with_calls_only() {
+    let px = walk(10, 900, 100.0, 0.0006, 0.01);
+    let data = one_symbol("XYZ", bars_of(&px));
+    let r = with_syms("itm_call_replacement", &["XYZ"], &[]);
+    let res = watched(&r, &data);
+    assert!(res.trades.len() >= 3, "it rolls");
+    assert!(res.trades.iter().all(|t| t.label == "itmc"));
+    // About 1x exposure: the equity moves close to one for one with the shares.
+    assert_eq!(res.equity.len(), px.len());
+    let rets = |v: &[f64]| -> Vec<f64> { v.windows(2).map(|w| w[1] / w[0] - 1.0).collect() };
+    let (ra, rb) = (rets(&res.equity), rets(&px));
+    let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;
+    let (ma, mb) = (mean(&ra), mean(&rb));
+    let cov: f64 = ra.iter().zip(&rb).map(|(a, b)| (a - ma) * (b - mb)).sum();
+    let var: f64 = rb.iter().map(|b| (b - mb).powi(2)).sum();
+    let beta = cov / var;
+    assert!((0.5..1.3).contains(&beta), "beta {beta}");
+    // Trend-gated: nothing below the SMA.
+    let r = with_syms("itm_call_replacement", &["XYZ"], &[("trend", 200.0)]);
+    let down = one_symbol("XYZ", bars_of(&trend_px(600, 100.0, -0.002)));
+    assert_eq!(watched(&r, &down).metrics.trades, 0);
+}
+
+#[test]
+fn adaptive_overwrite_skips_strong_trends_and_writes_in_weak_ones() {
+    // A clean run: the trend score is always 3, so no call is written.
+    let up: Vec<f64> = (0..500).map(|k| 50.0 * 1.003f64.powi(k)).collect();
+    let r = with_syms("adaptive_overwrite", &["RUN"], &[]);
+    let res = watched(&r, &one_symbol("RUN", bars_of(&up)));
+    assert!(res.metrics.trades > 0);
+    assert!(res.trades.iter().all(|t| t.label == "long"));
+    // Sideways chop: calls are written, always covered.
+    let chop = walk(11, 600, 50.0, 0.0, 0.01);
+    let res = watched(&r, &one_symbol("RUN", bars_of(&chop)));
+    assert!(res.trades.iter().any(|t| t.label == "aow"));
+    // Rally then crash: deep in-the-money calls stay covered.
+    let px: Vec<f64> = (0..700)
+        .map(|k| {
+            if k < 350 {
+                100.0 * 1.0032f64.powi(k)
+            } else {
+                100.0 * 1.0032f64.powi(350) * 0.995f64.powi(k - 350)
+            }
+        })
+        .collect();
+    let r = with_syms(
+        "adaptive_overwrite",
+        &["RUN"],
+        &[("max_score", 2.0), ("delta", 0.6), ("buyback", 0.0)],
+    );
+    watched(&r, &one_symbol("RUN", bars_of(&px)));
+}
+
+#[test]
+fn call_spread_overlay_buys_covered_spreads_only_in_uptrends() {
+    let up = trend_px(500, 50.0, 0.003);
+    let r = with_syms("call_spread_overlay", &["RUN"], &[]);
+    let res = watched(&r, &one_symbol("RUN", bars_of(&up)));
+    let spreads: Vec<&TradeRecord> = res.trades.iter().filter(|t| t.label == "csov").collect();
+    assert!(!spreads.is_empty());
+    assert!(spreads.iter().all(|t| t.ret >= -1.0 - 1e-9));
+    let down = trend_px(500, 50.0, -0.003);
+    let res = watched(&r, &one_symbol("RUN", bars_of(&down)));
+    assert!(res.trades.iter().all(|t| t.label == "long"));
+}
+
+#[test]
+fn vol_regime_leverage_levers_only_when_calm() {
+    let n = 500;
+    let run_with = |vol: f64| {
+        let idx = walk(12, n, 100.0, 0.001, vol);
+        let mut data = one_symbol("IDX", bars_of(&idx));
+        data.insert("LEV".into(), bars_of(&walk(12, n, 100.0, 0.003, 3.0 * vol)));
+        let r = with_syms("vol_regime_leverage", &["IDX", "LEV"], &[("trend", 100.0)]);
+        watched(&r, &data)
+    };
+    // ~5% annual vol: the leveraged ETF.
+    let calm = run_with(0.003);
+    assert!(calm.metrics.trades > 0 && calm.trades.iter().all(|t| t.symbol == "LEV"));
+    // ~17%: the index itself.
+    let mid = run_with(0.011);
+    assert!(mid.metrics.trades > 0 && mid.trades.iter().any(|t| t.symbol == "IDX"));
+    // ~50%: cash.
+    let wild = run_with(0.032);
+    assert_eq!(wild.metrics.trades, 0);
+}
+
+// ------------------------------------------------------------ round six (S89-S98)
+
+const ROUND6: [&str; 10] = [
+    "bond_trend_rotation",
+    "gold_commodity_trend",
+    "diversified_dual_momentum",
+    "defensive_sector_rotation",
+    "intl_em_momentum",
+    "managed_futures_trend",
+    "credit_curve_switch",
+    "value_dividend_trend",
+    "nontech_covered_calls",
+    "vaa_breadth",
+];
+
+/// Funds that are mostly technology or semiconductors (or leveraged versions of them).
+const TECH_HEAVY: [&str; 9] = [
+    "QQQ", "XLK", "VGT", "SMH", "SOXX", "SOXL", "TQQQ", "TECL", "NVDA",
+];
+
+/// `n` closes compounding at `g` a bar, with no noise.
+fn smooth(n: usize, start: f64, g: f64) -> Vec<f64> {
+    (0..n).map(|k| start * (1.0 + g).powi(k as i32)).collect()
+}
+
+/// `trend_px` with a wobble of `amp` on odd bars: realised vol set by `amp`, returns over an
+/// even span set by `g` alone.
+fn wobble_px(n: usize, start: f64, g: f64, amp: f64) -> Vec<f64> {
+    (0..n)
+        .map(|k| start * (1.0 + g).powi(k as i32) * if k % 2 == 0 { 1.0 } else { 1.0 - amp })
+        .collect()
+}
+
+/// Sum of the weights queued on each bar.
+fn per_bar(ws: &[(usize, String, f64)]) -> HashMap<usize, f64> {
+    let mut m: HashMap<usize, f64> = HashMap::new();
+    for (i, _, w) in ws {
+        *m.entry(*i).or_insert(0.0) += w;
+    }
+    m
+}
+
+fn data_of(series: &[(&str, Vec<f64>)]) -> HashMap<String, Vec<Bar>> {
+    series
+        .iter()
+        .map(|(s, px)| (s.to_string(), bars_of(px)))
+        .collect()
+}
+
+#[test]
+fn round6_additions_are_cited_bounded_diversified_and_call_only() {
+    let cat = catalog();
+    assert_eq!(
+        cat.len(),
+        94,
+        "77 strategies before round six, plus ten, plus seven in round eleven"
+    );
+    for id in ROUND6 {
+        let i = cat
+            .iter()
+            .find(|i| i.id == id)
+            .unwrap_or_else(|| panic!("{id} missing"));
+        assert!(
+            i.citation.contains("19") || i.citation.contains("20"),
+            "{id}"
+        );
+        assert!(i.description.len() > 150, "{id}: describe it");
+        assert!(strategy(id, &HashMap::new()).is_ok(), "{id}");
+        assert!(
+            i.required_symbols
+                .iter()
+                .all(|s| !TECH_HEAVY.contains(&s.as_str())),
+            "{id}: tech-heavy default symbol"
+        );
+        for spec in &i.params {
+            for bad in [spec.min - 1.0, spec.max + 1.0, f64::NAN] {
+                let o = HashMap::from([(spec.key.clone(), bad)]);
+                assert!(strategy(id, &o).is_err(), "{id}.{} = {bad}", spec.key);
+            }
+        }
+        let ax = crate::grid::axes(
+            id,
+            crate::grid::GridCtx {
+                median_price: 100.0,
+                n_symbols: i.required_symbols.len(),
+            },
+        );
+        assert!(!ax.is_empty(), "{id}: no grid");
+        let n = crate::grid::configs(id, &ax).len();
+        assert!((10..=120).contains(&n), "{id}: {n} grid configs");
+        if i.category == StrategyCategory::Options {
+            assert!(i.description.contains("Synthetic"), "{id} must say so");
+        }
+    }
+    let opts: Vec<&str> = ROUND6
+        .iter()
+        .copied()
+        .filter(|id| {
+            cat.iter()
+                .any(|i| i.id == *id && i.category == StrategyCategory::Options)
+        })
+        .collect();
+    assert_eq!(opts, ["nontech_covered_calls"]);
+    let curve = cat.iter().find(|i| i.id == "credit_curve_switch").unwrap();
+    assert!(curve.optional_symbols.iter().any(|s| s == "^TNX"));
+}
+
+#[test]
+fn round6_additions_trade_on_the_synthetic_market_within_the_rules() {
+    // `watched` fails on margin, short stock, any put leg, a naked short call or a weight
+    // outside [0, 1].
+    let data = market(1500);
+    for id in ROUND6 {
+        let (res, ws) = watched_weights(&req(id), &data);
+        assert!(res.metrics.trades > 0, "{id} never traded");
+        assert!(
+            per_bar(&ws).values().all(|t| *t <= 1.0 + 1e-9),
+            "{id}: more than 100% queued on one bar"
+        );
+        if res.synthetic_option_prices {
+            assert!(
+                res.trades.iter().any(|t| t.label == "ncc"),
+                "{id}: no option trades"
+            );
+        }
+    }
+}
+
+#[test]
+fn round6_additions_do_not_look_ahead() {
+    let data = market(1300);
+    let cut = 1000;
+    let mut poisoned = data.clone();
+    for (sym, bars) in poisoned.iter_mut() {
+        for (k, b) in bars[cut..].iter_mut().enumerate() {
+            let f = if k % 7 < 3 { 0.4 } else { 2.5 };
+            if sym.starts_with('^') {
+                b.close *= f;
+                b.adj_close *= f;
+                continue;
+            }
+            b.open *= f;
+            b.high *= f * 1.1;
+            b.low *= f * 0.9;
+            b.close *= f;
+            b.adj_close *= f;
+        }
+    }
+    for id in ROUND6 {
+        let a = run(&req(id), &data).unwrap();
+        let b = run(&req(id), &poisoned).unwrap();
+        for k in 0..cut {
+            assert_eq!(a.equity[k], b.equity[k], "{id}: bar {k}");
+        }
+        let short = truncate(&data, cut);
+        let c = run(&req(id), &short).unwrap();
+        assert_eq!(&a.equity[..cut - 1], &c.equity[..cut - 1], "{id}");
+    }
+}
+
+#[test]
+fn bond_trend_rotation_holds_the_best_duration_and_falls_back_short() {
+    let n = 600;
+    let syms = ["LONG", "MID", "SHORT"];
+    let r = with_syms("bond_trend_rotation", &syms, &[]);
+    let up = data_of(&[
+        ("LONG", smooth(n, 100.0, 0.0008)),
+        ("MID", smooth(n, 100.0, 0.0004)),
+        ("SHORT", smooth(n, 100.0, 0.00015)),
+    ]);
+    let (res, ws) = watched_weights(&r, &up);
+    assert!(res.metrics.trades > 0 && res.trades.iter().all(|t| t.symbol == "LONG"));
+    assert!(ws.iter().all(|(_, _, w)| *w <= 1.0));
+    // Rates rising: long and medium funds fall, the short one still beats cash.
+    let rising = data_of(&[
+        ("LONG", smooth(n, 100.0, -0.0005)),
+        ("MID", smooth(n, 100.0, -0.0002)),
+        ("SHORT", smooth(n, 100.0, 0.00015)),
+    ]);
+    let res = watched(&r, &rising);
+    assert!(res.metrics.trades > 0 && res.trades.iter().all(|t| t.symbol == "SHORT"));
+    // Two slots, one winner: half in the winner, half in the short fund.
+    let mixed = data_of(&[
+        ("LONG", smooth(n, 100.0, 0.0008)),
+        ("MID", smooth(n, 100.0, -0.0002)),
+        ("SHORT", smooth(n, 100.0, 0.00015)),
+    ]);
+    let r2 = with_syms("bond_trend_rotation", &syms, &[("top_n", 2.0)]);
+    let (_, ws) = watched_weights(&r2, &mixed);
+    let mx = max_weight(&ws);
+    assert!((mx["LONG"] - 0.5).abs() < 1e-9 && (mx["SHORT"] - 0.5).abs() < 1e-9);
+    assert!(!mx.contains_key("MID"));
+    // Everything below cash: cash.
+    let down = data_of(&[
+        ("LONG", smooth(n, 100.0, -0.0005)),
+        ("MID", smooth(n, 100.0, -0.0002)),
+        ("SHORT", smooth(n, 100.0, -0.0001)),
+    ]);
+    assert_eq!(watched(&r, &down).metrics.trades, 0);
+}
+
+#[test]
+fn gold_commodity_trend_skips_downtrends_and_sizes_by_vol() {
+    let n = 600;
+    let data = data_of(&[
+        ("GLD", walk(21, n, 100.0, 0.001, 0.008)),
+        ("DBC", smooth(n, 100.0, -0.0006)),
+    ]);
+    let r = with_syms(
+        "gold_commodity_trend",
+        &["GLD", "DBC"],
+        &[("target_vol", 0.0)],
+    );
+    let (res, ws) = watched_weights(&r, &data);
+    assert!(res.metrics.trades > 0 && res.trades.iter().all(|t| t.symbol == "GLD"));
+    let full = max_weight(&ws)["GLD"];
+    assert!((full - 0.5).abs() < 1e-9, "{full}");
+    let r = with_syms(
+        "gold_commodity_trend",
+        &["GLD", "DBC"],
+        &[("target_vol", 0.05)],
+    );
+    let (_, ws) = watched_weights(&r, &data);
+    let small = max_weight(&ws)["GLD"];
+    assert!(small > 0.0 && small < 0.3, "{small}");
+    // A break below the SMA is sold before the month ends.
+    let mut px = smooth(400, 50.0, 0.002);
+    let top = px[px.len() - 1];
+    px.extend((1..=40).map(|k| top * 0.98f64.powi(k)));
+    let r = with_syms("gold_commodity_trend", &["GLD"], &[("trend", 100.0)]);
+    let res = watched(&r, &one_symbol("GLD", bars_of(&px)));
+    assert!(res.trades.iter().any(|t| !t.open));
+}
+
+#[test]
+fn diversified_dual_momentum_needs_absolute_momentum_and_falls_back_to_bonds() {
+    let n = 600;
+    let syms = ["AAA", "BBB", "CCC", "SAFE"];
+    let r = with_syms("diversified_dual_momentum", &syms, &[]);
+    let bear = data_of(&[
+        ("AAA", smooth(n, 100.0, -0.0004)),
+        ("BBB", smooth(n, 100.0, -0.0008)),
+        ("CCC", smooth(n, 100.0, -0.0002)),
+        ("SAFE", smooth(n, 100.0, 0.0002)),
+    ]);
+    let res = watched(&r, &bear);
+    assert!(res.metrics.trades > 0 && res.trades.iter().all(|t| t.symbol == "SAFE"));
+    let one = data_of(&[
+        ("AAA", smooth(n, 100.0, 0.001)),
+        ("BBB", smooth(n, 100.0, -0.0008)),
+        ("CCC", smooth(n, 100.0, -0.0002)),
+        ("SAFE", smooth(n, 100.0, 0.0002)),
+    ]);
+    let (_, ws) = watched_weights(&r, &one);
+    let mx = max_weight(&ws);
+    assert!((mx["AAA"] - 0.5).abs() < 1e-9 && (mx["SAFE"] - 0.5).abs() < 1e-9);
+    assert!(!mx.contains_key("BBB") && !mx.contains_key("CCC"));
+}
+
+#[test]
+fn defensive_sector_rotation_prefers_steady_gainers() {
+    // WILD earns more but swings far more: the Sharpe-style score picks CALM.
+    let n = 600;
+    let data = data_of(&[
+        ("CALM", wobble_px(n, 50.0, 0.001, 0.005)),
+        ("WILD", wobble_px(n, 50.0, 0.0015, 0.03)),
+        ("FALL", smooth(n, 50.0, -0.001)),
+    ]);
+    let r = with_syms(
+        "defensive_sector_rotation",
+        &["CALM", "WILD", "FALL"],
+        &[("top_n", 1.0)],
+    );
+    let res = watched(&r, &data);
+    assert!(res.metrics.trades > 0 && res.trades.iter().all(|t| t.symbol == "CALM"));
+    let r = with_syms(
+        "defensive_sector_rotation",
+        &["CALM", "WILD", "FALL"],
+        &[("top_n", 3.0)],
+    );
+    let (_, ws) = watched_weights(&r, &data);
+    let mx = max_weight(&ws);
+    assert!(!mx.contains_key("FALL"));
+    assert!(mx.values().all(|w| *w <= 1.0 / 3.0 + 1e-9), "{mx:?}");
+}
+
+#[test]
+fn intl_em_momentum_scales_a_volatile_basket_down() {
+    let n = 700;
+    let data = data_of(&[
+        ("EM", wobble_px(n, 50.0, 0.0015, 0.03)),
+        ("BOND", smooth(n, 100.0, -0.0003)),
+    ]);
+    let full = with_syms(
+        "intl_em_momentum",
+        &["EM", "BOND"],
+        &[("top_n", 1.0), ("target_vol", 0.0)],
+    );
+    let (res, ws) = watched_weights(&full, &data);
+    assert!(res.trades.iter().all(|t| t.symbol == "EM"));
+    assert!((max_weight(&ws)["EM"] - 1.0).abs() < 1e-9);
+    let capped = with_syms(
+        "intl_em_momentum",
+        &["EM", "BOND"],
+        &[("top_n", 1.0), ("target_vol", 0.1)],
+    );
+    let (res, ws) = watched_weights(&capped, &data);
+    assert!(res.metrics.trades > 0);
+    let w = max_weight(&ws)["EM"];
+    assert!(w > 0.0 && w < 0.4, "{w}");
+    // Every fund falling while the bond rises: the bond only.
+    let data = data_of(&[
+        ("EM", smooth(n, 50.0, -0.001)),
+        ("BOND", smooth(n, 100.0, 0.0003)),
+    ]);
+    let res = watched(&full, &data);
+    assert!(res.metrics.trades > 0 && res.trades.iter().all(|t| t.symbol == "BOND"));
+}
+
+#[test]
+fn managed_futures_trend_risk_weights_and_never_levers() {
+    let n = 600;
+    let data = data_of(&[
+        ("CALM", wobble_px(n, 50.0, 0.001, 0.005)),
+        ("WILD", wobble_px(n, 50.0, 0.001, 0.03)),
+        ("FALL", smooth(n, 50.0, -0.001)),
+    ]);
+    let syms = ["CALM", "WILD", "FALL"];
+    let r = with_syms("managed_futures_trend", &syms, &[("target_vol", 0.4)]);
+    let (res, ws) = watched_weights(&r, &data);
+    assert!(res.metrics.trades > 0);
+    let mx = max_weight(&ws);
+    assert!(!mx.contains_key("FALL"), "{mx:?}");
+    assert!(mx["CALM"] > mx["WILD"], "{mx:?}");
+    assert!(per_bar(&ws).values().all(|t| *t <= 1.0 + 1e-9));
+    let r = with_syms(
+        "managed_futures_trend",
+        &syms,
+        &[("target_vol", 0.4), ("max_gross", 0.5)],
+    );
+    let (_, ws) = watched_weights(&r, &data);
+    assert!(per_bar(&ws).values().all(|t| *t <= 0.5 + 1e-9));
+}
+
+#[test]
+fn credit_curve_switch_follows_credit_trend_and_curve_votes() {
+    let n = 500;
+    let syms = ["RISK", "SAFE", "CRED"];
+    let mut on = data_of(&[
+        ("RISK", trend_px(n, 50.0, 0.001)),
+        ("SAFE", smooth(n, 100.0, 0.0001)),
+        ("CRED", smooth(n, 80.0, 0.0004)),
+    ]);
+    on.insert("^TNX".into(), level(n, 4.0));
+    on.insert("^IRX".into(), level(n, 2.0));
+    let r = with_syms("credit_curve_switch", &syms, &[("trend", 100.0)]);
+    let res = watched(&r, &on);
+    assert!(res.metrics.trades > 0 && res.trades.iter().all(|t| t.symbol == "RISK"));
+    // Credit falling behind Treasuries and the curve inverted: one vote of three, so bonds.
+    let mut off = data_of(&[
+        ("RISK", trend_px(n, 50.0, 0.001)),
+        ("SAFE", smooth(n, 100.0, 0.0001)),
+        ("CRED", smooth(n, 80.0, -0.0004)),
+    ]);
+    off.insert("^TNX".into(), level(n, 1.0));
+    off.insert("^IRX".into(), level(n, 3.0));
+    let res = watched(&r, &off);
+    assert!(res.metrics.trades > 0 && res.trades.iter().all(|t| t.symbol == "SAFE"));
+    // Without ^TNX the curve vote counts as on: two of three again.
+    off.remove("^TNX");
+    let res = watched(&r, &off);
+    assert!(res.trades.iter().any(|t| t.symbol == "RISK"));
+    assert!(res.trades.iter().all(|t| t.symbol != "CRED"));
+}
+
+#[test]
+fn value_dividend_trend_enters_exits_and_caps_each_fund() {
+    let mut px = smooth(300, 50.0, 0.002);
+    let top = px[px.len() - 1];
+    px.extend((1..=80).map(|k| top * 0.996f64.powi(k)));
+    let low = px[px.len() - 1];
+    px.extend(smooth(200, low, 0.003).into_iter().skip(1));
+    let n = px.len();
+    let data = data_of(&[("VAL", px), ("DIV", smooth(n, 50.0, -0.001))]);
+    let r = with_syms("value_dividend_trend", &["VAL", "DIV"], &[("trend", 100.0)]);
+    let (res, ws) = watched_weights(&r, &data);
+    assert!(res.trades.len() >= 2, "{} trades", res.trades.len());
+    assert!(res.trades.iter().all(|t| t.symbol == "VAL"));
+    assert!(!res.trades[0].open, "the fall must trip the exit");
+    assert!(ws.iter().all(|(_, _, w)| *w <= 0.5 + 1e-9));
+}
+
+#[test]
+fn nontech_covered_calls_stay_covered_on_every_fund() {
+    let n = 600;
+    let data = data_of(&[
+        ("XLE", walk(31, n, 60.0, 0.0, 0.012)),
+        ("XLF", walk(32, n, 40.0, 0.0002, 0.01)),
+        ("IWM", walk(33, n, 150.0, 0.0003, 0.012)),
+    ]);
+    let r = with_syms("nontech_covered_calls", &["XLE", "XLF", "IWM"], &[]);
+    let (res, ws) = watched_weights(&r, &data);
+    for s in ["XLE", "XLF", "IWM"] {
+        assert!(
+            res.trades.iter().any(|t| t.symbol == s && t.label == "ncc"),
+            "no call on {s}"
+        );
+    }
+    assert!(ws.iter().all(|(_, _, w)| *w <= 1.0 / 3.0 + 1e-9));
+    // A rally then a slide: deep in-the-money calls and month-end trims stay covered.
+    let rally: Vec<f64> = (0..500)
+        .map(|k| {
+            if k < 250 {
+                50.0 * 1.004f64.powi(k)
+            } else {
+                50.0 * 1.004f64.powi(250) * 0.996f64.powi(k - 250)
+            }
+        })
+        .collect();
+    let data = data_of(&[
+        ("XLE", rally),
+        ("XLF", smooth(500, 40.0, 0.0)),
+        ("IWM", smooth(500, 150.0, -0.001)),
+    ]);
+    let r = with_syms(
+        "nontech_covered_calls",
+        &["XLE", "XLF", "IWM"],
+        &[("delta", 0.6), ("band", 0.02)],
+    );
+    watched(&r, &data);
+}
+
+#[test]
+fn vaa_breadth_moves_to_defence_as_markets_weaken() {
+    let n = 600;
+    let syms = ["R1", "R2", "R3", "R4", "C1", "C2"];
+    let set = |g: [f64; 4]| {
+        let mut v: Vec<(&str, Vec<f64>)> = syms[..4]
+            .iter()
+            .zip(g)
+            .map(|(s, g)| (*s, smooth(n, 100.0, g)))
+            .collect();
+        v.push(("C1", smooth(n, 100.0, 0.0001)));
+        v.push(("C2", smooth(n, 100.0, 0.0002)));
+        data_of(&v)
+    };
+    let r = |b: f64| with_syms("vaa_breadth", &syms, &[("top_n", 2.0), ("breadth", b)]);
+    // All risk assets rising: the two best, half each, no defence.
+    let (_, ws) = watched_weights(&r(2.0), &set([0.0012, 0.001, 0.0006, 0.0004]));
+    let mx = max_weight(&ws);
+    assert!((mx["R1"] - 0.5).abs() < 1e-9 && (mx["R2"] - 0.5).abs() < 1e-9);
+    assert!(mx.keys().all(|k| k == "R1" || k == "R2"), "{mx:?}");
+    // Two of four falling with B = 2: all in the best defensive fund.
+    let res = watched(&r(2.0), &set([0.0012, 0.001, -0.0006, -0.0004]));
+    assert!(res.metrics.trades > 0 && res.trades.iter().all(|t| t.symbol == "C2"));
+    // One falling with B = 4: a quarter to defence, the rest split over two winners.
+    let (_, ws) = watched_weights(&r(4.0), &set([0.0012, 0.001, 0.0006, -0.0004]));
+    let mx = max_weight(&ws);
+    assert!((mx["C2"] - 0.25).abs() < 1e-9, "{mx:?}");
+    assert!((mx["R1"] - 0.375).abs() < 1e-9, "{mx:?}");
+    assert!(!mx.contains_key("R4") && !mx.contains_key("C1"));
+}
+
+// ------------------------------------------------------------ crash guard (round 8)
+
+mod crash_guard {
+    use super::*;
+    use crate::engine::{Order, Params};
+    use crate::strategies::guard::{guarded, CrashGuard, GuardConfig, IndexSyms};
+
+    const GUARDED: [&str; 9] = [
+        "daily_momentum",
+        "daily_reversal",
+        "breakout_runner",
+        "gap_go",
+        "momentum_calls",
+        "iv_rank_covered_call",
+        "high52_momentum",
+        "lev_rotation",
+        "lev_dual_momentum",
+    ];
+
+    /// Default-request results on `market(2500)` recorded before the guard existed, as
+    /// `(strategy, equity checksum, final equity, trades)`.
+    const PRE_GUARD: [(&str, f64, f64, usize); 9] = [
+        ("daily_momentum", 294_235_697.259_459, 167_132.486_979, 2068),
+        ("daily_reversal", 276_382_726.576_375, 121_840.156_699, 0),
+        ("breakout_runner", 378_927_327.007_276, 214_589.155_215, 254),
+        ("gap_go", 276_382_726.576_375, 121_840.156_699, 0),
+        ("momentum_calls", 383_154_219.911_114, 89_020.428_652, 701),
+        (
+            "iv_rank_covered_call",
+            459_472_080.577_154,
+            353_424.178_226,
+            101,
+        ),
+        ("high52_momentum", 515_550_329.763_905, 350_156.210_167, 413),
+        ("lev_rotation", 581_398_882.194_857, 418_490.760_204, 139),
+        (
+            "lev_dual_momentum",
+            345_319_322.150_144,
+            263_982.966_552,
+            30,
+        ),
+    ];
+
+    fn with(id: &str, params: &[(&str, f64)]) -> BacktestRequest {
+        let mut r = req(id);
+        r.params = params.iter().map(|(k, v)| (k.to_string(), *v)).collect();
+        r
+    }
+
+    /// Six names on one market factor: a calm rise for 600 bars, a 150-bar crash of about
+    /// 60% at three times the vol, then a slow recovery. No VIX series.
+    fn crash_data() -> HashMap<String, Vec<Bar>> {
+        let n = 900;
+        let mut rng = Lcg(42);
+        let mut f = vec![100.0];
+        for k in 1..n {
+            let (mu, sd) = match k {
+                0..600 => (0.0006, 0.012),
+                600..750 => (-0.006, 0.035),
+                _ => (0.001, 0.02),
+            };
+            f.push(f[k - 1] * (1.0 + mu + sd * rng.gauss()));
+        }
+        let mut m = HashMap::new();
+        for (j, s) in ["TQQQ", "S1", "S2", "S3", "S4", "S5"].iter().enumerate() {
+            let mut x = 1.0;
+            let px: Vec<f64> = f
+                .iter()
+                .map(|v| {
+                    x *= 1.0 + 0.004 * rng.gauss() + 0.0001 * j as f64;
+                    v * x
+                })
+                .collect();
+            m.insert(s.to_string(), path_bars(&px, 0.005));
+        }
+        m
+    }
+
+    #[test]
+    fn guard_off_reproduces_the_pre_guard_results_exactly() {
+        let data = market(2500);
+        // The guard's thresholds do nothing while `guard` is 0.
+        let off = [
+            ("guard", 0.0),
+            ("guard_sma", 20.0),
+            ("guard_vol", 0.5),
+            ("guard_vix", 10.0),
+            ("guard_dd", 0.05),
+            ("guard_cool", 5.0),
+        ];
+        for (id, sum, last, n) in PRE_GUARD {
+            for r in [req(id), with(id, &off)] {
+                let res = run(&r, &data).unwrap();
+                let (s, l, k) = fingerprint(&res);
+                assert!((s - sum).abs() < 1e-3, "{id}: equity checksum {s} vs {sum}");
+                assert!((l - last).abs() < 1e-5, "{id}: final equity {l} vs {last}");
+                assert_eq!(k, n, "{id}: trades");
+            }
+        }
+    }
+
+    #[test]
+    fn guarded_strategies_declare_the_params_and_a_grid() {
+        let cat = catalog();
+        for id in GUARDED {
+            let i = cat.iter().find(|i| i.id == id).unwrap();
+            let g = i.params.iter().find(|p| p.key == "guard").unwrap();
+            assert_eq!(g.default, 0.0, "{id}: guard must default to off");
+            for k in [
+                "guard_sma",
+                "guard_vol",
+                "guard_vix",
+                "guard_dd",
+                "guard_cool",
+                "guard_tvol",
+                "guard_floor",
+                "guard_band",
+                "guard_fast",
+            ] {
+                assert!(i.params.iter().any(|p| p.key == k), "{id}: {k}");
+            }
+            // No new data needs: the VIX tests run only when the caller supplies the series.
+            assert!(!i.optional_symbols.iter().any(|s| s == "^VIX3M"), "{id}");
+            let ax = crate::grid::axes(
+                id,
+                crate::grid::GridCtx {
+                    median_price: 100.0,
+                    n_symbols: i.required_symbols.len(),
+                },
+            );
+            assert_eq!(ax[0], ("guard", vec![0.0, 1.0, 2.0, 3.0, 4.0]), "{id}");
+            let n = crate::grid::configs(id, &ax).len();
+            assert!((6..=200).contains(&n), "{id}: {n} grid configs");
+        }
+        // Strategies outside the list are untouched.
+        for i in &cat {
+            if !GUARDED.contains(&i.id.as_str()) {
+                assert!(!i.params.iter().any(|p| p.key == "guard"), "{}", i.id);
+            }
+        }
+    }
+
+    #[test]
+    fn guard_cuts_exposure_in_a_synthetic_crash() {
+        let data = crash_data();
+        let cases: [(&str, &[&str]); 3] = [
+            ("iv_rank_covered_call", &["TQQQ"]),
+            ("high52_momentum", &["TQQQ", "S1", "S2", "S3", "S4", "S5"]),
+            ("lev_dual_momentum", &["TQQQ", "S1", "S2", "S3"]),
+        ];
+        for (id, syms) in cases {
+            for level in [1.0, 2.0] {
+                let mut base = with_syms(id, syms, &[]);
+                base.start = Some(data["TQQQ"][300].t);
+                let mut guard = base.clone();
+                guard.params.insert("guard".into(), level);
+                let (a, _) = watched_weights(&base, &data);
+                let (b, ws) = watched_weights(&guard, &data);
+                assert!(
+                    b.metrics.max_drawdown < 0.75 * a.metrics.max_drawdown,
+                    "{id} guard {level}: drawdown {} vs {} unguarded",
+                    b.metrics.max_drawdown,
+                    a.metrics.max_drawdown
+                );
+                // Deep in the crash (bars 680..750; `ctx.i` counts from the first bar of the data,
+                // warm-up included) nothing is bought.
+                let late: Vec<_> = ws
+                    .iter()
+                    .filter(|(i, _, w)| (680..750).contains(i) && *w > 0.0)
+                    .collect();
+                assert!(late.is_empty(), "{id} guard {level}: bought {late:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn guard_never_looks_ahead() {
+        let data = market(1200);
+        let cut = 900;
+        let mut poisoned = data.clone();
+        for (sym, bars) in poisoned.iter_mut() {
+            for b in &mut bars[cut..] {
+                // The VIX series too: the guard reads them.
+                let f = if sym.starts_with('^') { 4.0 } else { 0.2 };
+                b.open *= f;
+                b.high *= f;
+                b.low *= f;
+                b.close *= f;
+                b.adj_close *= f;
+            }
+        }
+        for id in GUARDED {
+            for level in [1.0, 2.0, 3.0, 4.0] {
+                let r = with(id, &[("guard", level), ("guard_vix", 19.0)]);
+                let a = run(&r, &data).unwrap();
+                let b = run(&r, &poisoned).unwrap();
+                for k in 0..cut {
+                    assert_eq!(a.equity[k], b.equity[k], "{id} guard {level}: bar {k}");
+                }
+            }
+        }
+        // The signal itself: the multipliers up to `cut` ignore every later close.
+        let px: Vec<f64> = (0..600)
+            .map(|k| 100.0 * (1.0 + 0.3 * ((k as f64) / 40.0).sin()) * (1.0 + 0.001 * k as f64))
+            .collect();
+        let mut alt = px.clone();
+        for v in &mut alt[400..] {
+            *v *= 0.3;
+        }
+        let cfg = GuardConfig {
+            level: 2,
+            sma: 50,
+            vol_pct: 0.8,
+            vix: 30.0,
+            dd: 0.2,
+            cool: 10,
+            ..GuardConfig::defaults(0)
+        };
+        let path = |c: &[f64]| {
+            let mut g = CrashGuard::new(cfg);
+            (1..=c.len())
+                .map(|k| g.step(&[&c[..k]], None, None, c[k - 1] * 1000.0))
+                .collect::<Vec<f64>>()
+        };
+        let (pa, pb) = (path(&px), path(&alt));
+        assert_eq!(pa[..400], pb[..400]);
+        assert!(
+            pa[400..] != pb[400..],
+            "the alteration must matter after the cut"
+        );
+        for level in [3, 4] {
+            let cfg = GuardConfig {
+                sma: 50,
+                fast: 10,
+                ..GuardConfig::defaults(level)
+            };
+            let path = |c: &[f64]| {
+                let mut g = CrashGuard::new(cfg);
+                (1..=c.len())
+                    .map(|k| g.step(&[&c[..k]], None, None, c[k - 1] * 1000.0))
+                    .collect::<Vec<f64>>()
+            };
+            let (pa, pb) = (path(&px), path(&alt));
+            assert_eq!(pa[..400], pb[..400], "guard {level}");
+            assert!(pa[400..] != pb[400..], "guard {level}: the cut must matter");
+        }
+    }
+
+    #[test]
+    fn guard_signals_and_cooldown() {
+        let calm: Vec<f64> = (0..300).map(|k| 100.0 * 1.001f64.powi(k)).collect();
+        let cfg = GuardConfig {
+            level: 1,
+            sma: 200,
+            vol_pct: 0.9,
+            vix: 30.0,
+            dd: 0.2,
+            cool: 5,
+            ..GuardConfig::defaults(0)
+        };
+        let mut g = CrashGuard::new(cfg);
+        assert_eq!(g.step(&[&calm], Some(15.0), Some(17.0), 1.0), 1.0);
+        let mut g = CrashGuard::new(cfg);
+        assert_eq!(g.step(&[&calm], Some(31.0), None, 1.0), 0.0, "VIX level");
+        let mut g = CrashGuard::new(cfg);
+        assert_eq!(
+            g.step(&[&calm], Some(20.0), Some(19.0), 1.0),
+            0.0,
+            "inversion"
+        );
+        // Below the SMA: out.
+        let mut fall = calm.clone();
+        fall.extend((1..60).map(|k| calm[299] * 0.995f64.powi(k)));
+        let mut g = CrashGuard::new(cfg);
+        assert_eq!(g.step(&[&fall], None, None, 1.0), 0.0, "trend");
+        // A vol burst on a rising index scales down without going to zero.
+        let mut wild: Vec<f64> = calm
+            .iter()
+            .enumerate()
+            .map(|(k, v)| v * if k % 2 == 0 { 1.0 } else { 0.995 })
+            .collect();
+        for k in 0..20 {
+            let last = wild[wild.len() - 1];
+            wild.push(last * if k % 2 == 0 { 1.04 } else { 0.97 });
+        }
+        let cfg_vol = GuardConfig { sma: 0, ..cfg };
+        let mut g = CrashGuard::new(cfg_vol);
+        let m = g.step(&[&wild], None, None, 1.0);
+        assert!(m > 0.0 && m < 1.0, "vol scale {m}");
+        // Drawdown stop: out for the cooldown, then back with the peak reset.
+        let cfg_dd = GuardConfig {
+            level: 2,
+            sma: 0,
+            vol_pct: 0.0,
+            vix: 0.0,
+            ..cfg
+        };
+        let mut g = CrashGuard::new(cfg_dd);
+        let eq = [100.0, 110.0, 85.0, 80.0, 80.0, 80.0, 80.0, 80.0, 81.0];
+        let ms: Vec<f64> = eq
+            .iter()
+            .enumerate()
+            .map(|(k, e)| g.step(&[&calm[..k + 1]], None, None, *e))
+            .collect();
+        assert_eq!(ms, [1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]);
+    }
+
+    /// Asks for fixed weights (0.7 and 0.3) and a debit-sized call every bar.
+    struct Fixed;
+    impl Strategy for Fixed {
+        fn info(&self) -> StrategyInfo {
+            catalog().into_iter().find(|i| i.id == "buy_hold").unwrap()
+        }
+        fn on_bar(&mut self, ctx: &mut BarContext) {
+            ctx.set_weight("TQQQ", 0.7);
+            ctx.set_weight("S1", 0.3);
+            if ctx.combos().is_empty() {
+                let k = ctx.strike_for_delta("TQQQ", bm_core::OptionRight::Call, 0.5, 30);
+                ctx.open_combo(OpenCombo {
+                    tag: "probe".into(),
+                    underlying: "TQQQ".into(),
+                    legs: vec![LegSpec {
+                        right: bm_core::OptionRight::Call,
+                        strike: k,
+                        qty: 1.0,
+                        extra_days: 0,
+                    }],
+                    dte: 30,
+                    sizing: Sizing::MaxLossPct(0.1),
+                });
+            }
+        }
+    }
+
+    /// Checks every order the guarded `Fixed` queues against what `Fixed` asked for.
+    struct Audit {
+        g: Box<dyn Strategy>,
+        scaled: usize,
+    }
+    impl Strategy for Audit {
+        fn info(&self) -> StrategyInfo {
+            self.g.info()
+        }
+        fn on_bar(&mut self, ctx: &mut BarContext) {
+            self.g.on_bar(ctx);
+            let mut total = 0.0;
+            for o in ctx.queued() {
+                match o {
+                    Order::Weight(s, w) => {
+                        let cap = if s == "TQQQ" { 0.7 } else { 0.3 };
+                        assert!(*w >= 0.0 && *w <= cap + 1e-12, "bar {}: {s} {w}", ctx.i);
+                        if *w < cap - 1e-12 {
+                            self.scaled += 1;
+                        }
+                        total += w;
+                    }
+                    Order::Open(c, _) => match c.sizing {
+                        Sizing::MaxLossPct(x) => assert!((0.0..=0.1 + 1e-12).contains(&x)),
+                        Sizing::CoveredShares => panic!("not asked for"),
+                    },
+                    Order::Close(_) => {}
+                }
+            }
+            assert!(total <= 1.0 + 1e-12, "bar {}: total weight {total}", ctx.i);
+        }
+    }
+
+    #[test]
+    fn guarded_exposure_stays_within_the_strategy_caps() {
+        let data = crash_data();
+        for level in [1.0, 2.0, 3.0, 4.0] {
+            let p = Params(HashMap::from([
+                ("guard".to_string(), level),
+                ("guard_sma".to_string(), 200.0),
+                ("guard_vol".to_string(), 0.9),
+                ("guard_vix".to_string(), 35.0),
+                ("guard_dd".to_string(), 0.25),
+                ("guard_cool".to_string(), 21.0),
+                ("guard_tvol".to_string(), 1.5),
+                ("guard_floor".to_string(), 0.25),
+                ("guard_band".to_string(), 0.1),
+                ("guard_fast".to_string(), 20.0),
+            ]));
+            let mut a = Audit {
+                g: guarded(Fixed, &p, IndexSyms::All),
+                scaled: 0,
+            };
+            let syms = ["TQQQ".to_string(), "S1".to_string()];
+            let res = run_strategy(&req("buy_hold"), &mut a, &syms, &data).unwrap();
+            assert!(a.scaled > 0, "guard {level} never engaged");
+            assert!(res.equity.iter().all(|e| e.is_finite() && *e > 0.0));
+        }
+    }
+
+    /// Default-request results on `market(2500)` at guard 1 and 2, recorded before the
+    /// round-10 modes were added, as `(strategy, guard, equity checksum, final equity, trades)`.
+    const GUARD_1_2: [(&str, f64, f64, f64, usize); 18] = [
+        (
+            "daily_momentum",
+            1.0,
+            260_380_531.314_775,
+            142_751.876_028,
+            1186,
+        ),
+        (
+            "daily_momentum",
+            2.0,
+            282_767_698.758_098,
+            156_262.031_523,
+            1168,
+        ),
+        (
+            "daily_reversal",
+            1.0,
+            276_382_726.576_375,
+            121_840.156_699,
+            0,
+        ),
+        (
+            "daily_reversal",
+            2.0,
+            276_382_726.576_375,
+            121_840.156_699,
+            0,
+        ),
+        (
+            "breakout_runner",
+            1.0,
+            275_685_004.988_280,
+            145_540.492_266,
+            217,
+        ),
+        (
+            "breakout_runner",
+            2.0,
+            278_931_529.520_203,
+            148_009.578_300,
+            214,
+        ),
+        ("gap_go", 1.0, 276_382_726.576_375, 121_840.156_699, 0),
+        ("gap_go", 2.0, 276_382_726.576_375, 121_840.156_699, 0),
+        (
+            "momentum_calls",
+            1.0,
+            125_885_847.629_525,
+            22_817.175_606,
+            465,
+        ),
+        (
+            "momentum_calls",
+            2.0,
+            154_073_694.020_796,
+            26_258.255_254,
+            381,
+        ),
+        (
+            "iv_rank_covered_call",
+            1.0,
+            327_694_779.577_448,
+            217_326.826_751,
+            206,
+        ),
+        (
+            "iv_rank_covered_call",
+            2.0,
+            327_694_779.577_448,
+            217_326.826_751,
+            206,
+        ),
+        (
+            "high52_momentum",
+            1.0,
+            327_452_558.690_682,
+            153_566.787_081,
+            472,
+        ),
+        (
+            "high52_momentum",
+            2.0,
+            327_452_558.690_682,
+            153_566.787_081,
+            472,
+        ),
+        (
+            "lev_rotation",
+            1.0,
+            275_141_650.955_117,
+            110_886.893_411,
+            144,
+        ),
+        (
+            "lev_rotation",
+            2.0,
+            275_248_611.987_253,
+            111_150.776_322,
+            141,
+        ),
+        (
+            "lev_dual_momentum",
+            1.0,
+            305_462_440.666_686,
+            156_947.676_342,
+            45,
+        ),
+        (
+            "lev_dual_momentum",
+            2.0,
+            305_462_440.666_686,
+            156_947.676_342,
+            45,
+        ),
+    ];
+
+    #[test]
+    fn guard_1_and_2_reproduce_their_round_8_results_exactly() {
+        let data = market(2500);
+        for (id, level, sum, last, n) in GUARD_1_2 {
+            // The round-10 parameters do nothing at guard 1 and 2.
+            let odd = [
+                ("guard", level),
+                ("guard_tvol", 0.3),
+                ("guard_floor", 0.0),
+                ("guard_band", 0.01),
+                ("guard_fast", 5.0),
+            ];
+            for r in [with(id, &[("guard", level)]), with(id, &odd)] {
+                let res = run(&r, &data).unwrap();
+                let (s, l, k) = fingerprint(&res);
+                assert!(
+                    (s - sum).abs() < 1e-3,
+                    "{id} guard {level}: checksum {s} vs {sum}"
+                );
+                assert!(
+                    (l - last).abs() < 1e-5,
+                    "{id} guard {level}: final {l} vs {last}"
+                );
+                assert_eq!(k, n, "{id} guard {level}: trades");
+            }
+        }
+    }
+
+    /// One index path: `calm` bars of a quiet rise, then each `(bars, drift, sd)` leg.
+    fn index_path(seed: u64, calm: usize, legs: &[(usize, f64, f64)]) -> Vec<f64> {
+        let mut rng = Lcg(seed);
+        let mut px = vec![100.0];
+        let mut add = |n: usize, mu: f64, sd: f64, px: &mut Vec<f64>| {
+            for _ in 0..n {
+                let last = px[px.len() - 1];
+                px.push(last * (1.0 + mu + sd * rng.gauss()));
+            }
+        };
+        add(calm, 0.0006, 0.01, &mut px);
+        for &(n, mu, sd) in legs {
+            add(n, mu, sd, &mut px);
+        }
+        px
+    }
+
+    /// Multipliers of the guard at `level` (catalog defaults otherwise) along `px`.
+    fn multipliers(level: u8, px: &[f64]) -> Vec<f64> {
+        let mut g = CrashGuard::new(GuardConfig::defaults(level));
+        (1..=px.len())
+            .map(|k| g.step(&[&px[..k]], None, None, 1.0))
+            .collect()
+    }
+
+    /// A V: 400 calm bars, a 30-bar crash of about 44% at three times the vol, a 40-bar
+    /// rebound to about the old high, then a calm rise.
+    fn v_crash() -> (Vec<f64>, usize) {
+        let px = index_path(
+            7,
+            400,
+            &[(30, -0.016, 0.03), (40, 0.013, 0.025), (200, 0.0006, 0.01)],
+        );
+        let trough = (400..440).min_by(|a, b| px[*a].total_cmp(&px[*b])).unwrap();
+        (px, trough)
+    }
+
+    #[test]
+    fn fast_reentry_is_back_invested_sooner_after_a_v_crash() {
+        let (px, trough) = v_crash();
+        let drop = px[trough] / px[400] - 1.0;
+        assert!(drop < -0.3, "crash depth {drop}");
+        let first_in = |ms: &[f64]| (trough..ms.len()).find(|k| ms[*k] > 0.0);
+        let (m1, m4) = (multipliers(1, &px), multipliers(4, &px));
+        // Both are out at the trough.
+        assert_eq!((m1[trough], m4[trough]), (0.0, 0.0));
+        let (b1, b4) = (first_in(&m1), first_in(&m4));
+        let b4 = b4.expect("guard 4 never re-entered");
+        let b1 = b1.unwrap_or(px.len());
+        println!(
+            "V crash: depth {drop:.3}, trough {trough}, back in at guard 1 {b1}, guard 4 {b4}"
+        );
+        assert!(b4 + 10 <= b1, "guard 4 back at {b4}, guard 1 at {b1}");
+        // And never later than guard 1 anywhere on the path.
+        for k in 0..px.len() {
+            assert!(
+                m1[k] == 0.0 || m4[k] > 0.0,
+                "bar {k}: guard 4 out, guard 1 in"
+            );
+        }
+
+        // The same through a strategy: the bar from which `Fixed` under guard 4 holds shares.
+        let mut rng = Lcg(3);
+        let mut data = HashMap::new();
+        for s in ["TQQQ", "S1"] {
+            let p: Vec<f64> = px.iter().map(|v| v * (1.0 + 0.002 * rng.gauss())).collect();
+            data.insert(s.to_string(), path_bars(&p, 0.005));
+        }
+        let syms = ["TQQQ".to_string(), "S1".to_string()];
+        let back = |level: f64| {
+            let mut p: HashMap<String, f64> = crate::strategies::guard::guard_params()
+                .into_iter()
+                .map(|s| (s.key, s.default))
+                .collect();
+            p.insert("guard".into(), level);
+            let p = Params(p);
+            let mut probe = Held {
+                g: guarded(Fixed, &p, IndexSyms::All),
+                held: Vec::new(),
+            };
+            run_strategy(&req("buy_hold"), &mut probe, &syms, &data).unwrap();
+            probe
+                .held
+                .iter()
+                .find(|(i, h)| *i > trough && *h)
+                .map(|(i, _)| *i)
+                .unwrap_or(usize::MAX)
+        };
+        let (s1, s4) = (back(1.0), back(4.0));
+        println!("V crash, Fixed holds shares again at guard 1 {s1}, guard 4 {s4}");
+        assert!(s4 < s1, "strategy back at guard 4 {s4}, guard 1 {s1}");
+    }
+
+    /// Records, at each bar, whether TQQQ shares are held going in.
+    struct Held {
+        g: Box<dyn Strategy>,
+        held: Vec<(usize, bool)>,
+    }
+    impl Strategy for Held {
+        fn info(&self) -> StrategyInfo {
+            self.g.info()
+        }
+        fn on_bar(&mut self, ctx: &mut BarContext) {
+            self.held.push((ctx.i, ctx.shares("TQQQ") > 0.0));
+            self.g.on_bar(ctx);
+        }
+    }
+
+    #[test]
+    fn cheaper_modes_hold_more_in_a_steady_uptrend() {
+        // A steady rise: about 15% a year at 16% vol, 1500 bars.
+        let px = index_path(11, 1500, &[]);
+        let mean = |ms: &[f64]| ms[300..].iter().sum::<f64>() / (ms.len() - 300) as f64;
+        let (e1, e3, e4) = (
+            mean(&multipliers(1, &px)),
+            mean(&multipliers(3, &px)),
+            mean(&multipliers(4, &px)),
+        );
+        println!("uptrend mean exposure: guard 1 {e1:.3}, guard 3 {e3:.3}, guard 4 {e4:.3}");
+        assert!(e3 > e1 + 0.02, "guard 3 {e3} vs guard 1 {e1}");
+        assert!(e4 > e1 + 0.02, "guard 4 {e4} vs guard 1 {e1}");
+        assert!(e3 > 0.9, "guard 3 {e3}");
+    }
+
+    #[test]
+    fn scaled_guard_factors() {
+        let calm: Vec<f64> = (0..300).map(|k| 100.0 * 1.001f64.powi(k)).collect();
+        let cfg = GuardConfig::defaults(3);
+        let at = |c: &[f64], vix: Option<f64>, v3: Option<f64>| {
+            CrashGuard::new(cfg).step(&[c], vix, v3, 1.0)
+        };
+        assert_eq!(at(&calm, Some(20.0), Some(21.0)), 1.0);
+        // VIX signals halve rather than exit, and stack.
+        assert_eq!(at(&calm, Some(20.0), Some(19.0)), 0.5, "inversion");
+        assert_eq!(at(&calm, Some(40.0), None), 0.5, "VIX level");
+        assert_eq!(
+            at(&calm, Some(40.0), Some(30.0)),
+            0.2,
+            "both: 0.25, floored"
+        );
+        // Below the SMA: a ramp from 1 down to the floor, never to zero.
+        let mut fall = calm.clone();
+        let mut ms = Vec::new();
+        let mut g = CrashGuard::new(GuardConfig { tvol: 0.0, ..cfg });
+        for k in 1..120 {
+            fall.push(calm[299] * 0.995f64.powi(k));
+            ms.push(g.step(&[&fall], None, None, 1.0));
+        }
+        assert!(ms.iter().all(|m| *m >= 0.2), "{ms:?}");
+        assert!(ms.contains(&1.0) && ms.iter().any(|m| *m < 1.0 && *m > 0.25));
+        assert_eq!(*ms.last().unwrap(), 0.2, "floor 0.25, floored to 0.2");
+        // A vol burst three times the usual level: about tvol / 3 = 0.5.
+        let mut rng = Lcg(5);
+        let mut px = vec![100.0];
+        for k in 1..400 {
+            let sd = if k < 380 { 0.01 } else { 0.03 };
+            let last = px[k - 1];
+            px.push(last * (1.0 + 0.002 + sd * rng.gauss()));
+        }
+        let m = CrashGuard::new(GuardConfig { sma: 0, ..cfg }).step(&[&px], None, None, 1.0);
+        assert!(m > 0.0 && m < 1.0, "vol factor {m}");
+    }
+
+    #[test]
+    fn fast_reentry_cuts_the_synthetic_crash_too() {
+        let data = crash_data();
+        for (id, syms) in [
+            (
+                "high52_momentum",
+                &["TQQQ", "S1", "S2", "S3", "S4", "S5"][..],
+            ),
+            ("lev_dual_momentum", &["TQQQ", "S1", "S2", "S3"][..]),
+        ] {
+            let mut base = with_syms(id, syms, &[]);
+            base.start = Some(data["TQQQ"][300].t);
+            let mut g4 = base.clone();
+            g4.params.insert("guard".into(), 4.0);
+            let a = run(&base, &data).unwrap();
+            let b = run(&g4, &data).unwrap();
+            println!(
+                "{id}: drawdown {:.3} unguarded, {:.3} guard 4",
+                a.metrics.max_drawdown, b.metrics.max_drawdown
+            );
+            assert!(
+                b.metrics.max_drawdown < 0.75 * a.metrics.max_drawdown,
+                "{id} guard 4: drawdown {} vs {}",
+                b.metrics.max_drawdown,
+                a.metrics.max_drawdown
+            );
+        }
+    }
+}
+
+// ------------------------------------------------------------ round eleven (S99-S105)
+
+const ROUND11: [&str; 7] = [
+    "lev_sector_momentum",
+    "lev_trend_atr",
+    "lev_dip_contango",
+    "lev_dual_speed",
+    "lev_risk_parity",
+    "beta_momentum_brake",
+    "itm_leaps_trend",
+];
+
+mod round11 {
+    use super::*;
+
+    const N: usize = 1000;
+    const CALM: usize = 600;
+    const CRASH: usize = 150;
+
+    /// Market-factor daily returns: a calm rise, a crash of about 60% over 150 bars at three
+    /// times the vol, then a slow recovery.
+    fn factor(rng: &mut Lcg) -> Vec<f64> {
+        (0..N)
+            .map(|k| {
+                let (mu, sd) = if k < CALM {
+                    (0.0006, 0.012)
+                } else if k < CALM + CRASH {
+                    (-0.006, 0.035)
+                } else {
+                    (0.001, 0.02)
+                };
+                if k == 0 {
+                    0.0
+                } else {
+                    mu + sd * rng.gauss()
+                }
+            })
+            .collect()
+    }
+
+    fn compound(rets: &[f64]) -> Vec<f64> {
+        let mut x = 100.0;
+        rets.iter()
+            .map(|r| {
+                x *= (1.0 + r).max(0.01);
+                x
+            })
+            .collect()
+    }
+
+    /// Annualised vol (in VIX points) of the `n` returns ending at each bar.
+    fn trailing_vol(rets: &[f64], n: usize) -> Vec<f64> {
+        (0..rets.len())
+            .map(|k| {
+                let w = &rets[k.saturating_sub(n - 1)..=k];
+                100.0 * crate::indicators::stdev_sample(w) * 252f64.sqrt()
+            })
+            .collect()
+    }
+
+    fn level_bars(x: &[f64]) -> Vec<Bar> {
+        weekday_stamps(x.len())
+            .into_iter()
+            .zip(x)
+            .map(|(t, &v)| Bar {
+                t,
+                open: v,
+                high: v,
+                low: v,
+                close: v,
+                adj_close: v,
+                volume: 0.0,
+            })
+            .collect()
+    }
+
+    /// Every default symbol of the round-11 rules on one crashing market factor: 1x indices,
+    /// 3x funds as daily-reset multiples (sector funds with their own noise), beta-1.5 single
+    /// names, 3x Treasuries that fall with stocks in the crash (2022-like) and rise against
+    /// them before it, 2x gold, and a VIX / VIX3M pair from the S&P's trailing 21- and 63-bar
+    /// vol (so the term structure inverts as the crash starts).
+    fn crash_market(seed: u64) -> HashMap<String, Vec<Bar>> {
+        let mut rng = Lcg(seed);
+        let f = factor(&mut rng);
+        let mut m = HashMap::new();
+        let put = |m: &mut HashMap<String, Vec<Bar>>, s: &str, r: &[f64]| {
+            m.insert(s.to_string(), path_bars(&compound(r), 0.004));
+        };
+        let qqq: Vec<f64> = f.iter().map(|r| 1.2 * r + 0.004 * rng.gauss()).collect();
+        let x3 = |r: &[f64]| r.iter().map(|x| 3.0 * x).collect::<Vec<f64>>();
+        put(&mut m, "SPY", &f);
+        put(&mut m, "QQQ", &qqq);
+        put(&mut m, "UPRO", &x3(&f));
+        put(&mut m, "TQQQ", &x3(&qqq));
+        for s in ["TECL", "SOXL", "FAS", "CURE", "DRN", "UTSL", "LABU"] {
+            let r: Vec<f64> = f.iter().map(|x| 3.0 * (x + 0.005 * rng.gauss())).collect();
+            put(&mut m, s, &r);
+        }
+        for s in ["NVDA", "AMD", "TSLA", "META", "AVGO", "NFLX", "MU", "AMZN"] {
+            let r: Vec<f64> = f.iter().map(|x| 1.5 * x + 0.015 * rng.gauss()).collect();
+            put(&mut m, s, &r);
+        }
+        let bond: Vec<f64> = f
+            .iter()
+            .enumerate()
+            .map(|(k, x)| {
+                let crash = (CALM..CALM + CRASH).contains(&k);
+                let (beta, mu) = if crash {
+                    (0.15, -0.0005)
+                } else {
+                    (-0.3, 0.0002)
+                };
+                3.0 * (beta * x + mu + 0.004 * rng.gauss())
+            })
+            .collect();
+        put(&mut m, "TMF", &bond);
+        let gold: Vec<f64> = (0..N)
+            .map(|_| 2.0 * (0.0002 + 0.008 * rng.gauss()))
+            .collect();
+        put(&mut m, "UGL", &gold);
+        let v21 = trailing_vol(&f, 21);
+        let v63: Vec<f64> = trailing_vol(&f, 63).iter().map(|v| v + 2.0).collect();
+        m.insert("^VIX".into(), level_bars(&v21));
+        m.insert("^VIX3M".into(), level_bars(&v63));
+        m
+    }
+
+    /// Default request for `id` on its default symbols, trading from bar 300 (the earlier
+    /// bars warm up the indicators), benchmarked on its first symbol.
+    fn crash_req(id: &str) -> BacktestRequest {
+        let info = catalog().into_iter().find(|i| i.id == id).unwrap();
+        let syms: Vec<&str> = info.required_symbols.iter().map(|s| s.as_str()).collect();
+        let mut r = with_syms(id, &syms, &[]);
+        r.start = Some(weekday_stamps(301)[300]);
+        r
+    }
+
+    #[test]
+    fn additions_are_cited_bounded_and_call_only() {
+        let cat = catalog();
+        for id in ROUND11 {
+            let i = cat
+                .iter()
+                .find(|i| i.id == id)
+                .unwrap_or_else(|| panic!("{id} missing"));
+            assert!(
+                i.citation.contains("19") || i.citation.contains("20"),
+                "{id}"
+            );
+            assert!(i.description.len() > 150, "{id}: describe it");
+            assert!(strategy(id, &HashMap::new()).is_ok(), "{id}");
+            assert!(crate::strategy_span(id).is_some(), "{id}: no source span");
+            for spec in &i.params {
+                for bad in [spec.min - 1.0, spec.max + 1.0, f64::NAN] {
+                    let o = HashMap::from([(spec.key.clone(), bad)]);
+                    assert!(strategy(id, &o).is_err(), "{id}.{} = {bad}", spec.key);
+                }
+            }
+            assert!(!i.params.iter().any(|p| p.key == "guard"), "{id}");
+            let ax = crate::grid::axes(
+                id,
+                crate::grid::GridCtx {
+                    median_price: 100.0,
+                    n_symbols: i.required_symbols.len(),
+                },
+            );
+            let n = crate::grid::configs(id, &ax).len();
+            assert!((10..=120).contains(&n), "{id}: {n} grid configs");
+            if i.category == StrategyCategory::Options {
+                assert!(i.description.contains("Synthetic"), "{id} must say so");
+            }
+        }
+        let opts: Vec<&str> = ROUND11
+            .iter()
+            .copied()
+            .filter(|id| {
+                cat.iter()
+                    .any(|i| i.id == *id && i.category == StrategyCategory::Options)
+            })
+            .collect();
+        assert_eq!(opts, ["itm_leaps_trend"]);
+        for id in ["lev_sector_momentum", "lev_dip_contango"] {
+            let i = cat.iter().find(|i| i.id == id).unwrap();
+            assert!(i.optional_symbols.iter().any(|s| s == "^VIX3M"), "{id}");
+        }
+    }
+
+    #[test]
+    fn additions_trade_on_the_synthetic_market_within_the_rules() {
+        // `watched` fails on margin, short stock, any put leg, a naked short call or a weight
+        // outside [0, 1].
+        let data = market(1500);
+        for id in ROUND11 {
+            let (res, ws) = watched_weights(&req(id), &data);
+            assert!(res.metrics.trades > 0, "{id} never traded");
+            assert!(
+                per_bar(&ws).values().all(|t| *t <= 1.0 + 1e-9),
+                "{id}: more than 100% queued on one bar"
+            );
+            if res.synthetic_option_prices {
+                assert!(
+                    res.trades.iter().any(|t| t.label == "leapt"),
+                    "{id}: no option trades"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn additions_respect_their_position_caps() {
+        let data = market(1500);
+        for (id, cap) in [
+            ("lev_sector_momentum", 1.0 / 2.0),
+            ("beta_momentum_brake", 1.0 / 3.0),
+            ("lev_risk_parity", 0.6),
+            ("lev_dual_speed", 1.0 / 2.0),
+        ] {
+            let (_, ws) = watched_weights(&req(id), &data);
+            assert!(!ws.is_empty(), "{id}");
+            assert!(
+                ws.iter().all(|(_, _, w)| *w <= cap + 1e-9),
+                "{id}: a weight above {cap}"
+            );
+        }
+        // The signal index is never traded.
+        for id in ["lev_sector_momentum", "lev_trend_atr", "lev_dip_contango"] {
+            let (res, ws) = watched_weights(&req(id), &data);
+            let info = catalog().into_iter().find(|i| i.id == id).unwrap();
+            let sig = &info.required_symbols[0];
+            assert!(ws.iter().all(|(_, s, _)| s != sig), "{id} traded {sig}");
+            assert!(res.trades.iter().all(|t| &t.symbol != sig), "{id}");
+        }
+    }
+
+    /// Records the largest premium of open calls as a share of equity.
+    struct PremiumProbe {
+        inner: Box<dyn Strategy>,
+        worst: std::rc::Rc<std::cell::Cell<f64>>,
+    }
+    impl Strategy for PremiumProbe {
+        fn info(&self) -> StrategyInfo {
+            self.inner.info()
+        }
+        fn on_bar(&mut self, ctx: &mut BarContext) {
+            let paid: f64 = ctx.combos().iter().map(|c| (-c.entry_cash).max(0.0)).sum();
+            let share = paid / ctx.equity();
+            self.worst.set(self.worst.get().max(share));
+            self.inner.on_bar(ctx);
+        }
+    }
+
+    #[test]
+    fn leaps_premium_stays_under_its_cap() {
+        let data = market(1500);
+        let mut r = req("itm_leaps_trend");
+        r.params = HashMap::from([
+            ("exposure".to_string(), 2.0),
+            ("delta".to_string(), 0.95),
+            ("max_premium".to_string(), 0.2),
+        ]);
+        let (_, inner) = strategy(&r.strategy, &r.params).unwrap();
+        let worst = std::rc::Rc::new(std::cell::Cell::new(0.0));
+        let mut probe = PremiumProbe {
+            inner,
+            worst: worst.clone(),
+        };
+        let res = run_strategy(&r, &mut probe, &["QQQ".to_string()], &data).unwrap();
+        assert!(res.trades.iter().any(|t| t.label == "leapt"));
+        // The cap binds (the uncapped debit would be far above it) and holds, with a margin
+        // for the day between sizing and fill.
+        assert!(
+            worst.get() > 0.1 && worst.get() <= 0.2 * 1.15,
+            "premium share {}",
+            worst.get()
+        );
+    }
+
+    #[test]
+    fn additions_do_not_look_ahead() {
+        let data = market(1300);
+        let cut = 1000;
+        let mut poisoned = data.clone();
+        for (sym, bars) in poisoned.iter_mut() {
+            for (k, b) in bars[cut..].iter_mut().enumerate() {
+                let f = if k % 7 < 3 { 0.4 } else { 2.5 };
+                if sym.starts_with('^') {
+                    b.close *= f;
+                    b.adj_close *= f;
+                    continue;
+                }
+                b.open *= f;
+                b.high *= f * 1.1;
+                b.low *= f * 0.9;
+                b.close *= f;
+                b.adj_close *= f;
+            }
+        }
+        for id in ROUND11 {
+            let a = run(&req(id), &data).unwrap();
+            let b = run(&req(id), &poisoned).unwrap();
+            for k in 0..cut {
+                assert_eq!(a.equity[k], b.equity[k], "{id}: bar {k}");
+            }
+            let short = truncate(&data, cut);
+            let c = run(&req(id), &short).unwrap();
+            assert_eq!(&a.equity[..cut - 1], &c.equity[..cut - 1], "{id}");
+        }
+    }
+
+    #[test]
+    fn additions_keep_a_synthetic_crash_under_60_percent() {
+        let fall = |px: &[Bar]| {
+            let s = &px[CALM - 1..CALM + CRASH];
+            1.0 - s.iter().map(|b| b.close).fold(f64::MAX, f64::min) / s[0].close
+        };
+        for seed in [2024, 7, 99, 1, 2] {
+            let data = crash_market(seed);
+            // The 3x funds themselves lose nearly everything in this world.
+            for s in ["UPRO", "TQQQ"] {
+                assert!(fall(&data[s]) > 0.85, "{seed} {s}: {}", fall(&data[s]));
+            }
+            for id in ROUND11 {
+                let res = watched(&crash_req(id), &data);
+                println!(
+                    "seed {seed} {id}: max drawdown {:.3}, return {:.3}, {} trades",
+                    res.metrics.max_drawdown, res.metrics.total_return, res.metrics.trades
+                );
+                assert!(res.metrics.trades > 0, "{seed} {id} never traded");
+                assert!(
+                    res.metrics.max_drawdown < 0.6,
+                    "{seed} {id}: drawdown {}",
+                    res.metrics.max_drawdown
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn dip_contango_buys_only_in_contango() {
+        let mut data = market(1500);
+        let flat = |x: f64| level(1500, x);
+        data.insert("^VIX".into(), flat(30.0));
+        data.insert("^VIX3M".into(), flat(20.0));
+        let inverted = run(&req("lev_dip_contango"), &data).unwrap();
+        assert_eq!(inverted.metrics.trades, 0, "bought in backwardation");
+        data.insert("^VIX".into(), flat(15.0));
+        let calm = run(&req("lev_dip_contango"), &data).unwrap();
+        assert!(calm.metrics.trades > 0);
+        // Without the VIX series the contango test fails, so it stays in cash, as the
+        // engine's note says; with the test off it trades.
+        data.remove("^VIX");
+        data.remove("^VIX3M");
+        assert_eq!(
+            run(&req("lev_dip_contango"), &data).unwrap().metrics.trades,
+            0
+        );
+        let mut off = req("lev_dip_contango");
+        off.params.insert("term".into(), 0.0);
+        assert!(run(&off, &data).unwrap().metrics.trades > 0);
+    }
+
+    #[test]
+    fn risk_parity_drops_bonds_that_fall_with_stocks() {
+        let n = 900;
+        let mut rng = Lcg(5);
+        let eq: Vec<f64> = (0..n)
+            .map(|k| {
+                if k == 0 {
+                    0.0
+                } else {
+                    0.0009 + 0.02 * rng.gauss()
+                }
+            })
+            .collect();
+        let gold: Vec<f64> = (0..n).map(|_| 0.0003 + 0.01 * rng.gauss()).collect();
+        let held_bonds = |beta: f64, rng: &mut Lcg| {
+            let bond: Vec<f64> = eq
+                .iter()
+                .map(|x| beta * x + 0.0006 + 0.004 * rng.gauss())
+                .collect();
+            let data = HashMap::from([
+                ("UPRO".to_string(), path_bars(&compound(&eq), 0.004)),
+                ("TMF".to_string(), path_bars(&compound(&bond), 0.004)),
+                ("UGL".to_string(), path_bars(&compound(&gold), 0.004)),
+            ]);
+            let r = with_syms("lev_risk_parity", &["UPRO", "TMF", "UGL"], &[]);
+            let (_, ws) = watched_weights(&r, &data);
+            assert!(per_bar(&ws).values().all(|t| *t <= 1.0 + 1e-9));
+            ws.iter().any(|(_, s, w)| s == "TMF" && *w > 0.0)
+        };
+        assert!(held_bonds(-0.4, &mut rng), "a hedging bond is held");
+        assert!(
+            !held_bonds(0.8, &mut rng),
+            "a bond falling with stocks is not"
+        );
+    }
+
+    #[test]
+    fn dual_speed_exits_on_the_fast_average_and_waits_for_the_slow_one() {
+        // A 400-bar rise, a 4% dip over 10 bars (below the 20-bar SMA, well above the
+        // 200-bar one), then the rise resumes.
+        let mut px = trend_px(400, 100.0, 0.0015);
+        let top = px[px.len() - 1];
+        px.extend((1..=10).map(|k| top * (1.0 - 0.004 * k as f64)));
+        let low = px[px.len() - 1];
+        px.extend((1..=100).map(|k| low * 1.0015f64.powi(k)));
+        let lev: Vec<f64> = {
+            let r: Vec<f64> = std::iter::once(0.0)
+                .chain(px.windows(2).map(|w| 3.0 * (w[1] / w[0] - 1.0)))
+                .collect();
+            compound(&r)
+        };
+        let data = HashMap::from([
+            ("IDX".to_string(), bars_of(&px)),
+            ("LEV".to_string(), bars_of(&lev)),
+        ]);
+        let r = with_syms("lev_dual_speed", &["IDX", "LEV"], &[]);
+        let (res, ws) = watched_weights(&r, &data);
+        let exits: Vec<usize> = ws
+            .iter()
+            .filter(|(_, s, w)| s == "LEV" && *w == 0.0)
+            .map(|x| x.0)
+            .collect();
+        assert!(
+            exits.iter().any(|i| (400..412).contains(i)),
+            "no exit in the dip: {exits:?}"
+        );
+        // Back in after the dip, once three closes sit above the fast SMA.
+        assert!(
+            ws.iter()
+                .any(|(i, s, w)| s == "LEV" && *w > 0.0 && *i > 410 && *i < 450),
+            "no re-entry"
+        );
+        assert!(res.trades.iter().all(|t| t.symbol == "LEV"));
+    }
 }

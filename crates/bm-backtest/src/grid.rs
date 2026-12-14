@@ -25,6 +25,14 @@ fn width_axis(median_price: f64) -> Vec<f64> {
     v
 }
 
+/// Slot counts that leave at least one symbol out of `n` (the safe asset, or room to choose).
+fn slots(vals: &[f64], n: usize) -> Vec<f64> {
+    vals.iter()
+        .copied()
+        .filter(|v| (*v as usize) < n.max(2))
+        .collect()
+}
+
 pub fn axes(id: &str, ctx: GridCtx) -> Axes {
     let w = width_axis(ctx.median_price);
     match id {
@@ -127,10 +135,10 @@ pub fn axes(id: &str, ctx: GridCtx) -> Axes {
             ("skip_months", vec![0.0, 1.0]),
             ("top_frac", vec![0.2, 0.3, 0.4]),
         ],
-        "high52_momentum" => vec![
+        "high52_momentum" => guarded(vec![
             ("window", vec![126.0, 252.0]),
             ("top_frac", vec![0.2, 0.3, 0.4]),
-        ],
+        ]),
         "low_vol_stocks" => vec![
             ("window", vec![60.0, 126.0, 252.0]),
             ("top_frac", vec![0.1, 0.2, 0.3]),
@@ -250,6 +258,205 @@ pub fn axes(id: &str, ctx: GridCtx) -> Axes {
             ("trend", vec![100.0, 150.0, 200.0]),
             ("close_dte", vec![30.0, 60.0]),
         ],
+        // Aggressive additions (S69-S78): small grids, position size left at the default.
+        "lev_rotation" => guarded(vec![
+            ("lookback", vec![21.0, 63.0, 126.0]),
+            ("sma", vec![0.0, 50.0, 100.0]),
+            ("vix_max", vec![0.0, 30.0]),
+            ("hold", vec![5.0, 21.0]),
+        ]),
+        "lev_dual_momentum" => guarded(vec![
+            ("lookback", vec![63.0, 126.0, 252.0]),
+            ("sma", vec![0.0, 50.0, 200.0]),
+        ]),
+        "high52_breakout_atr" => vec![
+            ("window", vec![126.0, 252.0]),
+            ("atr_mult", vec![2.0, 3.0, 4.0]),
+            (
+                "top_k",
+                [2.0, 3.0, 5.0]
+                    .into_iter()
+                    .filter(|n| *n as usize <= ctx.n_symbols.max(1))
+                    .collect(),
+            ),
+        ],
+        "lev_dip_buyer" => vec![
+            ("trend", vec![100.0, 200.0]),
+            ("entry", vec![10.0, 15.0, 25.0]),
+            ("exit_rsi", vec![60.0, 70.0, 80.0]),
+            ("days", vec![1.0, 2.0]),
+        ],
+        "sector_momentum_crash" => vec![
+            ("lookback_months", vec![3.0, 6.0, 12.0]),
+            (
+                "top_n",
+                [1.0, 2.0, 3.0]
+                    .into_iter()
+                    .filter(|n| (*n as usize) < ctx.n_symbols.max(2))
+                    .collect(),
+            ),
+            ("crash_sma", vec![0.0, 100.0, 200.0]),
+            ("bear_months", vec![0.0, 24.0]),
+        ],
+        "accel_momentum" => vec![
+            ("lookback_months", vec![6.0, 12.0]),
+            ("accel_months", vec![2.0, 3.0]),
+            ("accel_w", vec![0.0, 1.0, 2.0]),
+            (
+                "top_n",
+                [2.0, 3.0, 5.0]
+                    .into_iter()
+                    .filter(|n| *n as usize <= ctx.n_symbols.max(1))
+                    .collect(),
+            ),
+        ],
+        "lev_seasonal" => vec![
+            ("days_before", vec![1.0, 2.0, 4.0]),
+            ("days_after", vec![2.0, 3.0, 5.0]),
+            ("pre_holiday", vec![0.0, 1.0]),
+            ("trend", vec![0.0, 200.0]),
+        ],
+        "iv_rank_covered_call" => guarded(vec![
+            ("lo_delta", vec![0.1, 0.2]),
+            ("hi_delta", vec![0.3, 0.5]),
+            ("min_rank", vec![0.0, 0.3, 0.5]),
+            ("dte", vec![14.0, 30.0]),
+        ]),
+        "momentum_overwrite" => vec![
+            ("trend", vec![0.0, 100.0, 200.0]),
+            ("mom_lookback", vec![10.0, 20.0, 63.0]),
+            ("fade", vec![-0.02, 0.0, 0.03]),
+            ("delta", vec![0.2, 0.35]),
+        ],
+        "trend_call_overlay" => vec![
+            ("trend_fast", vec![20.0, 50.0]),
+            ("trend_slow", vec![100.0, 200.0]),
+            ("min_mom", vec![0.0, 0.05]),
+            ("delta", vec![0.2, 0.35, 0.5]),
+            ("dte", vec![14.0, 30.0, 45.0]),
+        ],
+        // Round five (S79-S88): risk-managed, trend and call-only overlays. Small grids;
+        // risk knobs (`risk_pct`, `exposure`, `stock_w`) stay at their defaults.
+        "lev_tsmom_vol" => vec![
+            ("l1", vec![21.0, 42.0]),
+            ("l3", vec![126.0, 252.0]),
+            ("target_vol", vec![0.25, 0.35, 0.5]),
+            ("lambda", vec![0.9, 0.97]),
+        ],
+        "drawdown_floor_trend" => vec![
+            ("floor", vec![0.7, 0.8, 0.9]),
+            ("mult", vec![2.0, 4.0, 6.0]),
+            ("peak_window", vec![126.0, 252.0, 504.0]),
+            ("trend", vec![0.0, 200.0]),
+        ],
+        "atr_trail_reentry" => vec![
+            ("trend", vec![50.0, 100.0, 200.0]),
+            ("breakout", vec![0.0, 20.0]),
+            ("atr_mult", vec![2.0, 3.0, 4.0]),
+            ("cooldown", vec![0.0, 5.0, 20.0]),
+        ],
+        "multi_tsmom_vol" => vec![
+            ("target_vol", vec![0.1, 0.15, 0.25]),
+            ("vol_window", vec![21.0, 63.0, 126.0]),
+        ],
+        "vol_scaled_momentum" => vec![
+            ("lookback", vec![126.0, 252.0]),
+            ("skip", vec![0.0, 21.0]),
+            (
+                "top_n",
+                [1.0, 2.0, 3.0]
+                    .into_iter()
+                    .filter(|n| (*n as usize) < ctx.n_symbols.max(2))
+                    .collect(),
+            ),
+            ("target_vol", vec![0.12, 0.2]),
+            ("crash_vol", vec![0.0, 0.35]),
+        ],
+        "chandelier_breakout" => vec![
+            ("entry", vec![20.0, 55.0, 100.0]),
+            ("atr_n", vec![14.0, 22.0]),
+            ("atr_mult", vec![2.0, 3.0, 4.0]),
+        ],
+        "itm_call_replacement" => vec![
+            ("delta", vec![0.75, 0.85, 0.9]),
+            ("dte", vec![90.0, 180.0, 270.0]),
+            ("roll_move", vec![0.1, 0.2]),
+            ("trend", vec![0.0, 200.0]),
+        ],
+        "adaptive_overwrite" => vec![
+            ("max_score", vec![0.0, 1.0, 2.0]),
+            ("delta", vec![0.2, 0.3, 0.4]),
+            ("dte", vec![14.0, 30.0]),
+            ("buyback", vec![0.0, 1.0]),
+        ],
+        "call_spread_overlay" => vec![
+            ("trend", vec![50.0, 100.0, 200.0]),
+            ("long_delta", vec![0.5, 0.65]),
+            ("short_delta", vec![0.2, 0.3]),
+            ("dte", vec![30.0, 60.0]),
+            ("profit_take", vec![0.5, 1.0]),
+        ],
+        "vol_regime_leverage" => vec![
+            ("lo_vol", vec![0.1, 0.12, 0.15]),
+            ("hi_vol", vec![0.2, 0.25, 0.35]),
+            ("vol_window", vec![10.0, 21.0, 63.0]),
+            ("trend", vec![0.0, 200.0]),
+        ],
+        // Round six (S89-S98): diversifiers away from tech. Sizing knobs (`max_gross`, `band`)
+        // stay at their defaults.
+        "bond_trend_rotation" => vec![
+            ("l_short", vec![21.0, 42.0, 63.0]),
+            ("l_long", vec![126.0, 252.0]),
+            ("top_n", slots(&[1.0, 2.0], ctx.n_symbols)),
+            ("abs", vec![0.0, 1.0]),
+        ],
+        "gold_commodity_trend" => vec![
+            ("trend", vec![100.0, 150.0, 200.0]),
+            ("mom", vec![0.0, 126.0, 252.0]),
+            ("target_vol", vec![0.0, 0.15]),
+            ("stop_buffer", vec![0.0, 0.03]),
+        ],
+        "diversified_dual_momentum" => vec![
+            ("lookback", vec![126.0, 189.0, 252.0]),
+            ("skip", vec![0.0, 21.0]),
+            ("top_n", slots(&[1.0, 2.0, 3.0], ctx.n_symbols)),
+        ],
+        "defensive_sector_rotation" => vec![
+            ("lookback", vec![63.0, 126.0, 252.0]),
+            ("top_n", slots(&[1.0, 2.0, 3.0], ctx.n_symbols + 1)),
+            ("trend", vec![0.0, 100.0, 200.0]),
+        ],
+        "intl_em_momentum" => vec![
+            ("top_n", slots(&[1.0, 2.0], ctx.n_symbols)),
+            ("target_vol", vec![0.0, 0.12, 0.18]),
+            ("vol_window", vec![63.0, 126.0]),
+            ("trend", vec![0.0, 200.0]),
+        ],
+        "managed_futures_trend" => vec![
+            ("fast", vec![4.0, 8.0, 16.0]),
+            ("target_vol", vec![0.08, 0.12, 0.16]),
+            ("vol_window", vec![42.0, 126.0]),
+        ],
+        "credit_curve_switch" => vec![
+            ("credit_sma", vec![20.0, 50.0, 100.0]),
+            ("trend", vec![100.0, 200.0]),
+            ("curve_min", vec![-0.5, 0.0]),
+            ("need", vec![2.0, 3.0]),
+        ],
+        "value_dividend_trend" => vec![
+            ("trend", vec![100.0, 150.0, 200.0]),
+            ("buffer", vec![0.0, 0.01, 0.03]),
+            ("mom", vec![0.0, 126.0, 252.0]),
+        ],
+        "nontech_covered_calls" => vec![
+            ("delta", vec![0.2, 0.3, 0.4]),
+            ("dte", vec![14.0, 30.0, 45.0]),
+            ("profit_take", vec![0.5, 0.8]),
+        ],
+        "vaa_breadth" => vec![
+            ("top_n", slots(&[1.0, 2.0, 3.0, 5.0], ctx.n_symbols)),
+            ("breadth", vec![1.0, 2.0, 3.0, 4.0]),
+        ],
         "bull_put_spread" => vec![
             ("delta", vec![0.2, 0.3, 0.4]),
             ("width", w),
@@ -282,8 +489,83 @@ pub fn axes(id: &str, ctx: GridCtx) -> Axes {
             ("put_pct", vec![0.90, 0.95, 0.98]),
             ("dte", vec![30.0, 60.0, 90.0]),
         ],
+        // Round 11 (S99-S105): crash control built in; position size left at the default
+        // except the vol targets, which are the rules' own risk knob.
+        "lev_sector_momentum" => vec![
+            ("lookback", vec![63.0, 126.0]),
+            (
+                "top_k",
+                [1.0, 2.0, 3.0]
+                    .into_iter()
+                    .filter(|n| (*n as usize) < ctx.n_symbols.max(2))
+                    .collect(),
+            ),
+            ("target_vol", vec![0.3, 0.6]),
+            ("term", vec![0.0, 1.0]),
+            ("dd_budget", vec![0.0, 0.4]),
+        ],
+        "lev_trend_atr" => vec![
+            ("trend", vec![100.0, 200.0]),
+            ("atr_mult", vec![2.0, 3.0, 4.0]),
+            ("breakout", vec![0.0, 10.0, 20.0]),
+            ("max_vol", vec![0.0, 0.35]),
+            ("target_vol", vec![0.5, 1.0]),
+        ],
+        "lev_dip_contango" => vec![
+            ("trend", vec![100.0, 200.0]),
+            ("entry", vec![5.0, 10.0, 20.0]),
+            ("exit_rsi", vec![60.0, 75.0]),
+            ("stop", vec![0.0, 0.05, 0.1]),
+            ("term", vec![0.0, 0.95]),
+        ],
+        "lev_dual_speed" => vec![
+            ("slow", vec![150.0, 200.0]),
+            ("fast", vec![10.0, 20.0, 50.0]),
+            ("confirm", vec![1.0, 3.0]),
+            ("mom", vec![63.0, 126.0]),
+            ("target_vol", vec![0.4, 0.8]),
+        ],
+        "lev_risk_parity" => vec![
+            ("target_vol", vec![0.15, 0.25, 0.35]),
+            ("vol_window", vec![63.0, 126.0]),
+            ("trend", vec![0.0, 200.0]),
+            ("max_corr", vec![0.0, 0.3, 1.0]),
+        ],
+        "beta_momentum_brake" => vec![
+            ("lookback", vec![63.0, 126.0, 252.0]),
+            (
+                "top_k",
+                [2.0, 3.0, 5.0]
+                    .into_iter()
+                    .filter(|n| *n as usize <= ctx.n_symbols.max(1))
+                    .collect(),
+            ),
+            ("stop_sma", vec![0.0, 50.0]),
+            ("breadth", vec![0.0, 0.5]),
+            ("dd_budget", vec![0.0, 0.4]),
+        ],
+        "itm_leaps_trend" => vec![
+            ("delta", vec![0.7, 0.8, 0.9]),
+            ("exposure", vec![1.0, 1.5, 2.0]),
+            ("slow", vec![150.0, 200.0]),
+            ("max_vol", vec![0.0, 0.35]),
+        ],
+        // Round 8: the aggressive rules without a grid of their own search the crash guard
+        // only (their position-size and signal knobs stay at the defaults).
+        "daily_momentum" | "daily_reversal" | "breakout_runner" | "gap_go" | "momentum_calls" => {
+            guarded(Vec::new())
+        }
         _ => Vec::new(),
     }
+}
+
+/// The crash guard's levels (`strategies/guard.rs`: 0 off, 1 market signals, 2 plus a
+/// drawdown stop, 3 scaled, 4 fast re-entry) as the first axis, so the unguarded block comes
+/// first in the same order as before the guard existed, and the round-10 modes after the
+/// round-8 ones. Thresholds stay at their defaults to keep grids small.
+fn guarded(mut ax: Axes) -> Axes {
+    ax.insert(0, ("guard", vec![0.0, 1.0, 2.0, 3.0, 4.0]));
+    ax
 }
 
 /// Orderings the strategies assume but do not validate.
@@ -298,6 +580,12 @@ fn valid(id: &str, c: &Config) -> bool {
         "vol_regime_spreads" => g("lo_rank") < g("hi_rank"),
         "call_debit_spread" => g("short_delta") < g("long_delta"),
         "pmcc" => g("short_delta") < g("long_delta"),
+        "iv_rank_covered_call" => g("lo_delta") <= g("hi_delta"),
+        "trend_call_overlay" => g("trend_fast") < g("trend_slow"),
+        // `l2` is not searched: compare with its default.
+        "lev_tsmom_vol" => g("l1").unwrap_or(21.0) < 63.0 && 63.0 < g("l3").unwrap_or(252.0),
+        "call_spread_overlay" => g("short_delta") < g("long_delta"),
+        "vol_regime_leverage" => g("lo_vol") < g("hi_vol"),
         _ => true,
     }
 }

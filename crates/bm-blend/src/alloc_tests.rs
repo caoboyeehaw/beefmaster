@@ -138,6 +138,9 @@ fn node(base: &[f64], w: Option<Weighting>) -> NodePlan {
         weighting: w,
         guard: None,
         fallback: None,
+        family: Vec::new(),
+        caps: None,
+        exposure: Vec::new(),
     }
 }
 

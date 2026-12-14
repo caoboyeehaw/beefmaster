@@ -17,14 +17,16 @@ pub const QUOTES: &str = "quotes";
 pub const CREW: &str = "crew";
 /// Auto research: a research round on its own while the scheduler is on. Off by default.
 pub const RESEARCH: &str = "research";
+/// Forward paper tracks of saved blends: data only (no Claude calls), so on by default.
+pub const TRACK: &str = "blend_track";
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct FeedSetting {
-    /// "news:<source>", "quotes", "crew" or "research".
+    /// "news:<source>", "quotes", "crew", "research" or "blend_track".
     pub id: String,
     pub name: String,
-    /// "news", "quotes", "crew" or "research".
+    /// "news", "quotes", "crew", "research" or "track".
     pub kind: String,
     /// One line on what the feed brings in.
     pub detail: String,
@@ -34,7 +36,8 @@ pub struct FeedSetting {
     pub max_secs: u64,
     pub last_run: Option<i64>,
     pub last_error: Option<String>,
-    /// Items held from this feed (news), or rounds started today (research).
+    /// Items held from this feed (news), rounds started today (research), or open tracks
+    /// (blend tracks).
     pub items: u32,
 }
 
@@ -124,6 +127,18 @@ fn defaults() -> Vec<FeedDefault> {
         86_400,
         false,
     ));
+    v.push((
+        TRACK.into(),
+        "Blend paper tracks".into(),
+        "track",
+        "After each US close, books every saved blend's decision and the next day's return in its \
+         append-only forward ledger (data only, no orders, no Claude calls)"
+            .into(),
+        3_600,
+        15 * 60,
+        86_400,
+        true,
+    ));
     v
 }
 
@@ -152,6 +167,7 @@ impl AppService {
         let saved = self.saved_schedule();
         let last_cycle = self.sched_last_cycle();
         let auto = self.auto_state();
+        let track = crate::blend_track::feed_status(&self.home);
         let st = self.news_state();
         defaults()
             .into_iter()
@@ -170,6 +186,7 @@ impl AppService {
                         auto.last_error.clone(),
                         auto.rounds_on(&crate::clock::ny_date(now())),
                     ),
+                    "track" => (track.last_run, track.last_error.clone(), track.open),
                     _ => (st.runs.get(&id).copied(), None, 0),
                 };
                 FeedSetting {

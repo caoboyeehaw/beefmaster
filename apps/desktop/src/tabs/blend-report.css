@@ -1,0 +1,14 @@
+/* Blend report (BlendReport.tsx): one page of a blend's evidence. Flat and square; colors from
+   the theme's variables so dark and light both work. */
+.rp-headline { font-weight: 600; color: var(--cream); }
+.rp-verdict { margin: 0; padding-left: 18px; font-size: var(--fs-sm); color: var(--cream); display: flex; flex-direction: column; gap: 2px; }
+.rp-flags { display: flex; flex-wrap: wrap; gap: 4px; }
+.rp-flag { font-size: var(--fs-xs); line-height: 18px; padding: 0 6px; border: 1px solid var(--gold); color: var(--gold); background: transparent; }
+.rp-flag.crash_blowup, .rp-flag.oos_decay { border-color: var(--red); color: var(--red); }
+.rp-flag.test_data_only { border-color: var(--faint); color: var(--dim); }
+.rp-sec { display: flex; flex-direction: column; gap: 4px; border-top: 1px solid var(--line); padding-top: 6px; }
+.rp-sec h4 { margin: 0; font-size: var(--fs-sm); font-weight: 600; color: var(--cream); }
+.rp-metrics { max-width: 640px; }
+.rp-sleeves { max-width: 520px; }
+.rp-md { width: 100%; resize: vertical; background: var(--ink); color: var(--cream); border: 1px solid var(--line); padding: 6px 8px; font-family: var(--font-mono); font-size: var(--fs-xs); }
+.rp-md:focus { border-color: var(--coral); outline: none; }

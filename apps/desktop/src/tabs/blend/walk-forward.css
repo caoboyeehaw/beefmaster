@@ -1,0 +1,11 @@
+/* Walk-forward blend search. Flat and square; colors from the theme's variables. */
+.wf { display: flex; flex-direction: column; gap: 6px; }
+.wf-result { display: flex; flex-direction: column; gap: 6px; }
+.wf-hist { margin-left: 8px; }
+.wf-stats td:first-child { white-space: nowrap; }
+.wf-picks { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.wf-chip { font-size: var(--fs-xs); border: 1px solid var(--line); padding: 1px 6px; }
+.wf-windows td.wf-dates { white-space: nowrap; font-family: var(--font-mono); font-size: var(--fs-xs); }
+.wf-windows td.wf-pick { white-space: normal; min-width: 220px; }
+.wf-new { font-size: var(--fs-xs); font-weight: 700; color: var(--gold); border: 1px solid var(--gold); padding: 0 4px; }
+.wf-latest { border: 1px solid var(--line); padding: 6px 8px; display: flex; flex-direction: column; gap: 3px; }

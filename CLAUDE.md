@@ -10,6 +10,7 @@ Be concise. Do the work, prove it, stop. Read `docs/ARCHITECTURE.md` first.
 - Shared Rust types derive `ts_rs::TS` + `#[ts(export)]`; `cargo test` regenerates `apps/desktop/src/lib/bindings` (never hand-edit).
 - The UI reaches Rust only through `AppService::dispatch` (Tauri `call`, or `bm-server` `POST /api/<cmd>` returning `{ok}` / `{error}`).
 - UI is flat and square, VS Code fonts (ALPHAZEFA optional in Settings), no shadows, no left stripes: `pnpm check:ui`. Colors come from CSS variables so dark/light themes work; canvas code reads them (`hive/palette.ts`, `Candles.tsx`).
+- Post research reports and progress (what strategies worked, what didn't, evidence, PR) as GitHub issues labelled `research report`, using `.github/ISSUE_TEMPLATE/research-report.md`.
 - `pnpm preview` sends the Tauri CSP: a CSP error in screenshots is a bug in the desktop app too.
 
 ## Verify before you say done

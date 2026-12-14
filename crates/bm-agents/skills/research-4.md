@@ -28,6 +28,12 @@
 - vix_term_structure scored 0.68 vs 0.77 and beat holding on 0 of 4.
 - Do not trust TLT (2.81) and GLD (2.20) put results; the model uses equity-style skew for them.
 
+## Tools and new strategies
+- New diversifiers not yet run on real data: `bond_trend_rotation`, `gold_commodity_trend`, `diversified_dual_momentum`, `defensive_sector_rotation`, `intl_em_momentum`, `managed_futures_trend`, `credit_curve_switch`, `value_dividend_trend`, `nontech_covered_calls`, `vaa_breadth`, `multi_tsmom_vol`.
+- `guard` (0 off by default, 1 trend/VIX/vol gate, 2 adds a 25% drawdown stop) exists on nine crash-prone rules: `daily_momentum`, `daily_reversal`, `breakout_runner`, `gap_go`, `momentum_calls`, `iv_rank_covered_call`, `high52_momentum`, `lev_rotation`, `lev_dual_momentum`; I try 1 or 2 before dropping one.
+- `sweep` runs up to 6 named strategies, 6 grid points each, on rolling 3y/1y walk-forward folds; this machine may lack data for a symbol, so I read the skipped list before calling a strategy weak.
+- `stress` with `"backtest": k` crash-tests my own blend request k on synthetic scenarios (not market data); a blow-up (a seed losing 75% or more) ranks that blend below every blend without one.
+
 ## Pitfalls I avoid
 - Judging a defensive overlay by drawdown alone.
 - Trusting bond and gold option prices from the model.

@@ -6,7 +6,12 @@
 //! an Alpaca *paper* account. No code path reaches real money.
 
 pub mod about;
+pub mod blend_board;
 pub mod blend_history;
+pub mod blend_report;
+pub mod blend_stress;
+pub mod blend_track;
+pub mod blend_wf;
 mod blends;
 pub mod chat;
 pub mod clock;
@@ -22,6 +27,8 @@ pub mod sounds;
 mod speech;
 pub use limits::ActionLimits;
 pub mod surface;
+pub mod sweep;
+pub mod zoo;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -381,14 +388,36 @@ impl AppService {
                 to_value(res)
             }
             "blend_search" => to_value(self.blend_search(arg(a, "spec")?)?),
+            "blend_walk_forward" => {
+                self.blend_walk_forward(arg(a, "spec")?, opt_arg(a, "wf")?.unwrap_or_default())
+            }
             "blend_templates" => Ok(blends::blend_kit()),
             "blend_history" => {
                 let id: Option<String> = opt_arg(a, "blend_id")?;
                 to_value(self.blend_history(id.as_deref().filter(|s| !s.is_empty())))
             }
             "blend_run" => to_value(self.blend_run(&arg::<String>(a, "id")?)?),
+            "blend_stress" => {
+                let seeds: Option<u32> = opt_arg(a, "seeds")?;
+                to_value(self.blend_stress(&arg::<String>(a, "id")?, seeds)?)
+            }
+            "blend_stress_report" => {
+                to_value(self.blend_stress_report(&arg::<String>(a, "run_id")?)?)
+            }
+            "blend_report" => to_value(self.blend_report(&arg::<String>(a, "id")?)?),
+            "blend_report_markdown" => {
+                to_value(self.blend_report_markdown(&arg::<String>(a, "id")?)?)
+            }
+            "blend_board" => {
+                let sort: Option<blend_board::BoardSort> = opt_arg(a, "sort")?;
+                let deleted: Option<bool> = opt_arg(a, "include_deleted")?;
+                to_value(self.blend_board(sort.unwrap_or_default(), deleted.unwrap_or(false)))
+            }
             "delete_blend_run" => self.delete_blend_run(&arg::<String>(a, "id")?),
             "delete_blend_history" => self.delete_blend_history(&arg::<String>(a, "blend_id")?),
+            "blend_tracks" | "blend_track" | "set_blend_track" | "run_blend_tracks" => {
+                self.track_dispatch(cmd, a)
+            }
             "import_lab_blends" => {
                 let dir: Option<String> = opt_arg(a, "dir")?;
                 let dir = dir.filter(|d| !d.trim().is_empty()).map(PathBuf::from);
@@ -455,6 +484,8 @@ impl AppService {
             }
             c if c.starts_with("sound") => self.sounds_dispatch(c, a),
             c if c.starts_with("speech_") => self.speech_dispatch(c, a),
+            c if c.starts_with("zoo_") => zoo::dispatch(c, a, Some(&self.home)),
+            c if c.starts_with("catalog_sweep") => self.sweep_dispatch(c, a),
             "run_cycle" => self.run_cycle(),
             "run_solo" => {
                 let agent: String = match opt_arg(a, "agent")? {
@@ -1017,6 +1048,9 @@ impl AppService {
             // Auto research (the `research` feed, off by default) starts its round in a
             // thread of its own, so ticks keep marking while it runs.
             app.tick_research();
+            // Forward paper tracks of saved blends (the `blend_track` feed): data only, in a
+            // thread of its own, books each close once.
+            app.tick_track();
             std::thread::sleep(Duration::from_secs(20));
         });
     }
