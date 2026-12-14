@@ -2,7 +2,7 @@
 
 **SYNTHETIC scenarios, not market data.** Every number here comes from generated price paths (the `bm-lab stress` scenarios, the `unseen` shapes and chained regimes); none has been checked on real bars. Paper backtests only.
 
-Command: `bm-lab generate --costs` (154 s). Rows: buy-and-hold SPY and QQQ, 50 survivors, 7 survivor blends, 19 allocator templates.
+Command: `bm-lab generate --costs` (165 s). Rows: buy-and-hold SPY and QQQ, 50 survivors, 7 survivor blends, 19 allocator templates.
 
 ## How
 
@@ -23,9 +23,9 @@ Group medians: Sharpe at each added cost (on time), Sharpe lost to a 1- and 2-da
 | group | rows | +0 bps | +5 bps | +10 bps | +25 bps | +50 bps | loss 1d | loss 2d | turnover / yr | break-even |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | SPY, QQQ | 2 | 0.42 | 0.42 | 0.42 | 0.42 | 0.42 | 0.00 | 0.00 | 35% | - |
-| top 5 survivors (screen) | 5 | 0.59 | 0.57 | 0.55 | 0.49 | 0.33 | 0.01 | -0.00 | 411% | 38 |
-| all survivors | 50 | 0.54 | 0.51 | 0.48 | 0.40 | 0.29 | 0.01 | 0.01 | 436% | 24 |
-| survivor blends | 7 | 0.65 | 0.62 | 0.59 | 0.47 | 0.25 | 0.01 | 0.00 | 552% | 32 |
+| top 5 survivors (screen) | 5 | 0.72 | 0.70 | 0.68 | 0.58 | 0.40 | 0.01 | 0.00 | 884% | 48 |
+| all survivors | 50 | 0.62 | 0.59 | 0.57 | 0.51 | 0.40 | 0.00 | 0.00 | 450% | 48 |
+| survivor blends | 7 | 0.78 | 0.75 | 0.72 | 0.62 | 0.45 | 0.00 | 0.01 | 733% | 57 |
 | allocator templates | 19 | 0.23 | 0.12 | 0.04 | -0.26 | -0.73 | 0.01 | 0.01 | 3082% | 0 |
 
 Every row (Sharpe; `Nd late` at +0 bps):
@@ -34,63 +34,63 @@ Every row (Sharpe; `Nd late` at +0 bps):
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
 | hold-qqq | reference | 0.43 | 0.43 | 0.43 | 0.43 | 0.43 | 0.43 | 0.43 | 35% | >200 | hold QQQ |
 | hold-spy | reference | 0.41 | 0.41 | 0.41 | 0.41 | 0.41 | 0.41 | 0.41 | 35% | ref | hold SPY |
+| gen_4957 | survivor | 0.76 | 0.72 | 0.68 | 0.58 | 0.40 | 0.74 | 0.72 | 1036% | 48 | 3/10 oscillator momentum · VIX below VIX3M · vol target 20% · profit-… |
+| gen_5157 | survivor | 0.75 | 0.73 | 0.71 | 0.65 | 0.56 | 0.76 | 0.74 | 494% | ~89 | Kaufman AMA 10/2/30 trend · HYG/IEF above 50d SMA · vol target 20% · … |
+| gen_5115 | survivor | 0.72 | 0.69 | 0.66 | 0.56 | 0.39 | 0.70 | 0.70 | 907% | 47 | Kaufman AMA 10/2/30 trend · HYG/IEF above 50d SMA · vol target 20% · … |
+| gen_5135 | survivor | 0.71 | 0.70 | 0.68 | 0.64 | 0.57 | 0.70 | 0.72 | 288% | ~107 | Kaufman AMA 10/2/30 trend · VIX below VIX3M · ATR risk 2% · time stop… |
+| gen_5113 | survivor | 0.71 | 0.66 | 0.61 | 0.45 | 0.20 | 0.71 | 0.70 | 884% | 29 | Kaufman AMA 10/2/30 trend · VIX below VIX3M · ATR risk 2% · signal fl… |
+| gen_4982 | survivor | 0.71 | 0.69 | 0.67 | 0.61 | 0.52 | 0.69 | 0.65 | 295% | ~80 | 3/10 oscillator momentum · HYG/IEF above 50d SMA · vol target 10% · p… |
+| gen_5111 | survivor | 0.70 | 0.66 | 0.63 | 0.53 | 0.36 | 0.68 | 0.69 | 544% | 43 | Kaufman AMA 10/2/30 trend · VIX below VIX3M · vol target 10% · drawdo… |
+| gen_5160 | survivor | 0.69 | 0.68 | 0.67 | 0.64 | 0.60 | 0.67 | 0.68 | 160% | ~151 | Kaufman AMA 10/2/30 trend · SPY 20d vol below 1y median · ATR risk 2%… |
+| gen_5097 | survivor | 0.67 | 0.64 | 0.61 | 0.51 | 0.35 | 0.66 | 0.66 | 919% | 41 | Kaufman AMA 10/2/30 trend · VIX below VIX3M · vol target 20% · profit… |
+| gen_4973 | survivor | 0.66 | 0.64 | 0.61 | 0.55 | 0.43 | 0.65 | 0.66 | 701% | ~56 | 3/10 oscillator momentum · HYG/IEF above 50d SMA · vol target 20% · A… |
+| gen_4990 | survivor | 0.66 | 0.65 | 0.64 | 0.60 | 0.54 | 0.68 | 0.67 | 235% | ~104 | 3/10 oscillator momentum · VIX below VIX3M · ATR risk 2% · time stop … |
+| gen_5125 | survivor | 0.66 | 0.64 | 0.62 | 0.57 | 0.49 | 0.65 | 0.65 | 274% | ~72 | Kaufman AMA 10/2/30 trend · HYG/IEF above 50d SMA · vol target 10% · … |
+| gen_4534 | survivor | 0.66 | 0.65 | 0.64 | 0.60 | 0.55 | 0.64 | 0.62 | 327% | ~111 | Aroon(25) up over down · VIX below VIX3M · vol target 20% · profit-ta… |
+| gen_5134 | survivor | 0.66 | 0.64 | 0.62 | 0.56 | 0.47 | 0.65 | 0.66 | 276% | ~66 | Kaufman AMA 10/2/30 trend · VIX below VIX3M · vol target 10% · profit… |
+| gen_4178 | survivor | 0.65 | 0.63 | 0.60 | 0.51 | 0.36 | 0.65 | 0.65 | 665% | 42 | Bollinger 20/2 breakout · VIX below VIX3M · vol target 20% · profit-t… |
 | gen_3469 | survivor | 0.65 | 0.62 | 0.58 | 0.49 | 0.33 | 0.64 | 0.65 | 411% | 38 | MACD 12/26/9 trend · SPY 20d vol below 1y median · vol target 10% · p… |
-| gen_2700 | survivor | 0.60 | 0.58 | 0.56 | 0.51 | 0.43 | 0.59 | 0.60 | 337% | ~56 | TSMOM 63d · VIX below VIX3M · ATR risk 2% · signal flip · QQQ shares … |
-| gen_2240 | survivor | 0.59 | 0.53 | 0.47 | 0.30 | 0.02 | 0.57 | 0.57 | 1452% | 16 | TSMOM 63d · VIX below VIX3M · vol target 20% · profit-take 15% then t… |
+| gen_5154 | survivor | 0.64 | 0.63 | 0.61 | 0.56 | 0.48 | 0.65 | 0.63 | 271% | ~73 | Kaufman AMA 10/2/30 trend · VIX below VIX3M · vol target 10% · ATR tr… |
+| gen_4501 | survivor | 0.64 | 0.60 | 0.55 | 0.42 | 0.21 | 0.63 | 0.61 | 719% | 27 | Aroon(25) up over down · VIX below VIX3M · ATR risk 2% · time stop · … |
+| gen_5210 | survivor | 0.64 | 0.62 | 0.60 | 0.54 | 0.45 | - | - | 288% | ~63 | Kaufman AMA 10/2/30 trend · VIX below VIX3M · ATR risk 2% · time stop… |
+| gen_4947 | survivor | 0.64 | 0.60 | 0.57 | 0.46 | 0.28 | 0.65 | 0.65 | 526% | 33 | 3/10 oscillator momentum · SPY 20d vol below 1y median · ATR risk 2% … |
+| gen_4816 | survivor | 0.63 | 0.61 | 0.59 | 0.53 | 0.43 | 0.65 | 0.66 | 710% | ~54 | Heikin-Ashi 3-bar trend · VIX below VIX3M · vol target 20% · profit-t… |
+| gen_4544 | survivor | 0.63 | 0.61 | 0.60 | 0.56 | 0.50 | 0.62 | 0.60 | 235% | ~84 | Aroon(25) up over down · VIX below VIX3M · ATR risk 2% · signal flip … |
+| gen_4526 | survivor | 0.63 | 0.61 | 0.59 | 0.54 | 0.44 | 0.60 | 0.61 | 492% | ~60 | Aroon(25) up over down · HYG/IEF above 50d SMA · vol target 20% · pro… |
+| gen_5138 | survivor | 0.62 | 0.61 | 0.59 | 0.54 | 0.45 | 0.60 | 0.60 | 249% | ~64 | Kaufman AMA 10/2/30 trend · SPY 20d vol below 1y median · vol target … |
+| gen_4847 | survivor | 0.62 | 0.61 | 0.60 | 0.56 | 0.51 | 0.61 | 0.61 | 219% | ~95 | Heikin-Ashi 3-bar trend · VIX below VIX3M · ATR risk 2% · time stop /… |
+| gen_4943 | survivor | 0.62 | 0.58 | 0.55 | 0.44 | 0.27 | 0.64 | 0.63 | 1021% | 30 | 3/10 oscillator momentum · HYG/IEF above 50d SMA · equal weight · tim… |
+| gen_5116 | survivor | 0.62 | 0.56 | 0.51 | 0.34 | 0.07 | 0.64 | 0.63 | 690% | 19 | Kaufman AMA 10/2/30 trend · SPY 20d vol below 1y median · vol target … |
+| gen_5114 | survivor | 0.62 | 0.58 | 0.54 | 0.43 | 0.25 | 0.61 | 0.61 | 940% | 29 | Kaufman AMA 10/2/30 trend · HYG/IEF above 50d SMA · equal weight · ch… |
+| gen_4249 | survivor | 0.61 | 0.58 | 0.53 | 0.41 | 0.21 | - | - | 667% | 26 | Bollinger 20/2 breakout · VIX below VIX3M · vol target 20% · profit-t… |
+| gen_5112 | survivor | 0.61 | 0.49 | 0.37 | 0.00 | -0.60 | 0.62 | 0.67 | 2031% | 8 | Kaufman AMA 10/2/30 trend · VIX below VIX3M · ATR risk 2% · signal fl… |
+| gen_5118 | survivor | 0.61 | 0.58 | 0.54 | 0.44 | 0.27 | 0.61 | 0.61 | 449% | 30 | Kaufman AMA 10/2/30 trend · SPY 20d vol below 1y median · ATR risk 2%… |
+| gen_4207 | survivor | 0.61 | 0.59 | 0.58 | 0.53 | 0.45 | 0.61 | 0.60 | 214% | ~62 | Bollinger 20/2 breakout · HYG/IEF above 50d SMA · vol target 10% · pr… |
+| gen_5197 | survivor | 0.61 | 0.57 | 0.52 | 0.40 | 0.18 | - | - | 538% | 24 | Kaufman AMA 10/2/30 trend · HYG/IEF above 50d SMA · vol target 10% · … |
+| gen_4679 | survivor | 0.60 | 0.59 | 0.58 | 0.54 | 0.47 | 0.59 | 0.59 | 380% | ~74 | Ichimoku 9/26/52 above cloud · VIX below VIX3M · vol target 20% · pro… |
+| gen_5137 | survivor | 0.60 | 0.58 | 0.57 | 0.52 | 0.44 | 0.60 | 0.63 | 421% | ~63 | Kaufman AMA 10/2/30 trend · HYG/IEF above 50d SMA · vol target 20% · … |
+| gen_4500 | survivor | 0.60 | 0.57 | 0.54 | 0.46 | 0.32 | 0.60 | 0.63 | 435% | 34 | Aroon(25) up over down · VIX below VIX3M · vol target 10% · profit-ta… |
+| gen_4956 | survivor | 0.60 | 0.55 | 0.50 | 0.36 | 0.11 | 0.61 | 0.61 | 1158% | 20 | 3/10 oscillator momentum · VIX below VIX3M · equal weight · time stop… |
+| gen_4970 | survivor | 0.60 | 0.58 | 0.56 | 0.50 | 0.40 | 0.61 | 0.61 | 312% | 49 | 3/10 oscillator momentum · VIX below VIX3M · vol target 10% · drawdow… |
+| gen_5171 | survivor | 0.60 | 0.55 | 0.51 | 0.39 | 0.17 | - | - | 567% | 22 | Kaufman AMA 10/2/30 trend · HYG/IEF above 50d SMA · ATR risk 2% · sig… |
+| gen_5108 | survivor | 0.59 | 0.56 | 0.52 | 0.41 | 0.22 | 0.58 | 0.58 | 713% | 25 | Kaufman AMA 10/2/30 trend · no filter · ATR risk 2% · chandelier 3x A… |
+| gen_5155 | survivor | 0.59 | 0.56 | 0.52 | 0.41 | 0.22 | 0.59 | 0.64 | 653% | 25 | Kaufman AMA 10/2/30 trend · VIX below VIX3M · ATR risk 2% · chandelie… |
+| gen_5106 | survivor | 0.59 | 0.56 | 0.52 | 0.42 | 0.24 | 0.58 | 0.58 | 617% | 26 | Kaufman AMA 10/2/30 trend · no filter · vol target 10% · ATR trail 3x… |
+| gen_4502 | survivor | 0.59 | 0.57 | 0.54 | 0.47 | 0.34 | 0.60 | 0.62 | 450% | 37 | Aroon(25) up over down · VIX below VIX3M · ATR risk 2% · time stop · … |
+| gen_4846 | survivor | 0.59 | 0.58 | 0.56 | 0.51 | 0.43 | 0.58 | 0.58 | 199% | ~59 | Heikin-Ashi 3-bar trend · VIX below VIX3M · vol target 10% · profit-t… |
+| gen_5156 | survivor | 0.59 | 0.58 | 0.57 | 0.53 | 0.47 | 0.61 | 0.61 | 216% | ~74 | Kaufman AMA 10/2/30 trend · VIX below VIX3M · ATR risk 2% · chandelie… |
 | gen_3969 | survivor | 0.59 | 0.57 | 0.55 | 0.49 | 0.38 | 0.60 | 0.61 | 354% | 44 | TSMOM 126d · HYG/IEF above 50d SMA · vol target 10% · profit-take 15%… |
-| gen_0028 | survivor | 0.59 | 0.53 | 0.48 | 0.32 | 0.06 | 0.57 | 0.57 | 932% | 17 | TSMOM 63d · VIX below VIX3M · ATR risk 2% · signal flip · QQQ shares |
-| gen_2714 | survivor | 0.58 | 0.57 | 0.56 | 0.54 | 0.49 | 0.58 | 0.57 | 161% | ~91 | TSMOM 63d · VIX below VIX3M · ATR risk 2% · time stop · 2x QQQ (QLD) … |
-| gen_2725 | survivor | 0.57 | 0.56 | 0.56 | 0.54 | 0.50 | 0.57 | 0.57 | 144% | ~113 | TSMOM 63d · VIX below VIX3M · ATR risk 2% · signal flip · 3x QQQ (TQQ… |
-| gen_3485 | survivor | 0.57 | 0.56 | 0.55 | 0.51 | 0.45 | 0.53 | 0.53 | 290% | ~66 | MACD 12/26/9 trend · SPY 20d vol below 1y median · vol target 20% · p… |
-| gen_2255 | survivor | 0.57 | 0.55 | 0.52 | 0.45 | 0.32 | 0.53 | 0.54 | 344% | 33 | TSMOM 63d · VIX below VIX3M · vol target 10% · profit-take 15% then t… |
-| gen_3487 | survivor | 0.57 | 0.56 | 0.54 | 0.49 | 0.42 | 0.53 | 0.54 | 313% | ~54 | MACD 12/26/9 trend · HYG/IEF above 50d SMA · vol target 20% · profit-… |
-| gen_0069 | survivor | 0.57 | 0.55 | 0.53 | 0.48 | 0.39 | 0.53 | 0.55 | 278% | 45 | TSMOM 63d · VIX below VIX3M · vol target 10% · time stop · 3x QQQ (TQ… |
-| gen_2698 | survivor | 0.57 | 0.54 | 0.51 | 0.42 | 0.27 | 0.57 | 0.57 | 437% | 28 | TSMOM 63d · VIX below VIX3M · vol target 10% · time stop · QQQ shares… |
-| gen_3404 | survivor | 0.57 | 0.55 | 0.54 | 0.50 | 0.42 | 0.57 | 0.57 | 203% | ~55 | TSMOM 63d accelerating · VIX below VIX3M · vol target 10% · profit-ta… |
-| gen_0055 | survivor | 0.57 | 0.54 | 0.51 | 0.43 | 0.29 | 0.53 | 0.55 | 898% | 29 | TSMOM 63d · HYG/IEF above 50d SMA · vol target 20% · time stop · 2x Q… |
-| gen_3488 | survivor | 0.57 | 0.56 | 0.55 | 0.52 | 0.47 | 0.56 | 0.57 | 121% | ~84 | MACD 12/26/9 trend · SPY 20d vol below 1y median · vol target 10% · d… |
-| gen_0053 | survivor | 0.57 | 0.54 | 0.51 | 0.43 | 0.30 | 0.53 | 0.55 | 436% | 30 | TSMOM 63d · VIX below VIX3M · ATR risk 2% · time stop · 2x QQQ (QLD) |
-| gen_3460 | survivor | 0.56 | 0.53 | 0.50 | 0.40 | 0.24 | 0.56 | 0.53 | 812% | 24 | MACD 12/26/9 trend · VIX below VIX3M · equal weight · time stop · SPY… |
-| gen_0026 | survivor | 0.56 | 0.50 | 0.44 | 0.27 | -0.02 | 0.53 | 0.55 | 888% | 13 | TSMOM 63d · VIX below VIX3M · vol target 10% · time stop · QQQ shares |
-| gen_3506 | survivor | 0.56 | 0.51 | 0.47 | 0.33 | 0.11 | - | - | 492% | 17 | MACD 12/26/9 trend · HYG/IEF above 50d SMA · vol target 10% · profit-… |
-| gen_0027 | survivor | 0.56 | 0.49 | 0.43 | 0.25 | -0.05 | 0.52 | 0.54 | 1543% | 12 | TSMOM 63d · VIX below VIX3M · vol target 20% · ATR trail 3x · QQQ sha… |
-| gen_2251 | survivor | 0.55 | 0.52 | 0.49 | 0.39 | 0.23 | 0.52 | 0.51 | 476% | 23 | TSMOM 63d · HYG/IEF above 50d SMA · vol target 10% · profit-take 15% … |
-| gen_3393 | survivor | 0.55 | 0.52 | 0.50 | 0.42 | 0.29 | 0.56 | 0.56 | 421% | 27 | TSMOM 63d accelerating · VIX below VIX3M · ATR risk 2% · signal flip … |
-| gen_0029 | survivor | 0.55 | 0.50 | 0.45 | 0.29 | 0.04 | 0.51 | 0.52 | 1453% | 14 | TSMOM 63d · HYG/IEF above 50d SMA · equal weight · time stop · QQQ sh… |
-| gen_3513 | survivor | 0.54 | 0.52 | 0.49 | 0.43 | 0.31 | - | - | 436% | 30 | MACD 12/26/9 trend · HYG/IEF above 50d SMA · vol target 20% · drawdow… |
-| gen_3949 | survivor | 0.54 | 0.52 | 0.50 | 0.45 | 0.37 | 0.52 | 0.51 | 481% | 39 | TSMOM 63d · no filter · vol target 20% · profit-take 15% then trail /… |
-| gen_2250 | survivor | 0.54 | 0.51 | 0.48 | 0.39 | 0.24 | 0.50 | 0.50 | 886% | 21 | TSMOM 63d · no filter · vol target 20% · profit-take 15% then trail /… |
-| gen_1812 | survivor | 0.53 | 0.50 | 0.47 | 0.37 | 0.22 | 0.53 | 0.52 | 889% | 20 | Sector breadth 6 of 9 above 200d · SPY above 200d SMA · vol target 20… |
-| gen_3478 | survivor | 0.53 | 0.51 | 0.50 | 0.45 | 0.38 | 0.52 | 0.51 | 273% | 40 | MACD 12/26/9 trend · no filter · ATR risk 2% · signal flip · 2x QQQ (… |
-| gen_3955 | survivor | 0.53 | 0.52 | 0.50 | 0.47 | 0.42 | 0.52 | 0.53 | 243% | ~56 | TSMOM 63d · SPY 20d vol below 1y median · vol target 20% · profit-tak… |
-| gen_2699 | survivor | 0.52 | 0.49 | 0.47 | 0.38 | 0.24 | 0.49 | 0.49 | 692% | 20 | TSMOM 63d · VIX below VIX3M · vol target 20% · ATR trail 3x · QQQ sha… |
-| gen_0023 | survivor | 0.52 | 0.47 | 0.42 | 0.28 | 0.04 | 0.48 | 0.48 | 1161% | 12 | TSMOM 63d · SPY above 200d SMA · vol target 20% · time stop · QQQ sha… |
-| gen_3392 | survivor | 0.52 | 0.49 | 0.45 | 0.36 | 0.21 | 0.50 | 0.51 | 360% | 18 | TSMOM 63d accelerating · VIX below VIX3M · vol target 10% · drawdown … |
-| gen_3468 | survivor | 0.51 | 0.47 | 0.43 | 0.31 | 0.11 | 0.49 | 0.52 | 781% | 13 | MACD 12/26/9 trend · HYG/IEF above 50d SMA · vol target 20% · ATR tra… |
-| gen_2778 | survivor | 0.51 | 0.51 | 0.50 | 0.48 | 0.44 | 0.51 | 0.52 | 141% | ~76 | TSMOM 126d · VIX below VIX3M · vol target 10% · signal flip · 2x QQQ … |
-| gen_1814 | survivor | 0.51 | 0.48 | 0.44 | 0.33 | 0.15 | 0.51 | 0.48 | 658% | 15 | Sector breadth 6 of 9 above 200d · VIX below VIX3M · ATR risk 2% · si… |
-| gen_3512 | survivor | 0.51 | 0.49 | 0.47 | 0.40 | 0.29 | - | - | 265% | 24 | MACD 12/26/9 trend · VIX below VIX3M · ATR risk 2% · time stop · 2x Q… |
-| gen_0067 | survivor | 0.51 | 0.49 | 0.48 | 0.43 | 0.34 | 0.47 | 0.47 | 500% | 31 | TSMOM 63d · SPY above 200d SMA · vol target 20% · time stop · 3x QQQ … |
-| gen_3947 | survivor | 0.50 | 0.49 | 0.47 | 0.43 | 0.35 | 0.49 | 0.50 | 192% | 31 | TSMOM 63d · SPY 20d vol below 1y median · vol target 10% · profit-tak… |
-| gen_3144 | survivor | 0.50 | 0.47 | 0.44 | 0.36 | 0.22 | 0.50 | 0.52 | 534% | 17 | Dual momentum 126d vs IEF · VIX below VIX3M · ATR risk 2% · signal fl… |
-| gen_2790 | survivor | 0.50 | 0.49 | 0.48 | 0.46 | 0.43 | 0.49 | 0.50 | 262% | ~64 | TSMOM 126d · HYG/IEF above 50d SMA · vol target 20% · signal flip · 3… |
-| gen_2763 | survivor | 0.49 | 0.48 | 0.46 | 0.40 | 0.30 | 0.50 | 0.52 | 362% | 23 | TSMOM 126d · VIX below VIX3M · ATR risk 2% · signal flip · QQQ shares… |
-| gen_3505 | survivor | 0.49 | 0.45 | 0.40 | 0.26 | 0.03 | - | - | 792% | 9 | MACD 12/26/9 trend · VIX below VIX3M · vol target 20% · ATR trail 3x … |
-| gen_2759 | survivor | 0.49 | 0.47 | 0.46 | 0.42 | 0.34 | 0.52 | 0.53 | 248% | 28 | TSMOM 126d · no filter · ATR risk 2% · time stop · QQQ shares · weekl… |
-| gen_3390 | survivor | 0.49 | 0.46 | 0.43 | 0.33 | 0.17 | 0.49 | 0.50 | 466% | 13 | TSMOM 63d accelerating · no filter · vol target 10% · ATR trail 3x · … |
-| gen_3685 | survivor | 0.49 | 0.47 | 0.45 | 0.39 | 0.30 | 0.48 | 0.49 | 361% | 22 | Sector breadth 6 of 9 above 200d · VIX below VIX3M · ATR risk 2% · si… |
-| gen_0341 | survivor | 0.49 | 0.46 | 0.43 | 0.35 | 0.20 | 0.47 | 0.45 | 636% | 14 | SMA 20/100 cross · SPY above 200d SMA · vol target 20% · time stop · … |
-| gen_3967 | survivor | 0.49 | 0.47 | 0.45 | 0.39 | 0.29 | 0.50 | 0.50 | 539% | 21 | TSMOM 126d · no filter · vol target 20% · profit-take 15% then trail … |
-| gen_4048 | survivor | 0.49 | 0.47 | 0.45 | 0.40 | 0.32 | 0.49 | 0.49 | 280% | 24 | SMA 50/200 cross · HYG/IEF above 50d SMA · vol target 10% · profit-ta… |
-| gen_0912 | survivor | 0.49 | 0.44 | 0.40 | 0.26 | 0.05 | 0.49 | 0.49 | 820% | 9 | Dual momentum 126d vs IEF · VIX below VIX3M · ATR risk 2% · signal fl… |
-| gen_3510 | survivor | 0.48 | 0.46 | 0.44 | 0.39 | 0.28 | - | - | 241% | 20 | MACD 12/26/9 trend · no filter · vol target 10% · drawdown floor 25% … |
-| gen-decorrelated | blend | 0.69 | 0.64 | 0.60 | 0.47 | 0.25 | 0.68 | 0.69 | 544% | 32 | Survivors decorrelated |
-| gen-top-10 | blend | 0.68 | 0.65 | 0.61 | 0.52 | 0.36 | 0.66 | 0.66 | 484% | 43 | Survivors top 10, equal weight |
-| gen-top-20 | blend | 0.68 | 0.64 | 0.60 | 0.50 | 0.32 | 0.66 | 0.66 | 552% | 37 | Survivors top 20, equal weight |
-| gen-family | blend | 0.65 | 0.62 | 0.59 | 0.50 | 0.34 | 0.65 | 0.66 | 437% | 40 | Survivors family-balanced |
-| gen-top-5 | blend | 0.65 | 0.61 | 0.56 | 0.43 | 0.22 | 0.64 | 0.64 | 705% | 28 | Survivors top 5, equal weight |
-| gen-risk-off | blend | 0.18 | -0.00 | -0.19 | -0.72 | -1.46 | 0.19 | 0.18 | 2624% | below | Survivors with diversified risk-off |
-| gen-core-satellite | blend | 0.18 | 0.07 | -0.04 | -0.36 | -0.88 | 0.18 | 0.19 | 1667% | below | Generated survivors core and satellite (60/40) |
+| gen_4993 | survivor | 0.59 | 0.57 | 0.56 | 0.52 | 0.46 | 0.59 | 0.58 | 183% | ~69 | 3/10 oscillator momentum · SPY 20d vol below 1y median · vol target 1… |
+| gen_5100 | survivor | 0.59 | 0.55 | 0.52 | 0.41 | 0.24 | 0.58 | 0.59 | 567% | 26 | Kaufman AMA 10/2/30 trend · HYG/IEF above 50d SMA · ATR risk 2% · sig… |
+| gen_5211 | survivor | 0.59 | 0.57 | 0.55 | 0.50 | 0.39 | - | - | 436% | 47 | Kaufman AMA 10/2/30 trend · HYG/IEF above 50d SMA · vol target 20% · … |
+| gen_5149 | survivor | 0.58 | 0.57 | 0.55 | 0.51 | 0.44 | 0.58 | 0.57 | 318% | ~61 | Kaufman AMA 10/2/30 trend · SPY 20d vol below 1y median · vol target … |
+| gen-family | blend | 0.81 | 0.78 | 0.75 | 0.64 | 0.47 | 0.81 | 0.80 | 746% | ~60 | Survivors family-balanced |
+| gen-top-5 | blend | 0.79 | 0.76 | 0.73 | 0.62 | 0.45 | 0.78 | 0.77 | 733% | ~57 | Survivors top 5, equal weight |
+| gen-top-10 | blend | 0.78 | 0.75 | 0.72 | 0.63 | 0.47 | 0.77 | 0.77 | 635% | ~60 | Survivors top 10, equal weight |
+| gen-top-20 | blend | 0.78 | 0.75 | 0.72 | 0.63 | 0.47 | 0.77 | 0.77 | 524% | ~61 | Survivors top 20, equal weight |
+| gen-decorrelated | blend | 0.77 | 0.73 | 0.69 | 0.56 | 0.36 | 0.77 | 0.77 | 599% | 44 | Survivors decorrelated |
+| gen-core-satellite | blend | 0.22 | 0.12 | 0.02 | -0.29 | -0.77 | 0.23 | 0.23 | 1691% | below | Generated survivors core and satellite (60/40) |
+| gen-risk-off | blend | 0.19 | 0.01 | -0.16 | -0.66 | -1.37 | 0.21 | 0.19 | 2653% | below | Survivors with diversified risk-off |
 | levered-trend-rider | template | 0.36 | 0.25 | 0.14 | -0.18 | -0.66 | 0.37 | 0.35 | 8323% | below | Levered trend rider |
 | family-balanced-aggressive | template | 0.35 | 0.26 | 0.18 | -0.08 | -0.48 | 0.32 | 0.31 | 3240% | below | Family-balanced aggressive |
 | slow-levered-trend-rider | template | 0.34 | 0.31 | 0.29 | 0.20 | 0.06 | 0.36 | 0.37 | 2027% | below | Slow levered trend rider |
@@ -118,9 +118,9 @@ Group medians: Sharpe at each added cost (on time), Sharpe lost to a 1- and 2-da
 | group | rows | +0 bps | +5 bps | +10 bps | +25 bps | +50 bps | loss 1d | loss 2d | turnover / yr | break-even |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | SPY, QQQ | 2 | 0.02 | 0.02 | 0.02 | 0.02 | 0.02 | 0.00 | 0.00 | 5% | - |
-| top 5 survivors (screen) | 5 | 0.29 | 0.22 | 0.17 | 0.07 | -0.04 | -0.02 | 0.01 | 396% | 37 |
-| all survivors | 50 | 0.23 | 0.21 | 0.17 | 0.10 | -0.04 | 0.00 | 0.01 | 408% | 40 |
-| survivor blends | 7 | 0.29 | 0.24 | 0.20 | 0.07 | -0.17 | -0.02 | 0.01 | 538% | 30 |
+| top 5 survivors (screen) | 5 | 0.27 | 0.25 | 0.22 | 0.09 | -0.08 | 0.01 | 0.01 | 835% | 35 |
+| all survivors | 50 | 0.26 | 0.23 | 0.20 | 0.13 | 0.02 | 0.01 | 0.04 | 431% | 50 |
+| survivor blends | 7 | 0.31 | 0.27 | 0.23 | 0.13 | -0.05 | 0.01 | 0.03 | 721% | 40 |
 | allocator templates | 19 | 0.04 | -0.05 | -0.14 | -0.45 | -0.87 | 0.00 | 0.03 | 3067% | 1 |
 
 Every row (Sharpe; `Nd late` at +0 bps):
@@ -129,63 +129,63 @@ Every row (Sharpe; `Nd late` at +0 bps):
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
 | hold-qqq | reference | 0.03 | 0.03 | 0.03 | 0.03 | 0.03 | 0.02 | 0.02 | 5% | >200 | hold QQQ |
 | hold-spy | reference | 0.02 | 0.02 | 0.02 | 0.02 | 0.02 | 0.02 | 0.02 | 5% | ref | hold SPY |
-| gen_3955 | survivor | 0.32 | 0.31 | 0.30 | 0.27 | 0.22 | 0.32 | 0.26 | 223% | ~148 | TSMOM 63d · SPY 20d vol below 1y median · vol target 20% · profit-tak… |
-| gen_2700 | survivor | 0.31 | 0.29 | 0.27 | 0.21 | 0.11 | 0.29 | 0.24 | 316% | ~73 | TSMOM 63d · VIX below VIX3M · ATR risk 2% · signal flip · QQQ shares … |
-| gen_0069 | survivor | 0.31 | 0.29 | 0.27 | 0.20 | 0.09 | 0.33 | 0.29 | 271% | ~66 | TSMOM 63d · VIX below VIX3M · vol target 10% · time stop · 3x QQQ (TQ… |
-| gen_0026 | survivor | 0.31 | 0.24 | 0.17 | -0.03 | -0.36 | 0.33 | 0.25 | 863% | 21 | TSMOM 63d · VIX below VIX3M · vol target 10% · time stop · QQQ shares |
-| gen_0912 | survivor | 0.31 | 0.27 | 0.23 | 0.09 | -0.13 | 0.30 | 0.26 | 751% | 33 | Dual momentum 126d vs IEF · VIX below VIX3M · ATR risk 2% · signal fl… |
-| gen_2251 | survivor | 0.30 | 0.26 | 0.22 | 0.11 | -0.08 | 0.29 | 0.27 | 441% | 37 | TSMOM 63d · HYG/IEF above 50d SMA · vol target 10% · profit-take 15% … |
-| gen_0028 | survivor | 0.30 | 0.23 | 0.17 | -0.01 | -0.28 | 0.35 | 0.30 | 909% | 22 | TSMOM 63d · VIX below VIX3M · ATR risk 2% · signal flip · QQQ shares |
-| gen_3685 | survivor | 0.29 | 0.28 | 0.26 | 0.21 | 0.11 | 0.25 | 0.23 | 315% | ~74 | Sector breadth 6 of 9 above 200d · VIX below VIX3M · ATR risk 2% · si… |
-| gen_3144 | survivor | 0.29 | 0.27 | 0.24 | 0.15 | 0.01 | 0.30 | 0.31 | 499% | 49 | Dual momentum 126d vs IEF · VIX below VIX3M · ATR risk 2% · signal fl… |
-| gen_1814 | survivor | 0.29 | 0.26 | 0.22 | 0.12 | -0.06 | 0.25 | 0.25 | 594% | 39 | Sector breadth 6 of 9 above 200d · VIX below VIX3M · ATR risk 2% · si… |
-| gen_2240 | survivor | 0.29 | 0.22 | 0.16 | -0.03 | -0.34 | 0.34 | 0.28 | 1493% | 21 | TSMOM 63d · VIX below VIX3M · vol target 20% · profit-take 15% then t… |
-| gen_0053 | survivor | 0.28 | 0.25 | 0.22 | 0.12 | -0.05 | 0.32 | 0.25 | 425% | 40 | TSMOM 63d · VIX below VIX3M · ATR risk 2% · time stop · 2x QQQ (QLD) |
-| gen_2698 | survivor | 0.28 | 0.24 | 0.21 | 0.11 | -0.05 | 0.27 | 0.29 | 419% | 40 | TSMOM 63d · VIX below VIX3M · vol target 10% · time stop · QQQ shares… |
-| gen_2725 | survivor | 0.28 | 0.27 | 0.26 | 0.24 | 0.20 | 0.25 | 0.27 | 138% | ~169 | TSMOM 63d · VIX below VIX3M · ATR risk 2% · signal flip · 3x QQQ (TQQ… |
-| gen_2714 | survivor | 0.27 | 0.26 | 0.25 | 0.22 | 0.18 | 0.25 | 0.22 | 148% | ~132 | TSMOM 63d · VIX below VIX3M · ATR risk 2% · time stop · 2x QQQ (QLD) … |
-| gen_2699 | survivor | 0.27 | 0.24 | 0.21 | 0.12 | -0.03 | 0.28 | 0.28 | 674% | 42 | TSMOM 63d · VIX below VIX3M · vol target 20% · ATR trail 3x · QQQ sha… |
-| gen_3468 | survivor | 0.27 | 0.23 | 0.19 | 0.07 | -0.13 | 0.25 | 0.21 | 764% | 31 | MACD 12/26/9 trend · HYG/IEF above 50d SMA · vol target 20% · ATR tra… |
-| gen_0027 | survivor | 0.27 | 0.20 | 0.12 | -0.07 | -0.38 | 0.29 | 0.32 | 1572% | 18 | TSMOM 63d · VIX below VIX3M · vol target 20% · ATR trail 3x · QQQ sha… |
-| gen_0055 | survivor | 0.26 | 0.23 | 0.19 | 0.08 | -0.09 | 0.30 | 0.29 | 829% | 34 | TSMOM 63d · HYG/IEF above 50d SMA · vol target 20% · time stop · 2x Q… |
+| gen_4501 | survivor | 0.37 | 0.32 | 0.27 | 0.12 | -0.11 | 0.37 | 0.35 | 685% | 35 | Aroon(25) up over down · VIX below VIX3M · ATR risk 2% · time stop · … |
+| gen_5112 | survivor | 0.37 | 0.24 | 0.12 | -0.28 | -0.93 | 0.36 | 0.27 | 1952% | 14 | Kaufman AMA 10/2/30 trend · VIX below VIX3M · ATR risk 2% · signal fl… |
+| gen_5116 | survivor | 0.36 | 0.31 | 0.25 | 0.10 | -0.17 | 0.34 | 0.33 | 662% | 33 | Kaufman AMA 10/2/30 trend · SPY 20d vol below 1y median · vol target … |
+| gen_4846 | survivor | 0.36 | 0.34 | 0.33 | 0.28 | 0.20 | 0.34 | 0.29 | 190% | ~110 | Heikin-Ashi 3-bar trend · VIX below VIX3M · vol target 10% · profit-t… |
+| gen_5154 | survivor | 0.35 | 0.33 | 0.31 | 0.26 | 0.18 | 0.34 | 0.32 | 256% | ~96 | Kaufman AMA 10/2/30 trend · VIX below VIX3M · vol target 10% · ATR tr… |
+| gen_5155 | survivor | 0.34 | 0.31 | 0.27 | 0.16 | -0.03 | 0.34 | 0.28 | 623% | 43 | Kaufman AMA 10/2/30 trend · VIX below VIX3M · ATR risk 2% · chandelie… |
+| gen_5138 | survivor | 0.33 | 0.31 | 0.29 | 0.24 | 0.16 | 0.31 | 0.27 | 242% | ~95 | Kaufman AMA 10/2/30 trend · SPY 20d vol below 1y median · vol target … |
+| gen_4544 | survivor | 0.33 | 0.31 | 0.30 | 0.26 | 0.19 | 0.38 | 0.35 | 223% | ~111 | Aroon(25) up over down · VIX below VIX3M · ATR risk 2% · signal flip … |
+| gen_4526 | survivor | 0.32 | 0.31 | 0.29 | 0.23 | 0.14 | 0.26 | 0.23 | 455% | ~82 | Aroon(25) up over down · HYG/IEF above 50d SMA · vol target 20% · pro… |
+| gen_5113 | survivor | 0.32 | 0.27 | 0.22 | 0.06 | -0.20 | 0.33 | 0.32 | 835% | 29 | Kaufman AMA 10/2/30 trend · VIX below VIX3M · ATR risk 2% · signal fl… |
+| gen_5135 | survivor | 0.32 | 0.31 | 0.29 | 0.25 | 0.17 | 0.28 | 0.24 | 271% | ~101 | Kaufman AMA 10/2/30 trend · VIX below VIX3M · ATR risk 2% · time stop… |
+| gen_5156 | survivor | 0.31 | 0.30 | 0.29 | 0.25 | 0.18 | 0.28 | 0.28 | 204% | ~108 | Kaufman AMA 10/2/30 trend · VIX below VIX3M · ATR risk 2% · chandelie… |
+| gen_5134 | survivor | 0.31 | 0.29 | 0.27 | 0.21 | 0.11 | 0.28 | 0.24 | 265% | ~71 | Kaufman AMA 10/2/30 trend · VIX below VIX3M · vol target 10% · profit… |
+| gen_5111 | survivor | 0.31 | 0.29 | 0.25 | 0.14 | -0.04 | 0.24 | 0.25 | 502% | 42 | Kaufman AMA 10/2/30 trend · VIX below VIX3M · vol target 10% · drawdo… |
+| gen_4993 | survivor | 0.31 | 0.30 | 0.28 | 0.24 | 0.17 | 0.25 | 0.23 | 185% | ~109 | 3/10 oscillator momentum · SPY 20d vol below 1y median · vol target 1… |
+| gen_5149 | survivor | 0.31 | 0.29 | 0.27 | 0.23 | 0.15 | 0.30 | 0.23 | 310% | ~90 | Kaufman AMA 10/2/30 trend · SPY 20d vol below 1y median · vol target … |
+| gen_4947 | survivor | 0.30 | 0.27 | 0.23 | 0.13 | -0.05 | 0.27 | 0.23 | 527% | 41 | 3/10 oscillator momentum · SPY 20d vol below 1y median · ATR risk 2% … |
+| gen_5118 | survivor | 0.30 | 0.27 | 0.24 | 0.14 | -0.01 | 0.30 | 0.28 | 436% | 45 | Kaufman AMA 10/2/30 trend · SPY 20d vol below 1y median · ATR risk 2%… |
+| gen_4500 | survivor | 0.29 | 0.27 | 0.24 | 0.16 | 0.02 | 0.30 | 0.26 | 419% | ~50 | Aroon(25) up over down · VIX below VIX3M · vol target 10% · profit-ta… |
+| gen_5160 | survivor | 0.29 | 0.28 | 0.27 | 0.25 | 0.21 | 0.28 | 0.23 | 152% | ~165 | Kaufman AMA 10/2/30 trend · SPY 20d vol below 1y median · ATR risk 2%… |
+| gen_4502 | survivor | 0.29 | 0.26 | 0.24 | 0.16 | 0.03 | 0.28 | 0.28 | 425% | ~52 | Aroon(25) up over down · VIX below VIX3M · ATR risk 2% · time stop · … |
+| gen_4982 | survivor | 0.28 | 0.26 | 0.24 | 0.19 | 0.10 | 0.27 | 0.28 | 284% | ~71 | 3/10 oscillator momentum · HYG/IEF above 50d SMA · vol target 10% · p… |
+| gen_4956 | survivor | 0.27 | 0.22 | 0.17 | 0.02 | -0.23 | 0.26 | 0.24 | 1185% | 25 | 3/10 oscillator momentum · VIX below VIX3M · equal weight · time stop… |
+| gen_5157 | survivor | 0.27 | 0.25 | 0.23 | 0.17 | 0.07 | 0.26 | 0.28 | 473% | ~62 | Kaufman AMA 10/2/30 trend · HYG/IEF above 50d SMA · vol target 20% · … |
+| gen_4847 | survivor | 0.26 | 0.25 | 0.24 | 0.21 | 0.16 | 0.27 | 0.19 | 203% | ~117 | Heikin-Ashi 3-bar trend · VIX below VIX3M · ATR risk 2% · time stop /… |
+| gen_5108 | survivor | 0.26 | 0.22 | 0.18 | 0.06 | -0.13 | 0.25 | 0.18 | 685% | 30 | Kaufman AMA 10/2/30 trend · no filter · ATR risk 2% · chandelier 3x A… |
+| gen_5115 | survivor | 0.26 | 0.23 | 0.19 | 0.09 | -0.08 | 0.31 | 0.27 | 927% | 35 | Kaufman AMA 10/2/30 trend · HYG/IEF above 50d SMA · vol target 20% · … |
+| gen_5114 | survivor | 0.26 | 0.22 | 0.19 | 0.08 | -0.11 | 0.23 | 0.21 | 952% | 33 | Kaufman AMA 10/2/30 trend · HYG/IEF above 50d SMA · equal weight · ch… |
+| gen_4957 | survivor | 0.25 | 0.22 | 0.19 | 0.08 | -0.09 | 0.21 | 0.24 | 1039% | 34 | 3/10 oscillator momentum · VIX below VIX3M · vol target 20% · profit-… |
 | gen_3469 | survivor | 0.25 | 0.22 | 0.19 | 0.11 | -0.03 | 0.27 | 0.30 | 396% | 40 | MACD 12/26/9 trend · SPY 20d vol below 1y median · vol target 10% · p… |
-| gen_3392 | survivor | 0.25 | 0.22 | 0.19 | 0.11 | -0.02 | 0.23 | 0.26 | 318% | 43 | TSMOM 63d accelerating · VIX below VIX3M · vol target 10% · drawdown … |
-| gen_3487 | survivor | 0.25 | 0.23 | 0.22 | 0.18 | 0.10 | 0.18 | 0.18 | 296% | ~79 | MACD 12/26/9 trend · HYG/IEF above 50d SMA · vol target 20% · profit-… |
-| gen_2763 | survivor | 0.25 | 0.23 | 0.21 | 0.14 | 0.04 | 0.22 | 0.20 | 323% | ~56 | TSMOM 126d · VIX below VIX3M · ATR risk 2% · signal flip · QQQ shares… |
-| gen_3488 | survivor | 0.24 | 0.23 | 0.22 | 0.19 | 0.15 | 0.23 | 0.24 | 111% | ~135 | MACD 12/26/9 trend · SPY 20d vol below 1y median · vol target 10% · d… |
-| gen_0029 | survivor | 0.23 | 0.18 | 0.12 | -0.07 | -0.37 | 0.27 | 0.27 | 1403% | 18 | TSMOM 63d · HYG/IEF above 50d SMA · equal weight · time stop · QQQ sh… |
-| gen_2255 | survivor | 0.23 | 0.20 | 0.18 | 0.10 | -0.04 | 0.18 | 0.22 | 336% | 39 | TSMOM 63d · VIX below VIX3M · vol target 10% · profit-take 15% then t… |
-| gen_3947 | survivor | 0.23 | 0.22 | 0.20 | 0.16 | 0.10 | 0.24 | 0.22 | 172% | ~78 | TSMOM 63d · SPY 20d vol below 1y median · vol target 10% · profit-tak… |
-| gen_3485 | survivor | 0.23 | 0.22 | 0.21 | 0.18 | 0.12 | 0.23 | 0.19 | 274% | ~98 | MACD 12/26/9 trend · SPY 20d vol below 1y median · vol target 20% · p… |
-| gen_3512 | survivor | 0.21 | 0.19 | 0.17 | 0.11 | 0.01 | - | - | 250% | 47 | MACD 12/26/9 trend · VIX below VIX3M · ATR risk 2% · time stop · 2x Q… |
-| gen_2778 | survivor | 0.21 | 0.20 | 0.20 | 0.17 | 0.13 | 0.21 | 0.18 | 128% | ~111 | TSMOM 126d · VIX below VIX3M · vol target 10% · signal flip · 2x QQQ … |
-| gen_2250 | survivor | 0.21 | 0.17 | 0.14 | 0.05 | -0.12 | 0.21 | 0.21 | 886% | 29 | TSMOM 63d · no filter · vol target 20% · profit-take 15% then trail /… |
-| gen_3393 | survivor | 0.20 | 0.18 | 0.15 | 0.07 | -0.07 | 0.16 | 0.15 | 388% | 34 | TSMOM 63d accelerating · VIX below VIX3M · ATR risk 2% · signal flip … |
-| gen_4048 | survivor | 0.20 | 0.19 | 0.17 | 0.12 | 0.03 | 0.19 | 0.18 | 232% | ~54 | SMA 50/200 cross · HYG/IEF above 50d SMA · vol target 10% · profit-ta… |
-| gen_2790 | survivor | 0.20 | 0.19 | 0.19 | 0.17 | 0.13 | 0.20 | 0.16 | 217% | ~138 | TSMOM 126d · HYG/IEF above 50d SMA · vol target 20% · signal flip · 3… |
-| gen_3949 | survivor | 0.19 | 0.18 | 0.16 | 0.11 | 0.03 | 0.19 | 0.16 | 470% | ~52 | TSMOM 63d · no filter · vol target 20% · profit-take 15% then trail /… |
-| gen_3505 | survivor | 0.18 | 0.14 | 0.10 | -0.04 | -0.27 | - | - | 783% | 18 | MACD 12/26/9 trend · VIX below VIX3M · vol target 20% · ATR trail 3x … |
-| gen_3390 | survivor | 0.18 | 0.15 | 0.11 | 0.01 | -0.14 | 0.18 | 0.19 | 431% | 24 | TSMOM 63d accelerating · no filter · vol target 10% · ATR trail 3x · … |
-| gen_3404 | survivor | 0.18 | 0.16 | 0.15 | 0.11 | 0.04 | 0.16 | 0.15 | 189% | ~59 | TSMOM 63d accelerating · VIX below VIX3M · vol target 10% · profit-ta… |
-| gen_3513 | survivor | 0.17 | 0.17 | 0.12 | 0.09 | -0.04 | - | - | 387% | 39 | MACD 12/26/9 trend · HYG/IEF above 50d SMA · vol target 20% · drawdow… |
+| gen_4990 | survivor | 0.25 | 0.24 | 0.23 | 0.19 | 0.13 | 0.22 | 0.21 | 223% | ~98 | 3/10 oscillator momentum · VIX below VIX3M · ATR risk 2% · time stop … |
+| gen_4816 | survivor | 0.25 | 0.23 | 0.21 | 0.14 | 0.03 | 0.21 | 0.17 | 668% | ~53 | Heikin-Ashi 3-bar trend · VIX below VIX3M · vol target 20% · profit-t… |
+| gen_5137 | survivor | 0.23 | 0.22 | 0.20 | 0.15 | 0.08 | 0.23 | 0.22 | 381% | ~71 | Kaufman AMA 10/2/30 trend · HYG/IEF above 50d SMA · vol target 20% · … |
+| gen_4973 | survivor | 0.23 | 0.21 | 0.18 | 0.11 | -0.01 | 0.22 | 0.18 | 688% | 44 | 3/10 oscillator momentum · HYG/IEF above 50d SMA · vol target 20% · A… |
+| gen_4679 | survivor | 0.22 | 0.21 | 0.19 | 0.15 | 0.08 | 0.19 | 0.17 | 359% | ~72 | Ichimoku 9/26/52 above cloud · VIX below VIX3M · vol target 20% · pro… |
+| gen_5211 | survivor | 0.22 | 0.20 | 0.18 | 0.14 | 0.05 | - | - | 392% | ~60 | Kaufman AMA 10/2/30 trend · HYG/IEF above 50d SMA · vol target 20% · … |
+| gen_5097 | survivor | 0.22 | 0.18 | 0.15 | 0.04 | -0.13 | 0.20 | 0.18 | 927% | 28 | Kaufman AMA 10/2/30 trend · VIX below VIX3M · vol target 20% · profit… |
+| gen_4970 | survivor | 0.21 | 0.19 | 0.17 | 0.12 | 0.04 | 0.16 | 0.16 | 287% | ~57 | 3/10 oscillator momentum · VIX below VIX3M · vol target 10% · drawdow… |
+| gen_5106 | survivor | 0.21 | 0.17 | 0.12 | 0.00 | -0.19 | 0.19 | 0.18 | 598% | 23 | Kaufman AMA 10/2/30 trend · no filter · vol target 10% · ATR trail 3x… |
+| gen_5100 | survivor | 0.20 | 0.16 | 0.12 | 0.02 | -0.16 | 0.15 | 0.13 | 546% | 24 | Kaufman AMA 10/2/30 trend · HYG/IEF above 50d SMA · ATR risk 2% · sig… |
+| gen_4207 | survivor | 0.19 | 0.18 | 0.16 | 0.11 | 0.03 | 0.14 | 0.12 | 209% | ~53 | Bollinger 20/2 breakout · HYG/IEF above 50d SMA · vol target 10% · pr… |
+| gen_4943 | survivor | 0.19 | 0.16 | 0.13 | 0.03 | -0.13 | 0.18 | 0.20 | 1032% | 27 | 3/10 oscillator momentum · HYG/IEF above 50d SMA · equal weight · tim… |
+| gen_5210 | survivor | 0.19 | 0.17 | 0.15 | 0.10 | 0.02 | - | - | 272% | 50 | Kaufman AMA 10/2/30 trend · VIX below VIX3M · ATR risk 2% · time stop… |
+| gen_5125 | survivor | 0.19 | 0.17 | 0.15 | 0.10 | 0.02 | 0.20 | 0.22 | 266% | 49 | Kaufman AMA 10/2/30 trend · HYG/IEF above 50d SMA · vol target 10% · … |
+| gen_4534 | survivor | 0.18 | 0.17 | 0.16 | 0.12 | 0.07 | 0.14 | 0.20 | 312% | ~71 | Aroon(25) up over down · VIX below VIX3M · vol target 20% · profit-ta… |
+| gen_5171 | survivor | 0.18 | 0.14 | 0.10 | -0.02 | -0.22 | - | - | 547% | 20 | Kaufman AMA 10/2/30 trend · HYG/IEF above 50d SMA · ATR risk 2% · sig… |
 | gen_3969 | survivor | 0.17 | 0.15 | 0.13 | 0.07 | -0.04 | 0.18 | 0.14 | 313% | 37 | TSMOM 126d · HYG/IEF above 50d SMA · vol target 10% · profit-take 15%… |
-| gen_0341 | survivor | 0.16 | 0.13 | 0.11 | 0.02 | -0.12 | 0.16 | 0.16 | 590% | 25 | SMA 20/100 cross · SPY above 200d SMA · vol target 20% · time stop · … |
-| gen_1812 | survivor | 0.16 | 0.13 | 0.09 | -0.01 | -0.18 | 0.15 | 0.13 | 901% | 20 | Sector breadth 6 of 9 above 200d · SPY above 200d SMA · vol target 20… |
-| gen_3460 | survivor | 0.16 | 0.13 | 0.10 | 0.02 | -0.12 | 0.15 | 0.15 | 804% | 25 | MACD 12/26/9 trend · VIX below VIX3M · equal weight · time stop · SPY… |
-| gen_3478 | survivor | 0.16 | 0.14 | 0.13 | 0.08 | 0.01 | 0.17 | 0.18 | 250% | 47 | MACD 12/26/9 trend · no filter · ATR risk 2% · signal flip · 2x QQQ (… |
-| gen_0023 | survivor | 0.15 | 0.10 | 0.04 | -0.11 | -0.36 | 0.17 | 0.16 | 1130% | 12 | TSMOM 63d · SPY above 200d SMA · vol target 20% · time stop · QQQ sha… |
-| gen_0067 | survivor | 0.15 | 0.13 | 0.12 | 0.07 | -0.01 | 0.14 | 0.19 | 462% | 40 | TSMOM 63d · SPY above 200d SMA · vol target 20% · time stop · 3x QQQ … |
-| gen_3967 | survivor | 0.13 | 0.11 | 0.09 | 0.03 | -0.07 | 0.13 | 0.13 | 522% | 28 | TSMOM 126d · no filter · vol target 20% · profit-take 15% then trail … |
-| gen_2759 | survivor | 0.10 | 0.08 | 0.06 | 0.01 | -0.07 | 0.12 | 0.10 | 220% | 23 | TSMOM 126d · no filter · ATR risk 2% · time stop · QQQ shares · weekl… |
-| gen_3506 | survivor | 0.04 | 0.00 | -0.04 | -0.16 | -0.39 | - | - | 467% | 3 | MACD 12/26/9 trend · HYG/IEF above 50d SMA · vol target 10% · profit-… |
-| gen_3510 | survivor | 0.04 | 0.03 | 0.01 | -0.04 | -0.12 | - | - | 214% | 7 | MACD 12/26/9 trend · no filter · vol target 10% · drawdown floor 25% … |
-| gen-top-5 | blend | 0.30 | 0.26 | 0.21 | 0.07 | -0.17 | 0.32 | 0.29 | 693% | 30 | Survivors top 5, equal weight |
-| gen-top-10 | blend | 0.30 | 0.26 | 0.23 | 0.13 | -0.03 | 0.29 | 0.29 | 472% | 43 | Survivors top 10, equal weight |
-| gen-family | blend | 0.29 | 0.26 | 0.23 | 0.13 | -0.02 | 0.31 | 0.31 | 414% | 44 | Survivors family-balanced |
-| gen-decorrelated | blend | 0.29 | 0.24 | 0.19 | 0.06 | -0.17 | 0.31 | 0.30 | 513% | 29 | Survivors decorrelated |
-| gen-top-20 | blend | 0.28 | 0.24 | 0.20 | 0.10 | -0.09 | 0.30 | 0.29 | 538% | 35 | Survivors top 20, equal weight |
-| gen-risk-off | blend | 0.13 | -0.07 | -0.29 | -0.91 | -1.75 | 0.17 | 0.08 | 2897% | 3 | Survivors with diversified risk-off |
-| gen-core-satellite | blend | 0.02 | -0.10 | -0.21 | -0.54 | -1.07 | 0.01 | -0.01 | 1619% | below | Generated survivors core and satellite (60/40) |
+| gen_4178 | survivor | 0.15 | 0.12 | 0.09 | 0.01 | -0.14 | 0.11 | 0.12 | 684% | 23 | Bollinger 20/2 breakout · VIX below VIX3M · vol target 20% · profit-t… |
+| gen_5197 | survivor | 0.06 | 0.02 | -0.03 | -0.15 | -0.37 | - | - | 529% | 5 | Kaufman AMA 10/2/30 trend · HYG/IEF above 50d SMA · vol target 10% · … |
+| gen_4249 | survivor | 0.04 | 0.00 | -0.03 | -0.14 | -0.33 | - | - | 685% | 2 | Bollinger 20/2 breakout · VIX below VIX3M · vol target 20% · profit-t… |
+| gen-top-10 | blend | 0.34 | 0.30 | 0.27 | 0.17 | -0.01 | 0.30 | 0.30 | 623% | 46 | Survivors top 10, equal weight |
+| gen-top-5 | blend | 0.32 | 0.29 | 0.25 | 0.15 | -0.02 | 0.33 | 0.31 | 721% | 44 | Survivors top 5, equal weight |
+| gen-top-20 | blend | 0.32 | 0.28 | 0.25 | 0.16 | 0.01 | 0.29 | 0.29 | 512% | 48 | Survivors top 20, equal weight |
+| gen-family | blend | 0.31 | 0.27 | 0.23 | 0.13 | -0.05 | 0.27 | 0.28 | 747% | 40 | Survivors family-balanced |
+| gen-decorrelated | blend | 0.28 | 0.24 | 0.20 | 0.08 | -0.12 | 0.27 | 0.26 | 595% | 33 | Survivors decorrelated |
+| gen-risk-off | blend | 0.11 | -0.09 | -0.31 | -0.85 | -1.66 | 0.15 | 0.06 | 2938% | 2 | Survivors with diversified risk-off |
+| gen-core-satellite | blend | 0.04 | -0.05 | -0.16 | -0.47 | -0.98 | 0.04 | 0.03 | 1644% | 1 | Generated survivors core and satellite (60/40) |
 | guarded-core-and-satellite-60-40 | template | 0.12 | 0.02 | -0.07 | -0.38 | -0.87 | 0.13 | 0.06 | 3415% | 5 | Guarded core and satellite (60/40) |
 | levered-trend-rider | template | 0.11 | -0.00 | -0.12 | -0.47 | -0.88 | 0.18 | 0.07 | 8157% | 4 | Levered trend rider |
 | slow-levered-trend-rider | template | 0.11 | 0.08 | 0.06 | -0.02 | -0.16 | 0.11 | 0.11 | 2013% | 17 | Slow levered trend rider |
@@ -212,13 +212,13 @@ Turnover per year of each row with an allocator, split by where it comes from: `
 
 | row | total | own | trend | vix | signals | rebalance | guard | own share |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| gen-decorrelated | 544% | 531% | 0% | 0% | 0% | 13% | 0% | 98% |
-| gen-top-10 | 484% | 472% | 0% | 0% | 0% | 12% | 0% | 98% |
-| gen-top-20 | 552% | 541% | 0% | 0% | 0% | 12% | 0% | 98% |
-| gen-family | 437% | 426% | 0% | 0% | 0% | 11% | 0% | 98% |
-| gen-top-5 | 705% | 695% | 0% | 0% | 0% | 10% | 0% | 99% |
-| gen-risk-off | 2624% | 638% | 1459% | 442% | 0% | 83% | 0% | 24% |
-| gen-core-satellite | 1667% | 880% | 769% | 0% | 0% | 18% | 0% | 53% |
+| gen-family | 746% | 729% | 0% | 0% | 0% | 16% | 0% | 98% |
+| gen-top-5 | 733% | 720% | 0% | 0% | 0% | 14% | 0% | 98% |
+| gen-top-10 | 635% | 621% | 0% | 0% | 0% | 15% | 0% | 98% |
+| gen-top-20 | 524% | 509% | 0% | 0% | 0% | 14% | 0% | 97% |
+| gen-decorrelated | 599% | 584% | 0% | 0% | 0% | 15% | 0% | 97% |
+| gen-core-satellite | 1691% | 904% | 768% | 0% | 0% | 19% | 0% | 53% |
+| gen-risk-off | 2653% | 668% | 1459% | 442% | 0% | 84% | 0% | 25% |
 | levered-trend-rider | 8323% | 6435% | 1454% | 434% | 0% | 0% | 0% | 77% |
 | family-balanced-aggressive | 3240% | 1295% | 1919% | 0% | 0% | 25% | 0% | 40% |
 | slow-levered-trend-rider | 2027% | 1145% | 672% | 209% | 0% | 0% | 0% | 56% |
@@ -241,6 +241,6 @@ Turnover per year of each row with an allocator, split by where it comes from: `
 
 ## Findings (SYNTHETIC)
 
-- **screen** (hold SPY 0.41): top-5 survivors (picked on the screen) median Sharpe 0.59 at +0, 0.55 at +10, 0.49 at +25 bps, 0.59 one day late; best blend gen-decorrelated 0.69 / 0.60 / 0.47 / 0.68; best template levered-trend-rider 0.36 / 0.14 / -0.18 / 0.37. Above SPY: survivors 50 of 50 at +0, 48 at +10, 24 at +25; templates 0 of 19 at +0, 0 at +10.
-- **chained** (hold SPY 0.02): top-5 survivors (picked on the screen) median Sharpe 0.29 at +0, 0.17 at +10, 0.07 at +25 bps, 0.29 one day late; best blend gen-decorrelated 0.29 / 0.19 / 0.06 / 0.31; best template levered-trend-rider 0.11 / -0.12 / -0.47 / 0.18. Above SPY: survivors 50 of 50 at +0, 48 at +10, 36 at +25; templates 11 of 19 at +0, 1 at +10.
-- Break-even on the screen (added bps per side where Sharpe meets hold SPY's): survivors median 24 (range 9 to ~113). Turnover medians: survivors 436%, blends 552%, templates 3082% a year. Cost drag is about turnover x total bps per side.
+- **screen** (hold SPY 0.41): top-5 survivors (picked on the screen) median Sharpe 0.72 at +0, 0.68 at +10, 0.58 at +25 bps, 0.71 one day late; best blend gen-family 0.81 / 0.75 / 0.64 / 0.81; best template levered-trend-rider 0.36 / 0.14 / -0.18 / 0.37. Above SPY: survivors 50 of 50 at +0, 49 at +10, 44 at +25; templates 0 of 19 at +0, 0 at +10.
+- **chained** (hold SPY 0.02): top-5 survivors (picked on the screen) median Sharpe 0.27 at +0, 0.22 at +10, 0.09 at +25 bps, 0.28 one day late; best blend gen-family 0.31 / 0.23 / 0.13 / 0.27; best template levered-trend-rider 0.11 / -0.12 / -0.47 / 0.18. Above SPY: survivors 50 of 50 at +0, 48 at +10, 43 at +25; templates 11 of 19 at +0, 1 at +10.
+- Break-even on the screen (added bps per side where Sharpe meets hold SPY's): survivors median 48 (range 8 to ~151). Turnover medians: survivors 450%, blends 733%, templates 3082% a year. Cost drag is about turnover x total bps per side.
