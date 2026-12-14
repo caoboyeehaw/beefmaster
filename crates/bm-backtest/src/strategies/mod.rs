@@ -3,6 +3,7 @@
 mod aggressive;
 mod diversifiers;
 mod equity;
+pub(crate) mod guard;
 mod options;
 mod riskmanaged;
 mod rotation;

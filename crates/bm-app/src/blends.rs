@@ -641,9 +641,22 @@ impl AppService {
 
     /// Search allocating blends over catalog strategies (see `bm_blend::search`). Only the
     /// regime symbol must have history; strategies whose data is missing are skipped.
+    /// With `max_stress_dd`, the top candidates are crash-tested on synthetic scenarios and
+    /// those deeper than it dropped (`blend_stress::filter_search`).
     pub fn blend_search(&self, mut spec: SearchSpec) -> Result<SearchResult, String> {
+        if let Some(x) = spec.max_stress_dd {
+            crate::blend_stress::check_max_dd(x)?;
+        }
         let data = self.search_data(&mut spec)?;
-        let res = bm_blend::search::run(&spec, &data)?;
+        let mut res = bm_blend::search::run(&spec, &data)?;
+        if let Some(x) = spec.max_stress_dd {
+            crate::blend_stress::filter_search(
+                &mut res,
+                x,
+                crate::blend_stress::FILTER_TOP,
+                crate::blend_stress::FILTER_SEEDS,
+            );
+        }
         self.record_search(&spec.request, &res, data);
         Ok(res)
     }

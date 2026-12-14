@@ -7,6 +7,7 @@
 
 pub mod about;
 pub mod blend_history;
+pub mod blend_stress;
 pub mod blend_track;
 pub mod blend_wf;
 mod blends;
@@ -394,6 +395,13 @@ impl AppService {
                 to_value(self.blend_history(id.as_deref().filter(|s| !s.is_empty())))
             }
             "blend_run" => to_value(self.blend_run(&arg::<String>(a, "id")?)?),
+            "blend_stress" => {
+                let seeds: Option<u32> = opt_arg(a, "seeds")?;
+                to_value(self.blend_stress(&arg::<String>(a, "id")?, seeds)?)
+            }
+            "blend_stress_report" => {
+                to_value(self.blend_stress_report(&arg::<String>(a, "run_id")?)?)
+            }
             "delete_blend_run" => self.delete_blend_run(&arg::<String>(a, "id")?),
             "delete_blend_history" => self.delete_blend_history(&arg::<String>(a, "blend_id")?),
             "blend_tracks" | "blend_track" | "set_blend_track" | "run_blend_tracks" => {

@@ -149,6 +149,8 @@ export function BlendTab() {
   const [srCaps, setSrCaps] = createSignal(false);
   const [srDefensive, setSrDefensive] = createSignal(1);
   const [srCore, setSrCore] = createSignal(false);
+  /** Crash filter: drop top candidates whose worst synthetic scenario's median drawdown is deeper (percent; 0 = off). */
+  const [srStressDd, setSrStressDd] = createSignal(0);
   const [srBusy, setSrBusy] = createSignal(false);
   const [srError, setSrError] = createSignal("");
   const [found, setFound] = createSignal<SearchResult | null>(null);
@@ -217,6 +219,7 @@ export function BlendTab() {
     ...(srCaps() ? { caps: { max_per_symbol: 0.25, max_per_sector: 0.4 } } : {}),
     max_defensive: srDefensive(),
     ...(srCore() ? { core_shares: [0.5, 0.6, 0.7] } : {}),
+    ...(srStressDd() > 0 ? { max_stress_dd: srStressDd() / 100 } : {}),
   });
   const search = async () => {
     setSrBusy(true); setSrError("");
@@ -483,6 +486,7 @@ export function BlendTab() {
               <For each={[[1, "1 diversifier"], [2, "up to 2"], [3, "up to 3"]] as const}>{([v, l]) => <option value={v} selected={v === srDefensive()}>{l}</option>}</For>
             </select></label>
             <label class="bl-check" title="Also try core plus satellite: 50%, 60% or 70% in a diversifying core (up to eight defensive strategies, equal money per family) held in every state, the rest in the risk-on strategies; risk off moves the rest to cash or into the core; traded back monthly (adds up to six blends per strategy set and rule)"><span><input type="checkbox" checked={srCore()} data-testid="search-core" onChange={(e) => setSrCore(e.currentTarget.checked)} /> try core and satellite</span></label>
+            <label title="Crash filter: run the top 20 candidates through six synthetic stress scenarios (generated prices, not market data; 3 seeds each) and drop those whose worst scenario's median max drawdown is deeper than this. Empty or 0 = off. Plain search only">Crash filter max DD % <input type="number" min={0} max={100} step={5} value={srStressDd() || ""} placeholder="off" data-testid="search-stress-dd" onInput={(e) => { const v = Number(e.currentTarget.value); if (Number.isFinite(v) && v >= 0 && v <= 100) setSrStressDd(v); }} /></label>
             <label class="bl-check" title="Re-pick the blend on rolling training windows and stitch the test windows into one out-of-sample curve"><span><input type="checkbox" checked={srWf()} data-testid="search-wf" onChange={(e) => setSrWf(e.currentTarget.checked)} /> walk-forward</span></label>
             <Show when={!srWf()}>
               <button class="btn primary" data-testid="search-run" disabled={srBusy()} onClick={() => void search()}>{srBusy() ? "Searching… (every strategy runs; can take a minute)" : "Run search"}</button>

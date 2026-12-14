@@ -1,6 +1,7 @@
 //! Options strategies on SPY (or any single symbol). Legs are priced with
 //! `bm-options` from a vol model, so results carry `synthetic_option_prices`.
 
+use super::guard::{guarded, with_guard, IndexSyms};
 use super::spreads::vol_rank;
 use super::{make_info, options_info, p, with_aux, Def, Meta};
 use crate::engine::{BarContext, LegSpec, OpenCombo, Params, Sizing, Strategy};
@@ -28,7 +29,10 @@ pub(crate) fn defs() -> Vec<Def> {
         def!(straddle_info, Straddle),
         def!(wheel_info, Wheel),
         def!(vrp_put_info, VrpPut),
-        def!(iv_rank_cc_info, IvRankCoveredCall),
+        Def {
+            info: iv_rank_cc_info,
+            build: |p| guarded(IvRankCoveredCall::new(p.clone()), &p, IndexSyms::All),
+        },
         def!(momentum_overwrite_info, MomentumOverwrite),
         def!(call_overlay_info, CallOverlay),
     ]
@@ -625,7 +629,7 @@ impl Strategy for VrpPut {
 // ------------------------------------------------------------------ S76
 
 fn iv_rank_cc_info() -> StrategyInfo {
-    make_info(
+    with_guard(make_info(
         Meta {
             id: "iv_rank_covered_call",
             name: "Covered call on a leveraged ETF, delta set by IV rank",
@@ -641,7 +645,7 @@ fn iv_rank_cc_info() -> StrategyInfo {
         ],
         &["TQQQ"],
         (1, 1),
-    )
+    ))
 }
 
 struct IvRankCoveredCall(Params);

@@ -19,8 +19,10 @@
 //! shape). Correlations come only from shared factors, and rise in crashes because factor vol
 //! rises faster than idiosyncratic vol. Leveraged funds are built from their index's daily
 //! simple return times 2 or 3, less a 0.95% fee and the borrowing cost at the bill rate.
-//! `^VIX` is 1.1 x the EWMA vol of the synthetic SPY plus 2.5 points; `^VIX3M` sits above it
-//! in calm markets and below it in a panic.
+//! `^VIX` is 1.1 x the EWMA vol of the synthetic SPY plus 2.5 points; `^VIX3M` follows a slower
+//! average of the same shocks with a noisy term premium of its own (see `vix_curve`), so it
+//! sits above the VIX in calm markets, below it when vol jumps, and the crossing is not a fixed
+//! VIX level.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -436,11 +438,14 @@ const fn bond(sym: &'static str, dur: f64, bill_dur: f64, credit: f64, carry: Ca
 
 /// Every unlevered series the catalog's default symbols need. Unknown symbols fall back to a
 /// generic high-beta stock (`fallback`).
-const PROFILES: [Profile; 49] = [
+const PROFILES: [Profile; 50] = [
     eq("SPY", 1.0, 0.2, 0.0, 0.0, 0.0, 0.01),
     eq("VTI", 1.02, 0.2, 0.0, 0.0, 0.2, 0.02),
     eq("QQQ", 1.0, 0.6, 0.0, 0.0, 0.0, 0.03),
     eq("DIA", 0.95, 0.1, 0.0, 0.0, 0.0, 0.03),
+    // Equal-weight S&P 500: less tech, more credit and small-cap risk (the blends' breadth
+    // signal, RSP / SPY, reads it).
+    eq("RSP", 1.05, -0.05, 0.0, 0.0, 0.5, 0.03),
     eq("XLK", 1.0, 0.8, 0.0, 0.0, 0.0, 0.04),
     eq("SOXX", 1.2, 1.5, 0.0, 0.0, 0.0, 0.08),
     eq("IWM", 1.2, 0.0, 0.0, 0.0, 1.0, 0.08),
@@ -612,6 +617,38 @@ pub fn lever(base: &[Bar], irx: &[f64], k: f64) -> Vec<Bar> {
     out
 }
 
+/// Long-run vol the 3-month VIX reverts to, annualised.
+const VIX3M_LONG_RUN: f64 = 0.18;
+/// Average term premium of ^VIX3M over the vol it expects, in VIX points.
+const VIX3M_PREMIUM: f64 = 1.8;
+
+/// `^VIX` and `^VIX3M` from the synthetic SPY. `^VIX` is 1.1 x the EWMA (lambda 0.94) vol of
+/// SPY + 2.5, clamped to 9..85. `^VIX3M` prices the variance expected over three months: 35% the
+/// same fast EWMA, 45% a slow EWMA (lambda 0.985, half-life about 46 bars) of the same SPY
+/// shocks and 20% a long-run 18%, plus the same 2.5 points and a term premium of its own that
+/// mean-reverts (AR(1), 0.97 a bar, 0.25-point daily shocks around 1.8 points). So the curve
+/// inverts when vol jumps faster than the slow average can follow (the start of a crash), is
+/// back in contango while the VIX is still high once the slow average has caught up, and the
+/// level at which it inverts moves from seed to seed and day to day.
+fn vix_curve(spy: &[Bar], rng: &mut Rng) -> (Vec<f64>, Vec<f64>) {
+    let mut fast = 0.14f64.powi(2) / 252.0;
+    let mut slow = fast;
+    let mut prem = VIX3M_PREMIUM;
+    let (mut vix, mut vix3m) = (Vec::with_capacity(spy.len()), Vec::with_capacity(spy.len()));
+    for i in 0..spy.len() {
+        if i > 0 {
+            let r = (spy[i].close / spy[i - 1].close).ln();
+            fast = 0.94 * fast + 0.06 * r * r;
+            slow = 0.985 * slow + 0.015 * r * r;
+        }
+        prem = VIX3M_PREMIUM + 0.97 * (prem - VIX3M_PREMIUM) + 0.25 * rng.normal();
+        let three = 252.0 * (0.35 * fast + 0.45 * slow) + 0.2 * VIX3M_LONG_RUN.powi(2);
+        vix.push((110.0 * (252.0 * fast).sqrt() + 2.5).clamp(9.0, 85.0));
+        vix3m.push((110.0 * three.sqrt() + 2.5 + prem).clamp(10.0, 75.0));
+    }
+    (vix, vix3m)
+}
+
 /// Generate one scenario for one seed: the warm-up, then the scenario's phases, for every
 /// profile, every leveraged fund, the four index series and any `extra` symbols.
 pub fn generate(sc: &Scenario, seed: u64, extra: &[String]) -> World {
@@ -723,18 +760,7 @@ pub fn generate(sc: &Scenario, seed: u64, extra: &[String]) -> World {
         bars.insert(sym.to_string(), b);
     }
 
-    // ^VIX: 1.1 x EWMA (lambda 0.94) vol of SPY + 2.5, clamped to 9..85; ^VIX3M mean-reverts.
-    let spy = &bars["SPY"];
-    let mut var = 0.14f64.powi(2) / 252.0;
-    let mut vix = Vec::with_capacity(n);
-    for i in 0..n {
-        if i > 0 {
-            let r = (spy[i].close / spy[i - 1].close).ln();
-            var = 0.94 * var + 0.06 * r * r;
-        }
-        vix.push((110.0 * (252.0 * var).sqrt() + 2.5).clamp(9.0, 85.0));
-    }
-    let vix3m: Vec<f64> = vix.iter().map(|v| 0.7 * v + 0.3 * 20.0 + 1.5).collect();
+    let (vix, vix3m) = vix_curve(&bars["SPY"], &mut stream(seed, sc.id, "^VIX3M"));
     bars.insert("^VIX".into(), flat_bars(&t, &vix));
     bars.insert("^VIX3M".into(), flat_bars(&t, &vix3m));
     bars.insert("^TNX".into(), flat_bars(&t, &tnx));
@@ -854,7 +880,11 @@ pub fn analyse(eq: &[f64], exposure: f64, w: &World, crash: Option<(&str, Crash)
 }
 
 /// A backtest's equity mapped onto the world calendar (NaN where it has no bar).
-fn on_calendar(res: &BacktestResult, w: &World, index: &HashMap<i64, usize>) -> Vec<f64> {
+pub(crate) fn on_calendar(
+    res: &BacktestResult,
+    w: &World,
+    index: &HashMap<i64, usize>,
+) -> Vec<f64> {
     let mut eq = vec![f64::NAN; w.t.len()];
     for (t, e) in res.t.iter().zip(&res.equity) {
         if let Some(&i) = index.get(t) {
@@ -915,12 +945,18 @@ struct Opts {
     threads: usize,
     only: Option<Vec<String>>,
     scenarios: Option<Vec<String>>,
+    /// The zoo's output folder (`blends/*.json`, `leaderboard.csv`) for the blend section.
+    zoo: PathBuf,
+    blends: bool,
 }
 
 const USAGE: &str = "usage: bm-lab stress [--out docs/lab/stress] [--seeds 10] [--seed 1] \
-[--threads N] [--strategies a,b] [--scenarios steady_bull,slow_crash_2008,...]
+[--threads N] [--strategies a,b] [--scenarios steady_bull,slow_crash_2008,...] \
+[--zoo docs/lab/zoo] [--no-blends]
 Runs every no-put catalog strategy (default parameters) through six SYNTHETIC crash scenarios
-(generated prices, not market data) and writes stress.md and stress.csv.";
+(generated prices, not market data) and writes stress.md and stress.csv; then the app's
+allocator templates, the zoo's exported blends and family-balanced sets from the zoo
+leaderboard (stress_blends.csv and a Blends section at the top of stress.md).";
 
 fn parse(args: &[String]) -> Result<Opts, String> {
     let mut o = Opts {
@@ -930,6 +966,8 @@ fn parse(args: &[String]) -> Result<Opts, String> {
         threads: std::thread::available_parallelism().map_or(4, |n| n.get()),
         only: None,
         scenarios: None,
+        zoo: PathBuf::from("docs/lab/zoo"),
+        blends: true,
     };
     let list = |v: &str| v.split(',').map(|x| x.trim().to_string()).collect();
     let mut it = args.iter();
@@ -942,6 +980,8 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "--threads" => o.threads = val()?.parse().map_err(|_| "bad --threads")?,
             "--strategies" => o.only = Some(list(val()?)),
             "--scenarios" => o.scenarios = Some(list(val()?)),
+            "--zoo" => o.zoo = PathBuf::from(val()?),
+            "--no-blends" => o.blends = false,
             "-h" | "--help" => return Err(String::new()),
             x => return Err(format!("unknown argument '{x}'")),
         }
@@ -969,6 +1009,21 @@ pub fn main(args: &[String]) -> Result<(), String> {
             }
         }
     }
+    let (mut bdefs, mut bnotes) = (Vec::new(), Vec::new());
+    if o.blends {
+        bdefs = crate::stress_blends::templates();
+        let (z, n) = crate::stress_blends::zoo_blends(&o.zoo.join("blends"));
+        bdefs.extend(z);
+        bnotes.extend(n);
+        let (f, n) = crate::stress_blends::study_sets(&o.zoo.join("leaderboard.csv"));
+        bdefs.extend(f);
+        bnotes.extend(n);
+        for s in crate::stress_blends::symbols(&bdefs) {
+            if !need.contains(&s) {
+                need.push(s);
+            }
+        }
+    }
     let scs: Vec<Scenario> = scenarios()
         .into_iter()
         .filter(|s| {
@@ -982,7 +1037,9 @@ pub fn main(args: &[String]) -> Result<(), String> {
     }
     std::fs::create_dir_all(&o.out).map_err(|e| e.to_string())?;
     let mut results: Vec<ScenarioResult> = Vec::new();
+    let mut blend_results: Vec<Vec<crate::stress_blends::BlendWorld>> = Vec::new();
     for sc in &scs {
+        let mut bw = Vec::new();
         let mut res = ScenarioResult {
             id: sc.id,
             stats: HashMap::new(),
@@ -1004,14 +1061,27 @@ pub fn main(args: &[String]) -> Result<(), String> {
                 }
             }
             res.shape.push(one.1);
+            if !bdefs.is_empty() {
+                bw.push(crate::stress_blends::run_world(sc, &w, &bdefs, o.threads));
+            }
             eprintln!("stress: {} seed {seed} done", sc.id);
         }
         results.push(res);
+        blend_results.push(bw);
     }
+    let blends_md = if bdefs.is_empty() {
+        String::new()
+    } else {
+        write(
+            &o.out.join("stress_blends.csv"),
+            &crate::stress_blends::csv(&scs, &bdefs, &blend_results),
+        )?;
+        crate::stress_blends::markdown(&scs, &bdefs, &blend_results, &bnotes)
+    };
     write(&o.out.join("stress.csv"), &csv(&scs, &defs, &results))?;
     write(
         &o.out.join("stress.md"),
-        &markdown(&scs, &defs, &results, &o),
+        &markdown(&scs, &defs, &results, &o, &blends_md),
     )?;
     eprintln!("wrote {}", o.out.join("stress.md").display());
     Ok(())
@@ -1114,7 +1184,7 @@ fn run_world(sc: &Scenario, w: &World, defs: &[RowDef], threads: usize) -> World
 
 // ------------------------------------------------------------------ output
 
-fn median(v: &mut [f64]) -> f64 {
+pub(crate) fn median(v: &mut [f64]) -> f64 {
     if v.is_empty() {
         return f64::NAN;
     }
@@ -1129,22 +1199,22 @@ fn median(v: &mut [f64]) -> f64 {
 
 /// Seed summary of one row in one scenario.
 #[derive(Debug, Clone, Default)]
-struct Agg {
-    n: usize,
-    ret: f64,
-    ret_worst: f64,
-    dd: f64,
-    dd_worst: f64,
-    exposure: f64,
-    crash_ret: Option<f64>,
-    beta_pre: Option<f64>,
-    beta_late: Option<f64>,
-    cut: usize,
-    exposed: usize,
-    blowups: usize,
+pub(crate) struct Agg {
+    pub(crate) n: usize,
+    pub(crate) ret: f64,
+    pub(crate) ret_worst: f64,
+    pub(crate) dd: f64,
+    pub(crate) dd_worst: f64,
+    pub(crate) exposure: f64,
+    pub(crate) crash_ret: Option<f64>,
+    pub(crate) beta_pre: Option<f64>,
+    pub(crate) beta_late: Option<f64>,
+    pub(crate) cut: usize,
+    pub(crate) exposed: usize,
+    pub(crate) blowups: usize,
 }
 
-fn agg(v: &[RunStats]) -> Agg {
+pub(crate) fn agg(v: &[RunStats]) -> Agg {
     let col = |f: &dyn Fn(&RunStats) -> f64| -> Vec<f64> { v.iter().map(f).collect() };
     let opt = |f: &dyn Fn(&RunStats) -> Option<f64>| -> Option<f64> {
         let mut x: Vec<f64> = v.iter().filter_map(f).collect();
@@ -1211,7 +1281,7 @@ fn csv(scs: &[Scenario], defs: &[RowDef], res: &[ScenarioResult]) -> String {
     s
 }
 
-fn pct(x: f64) -> String {
+pub(crate) fn pct(x: f64) -> String {
     if x.is_finite() {
         format!("{:+.0}%", 100.0 * x)
     } else {
@@ -1219,7 +1289,7 @@ fn pct(x: f64) -> String {
     }
 }
 
-fn or_none(v: &[String]) -> String {
+pub(crate) fn or_none(v: &[String]) -> String {
     if v.is_empty() {
         "none".into()
     } else {
@@ -1229,7 +1299,7 @@ fn or_none(v: &[String]) -> String {
 
 /// Whether row `g` protected in a crash: a median loss over the crash window under half the
 /// crash asset's (`base`, negative).
-fn protected(g: &Agg, base: f64) -> bool {
+pub(crate) fn protected(g: &Agg, base: f64) -> bool {
     g.crash_ret.is_some_and(|c| c > 0.5 * base)
 }
 
@@ -1343,7 +1413,13 @@ fn summary(scs: &[Scenario], ids: &Ids, res: &[ScenarioResult]) -> String {
     s
 }
 
-fn markdown(scs: &[Scenario], defs: &[RowDef], res: &[ScenarioResult], o: &Opts) -> String {
+fn markdown(
+    scs: &[Scenario],
+    defs: &[RowDef],
+    res: &[ScenarioResult],
+    o: &Opts,
+    blends: &str,
+) -> String {
     let ids = row_ids(defs);
     let a = |r: &ScenarioResult, id: &str| r.stats.get(id).map(|v| agg(v));
     let mut md = String::new();
@@ -1359,6 +1435,8 @@ fn markdown(scs: &[Scenario], defs: &[RowDef], res: &[ScenarioResult], o: &Opts)
          from {} bars before each scenario starts.\n\n",
         o.seeds, o.seed, LEAD
     );
+
+    md.push_str(blends);
 
     // ---- conclusions
     md.push_str("## Conclusions\n\n");
@@ -1616,8 +1694,14 @@ fn markdown(scs: &[Scenario], defs: &[RowDef], res: &[ScenarioResult], o: &Opts)
          defensive funds -0.1.\n\
          - Leveraged funds: k x the index's daily simple return (open, high and low too), less \
          {:.2}% a year and (k - 1) x the bill yield; a fund that would go below zero sits at \
-         $0.0001. ^VIX = 1.1 x EWMA(0.94) vol of SPY + 2.5 (9 to 85); ^VIX3M = 0.7 x VIX + 7.5, \
-         so the term structure inverts above a VIX of 25.\n\
+         $0.0001. ^VIX = 1.1 x EWMA(0.94) vol of SPY + 2.5 (9 to 85). ^VIX3M prices three months \
+         of variance: 35% the same fast EWMA, 45% a slow EWMA(0.985) of the same SPY returns, 20% \
+         a long-run 18% vol, plus 2.5 points and a term premium of its own (AR(1) around 1.8 \
+         points, 0.97 a bar, 0.25-point shocks), 10 to 75. The curve inverts when vol jumps \
+         faster than the slow average follows (the start of a crash), is back in contango while \
+         the VIX is still high once it has caught up, and the crossing moves with the premium. \
+         RSP (equal-weight S&P, for the blends' breadth signal) has 1.05 market beta, -0.05 \
+         tech, 0.5 credit duration.\n\
          - Crash window: the crash asset's (SPY; QQQ in the tech crash) highest close before \
          its lowest close after trading starts. Beta before the peak: daily returns over up to \
          63 bars ending at the peak; near the trough: the last third of the window, 5 to 21 \
@@ -1629,9 +1713,10 @@ fn markdown(scs: &[Scenario], defs: &[RowDef], res: &[ScenarioResult], o: &Opts)
          in), over the whole run.\n\
          - Limits: returns are normal within a phase (no overnight gaps or fat-tailed days \
          beyond the phase vol), stock-bond correlation comes only from the phase targets (2008 \
-         opposite, 2022 together), and ^VIX3M is a fixed function of ^VIX, so VIX term-structure \
-         rules get a cleaner signal than real data gives (`vix_term_structure` failed the real \
-         walk-forward lab). Mean-reversion rules often look safe here because they are in cash \
+         opposite, 2022 together), and ^VIX3M is still a model of the VIX's own realised vol, not \
+         an option market: no skew, no supply shocks, so VIX term-structure rules may still read \
+         a cleaner signal than real data gives (`vix_term_structure` failed the real walk-forward \
+         lab). Mean-reversion rules often look safe here because they are in cash \
          most of the time; check time in market before reading their crash rows as skill.\n\
          - Rerun: `cargo run --release -p bm-app --bin bm-lab -- stress` (a few seconds).\n",
         100.0 * LEVER_FEE
@@ -1797,6 +1882,82 @@ mod tests {
             let r = close(&w, "SPY", w.t.len() - 1) / close(&w, "SPY", WARMUP - 1) - 1.0;
             assert!(r.abs() < 0.1, "chop {r}");
         }
+    }
+
+    fn curve(w: &World) -> (Vec<f64>, Vec<f64>) {
+        let c = |s: &str| w.bars[s].iter().map(|b| b.close).collect::<Vec<f64>>();
+        (c("^VIX"), c("^VIX3M"))
+    }
+
+    #[test]
+    fn vix_term_structure_inverts_in_crashes_but_not_always() {
+        for seed in 1..=5 {
+            // Calm: contango almost every bar.
+            let w = generate(&sc("steady_bull"), seed, &[]);
+            let (v, v3) = curve(&w);
+            let inv = v.iter().zip(&v3).filter(|(a, b)| a > b).count();
+            assert!(
+                inv * 20 < v.len(),
+                "seed {seed}: bull inverted {inv} of {}",
+                v.len()
+            );
+            // A sudden crash inverts the curve within its first days, and it is back in
+            // contango before the VIX is back to calm.
+            let w = generate(&sc("v_crash_2020"), seed, &[]);
+            let (v, v3) = curve(&w);
+            let (a, b) = span(&w, "crash");
+            let inv = (a..=b).filter(|&i| v[i] > v3[i]).count();
+            assert!(
+                inv * 10 >= 8 * (b - a + 1),
+                "seed {seed}: {inv} inverted crash bars"
+            );
+            assert!(
+                (a..=b).any(|i| v[i] > v3[i] + 5.0),
+                "seed {seed}: no deep inversion"
+            );
+            let (ra, _) = span(&w, "rebound");
+            let (_, rb) = span(&w, "recovery");
+            assert!(
+                (ra..=rb).any(|i| v[i] > 25.0 && v3[i] > v[i]),
+                "seed {seed}: never back in contango while the VIX is high"
+            );
+            // The 2008 panic inverts too.
+            let w = generate(&sc("slow_crash_2008"), seed, &[]);
+            let (v, v3) = curve(&w);
+            let (a, b) = span(&w, "crash");
+            assert!(
+                (a..=b).any(|i| v[i] > v3[i]),
+                "seed {seed}: 2008 no inversion"
+            );
+        }
+        // Not a function of the VIX: at the same VIX level the curve is sometimes inverted and
+        // sometimes not, and the premium differs between seeds on the same day.
+        let (mut inv, mut con) = (0, 0);
+        for id in [
+            "slow_crash_2008",
+            "v_crash_2020",
+            "rates_2022",
+            "sideways_chop",
+        ] {
+            for seed in 1..=3 {
+                let (v, v3) = curve(&generate(&sc(id), seed, &[]));
+                for (a, b) in v.iter().zip(&v3).filter(|(a, _)| (26.0..30.0).contains(*a)) {
+                    if a > b {
+                        inv += 1;
+                    } else {
+                        con += 1;
+                    }
+                }
+            }
+        }
+        assert!(
+            inv > 20 && con > 20,
+            "VIX 26-30: {inv} inverted, {con} contango"
+        );
+        let s = sc("steady_bull");
+        let (a, b) = (curve(&generate(&s, 1, &[])), curve(&generate(&s, 2, &[])));
+        let spread = |c: &(Vec<f64>, Vec<f64>), i: usize| c.1[i] - c.0[i];
+        assert!((0..50).any(|i| (spread(&a, i) - spread(&b, i)).abs() > 0.5));
     }
 
     #[test]

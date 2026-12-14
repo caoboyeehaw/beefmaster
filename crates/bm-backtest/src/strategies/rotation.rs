@@ -3,6 +3,7 @@
 //! Every ranking uses closes up to the current bar.
 
 use super::equity::{month_return, rebalance_due};
+use super::guard::{guarded, with_guard, IndexSyms};
 use super::{equity_info, p, Def, Meta};
 use crate::engine::{BarContext, Params, Strategy};
 use crate::indicators::{highest, month_end_closes, returns, sma, stdev_pop, stdev_sample};
@@ -20,7 +21,10 @@ macro_rules! def {
 pub(crate) fn defs() -> Vec<Def> {
     vec![
         def!(xs_momentum_info, XsMomentum),
-        def!(high52_info, High52),
+        Def {
+            info: high52_info,
+            build: |p| guarded(High52::new(p.clone()), &p, IndexSyms::All),
+        },
         def!(low_vol_info, LowVol),
         def!(st_reversal_info, StReversal),
         def!(pairs_info, Pairs),
@@ -124,7 +128,7 @@ impl Strategy for XsMomentum {
 // ------------------------------------------------------------------ S44
 
 fn high52_info() -> StrategyInfo {
-    equity_info(
+    with_guard(equity_info(
         Meta {
             id: "high52_momentum",
             name: "52-week-high momentum",
@@ -137,7 +141,7 @@ fn high52_info() -> StrategyInfo {
         ],
         LARGE_CAPS,
         (5, 100),
-    )
+    ))
 }
 
 struct High52(Params);

@@ -404,6 +404,15 @@ impl<'a> BarContext<'a> {
     pub(crate) fn queued(&self) -> &[Order] {
         self.orders.as_slice()
     }
+    /// Remove and return the orders queued so far on this bar (wrappers such as the crash
+    /// guard rewrite what an inner strategy asked for, then queue the result again).
+    pub(crate) fn take_orders(&mut self) -> Vec<Order> {
+        std::mem::take(self.orders)
+    }
+    /// Queue an order as is (the other half of `take_orders`).
+    pub(crate) fn push_order(&mut self, o: Order) {
+        self.orders.push(o);
+    }
 
     /// Listed strike with |delta| nearest `delta` for an option `dte` days out.
     pub fn strike_for_delta(&self, sym: &str, right: OptionRight, delta: f64, dte: u32) -> f64 {

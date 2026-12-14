@@ -190,6 +190,17 @@ candidate moves its runs to the new id; deleting a blend keeps its history. Comm
 The Blend tab's History view lists them (equity vs benchmark with the IS/OOS split, drawdown,
 metrics, per-strategy contribution, compare up to 4 runs).
 
+Crash tests (`bm-app/src/blend_stress.rs`, **synthetic scenarios, not market data**): `blend_stress {id,
+seeds?}` backtests a saved blend (tree or allocating, `bm_blend::backtest`) on worlds from
+`bm_lab::stress::generate` for each of `bm_lab::stress::scenarios()` (seeds 1..=5 by default) and returns
+per scenario the median return, median and worst-seed max drawdown, blow-ups (drawdown >= `BLOWUP_DD`) and
+SPY's median return and drawdown on the same worlds. It is saved as a history run with source `stress`
+(no curve, `synthetic_data`, never the best run; metrics are the worst scenario's) and the table beside
+it in `<home>/blends/stress/<blend id>/<run id>.json` (`blend_stress_report {run_id}`).
+`SearchSpec.max_stress_dd` (off by default; `bm-blend` ignores it) makes `blend_search` crash-test its top
+20 candidates (3 seeds) and drop those whose worst scenario's median drawdown is deeper, with a note.
+The History view's Crash test button shows the table; the Search panel has the filter field.
+
 Forward paper tracks (`bm-app/src/blend_track.rs`, `<home>/blends/track/<blend id>.jsonl`): every saved
 blend (on by default, `set_blend_track {blend_id, on}`) gets an append-only ledger that starts when it is
 saved. The `blend_track` feed (data only, no Claude calls, on by default, hourly) books each US close 30 min

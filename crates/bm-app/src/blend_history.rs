@@ -117,7 +117,7 @@ fn root(home: &Path) -> PathBuf {
 }
 
 /// A file-name-safe form of an id.
-fn safe(id: &str) -> String {
+pub(crate) fn safe(id: &str) -> String {
     let s: String = id
         .trim()
         .chars()
@@ -385,12 +385,17 @@ pub fn list(home: &Path, blend_id: Option<&str>, saved: &[Blend]) -> BlendHistor
     let mut blends = Vec::new();
     let mut seen = Vec::new();
     let entry = |id: &str, name: &str, saved: bool, runs: &[RunSummary]| {
-        let real: Vec<&RunSummary> = runs.iter().filter(|r| !r.synthetic_data).collect();
-        let pool = if real.is_empty() {
-            runs.iter().collect()
-        } else {
-            real
-        };
+        // Crash tests have no Sharpe to rank by: never the best run.
+        let runs_ranked: Vec<&RunSummary> = runs
+            .iter()
+            .filter(|r| r.source != RunSource::Stress)
+            .collect();
+        let real: Vec<&RunSummary> = runs_ranked
+            .iter()
+            .copied()
+            .filter(|r| !r.synthetic_data)
+            .collect();
+        let pool = if real.is_empty() { runs_ranked } else { real };
         let best = pool
             .into_iter()
             .filter(|r| r.metrics.sharpe.is_finite())
@@ -692,12 +697,15 @@ impl AppService {
         if id.starts_with(crate::blend_track::RUN_PREFIX) {
             return Err("a forward paper track is append-only: turn tracking off to end it".into());
         }
-        delete_run(&self.home, id)
+        let out = delete_run(&self.home, id)?;
+        crate::blend_stress::forget(&self.home, id);
+        Ok(out)
     }
 
     /// Drop a blend's history (the blend itself, if saved, stays).
     pub fn delete_blend_history(&self, blend_id: &str) -> Result<Value, String> {
         let n = delete_blend_history(&self.home, blend_id)?;
+        crate::blend_stress::forget_blend(&self.home, blend_id);
         Ok(json!({ "deleted": n, "blend_id": blend_id }))
     }
 

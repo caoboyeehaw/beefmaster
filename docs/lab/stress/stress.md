@@ -2,12 +2,217 @@
 
 **Not market data.** Every price here comes from `bm-lab stress`, a seeded five-factor model (market, tech, rates, commodities, credit) shaped like past crashes. It shows how each rule reacts to a crash of a given shape, not what it would have earned. Real crashes have gaps, liquidity holes and correlation breaks this model does not have, and the shapes were chosen by hand. 10 seeds per scenario (seed 1 upward); numbers are medians across seeds unless marked worst. Default parameters, 2 bps slippage, trading from 126 bars before each scenario starts.
 
+## Blends
+
+22 allocating blends through the same worlds: the app's 10 allocator templates (same specs as `bm-app`'s `allocator_templates`, rebuilt from `bm-blend` types), the zoo's 10 exported blends (each published zoo construction and fold-blend proof recipe as an always-on blend of its last-year picks, `docs/lab/zoo/blends`) and 2 family-balanced sets standing in for the study's method (no daily export: the top two no-put rows by CAGR in each family of the zoo leaderboard, equal money per family, uncapped and capped). Each runs with the app's allocating-blend engine (`bm_blend::alloc::run`); its members are its own sleeves run alone on the same world. A blend **protected** in a crash when its median crash-window loss was under half of the crash asset's; it **blew up** when a seed's drawdown reached 75%. Single stocks outside the profile table (most zoo and study picks) get the generic high-beta stock profile, so those blends are tested on stand-ins, not their names.
+
+**Conclusions**
+
+- **Steady bull** (SPY +44%): 0 of 22 blends beat SPY's median return; best `levered-trend-rider` (+41%), `proof-aggressive-stock-only` (+34%), `aggressive-with-diversified-risk-off` (+30%); worst `zoo-top-cagr` (+15%), `momentum-basket` (+15%), `call-overwriter` (+11%). Blew up: none.
+- **2008-like slow crash** (SPY -65% over the crash window, max drawdown -65%): 16 of 22 blends protected without a blow-up: `credit-confirmed-trend` (-9%), `family-balanced-aggressive` (-9%), `risk-balanced-momentum` (-13%), `core-and-satellite-60-40` (-13%), `capped-family-balanced` (-14%), `momentum-basket` (-17%), `call-overwriter` (-18%), `zoo-corr-greedy` (-19%), `zoo-risk-parity` (-19%), `aggressive-with-diversified-risk-off` (-21%), `proof-balanced` (-22%), `zoo-inverse-vol` (-22%), `three-state-market-regime` (-23%), `zoo-top-sharpe` (-24%), `levered-trend-rider` (-24%), `zoo-momentum-tilt` (-26%). Blew up: none.
+- **2020-like V crash** (SPY -41% over the crash window, max drawdown -41%): 7 of 22 blends protected without a blow-up: `aggressive-with-diversified-risk-off` (-8%), `call-overwriter` (-17%), `zoo-risk-parity` (-18%), `zoo-corr-greedy` (-18%), `zoo-inverse-vol` (-19%), `zoo-top-sharpe` (-19%), `proof-balanced` (-20%). Blew up: none.
+- **2022-like stock and bond selloff** (SPY -36% over the crash window, max drawdown -36%): 7 of 22 blends protected without a blow-up: `zoo-risk-parity` (-11%), `zoo-corr-greedy` (-12%), `proof-balanced` (-12%), `zoo-inverse-vol` (-13%), `zoo-top-sharpe` (-13%), `zoo-momentum-tilt` (-16%), `call-overwriter` (-16%). Blew up: none.
+- **Sideways chop** (SPY +9%): 0 of 22 blends beat SPY's median return; best `zoo-corr-greedy` (+3%), `zoo-risk-parity` (+0%), `zoo-inverse-vol` (-3%); worst `momentum-basket` (-45%), `levered-trend-rider` (-48%), `aggressive-with-diversified-risk-off` (-55%). Blew up: `levered-trend-rider` (2/10), `aggressive-with-diversified-risk-off` (2/10).
+- **Tech-only crash** (QQQ crash; SPY +13% return, -33% max drawdown): 10 of 22 blends had a shallower median drawdown than SPY and no blow-up: `family-balanced-aggressive`, `core-and-satellite-60-40`, `proof-aggressive`, `proof-balanced`, `zoo-corr-greedy`, `zoo-inverse-vol`, `zoo-momentum-tilt`, `zoo-risk-parity`, `zoo-top-sharpe`, `study-family-balanced-capped`. Blew up: none.
+- **By shape** (median across the shape's blends of their median crash-window return; full-run return where there is no crash; blew up = blends with a blow-up seed): *regime switch, leveraged risk-on* (5): steady_bull +17%, slow_crash_2008 -17%, v_crash_2020 -37%, rates_2022 -32%, sideways_chop -37% (1 blew up), tech_crash -28%; *regime switch, calls* (1): steady_bull +11%, slow_crash_2008 -18%, v_crash_2020 -17%, rates_2022 -16%, sideways_chop -27%, tech_crash -22%; *regime switch, family-balanced* (2): steady_bull +26%, slow_crash_2008 -12%, v_crash_2020 -35%, rates_2022 -24%, sideways_chop -21%, tech_crash -28%; *regime switch, diversified risk-off* (1): steady_bull +30%, slow_crash_2008 -21%, v_crash_2020 -8%, rates_2022 -35%, sideways_chop -55% (1 blew up), tech_crash -30%; *core and satellite* (1): steady_bull +27%, slow_crash_2008 -13%, v_crash_2020 -27%, rates_2022 -23%, sideways_chop -25%, tech_crash -20%; *always on, zoo picks* (10): steady_bull +18%, slow_crash_2008 -25%, v_crash_2020 -20%, rates_2022 -14%, sideways_chop -5%, tech_crash -15%; *always on, family-balanced picks* (2): steady_bull +25%, slow_crash_2008 -37%, v_crash_2020 -28%, rates_2022 -26%, sideways_chop -25%, tech_crash -28%.
+- **Against their own members**: a blend's median max drawdown was below the median of its members' in 103 of 132 blend-scenario cells, and below its shallowest member's in 5. Mixing helps most when the members fall at different times; members that all hold the same crash asset fall together.
+- **2020-like V crash, defensive shapes**: SPY -41% over the crash window. `core-and-satellite-60-40` -27% over the crash window, -32% max drawdown, 0 blow-ups (members' median -19%; weakest members daily_momentum -84%, trend_ensemble on TQQQ (target_vol=0.00) -52%, diversified_dual_momentum -37%); `aggressive-with-diversified-risk-off` -8% over the crash window, -30% max drawdown, 0 blow-ups (members' median -18%; weakest members daily_momentum -84%, trend_ensemble on TQQQ (target_vol=0.00) -52%, levered_trend -27%). The leveraged regime switches: median -37%.
+
+**Return / max drawdown, crash-window return in brackets** (median of seeds; `!` = a blow-up in some seed)
+
+| blend | shape | sleeves | steady_bull | slow_crash_2008 | v_crash_2020 | rates_2022 | sideways_chop | tech_crash |
+|---|---|---|---|---|---|---|---|---|
+| `levered-trend-rider` | regime switch, leveraged risk-on | 4 | +41% / -35% | +32% / -44% (-24%) | +49% / -47% (-39%) | -11% / -53% (-44%) | -48% / -65% ! | -23% / -55% (-39%) |
+| `call-overwriter` | regime switch, calls | 3 | +11% / -20% | +2% / -28% (-18%) | +23% / -21% (-17%) | -1% / -21% (-16%) | -27% / -41% | -14% / -34% (-22%) |
+| `momentum-basket` | regime switch, leveraged risk-on | 4 | +15% / -29% | +7% / -33% (-17%) | -10% / -47% (-37%) | -19% / -41% (-32%) | -45% / -55% | -21% / -40% (-24%) |
+| `risk-balanced-momentum` | regime switch, leveraged risk-on | 4 | +16% / -22% | +4% / -27% (-13%) | -15% / -43% (-36%) | -25% / -35% (-28%) | -37% / -47% | -22% / -38% (-28%) |
+| `three-state-market-regime` | regime switch, leveraged risk-on | 6 | +19% / -28% | +56% / -28% (-23%) | +44% / -42% (-37%) | -24% / -45% (-33%) | -35% / -51% | -26% / -49% (-36%) |
+| `credit-confirmed-trend` | regime switch, leveraged risk-on | 4 | +17% / -23% | +35% / -23% (-9%) | +17% / -43% (-37%) | -12% / -38% (-29%) | -24% / -44% | -6% / -37% (-25%) |
+| `family-balanced-aggressive` | regime switch, family-balanced | 11 | +27% / -18% | +29% / -20% (-9%) | +13% / -37% (-33%) | -7% / -32% (-25%) | -14% / -33% | +6% / -32% (-27%) |
+| `capped-family-balanced` | regime switch, family-balanced | 11 | +25% / -21% | +1% / -26% (-14%) | -6% / -41% (-37%) | -24% / -35% (-23%) | -29% / -44% | -11% / -40% (-28%) |
+| `core-and-satellite-60-40` | core and satellite | 11 | +27% / -19% | +35% / -23% (-13%) | +25% / -32% (-27%) | -5% / -30% (-23%) | -25% / -42% | -8% / -31% (-20%) |
+| `aggressive-with-diversified-risk-off` | regime switch, diversified risk-off | 6 | +30% / -38% | +35% / -46% (-21%) | +108% / -30% (-8%) | -0% / -45% (-35%) | -55% / -71% ! | -9% / -48% (-30%) |
+| `proof-aggressive-stock-only` | always on, zoo picks | 5 | +34% / -20% | -11% / -51% (-47%) | +22% / -34% (-32%) | -11% / -34% (-29%) | -5% / -35% | +9% / -39% (-31%) |
+| `proof-aggressive` | always on, zoo picks | 5 | +29% / -18% | -6% / -42% (-37%) | +13% / -24% (-22%) | -10% / -30% (-24%) | -17% / -29% | +3% / -32% (-22%) |
+| `proof-balanced` | always on, zoo picks | 10 | +17% / -7% | -7% / -24% (-22%) | +2% / -21% (-20%) | -2% / -14% (-12%) | -8% / -16% | +2% / -16% (-13%) |
+| `zoo-concentrated` | always on, zoo picks | 4 | +26% / -20% | -12% / -44% (-39%) | +21% / -27% (-22%) | -12% / -33% (-27%) | -4% / -31% | +10% / -35% (-27%) |
+| `zoo-corr-greedy` | always on, zoo picks | 10 | +21% / -9% | -4% / -20% (-19%) | +12% / -19% (-18%) | +0% / -16% (-12%) | +3% / -11% | +8% / -15% (-13%) |
+| `zoo-inverse-vol` | always on, zoo picks | 10 | +17% / -6% | -9% / -23% (-22%) | +3% / -19% (-19%) | -3% / -14% (-13%) | -3% / -13% | +5% / -13% (-11%) |
+| `zoo-momentum-tilt` | always on, zoo picks | 10 | +17% / -10% | -14% / -31% (-26%) | +3% / -23% (-21%) | -5% / -17% (-16%) | -15% / -23% | -1% / -20% (-16%) |
+| `zoo-risk-parity` | always on, zoo picks | 10 | +17% / -7% | -6% / -22% (-19%) | +3% / -18% (-18%) | -1% / -12% (-11%) | +0% / -11% | +5% / -11% (-9%) |
+| `zoo-top-cagr` | always on, zoo picks | 10 | +15% / -25% | -17% / -45% (-42%) | +13% / -26% (-21%) | -13% / -40% (-33%) | -32% / -42% | -10% / -42% (-30%) |
+| `zoo-top-sharpe` | always on, zoo picks | 10 | +18% / -7% | -10% / -24% (-24%) | +3% / -20% (-19%) | -3% / -14% (-13%) | -5% / -16% | +4% / -14% (-12%) |
+| `study-family-balanced-top-2-per-family` | always on, family-balanced picks | 12 | +26% / -18% | -14% / -43% (-40%) | +21% / -31% (-29%) | -12% / -31% (-27%) | -26% / -39% | -4% / -34% (-30%) |
+| `study-family-balanced-capped` | always on, family-balanced picks | 12 | +23% / -18% | -6% / -37% (-34%) | +16% / -30% (-27%) | -11% / -30% (-25%) | -24% / -38% | -5% / -30% (-27%) |
+
+**Steady bull: against SPY (+44% / -15%) and own members** (`beat SPY`: seeds with a higher return / a shallower drawdown; members: median of the members' medians, the shallowest and the deepest member drawdown, members blown up; `below members`: seeds with a drawdown under the members' median)
+
+| blend | return / max DD | beat SPY | members return / max DD | shallowest / deepest member DD | members blown up | below members |
+|---|---|---|---|---|---|---|
+| `levered-trend-rider` | +41% / -35% | 4/10 ret, 0/10 DD | +56% / -35% | -16% / -74% | 0 | 4/10 |
+| `call-overwriter` | +11% / -20% | 0/10 ret, 0/10 DD | +23% / -24% | -13% / -66% | 0 | 7/10 |
+| `momentum-basket` | +15% / -29% | 2/10 ret, 0/10 DD | +21% / -24% | -16% / -76% | 0 | 1/10 |
+| `risk-balanced-momentum` | +16% / -22% | 0/10 ret, 1/10 DD | +20% / -23% | -16% / -46% | 0 | 6/10 |
+| `three-state-market-regime` | +19% / -28% | 2/10 ret, 0/10 DD | +32% / -26% | -13% / -74% | 0 | 3/10 |
+| `credit-confirmed-trend` | +17% / -23% | 2/10 ret, 0/10 DD | +21% / -28% | -16% / -66% | 0 | 6/10 |
+| `family-balanced-aggressive` | +27% / -18% | 1/10 ret, 1/10 DD | +26% / -21% | -9% / -71% | 0 | 7/10 |
+| `capped-family-balanced` | +25% / -21% | 1/10 ret, 0/10 DD | +26% / -21% | -9% / -71% | 0 | 4/10 |
+| `core-and-satellite-60-40` | +27% / -19% | 2/10 ret, 3/10 DD | +18% / -15% | -7% / -74% | 0 | 2/10 |
+| `aggressive-with-diversified-risk-off` | +30% / -38% | 4/10 ret, 0/10 DD | +21% / -22% | -10% / -74% | 0 | 0/10 |
+| `proof-aggressive-stock-only` | +34% / -20% | 4/10 ret, 2/10 DD | +40% / -33% | -25% / -58% | 0 | 10/10 |
+| `proof-aggressive` | +29% / -18% | 2/10 ret, 4/10 DD | +25% / -29% | -14% / -58% | 0 | 10/10 |
+| `proof-balanced` | +17% / -7% | 0/10 ret, 10/10 DD | +10% / -15% | -3% / -46% | 0 | 10/10 |
+| `zoo-concentrated` | +26% / -20% | 2/10 ret, 3/10 DD | +17% / -31% | -14% / -58% | 0 | 10/10 |
+| `zoo-corr-greedy` | +21% / -9% | 0/10 ret, 10/10 DD | +16% / -13% | -5% / -54% | 0 | 9/10 |
+| `zoo-inverse-vol` | +17% / -6% | 0/10 ret, 10/10 DD | +14% / -13% | -3% / -46% | 0 | 10/10 |
+| `zoo-momentum-tilt` | +17% / -10% | 0/10 ret, 10/10 DD | +14% / -13% | -3% / -46% | 0 | 10/10 |
+| `zoo-risk-parity` | +17% / -7% | 0/10 ret, 10/10 DD | +14% / -13% | -3% / -46% | 0 | 10/10 |
+| `zoo-top-cagr` | +15% / -25% | 0/10 ret, 0/10 DD | +21% / -42% | -17% / -91% | 1 | 10/10 |
+| `zoo-top-sharpe` | +18% / -7% | 0/10 ret, 10/10 DD | +14% / -13% | -3% / -46% | 0 | 10/10 |
+| `study-family-balanced-top-2-per-family` | +26% / -18% | 2/10 ret, 3/10 DD | +22% / -26% | -13% / -66% | 0 | 10/10 |
+| `study-family-balanced-capped` | +23% / -18% | 1/10 ret, 4/10 DD | +20% / -26% | -13% / -66% | 0 | 10/10 |
+
+**2008-like slow crash: against SPY (-32% / -65%) and own members** (`beat SPY`: seeds with a higher return / a shallower drawdown; members: median of the members' medians, the shallowest and the deepest member drawdown, members blown up; `below members`: seeds with a drawdown under the members' median)
+
+| blend | return / max DD | beat SPY | members return / max DD | shallowest / deepest member DD | members blown up | below members |
+|---|---|---|---|---|---|---|
+| `levered-trend-rider` | +32% / -44% | 10/10 ret, 10/10 DD | -7% / -65% | -18% / -100% | 1 | 10/10 |
+| `call-overwriter` | +2% / -28% | 10/10 ret, 10/10 DD | -33% / -50% | -47% / -66% | 0 | 10/10 |
+| `momentum-basket` | +7% / -33% | 10/10 ret, 10/10 DD | -50% / -67% | -18% / -95% | 2 | 10/10 |
+| `risk-balanced-momentum` | +4% / -27% | 10/10 ret, 10/10 DD | -31% / -62% | -18% / -83% | 1 | 10/10 |
+| `three-state-market-regime` | +56% / -28% | 10/10 ret, 10/10 DD | -28% / -57% | -18% / -100% | 1 | 10/10 |
+| `credit-confirmed-trend` | +35% / -23% | 10/10 ret, 10/10 DD | -9% / -59% | -18% / -83% | 1 | 10/10 |
+| `family-balanced-aggressive` | +29% / -20% | 10/10 ret, 10/10 DD | -14% / -54% | -8% / -83% | 0 | 10/10 |
+| `capped-family-balanced` | +1% / -26% | 10/10 ret, 10/10 DD | -14% / -54% | -8% / -83% | 0 | 10/10 |
+| `core-and-satellite-60-40` | +35% / -23% | 10/10 ret, 10/10 DD | +18% / -19% | -10% / -100% | 1 | 2/10 |
+| `aggressive-with-diversified-risk-off` | +35% / -46% | 10/10 ret, 10/10 DD | +10% / -37% | -10% / -100% | 1 | 3/10 |
+| `proof-aggressive-stock-only` | -11% / -51% | 10/10 ret, 10/10 DD | -10% / -62% | -48% / -80% | 0 | 10/10 |
+| `proof-aggressive` | -6% / -42% | 10/10 ret, 10/10 DD | -11% / -58% | -16% / -76% | 0 | 10/10 |
+| `proof-balanced` | -7% / -24% | 10/10 ret, 10/10 DD | -3% / -26% | -6% / -86% | 1 | 9/10 |
+| `zoo-concentrated` | -12% / -44% | 10/10 ret, 10/10 DD | -13% / -54% | -16% / -80% | 0 | 10/10 |
+| `zoo-corr-greedy` | -4% / -20% | 10/10 ret, 10/10 DD | -3% / -28% | -5% / -82% | 0 | 9/10 |
+| `zoo-inverse-vol` | -9% / -23% | 10/10 ret, 10/10 DD | -1% / -24% | -4% / -86% | 1 | 5/10 |
+| `zoo-momentum-tilt` | -14% / -31% | 9/10 ret, 10/10 DD | -1% / -24% | -4% / -86% | 1 | 1/10 |
+| `zoo-risk-parity` | -6% / -22% | 10/10 ret, 10/10 DD | -1% / -24% | -4% / -86% | 1 | 8/10 |
+| `zoo-top-cagr` | -17% / -45% | 9/10 ret, 10/10 DD | -20% / -60% | -18% / -92% | 2 | 10/10 |
+| `zoo-top-sharpe` | -10% / -24% | 10/10 ret, 10/10 DD | -1% / -24% | -4% / -86% | 1 | 4/10 |
+| `study-family-balanced-top-2-per-family` | -14% / -43% | 10/10 ret, 10/10 DD | -13% / -50% | -20% / -86% | 2 | 9/10 |
+| `study-family-balanced-capped` | -6% / -37% | 10/10 ret, 10/10 DD | -10% / -46% | -17% / -86% | 2 | 10/10 |
+
+**2020-like V crash: against SPY (+39% / -41%) and own members** (`beat SPY`: seeds with a higher return / a shallower drawdown; members: median of the members' medians, the shallowest and the deepest member drawdown, members blown up; `below members`: seeds with a drawdown under the members' median)
+
+| blend | return / max DD | beat SPY | members return / max DD | shallowest / deepest member DD | members blown up | below members |
+|---|---|---|---|---|---|---|
+| `levered-trend-rider` | +49% / -47% | 7/10 ret, 1/10 DD | +33% / -48% | -35% / -95% | 1 | 5/10 |
+| `call-overwriter` | +23% / -21% | 0/10 ret, 10/10 DD | +21% / -37% | -30% / -48% | 0 | 10/10 |
+| `momentum-basket` | -10% / -47% | 0/10 ret, 2/10 DD | -12% / -44% | -39% / -87% | 0 | 1/10 |
+| `risk-balanced-momentum` | -15% / -43% | 0/10 ret, 3/10 DD | -10% / -43% | -35% / -67% | 0 | 6/10 |
+| `three-state-market-regime` | +44% / -42% | 5/10 ret, 3/10 DD | +23% / -43% | -32% / -95% | 1 | 6/10 |
+| `credit-confirmed-trend` | +17% / -43% | 3/10 ret, 4/10 DD | +5% / -41% | -32% / -67% | 0 | 3/10 |
+| `family-balanced-aggressive` | +13% / -37% | 0/10 ret, 7/10 DD | +15% / -38% | -10% / -92% | 1 | 8/10 |
+| `capped-family-balanced` | -6% / -41% | 0/10 ret, 6/10 DD | +15% / -38% | -10% / -92% | 1 | 6/10 |
+| `core-and-satellite-60-40` | +25% / -32% | 2/10 ret, 10/10 DD | +11% / -28% | -7% / -95% | 1 | 3/10 |
+| `aggressive-with-diversified-risk-off` | +108% / -30% | 9/10 ret, 8/10 DD | +19% / -29% | -9% / -95% | 1 | 2/10 |
+| `proof-aggressive-stock-only` | +22% / -34% | 1/10 ret, 9/10 DD | +16% / -47% | -33% / -63% | 0 | 10/10 |
+| `proof-aggressive` | +13% / -24% | 0/10 ret, 10/10 DD | +5% / -37% | -10% / -63% | 0 | 9/10 |
+| `proof-balanced` | +2% / -21% | 0/10 ret, 10/10 DD | +1% / -28% | -12% / -51% | 0 | 10/10 |
+| `zoo-concentrated` | +21% / -27% | 2/10 ret, 10/10 DD | +13% / -41% | -10% / -63% | 0 | 10/10 |
+| `zoo-corr-greedy` | +12% / -19% | 0/10 ret, 10/10 DD | +10% / -26% | -5% / -59% | 0 | 10/10 |
+| `zoo-inverse-vol` | +3% / -19% | 0/10 ret, 10/10 DD | +0% / -27% | -8% / -51% | 0 | 10/10 |
+| `zoo-momentum-tilt` | +3% / -23% | 0/10 ret, 10/10 DD | +0% / -27% | -8% / -51% | 0 | 8/10 |
+| `zoo-risk-parity` | +3% / -18% | 0/10 ret, 10/10 DD | +0% / -27% | -8% / -51% | 0 | 10/10 |
+| `zoo-top-cagr` | +13% / -26% | 3/10 ret, 10/10 DD | +16% / -47% | -12% / -85% | 0 | 10/10 |
+| `zoo-top-sharpe` | +3% / -20% | 0/10 ret, 10/10 DD | +0% / -27% | -8% / -51% | 0 | 10/10 |
+| `study-family-balanced-top-2-per-family` | +21% / -31% | 0/10 ret, 10/10 DD | +17% / -43% | -11% / -63% | 0 | 10/10 |
+| `study-family-balanced-capped` | +16% / -30% | 0/10 ret, 10/10 DD | +17% / -41% | -11% / -63% | 0 | 10/10 |
+
+**2022-like stock and bond selloff: against SPY (-8% / -36%) and own members** (`beat SPY`: seeds with a higher return / a shallower drawdown; members: median of the members' medians, the shallowest and the deepest member drawdown, members blown up; `below members`: seeds with a drawdown under the members' median)
+
+| blend | return / max DD | beat SPY | members return / max DD | shallowest / deepest member DD | members blown up | below members |
+|---|---|---|---|---|---|---|
+| `levered-trend-rider` | -11% / -53% | 5/10 ret, 1/10 DD | -6% / -49% | -29% / -93% | 1 | 4/10 |
+| `call-overwriter` | -1% / -21% | 7/10 ret, 10/10 DD | -20% / -42% | -36% / -52% | 0 | 10/10 |
+| `momentum-basket` | -19% / -41% | 1/10 ret, 2/10 DD | -35% / -48% | -29% / -78% | 0 | 9/10 |
+| `risk-balanced-momentum` | -25% / -35% | 1/10 ret, 4/10 DD | -27% / -45% | -29% / -67% | 0 | 10/10 |
+| `three-state-market-regime` | -24% / -45% | 2/10 ret, 2/10 DD | -17% / -43% | -29% / -93% | 1 | 5/10 |
+| `credit-confirmed-trend` | -12% / -38% | 4/10 ret, 4/10 DD | -13% / -46% | -27% / -67% | 0 | 9/10 |
+| `family-balanced-aggressive` | -7% / -32% | 4/10 ret, 6/10 DD | -8% / -39% | -7% / -73% | 0 | 8/10 |
+| `capped-family-balanced` | -24% / -35% | 3/10 ret, 5/10 DD | -8% / -39% | -7% / -73% | 0 | 7/10 |
+| `core-and-satellite-60-40` | -5% / -30% | 4/10 ret, 9/10 DD | -8% / -25% | -8% / -93% | 1 | 1/10 |
+| `aggressive-with-diversified-risk-off` | -0% / -45% | 5/10 ret, 2/10 DD | +2% / -32% | -9% / -93% | 1 | 3/10 |
+| `proof-aggressive-stock-only` | -11% / -34% | 5/10 ret, 7/10 DD | -10% / -46% | -32% / -66% | 0 | 10/10 |
+| `proof-aggressive` | -10% / -30% | 5/10 ret, 8/10 DD | -10% / -40% | -15% / -62% | 0 | 10/10 |
+| `proof-balanced` | -2% / -14% | 8/10 ret, 10/10 DD | +1% / -17% | -4% / -64% | 0 | 10/10 |
+| `zoo-concentrated` | -12% / -33% | 2/10 ret, 7/10 DD | -12% / -45% | -15% / -66% | 0 | 10/10 |
+| `zoo-corr-greedy` | +0% / -16% | 8/10 ret, 10/10 DD | -2% / -21% | -4% / -66% | 0 | 10/10 |
+| `zoo-inverse-vol` | -3% / -14% | 8/10 ret, 10/10 DD | +1% / -16% | -4% / -64% | 0 | 10/10 |
+| `zoo-momentum-tilt` | -5% / -17% | 8/10 ret, 10/10 DD | +1% / -16% | -4% / -64% | 0 | 2/10 |
+| `zoo-risk-parity` | -1% / -12% | 8/10 ret, 10/10 DD | +1% / -16% | -4% / -64% | 0 | 10/10 |
+| `zoo-top-cagr` | -13% / -40% | 2/10 ret, 2/10 DD | -13% / -51% | -18% / -86% | 0 | 10/10 |
+| `zoo-top-sharpe` | -3% / -14% | 8/10 ret, 10/10 DD | +1% / -16% | -4% / -64% | 0 | 9/10 |
+| `study-family-balanced-top-2-per-family` | -12% / -31% | 3/10 ret, 8/10 DD | -13% / -42% | -16% / -66% | 0 | 9/10 |
+| `study-family-balanced-capped` | -11% / -30% | 4/10 ret, 9/10 DD | -9% / -41% | -15% / -72% | 0 | 9/10 |
+
+**Sideways chop: against SPY (+9% / -24%) and own members** (`beat SPY`: seeds with a higher return / a shallower drawdown; members: median of the members' medians, the shallowest and the deepest member drawdown, members blown up; `below members`: seeds with a drawdown under the members' median)
+
+| blend | return / max DD | beat SPY | members return / max DD | shallowest / deepest member DD | members blown up | below members |
+|---|---|---|---|---|---|---|
+| `levered-trend-rider` | -48% / -65% ! | 0/10 ret, 0/10 DD | -24% / -51% | -25% / -98% | 1 | 0/10 |
+| `call-overwriter` | -27% / -41% | 0/10 ret, 0/10 DD | -31% / -48% | -20% / -72% | 0 | 8/10 |
+| `momentum-basket` | -45% / -55% | 0/10 ret, 0/10 DD | -42% / -56% | -25% / -87% | 1 | 7/10 |
+| `risk-balanced-momentum` | -37% / -47% | 0/10 ret, 0/10 DD | -29% / -47% | -25% / -71% | 0 | 5/10 |
+| `three-state-market-regime` | -35% / -51% | 1/10 ret, 0/10 DD | -24% / -46% | -19% / -98% | 1 | 4/10 |
+| `credit-confirmed-trend` | -24% / -44% | 0/10 ret, 0/10 DD | -34% / -54% | -25% / -72% | 0 | 9/10 |
+| `family-balanced-aggressive` | -14% / -33% | 0/10 ret, 1/10 DD | -8% / -33% | -12% / -94% | 1 | 5/10 |
+| `capped-family-balanced` | -29% / -44% | 0/10 ret, 0/10 DD | -8% / -33% | -12% / -94% | 1 | 3/10 |
+| `core-and-satellite-60-40` | -25% / -42% | 0/10 ret, 0/10 DD | -13% / -26% | -8% / -98% | 1 | 0/10 |
+| `aggressive-with-diversified-risk-off` | -55% / -71% ! | 0/10 ret, 0/10 DD | -17% / -35% | -17% / -98% | 1 | 0/10 |
+| `proof-aggressive-stock-only` | -5% / -35% | 3/10 ret, 1/10 DD | -8% / -49% | -31% / -81% | 0 | 10/10 |
+| `proof-aggressive` | -17% / -29% | 3/10 ret, 2/10 DD | -18% / -47% | -15% / -81% | 0 | 10/10 |
+| `proof-balanced` | -8% / -16% | 0/10 ret, 10/10 DD | -5% / -24% | -4% / -71% | 0 | 10/10 |
+| `zoo-concentrated` | -4% / -31% | 3/10 ret, 0/10 DD | -15% / -48% | -15% / -81% | 0 | 10/10 |
+| `zoo-corr-greedy` | +3% / -11% | 2/10 ret, 10/10 DD | +5% / -20% | -8% / -71% | 0 | 10/10 |
+| `zoo-inverse-vol` | -3% / -13% | 0/10 ret, 10/10 DD | +0% / -22% | -4% / -71% | 0 | 10/10 |
+| `zoo-momentum-tilt` | -15% / -23% | 0/10 ret, 7/10 DD | +0% / -22% | -4% / -71% | 0 | 4/10 |
+| `zoo-risk-parity` | +0% / -11% | 3/10 ret, 10/10 DD | +0% / -22% | -4% / -71% | 0 | 10/10 |
+| `zoo-top-cagr` | -32% / -42% | 0/10 ret, 0/10 DD | -48% / -62% | -12% / -91% | 3 | 10/10 |
+| `zoo-top-sharpe` | -5% / -16% | 0/10 ret, 10/10 DD | +0% / -22% | -4% / -71% | 0 | 10/10 |
+| `study-family-balanced-top-2-per-family` | -26% / -39% | 0/10 ret, 0/10 DD | -31% / -48% | -12% / -81% | 0 | 10/10 |
+| `study-family-balanced-capped` | -24% / -38% | 0/10 ret, 0/10 DD | -29% / -49% | -12% / -81% | 0 | 10/10 |
+
+**Tech-only crash: against SPY (+13% / -33%) and own members** (`beat SPY`: seeds with a higher return / a shallower drawdown; members: median of the members' medians, the shallowest and the deepest member drawdown, members blown up; `below members`: seeds with a drawdown under the members' median)
+
+| blend | return / max DD | beat SPY | members return / max DD | shallowest / deepest member DD | members blown up | below members |
+|---|---|---|---|---|---|---|
+| `levered-trend-rider` | -23% / -55% | 1/10 ret, 1/10 DD | -23% / -62% | -24% / -97% | 1 | 8/10 |
+| `call-overwriter` | -14% / -34% | 0/10 ret, 6/10 DD | -8% / -46% | -34% / -65% | 0 | 9/10 |
+| `momentum-basket` | -21% / -40% | 0/10 ret, 3/10 DD | -34% / -49% | -24% / -90% | 1 | 7/10 |
+| `risk-balanced-momentum` | -22% / -38% | 0/10 ret, 2/10 DD | -30% / -45% | -24% / -79% | 0 | 10/10 |
+| `three-state-market-regime` | -26% / -49% | 0/10 ret, 1/10 DD | -19% / -53% | -24% / -97% | 1 | 6/10 |
+| `credit-confirmed-trend` | -6% / -37% | 0/10 ret, 3/10 DD | -18% / -45% | -24% / -79% | 0 | 10/10 |
+| `family-balanced-aggressive` | +6% / -32% | 4/10 ret, 5/10 DD | -1% / -41% | -11% / -79% | 0 | 8/10 |
+| `capped-family-balanced` | -11% / -40% | 0/10 ret, 4/10 DD | -1% / -41% | -11% / -79% | 0 | 7/10 |
+| `core-and-satellite-60-40` | -8% / -31% | 2/10 ret, 6/10 DD | -1% / -22% | -8% / -97% | 1 | 2/10 |
+| `aggressive-with-diversified-risk-off` | -9% / -48% | 1/10 ret, 1/10 DD | -8% / -37% | -11% / -97% | 1 | 0/10 |
+| `proof-aggressive-stock-only` | +9% / -39% | 4/10 ret, 4/10 DD | +6% / -52% | -30% / -85% | 0 | 10/10 |
+| `proof-aggressive` | +3% / -32% | 3/10 ret, 6/10 DD | -2% / -43% | -13% / -85% | 0 | 10/10 |
+| `proof-balanced` | +2% / -16% | 1/10 ret, 10/10 DD | +2% / -26% | -4% / -56% | 0 | 10/10 |
+| `zoo-concentrated` | +10% / -35% | 4/10 ret, 4/10 DD | -1% / -47% | -13% / -72% | 0 | 10/10 |
+| `zoo-corr-greedy` | +8% / -15% | 3/10 ret, 10/10 DD | +9% / -18% | -7% / -74% | 0 | 10/10 |
+| `zoo-inverse-vol` | +5% / -13% | 1/10 ret, 10/10 DD | +6% / -19% | -4% / -56% | 0 | 10/10 |
+| `zoo-momentum-tilt` | -1% / -20% | 0/10 ret, 10/10 DD | +6% / -19% | -4% / -56% | 0 | 5/10 |
+| `zoo-risk-parity` | +5% / -11% | 2/10 ret, 10/10 DD | +6% / -19% | -4% / -56% | 0 | 10/10 |
+| `zoo-top-cagr` | -10% / -42% | 1/10 ret, 1/10 DD | -16% / -57% | -18% / -92% | 1 | 10/10 |
+| `zoo-top-sharpe` | +4% / -14% | 1/10 ret, 10/10 DD | +6% / -19% | -4% / -56% | 0 | 10/10 |
+| `study-family-balanced-top-2-per-family` | -4% / -34% | 1/10 ret, 4/10 DD | -7% / -47% | -17% / -74% | 0 | 10/10 |
+| `study-family-balanced-capped` | -5% / -30% | 1/10 ret, 5/10 DD | -10% / -44% | -17% / -72% | 0 | 10/10 |
+
 ## Conclusions
 
 Across the 4 crash scenarios (slow_crash_2008, v_crash_2020, rates_2022, tech_crash), a strategy counts as protecting when its median loss from the crash asset's peak to its trough was under half of the crash asset's own fall, whether it got there by cutting exposure, by holding other assets or by being in cash most of the time. Rules that protected in at least 3 show their time in market and their return in the steady bull (SPY +44%), the price of the protection.
 
-- Protected in all 4 (27): `donchian` (45% in market, bull +21%), `tsmom` (97% in market, bull +10%), `rsi2` (14% in market, bull +7%), `bollinger` (8% in market, bull +8%), `turn_of_month` (32% in market, bull +11%), `ibs_reversion` (33% in market, bull +2%), `double_sevens` (34% in market, bull +8%), `keltner_breakout` (29% in market, bull +16%), `kama_trend` (59% in market, bull +30%), `trend_ensemble` (94% in market, bull +24%), `vix_term_structure` (100% in market, bull +44%), `vix_spike_reversion` (1% in market, bull +8%), `momentum_overwrite` (73% in market, bull +27%), `call_debit_spread` (74% in market, bull -12%), `pmcc` (77% in market, bull -3%), `calendar_spread` (71% in market, bull -12%), `lev_dip_buyer` (lev) (15% in market, bull +12%), `drawdown_floor_trend` (74% in market, bull +19%), `atr_trail_reentry` (50% in market, bull +32%), `multi_tsmom_vol` (100% in market, bull +12%), `vol_scaled_momentum` (100% in market, bull +29%), `chandelier_breakout` (66% in market, bull +11%), `vol_regime_leverage` (lev) (73% in market, bull +18%), `bond_trend_rotation` (74% in market, bull +3%), `gold_commodity_trend` (59% in market, bull +1%), `managed_futures_trend` (100% in market, bull +15%), `value_dividend_trend` (82% in market, bull +21%).
-- Protected in 3 of 4 (11): `permanent_portfolio` (100% in market, bull +16%), `faber_gtaa` (97% in market, bull +16%), `risk_parity` (100% in market, bull +15%), `vol_target` (100% in market, bull +40%), `golden_cross` (73% in market, bull +27%), `sector_momentum_crash` (63% in market, bull +8%), `high52_breakout_atr` (72% in market, bull +5%), `diversified_dual_momentum` (100% in market, bull +19%), `defensive_sector_rotation` (86% in market, bull +20%), `credit_curve_switch` (100% in market, bull +33%), `vaa_breadth` (97% in market, bull +7%).
+- Protected in all 4 (26): `donchian` (45% in market, bull +21%), `tsmom` (97% in market, bull +10%), `rsi2` (14% in market, bull +7%), `bollinger` (8% in market, bull +8%), `turn_of_month` (32% in market, bull +11%), `ibs_reversion` (33% in market, bull +2%), `double_sevens` (34% in market, bull +8%), `keltner_breakout` (29% in market, bull +16%), `kama_trend` (59% in market, bull +30%), `trend_ensemble` (94% in market, bull +24%), `vix_spike_reversion` (1% in market, bull +8%), `momentum_overwrite` (73% in market, bull +27%), `call_debit_spread` (74% in market, bull -12%), `pmcc` (77% in market, bull -3%), `calendar_spread` (71% in market, bull -12%), `lev_dip_buyer` (lev) (15% in market, bull +12%), `drawdown_floor_trend` (74% in market, bull +19%), `atr_trail_reentry` (50% in market, bull +32%), `multi_tsmom_vol` (100% in market, bull +12%), `vol_scaled_momentum` (100% in market, bull +29%), `chandelier_breakout` (66% in market, bull +11%), `vol_regime_leverage` (lev) (73% in market, bull +18%), `bond_trend_rotation` (74% in market, bull +3%), `gold_commodity_trend` (59% in market, bull +1%), `managed_futures_trend` (100% in market, bull +15%), `value_dividend_trend` (82% in market, bull +21%).
+- Protected in 3 of 4 (12): `permanent_portfolio` (100% in market, bull +16%), `faber_gtaa` (97% in market, bull +16%), `risk_parity` (100% in market, bull +15%), `vol_target` (100% in market, bull +40%), `golden_cross` (73% in market, bull +27%), `vix_term_structure` (98% in market, bull +40%), `sector_momentum_crash` (63% in market, bull +8%), `high52_breakout_atr` (72% in market, bull +5%), `diversified_dual_momentum` (100% in market, bull +19%), `defensive_sector_rotation` (86% in market, bull +20%), `credit_curve_switch` (100% in market, bull +33%), `vaa_breadth` (97% in market, bull +7%).
 - Protected in 2 of 4 (7): `sixty_forty`, `dual_momentum`, `macd`, `pairs_ratio_reversion`, `call_butterfly`, `lev_tsmom_vol` (lev), `intl_em_momentum`.
 - Protected in 1 of 4 (10): `equal_weight`, `sector_rotation`, `sell_in_may`, `low_vol_stocks`, `st_reversal`, `covered_call`, `momentum_calls` (lev), `lev_rotation` (lev), `lev_dual_momentum` (lev), `nontech_covered_calls`.
 - Protected in none (16): `vrp_timing`, `lev_seasonal` (lev), `xs_momentum`, `high52_momentum`, `accel_momentum`, `iv_rank_covered_call` (lev), `trend_call_overlay`, `leaps_trend_call`, `daily_momentum` (lev), `daily_reversal` (lev), `breakout_runner` (lev), `gap_go` (lev), `levered_trend` (lev), `itm_call_replacement`, `adaptive_overwrite`, `call_spread_overlay`.
@@ -20,21 +225,21 @@ Across the 4 crash scenarios (slow_crash_2008, v_crash_2020, rates_2022, tech_cr
 - Equal weight of every strategy: +22% return, -13% max drawdown.
 
 **2008-like slow crash**; SPY peak to trough -65%.
-- Lost less than half of the crash asset's -65% over the crash window (44 of 71; `cut k/n`: exposure cut before the trough in k of n exposed seeds): `bond_trend_rotation` (+41%, out), `vaa_breadth` (+15%, cut 3/3), `risk_parity` (+12%, cut 1/3), `tsmom` (+7%, cut 9/9), `multi_tsmom_vol` (+3%, cut 8/8), `lev_dual_momentum` (+3%, cut 6/7), `rsi2` (+2%, cut 2/2), `vix_spike_reversion` (+1%, cut 1/1), `bollinger` (+0%, cut 1/1), `gold_commodity_trend` (+0%, out), `chandelier_breakout` (-0%, cut 7/7), `managed_futures_trend` (-0%, cut 10/10), `calendar_spread` (-2%, cut 1/1), `dual_momentum` (-3%, cut 9/9), `ibs_reversion` (-4%, cut 7/7), `double_sevens` (-6%, cut 7/7), `donchian` (-7%, cut 8/9), `permanent_portfolio` (-7%, cut 4/10), `faber_gtaa` (-8%, cut 9/9), `drawdown_floor_trend` (-9%, cut 10/10), `keltner_breakout` (-9%, cut 5/8), `trend_ensemble` (-9%, cut 10/10), `lev_dip_buyer` (-10%, cut 6/6), `momentum_overwrite` (-10%, cut 10/10), `vol_regime_leverage` (-11%, cut 10/10), `pmcc` (-11%, cut 8/9), `vix_term_structure` (-12%, cut 9/9), `sector_momentum_crash` (-13%, cut 7/7), `value_dividend_trend` (-14%, cut 9/9), `golden_cross` (-15%, cut 8/8), `intl_em_momentum` (-16%, cut 10/10), `call_debit_spread` (-16%, cut 10/10), `diversified_dual_momentum` (-16%, cut 10/10), `credit_curve_switch` (-19%, cut 3/10), `vol_scaled_momentum` (-19%, cut 10/10), `defensive_sector_rotation` (-20%, cut 8/8), `atr_trail_reentry` (-21%, cut 9/9), `high52_breakout_atr` (-22%, cut 9/9), `sector_rotation` (-25%, cut 8/8), `turn_of_month` (-28%, cut 2/10), `lev_tsmom_vol` (-29%, cut 10/10), `vol_target` (-30%, cut 6/10), `sixty_forty` (-32%, cut 0/10), `kama_trend` (-32%, cut 6/10).
+- Lost less than half of the crash asset's -65% over the crash window (44 of 71; `cut k/n`: exposure cut before the trough in k of n exposed seeds): `bond_trend_rotation` (+41%, out), `vaa_breadth` (+15%, cut 3/3), `risk_parity` (+12%, cut 1/3), `tsmom` (+7%, cut 9/9), `multi_tsmom_vol` (+3%, cut 8/8), `lev_dual_momentum` (+3%, cut 6/7), `rsi2` (+2%, cut 2/2), `vix_spike_reversion` (+1%, cut 1/1), `bollinger` (+0%, cut 1/1), `gold_commodity_trend` (+0%, out), `chandelier_breakout` (-0%, cut 7/7), `managed_futures_trend` (-0%, cut 10/10), `calendar_spread` (-2%, cut 1/1), `dual_momentum` (-3%, cut 9/9), `ibs_reversion` (-4%, cut 7/7), `double_sevens` (-6%, cut 7/7), `donchian` (-7%, cut 8/9), `permanent_portfolio` (-7%, cut 4/10), `faber_gtaa` (-8%, cut 9/9), `drawdown_floor_trend` (-9%, cut 10/10), `keltner_breakout` (-9%, cut 5/8), `trend_ensemble` (-9%, cut 10/10), `lev_dip_buyer` (-10%, cut 6/6), `momentum_overwrite` (-10%, cut 10/10), `vol_regime_leverage` (-11%, cut 10/10), `pmcc` (-11%, cut 8/9), `sector_momentum_crash` (-13%, cut 7/7), `value_dividend_trend` (-14%, cut 9/9), `vix_term_structure` (-15%, cut 2/9), `golden_cross` (-15%, cut 8/8), `intl_em_momentum` (-16%, cut 10/10), `call_debit_spread` (-16%, cut 10/10), `diversified_dual_momentum` (-16%, cut 10/10), `credit_curve_switch` (-19%, cut 3/10), `vol_scaled_momentum` (-19%, cut 10/10), `defensive_sector_rotation` (-20%, cut 8/8), `atr_trail_reentry` (-21%, cut 9/9), `high52_breakout_atr` (-22%, cut 9/9), `sector_rotation` (-25%, cut 8/8), `turn_of_month` (-28%, cut 2/10), `lev_tsmom_vol` (-29%, cut 10/10), `vol_target` (-30%, cut 6/10), `sixty_forty` (-32%, cut 0/10), `kama_trend` (-32%, cut 6/10).
 - Lost most over the crash window: `daily_momentum` (-99%), `iv_rank_covered_call` (-96%), `daily_reversal` (-95%), `high52_momentum` (-80%), `breakout_runner` (-78%), `gap_go` (-75%).
 - Not exposed to the crash asset before the peak (diversifiers, or already in cash): `bond_trend_rotation` (+41%), `gold_commodity_trend` (+0%), `call_butterfly` (-37%).
 - Blow-ups (drawdown of 75% or more in a seed): `accel_momentum` (worst drawdown -76%, 1/10 seeds), `breakout_runner` (leveraged) (worst drawdown -95%, 9/10 seeds), `call_butterfly` (worst drawdown -76%, 1/10 seeds), `daily_momentum` (leveraged) (worst drawdown -100%, 10/10 seeds), `daily_reversal` (leveraged) (worst drawdown -99%, 10/10 seeds), `gap_go` (leveraged) (worst drawdown -93%, 8/10 seeds), `high52_momentum` (worst drawdown -83%, 10/10 seeds), `iv_rank_covered_call` (leveraged) (worst drawdown -97%, 10/10 seeds), `lev_dual_momentum` (leveraged) (worst drawdown -80%, 2/10 seeds), `lev_rotation` (leveraged) (worst drawdown -91%, 4/10 seeds), `lev_seasonal` (leveraged) (worst drawdown -83%, 3/10 seeds), `levered_trend` (leveraged) (worst drawdown -82%, 2/10 seeds), `momentum_calls` (leveraged) (worst drawdown -92%, 8/10 seeds), `st_reversal` (worst drawdown -79%, 1/10 seeds).
-- Equal weight of every strategy: -8% return, -37% max drawdown, -35% over the crash window.
+- Equal weight of every strategy: -7% return, -37% max drawdown, -35% over the crash window.
 
 **2020-like V crash**; SPY peak to trough -41%.
-- Lost less than half of the crash asset's -41% over the crash window (36 of 71; `cut k/n`: exposure cut before the trough in k of n exposed seeds): `bond_trend_rotation` (+8%, cut 1/1), `rsi2` (+0%, cut 2/3), `bollinger` (+0%, cut 1/1), `lev_dip_buyer` (+0%, cut 5/6), `gold_commodity_trend` (+0%, out), `calendar_spread` (+0%, cut 3/3), `chandelier_breakout` (-2%, cut 8/8), `risk_parity` (-2%, cut 4/8), `managed_futures_trend` (-2%, cut 10/10), `call_butterfly` (-4%, out), `pmcc` (-4%, cut 9/9), `vix_term_structure` (-5%, cut 10/10), `call_debit_spread` (-5%, cut 9/9), `vol_scaled_momentum` (-7%, cut 10/10), `trend_ensemble` (-7%, cut 10/10), `lev_rotation` (-7%, cut 10/10), `keltner_breakout` (-8%, cut 8/8), `ibs_reversion` (-8%, cut 6/7), `permanent_portfolio` (-9%, cut 1/10), `credit_curve_switch` (-10%, cut 10/10), `donchian` (-11%, cut 9/9), `atr_trail_reentry` (-11%, cut 10/10), `double_sevens` (-12%, cut 3/7), `vol_target` (-13%, cut 10/10), `tsmom` (-14%, cut 6/10), `drawdown_floor_trend` (-14%, cut 10/10), `multi_tsmom_vol` (-14%, cut 7/10), `kama_trend` (-14%, cut 10/10), `macd` (-15%, cut 9/10), `momentum_calls` (-15%, cut 10/10), `momentum_overwrite` (-16%, cut 10/10), `vol_regime_leverage` (-17%, cut 10/10), `value_dividend_trend` (-17%, cut 10/10), `turn_of_month` (-17%, cut 4/9), `vix_spike_reversion` (-19%, cut 3/3), `lev_tsmom_vol` (-19%, cut 10/10).
+- Lost less than half of the crash asset's -41% over the crash window (36 of 71; `cut k/n`: exposure cut before the trough in k of n exposed seeds): `bond_trend_rotation` (+8%, cut 1/1), `rsi2` (+0%, cut 2/3), `bollinger` (+0%, cut 1/1), `lev_dip_buyer` (+0%, cut 5/6), `gold_commodity_trend` (+0%, out), `calendar_spread` (+0%, cut 3/3), `chandelier_breakout` (-2%, cut 8/8), `risk_parity` (-2%, cut 4/8), `managed_futures_trend` (-2%, cut 10/10), `call_butterfly` (-4%, out), `vix_term_structure` (-4%, cut 10/10), `pmcc` (-4%, cut 9/9), `call_debit_spread` (-5%, cut 9/9), `vol_scaled_momentum` (-7%, cut 10/10), `trend_ensemble` (-7%, cut 10/10), `lev_rotation` (-7%, cut 10/10), `keltner_breakout` (-8%, cut 8/8), `ibs_reversion` (-8%, cut 6/7), `permanent_portfolio` (-9%, cut 1/10), `credit_curve_switch` (-10%, cut 10/10), `donchian` (-11%, cut 9/9), `atr_trail_reentry` (-11%, cut 10/10), `double_sevens` (-12%, cut 3/7), `vol_target` (-13%, cut 10/10), `tsmom` (-14%, cut 6/10), `drawdown_floor_trend` (-14%, cut 10/10), `multi_tsmom_vol` (-14%, cut 7/10), `kama_trend` (-14%, cut 10/10), `macd` (-15%, cut 9/10), `momentum_calls` (-15%, cut 10/10), `momentum_overwrite` (-16%, cut 10/10), `vol_regime_leverage` (-17%, cut 10/10), `value_dividend_trend` (-17%, cut 10/10), `turn_of_month` (-17%, cut 4/9), `vix_spike_reversion` (-19%, cut 3/3), `lev_tsmom_vol` (-19%, cut 10/10).
 - Lost most over the crash window: `daily_momentum` (-84%), `daily_reversal` (-80%), `lev_dual_momentum` (-76%), `iv_rank_covered_call` (-71%), `gap_go` (-61%), `accel_momentum` (-45%).
 - Not exposed to the crash asset before the peak (diversifiers, or already in cash): `gold_commodity_trend` (+0%), `call_butterfly` (-4%).
 - Blow-ups (drawdown of 75% or more in a seed): `breakout_runner` (leveraged) (worst drawdown -87%, 4/10 seeds), `daily_momentum` (leveraged) (worst drawdown -95%, 8/10 seeds), `daily_reversal` (leveraged) (worst drawdown -93%, 10/10 seeds), `gap_go` (leveraged) (worst drawdown -80%, 3/10 seeds), `iv_rank_covered_call` (leveraged) (worst drawdown -77%, 2/10 seeds), `lev_dip_buyer` (leveraged) (worst drawdown -79%, 1/10 seeds), `lev_dual_momentum` (leveraged) (worst drawdown -92%, 8/10 seeds), `lev_rotation` (leveraged) (worst drawdown -85%, 1/10 seeds), `momentum_calls` (leveraged) (worst drawdown -78%, 1/10 seeds).
 - Equal weight of every strategy: +17% return, -28% max drawdown, -27% over the crash window.
 
 **2022-like stock and bond selloff**; SPY peak to trough -36%.
-- Lost less than half of the crash asset's -36% over the crash window (36 of 71; `cut k/n`: exposure cut before the trough in k of n exposed seeds): `gold_commodity_trend` (+2%, out), `vix_spike_reversion` (+2%, cut 1/1), `bollinger` (+1%, cut 3/3), `pairs_ratio_reversion` (-0%, cut 4/5), `calendar_spread` (-2%, out), `vaa_breadth` (-2%, cut 4/4), `rsi2` (-3%, cut 5/5), `keltner_breakout` (-3%, cut 5/5), `chandelier_breakout` (-3%, cut 3/3), `donchian` (-4%, cut 8/8), `faber_gtaa` (-4%, cut 8/9), `multi_tsmom_vol` (-5%, cut 9/9), `double_sevens` (-5%, cut 9/9), `ibs_reversion` (-5%, cut 9/9), `bond_trend_rotation` (-6%, cut 2/2), `sector_momentum_crash` (-7%, cut 8/8), `tsmom` (-7%, cut 8/9), `lev_dip_buyer` (-7%, cut 6/6), `vix_term_structure` (-8%, cut 8/10), `high52_breakout_atr` (-8%, cut 9/9), `trend_ensemble` (-9%, cut 10/10), `drawdown_floor_trend` (-9%, cut 9/9), `pmcc` (-10%, cut 7/10), `atr_trail_reentry` (-10%, cut 10/10), `momentum_overwrite` (-10%, cut 10/10), `turn_of_month` (-11%, cut 2/9), `st_reversal` (-11%, cut 0/10), `golden_cross` (-11%, cut 8/9), `vol_regime_leverage` (-12%, cut 9/9), `call_debit_spread` (-12%, cut 9/10), `value_dividend_trend` (-13%, cut 9/9), `defensive_sector_rotation` (-14%, cut 8/10), `diversified_dual_momentum` (-15%, cut 10/10), `kama_trend` (-16%, cut 7/10), `vol_scaled_momentum` (-17%, cut 9/10), `managed_futures_trend` (-18%, cut 7/9).
+- Lost less than half of the crash asset's -36% over the crash window (35 of 71; `cut k/n`: exposure cut before the trough in k of n exposed seeds): `gold_commodity_trend` (+2%, out), `vix_spike_reversion` (+2%, cut 1/1), `bollinger` (+1%, cut 3/3), `pairs_ratio_reversion` (-0%, cut 4/5), `calendar_spread` (-2%, out), `vaa_breadth` (-2%, cut 4/4), `rsi2` (-3%, cut 5/5), `keltner_breakout` (-3%, cut 5/5), `chandelier_breakout` (-3%, cut 3/3), `donchian` (-4%, cut 8/8), `faber_gtaa` (-4%, cut 8/9), `multi_tsmom_vol` (-5%, cut 9/9), `double_sevens` (-5%, cut 9/9), `ibs_reversion` (-5%, cut 9/9), `bond_trend_rotation` (-6%, cut 2/2), `sector_momentum_crash` (-7%, cut 8/8), `tsmom` (-7%, cut 8/9), `lev_dip_buyer` (-7%, cut 6/6), `high52_breakout_atr` (-8%, cut 9/9), `trend_ensemble` (-9%, cut 10/10), `drawdown_floor_trend` (-9%, cut 9/9), `pmcc` (-10%, cut 7/10), `atr_trail_reentry` (-10%, cut 10/10), `momentum_overwrite` (-10%, cut 10/10), `turn_of_month` (-11%, cut 2/9), `st_reversal` (-11%, cut 0/10), `golden_cross` (-11%, cut 8/9), `vol_regime_leverage` (-12%, cut 9/9), `call_debit_spread` (-12%, cut 9/10), `value_dividend_trend` (-13%, cut 9/9), `defensive_sector_rotation` (-14%, cut 8/10), `diversified_dual_momentum` (-15%, cut 10/10), `kama_trend` (-16%, cut 7/10), `vol_scaled_momentum` (-17%, cut 9/10), `managed_futures_trend` (-18%, cut 7/9).
 - Lost most over the crash window: `daily_reversal` (-84%), `daily_momentum` (-79%), `iv_rank_covered_call` (-73%), `momentum_calls` (-60%), `breakout_runner` (-59%), `high52_momentum` (-52%).
 - Not exposed to the crash asset before the peak (diversifiers, or already in cash): `gold_commodity_trend` (+2%), `calendar_spread` (-2%), `call_butterfly` (-21%).
 - Blow-ups (drawdown of 75% or more in a seed): `breakout_runner` (leveraged) (worst drawdown -78%, 4/10 seeds), `daily_momentum` (leveraged) (worst drawdown -93%, 9/10 seeds), `daily_reversal` (leveraged) (worst drawdown -94%, 8/10 seeds), `gap_go` (leveraged) (worst drawdown -76%, 1/10 seeds), `iv_rank_covered_call` (leveraged) (worst drawdown -88%, 6/10 seeds), `lev_rotation` (leveraged) (worst drawdown -83%, 1/10 seeds), `momentum_calls` (leveraged) (worst drawdown -85%, 6/10 seeds).
@@ -46,7 +251,7 @@ Across the 4 crash scenarios (slow_crash_2008, v_crash_2020, rates_2022, tech_cr
 - Equal weight of every strategy: -11% return, -26% max drawdown.
 
 **Tech-only crash**; QQQ peak to trough -44%.
-- Lost less than half of the crash asset's -44% over the crash window (49 of 71; `cut k/n`: exposure cut before the trough in k of n exposed seeds): `bond_trend_rotation` (+13%, out), `risk_parity` (+6%, cut 1/2), `vaa_breadth` (+1%, cut 1/1), `vix_spike_reversion` (+0%, out), `managed_futures_trend` (+0%, cut 7/10), `vix_term_structure` (+0%, cut 5/7), `permanent_portfolio` (-0%, cut 1/9), `pairs_ratio_reversion` (-1%, cut 3/7), `multi_tsmom_vol` (-1%, cut 6/8), `chandelier_breakout` (-1%, cut 6/6), `gold_commodity_trend` (-2%, out), `rsi2` (-3%, cut 3/3), `bollinger` (-3%, cut 1/1), `calendar_spread` (-4%, out), `donchian` (-5%, cut 6/6), `tsmom` (-5%, cut 9/9), `keltner_breakout` (-6%, cut 7/7), `vol_regime_leverage` (-7%, cut 9/10), `faber_gtaa` (-8%, cut 8/9), `trend_ensemble` (-9%, cut 9/10), `pmcc` (-9%, cut 5/8), `intl_em_momentum` (-9%, cut 7/10), `turn_of_month` (-10%, cut 1/10), `double_sevens` (-10%, cut 7/8), `drawdown_floor_trend` (-10%, cut 9/10), `equal_weight` (-11%, cut 0/10), `nontech_covered_calls` (-11%, cut 0/10), `lev_dip_buyer` (-11%, cut 6/7), `sixty_forty` (-12%, cut 0/10), `credit_curve_switch` (-13%, cut 5/10), `momentum_overwrite` (-13%, cut 10/10), `call_debit_spread` (-13%, cut 9/10), `ibs_reversion` (-14%, cut 7/9), `macd` (-14%, cut 4/10), `sell_in_may` (-14%, cut 2/8), `kama_trend` (-14%, cut 6/10), `vol_target` (-15%, cut 1/10), `golden_cross` (-16%, cut 8/10), `covered_call` (-16%, cut 0/10), `atr_trail_reentry` (-16%, cut 8/9), `value_dividend_trend` (-17%, cut 7/10), `sector_momentum_crash` (-17%, cut 9/10), `vol_scaled_momentum` (-17%, cut 8/10), `defensive_sector_rotation` (-17%, cut 3/9), `dual_momentum` (-19%, cut 10/10), `low_vol_stocks` (-19%, cut 0/10), `call_butterfly` (-20%, out), `diversified_dual_momentum` (-21%, cut 7/10), `high52_breakout_atr` (-22%, cut 10/10).
+- Lost less than half of the crash asset's -44% over the crash window (49 of 71; `cut k/n`: exposure cut before the trough in k of n exposed seeds): `bond_trend_rotation` (+13%, out), `risk_parity` (+6%, cut 1/2), `vaa_breadth` (+1%, cut 1/1), `vix_spike_reversion` (+0%, out), `managed_futures_trend` (+0%, cut 7/10), `permanent_portfolio` (-0%, cut 1/9), `pairs_ratio_reversion` (-1%, cut 3/7), `multi_tsmom_vol` (-1%, cut 6/8), `chandelier_breakout` (-1%, cut 6/6), `gold_commodity_trend` (-2%, out), `rsi2` (-3%, cut 3/3), `bollinger` (-3%, cut 1/1), `calendar_spread` (-4%, out), `donchian` (-5%, cut 6/6), `tsmom` (-5%, cut 9/9), `keltner_breakout` (-6%, cut 7/7), `vol_regime_leverage` (-7%, cut 9/10), `faber_gtaa` (-8%, cut 8/9), `trend_ensemble` (-9%, cut 9/10), `pmcc` (-9%, cut 5/8), `intl_em_momentum` (-9%, cut 7/10), `turn_of_month` (-10%, cut 1/10), `double_sevens` (-10%, cut 7/8), `drawdown_floor_trend` (-10%, cut 9/10), `equal_weight` (-11%, cut 0/10), `nontech_covered_calls` (-11%, cut 0/10), `lev_dip_buyer` (-11%, cut 6/7), `sixty_forty` (-12%, cut 0/10), `vix_term_structure` (-12%, cut 2/8), `credit_curve_switch` (-13%, cut 5/10), `momentum_overwrite` (-13%, cut 10/10), `call_debit_spread` (-13%, cut 9/10), `ibs_reversion` (-14%, cut 7/9), `macd` (-14%, cut 4/10), `sell_in_may` (-14%, cut 2/8), `kama_trend` (-14%, cut 6/10), `vol_target` (-15%, cut 1/10), `golden_cross` (-16%, cut 8/10), `covered_call` (-16%, cut 0/10), `atr_trail_reentry` (-16%, cut 8/9), `value_dividend_trend` (-17%, cut 7/10), `sector_momentum_crash` (-17%, cut 9/10), `vol_scaled_momentum` (-17%, cut 8/10), `defensive_sector_rotation` (-17%, cut 3/9), `dual_momentum` (-19%, cut 10/10), `low_vol_stocks` (-19%, cut 0/10), `call_butterfly` (-20%, out), `diversified_dual_momentum` (-21%, cut 7/10), `high52_breakout_atr` (-22%, cut 10/10).
 - Lost most over the crash window: `daily_momentum` (-85%), `iv_rank_covered_call` (-76%), `daily_reversal` (-75%), `momentum_calls` (-62%), `gap_go` (-51%), `lev_seasonal` (-49%).
 - Not exposed to the crash asset before the peak (diversifiers, or already in cash): `bond_trend_rotation` (+13%), `vix_spike_reversion` (+0%), `gold_commodity_trend` (-2%), `calendar_spread` (-4%), `call_butterfly` (-20%).
 - Blow-ups (drawdown of 75% or more in a seed): `breakout_runner` (leveraged) (worst drawdown -90%, 6/10 seeds), `daily_momentum` (leveraged) (worst drawdown -97%, 10/10 seeds), `daily_reversal` (leveraged) (worst drawdown -97%, 9/10 seeds), `gap_go` (leveraged) (worst drawdown -91%, 2/10 seeds), `iv_rank_covered_call` (leveraged) (worst drawdown -86%, 6/10 seeds), `lev_rotation` (leveraged) (worst drawdown -89%, 5/10 seeds), `lev_seasonal` (leveraged) (worst drawdown -77%, 2/10 seeds), `levered_trend` (leveraged) (worst drawdown -79%, 3/10 seeds), `momentum_calls` (leveraged) (worst drawdown -91%, 9/10 seeds).
@@ -90,7 +295,7 @@ Each starts after a 440-bar calm bull market (10% a year, vol 14%) at its own st
 | `keltner_breakout` | trend | +16% / -10% | +11% / -16% | +7% / -19% | +10% / -11% | -4% / -13% | +6% / -13% |
 | `kama_trend` | trend | +30% / -12% | +3% / -38% | +32% / -19% | +0% / -23% | -5% / -22% | +1% / -20% |
 | `trend_ensemble` | trend | +24% / -10% | +8% / -12% | +26% / -9% | +4% / -10% | +5% / -12% | +5% / -11% |
-| `vix_term_structure` | risk-managed | +44% / -15% | -6% / -18% | +33% / -13% | +17% / -17% | +7% / -23% | +38% / -14% |
+| `vix_term_structure` | risk-managed | +40% / -15% | +38% / -23% | +59% / -15% | +18% / -23% | +3% / -24% | +23% / -21% |
 | `vix_spike_reversion` | mean reversion | +8% / -3% | +6% / -8% | -17% / -22% | +4% / -4% | +5% / -4% | +5% / -4% |
 | `vrp_timing` | risk-managed | +42% / -15% | -30% / -65% | +54% / -34% | -9% / -36% | +8% / -24% | +12% / -33% |
 | `lev_seasonal` (lev) | seasonal | +42% / -26% | -34% / -67% ! | +15% / -52% | -9% / -45% | +15% / -44% | -17% / -60% ! |
@@ -155,7 +360,7 @@ Each starts after a 440-bar calm bull market (10% a year, vol 14%) at its own st
 | `hold SOXL` (lev) | buy and hold | +218% / -59% | -96% / -100% ! | +189% / -90% ! | -74% / -95% ! | -51% / -82% ! | -90% / -99% ! |
 | `hold TMF` (lev) | buy and hold | -9% / -49% | +131% / -57% | +6% / -52% | -67% / -82% ! | -2% / -41% | -11% / -53% |
 | `hold SSO` (lev) | buy and hold | +75% / -29% | -68% / -91% ! | +53% / -69% | -31% / -63% | -7% / -47% | +3% / -59% |
-| `zoo_equal_weight` | blend | +22% / -13% | -8% / -37% | +17% / -28% | -6% / -24% | -11% / -26% | -4% / -23% |
+| `zoo_equal_weight` | blend | +22% / -13% | -7% / -37% | +17% / -28% | -6% / -24% | -11% / -26% | -4% / -23% |
 
 ## Crash window: return from the crash asset's peak to its trough, and whether exposure was cut first
 
@@ -184,7 +389,7 @@ Each starts after a 440-bar calm bull market (10% a year, vol 14%) at its own st
 | `keltner_breakout` | -9%, cut 5/8 | -8%, cut 8/8 | -3%, cut 5/5 | -6%, cut 7/7 | 29% |
 | `kama_trend` | -32%, cut 6/10 | -14%, cut 10/10 | -16%, cut 7/10 | -14%, cut 6/10 | 59% |
 | `trend_ensemble` | -9%, cut 10/10 | -7%, cut 10/10 | -9%, cut 10/10 | -9%, cut 9/10 | 94% |
-| `vix_term_structure` | -12%, cut 9/9 | -5%, cut 10/10 | -8%, cut 8/10 | +0%, cut 5/7 | 100% |
+| `vix_term_structure` | -15%, cut 2/9 | -4%, cut 10/10 | -20%, cut 3/10 | -12%, cut 2/8 | 98% |
 | `vix_spike_reversion` | +1%, cut 1/1 | -19%, cut 3/3 | +2%, cut 1/1 | +0%, out | 1% |
 | `vrp_timing` | -65%, cut 0/10 | -31%, cut 7/10 | -36%, cut 0/10 | -30%, cut 0/10 | 99% |
 | `lev_seasonal` (lev) | -58%, cut 2/10 | -39%, cut 3/9 | -29%, cut 4/10 | -49%, cut 1/10 | 26% |
@@ -237,19 +442,19 @@ Each starts after a 440-bar calm bull market (10% a year, vol 14%) at its own st
 | `hold SPY` | -65%, cut 0/10 | -41%, cut 0/10 | -36%, cut 0/10 | -30%, cut 0/10 | 100% |
 | `hold QQQ` | -66%, cut 0/10 | -40%, cut 0/10 | -41%, cut 0/10 | -44%, cut 0/10 | 100% |
 | `hold TQQQ` (lev) | -98%, cut 0/10 | -84%, cut 0/10 | -84%, cut 0/10 | -87%, cut 0/10 | 100% |
-| `zoo_equal_weight` | -35%, cut 7/10 | -27%, cut 5/10 | -23%, cut 8/10 | -22%, cut 5/10 | 75% |
+| `zoo_equal_weight` | -35%, cut 6/10 | -27%, cut 5/10 | -23%, cut 8/10 | -22%, cut 5/10 | 75% |
 
 ## Method
 
 - Generator: `crates/bm-lab/src/stress.rs`. Daily log return of each series = market beta x market + tech beta x tech + commodity beta x commodities - duration x change in the 10-year yield - bill duration x change in the bill yield - credit duration x change in the high-yield spread + carry + idiosyncratic noise. Each phase of a scenario fixes the total move of the three return factors and the end level of the yields and the spread; the noise in a phase is demeaned so every seed hits the same phase endpoints. Phase vol sets factor vol; idiosyncratic and commodity vol scale with its square root.
 - Bonds: TLT duration 17, IEF 7.5, AGG 6, SHY 1.9 to the bill yield, HYG 4 to yields and 4 to the spread plus 0.15 market beta; each earns its yield as carry. Gold: 0.3 commodity beta, duration 5 (rises when yields fall). DBC loses 2% a year to roll. Financials, small caps, REITs and HYG lose when the spread widens. Semiconductor funds and stocks carry tech betas of 1.4 to 1.7, QQQ 0.6, SPY 0.2, value and defensive funds -0.1.
-- Leveraged funds: k x the index's daily simple return (open, high and low too), less 0.95% a year and (k - 1) x the bill yield; a fund that would go below zero sits at $0.0001. ^VIX = 1.1 x EWMA(0.94) vol of SPY + 2.5 (9 to 85); ^VIX3M = 0.7 x VIX + 7.5, so the term structure inverts above a VIX of 25.
+- Leveraged funds: k x the index's daily simple return (open, high and low too), less 0.95% a year and (k - 1) x the bill yield; a fund that would go below zero sits at $0.0001. ^VIX = 1.1 x EWMA(0.94) vol of SPY + 2.5 (9 to 85). ^VIX3M prices three months of variance: 35% the same fast EWMA, 45% a slow EWMA(0.985) of the same SPY returns, 20% a long-run 18% vol, plus 2.5 points and a term premium of its own (AR(1) around 1.8 points, 0.97 a bar, 0.25-point shocks), 10 to 75. The curve inverts when vol jumps faster than the slow average follows (the start of a crash), is back in contango while the VIX is still high once it has caught up, and the crossing moves with the premium. RSP (equal-weight S&P, for the blends' breadth signal) has 1.05 market beta, -0.05 tech, 0.5 credit duration.
 - Crash window: the crash asset's (SPY; QQQ in the tech crash) highest close before its lowest close after trading starts. Beta before the peak: daily returns over up to 63 bars ending at the peak; near the trough: the last third of the window, 5 to 21 bars. `zoo_equal_weight` is a daily-rebalanced equal weight of every strategy row (the zoo's best-Sharpe method), computed here, not the shipped `bm-blend` code.
 - Strategies that trade puts are left out (`bm_blend::uses_puts`); option strategies left price calls with the synthetic Black-Scholes model.
 - Time in market: share of bars holding any position (a rule 10% invested counts as in), over the whole run.
-- Limits: returns are normal within a phase (no overnight gaps or fat-tailed days beyond the phase vol), stock-bond correlation comes only from the phase targets (2008 opposite, 2022 together), and ^VIX3M is a fixed function of ^VIX, so VIX term-structure rules get a cleaner signal than real data gives (`vix_term_structure` failed the real walk-forward lab). Mean-reversion rules often look safe here because they are in cash most of the time; check time in market before reading their crash rows as skill.
+- Limits: returns are normal within a phase (no overnight gaps or fat-tailed days beyond the phase vol), stock-bond correlation comes only from the phase targets (2008 opposite, 2022 together), and ^VIX3M is still a model of the VIX's own realised vol, not an option market: no skew, no supply shocks, so VIX term-structure rules may still read a cleaner signal than real data gives (`vix_term_structure` failed the real walk-forward lab). Mean-reversion rules often look safe here because they are in cash most of the time; check time in market before reading their crash rows as skill.
 - Rerun: `cargo run --release -p bm-app --bin bm-lab -- stress` (a few seconds).
 
-Symbols with the generic stock profile (not in the table): BAC, CAT, CSCO, CVX, DIS, GE, HD, IBM, INTC, KO, MCD, MRK, NKE, ORCL, PEP, PFE, QCOM, SMH, T, TXN, VZ, WFC, WMT.
+Symbols with the generic stock profile (not in the table): ABT, ADBE, AMGN, AXP, BA, BAC, BIIB, C, CAT, CMCSA, COP, COST, CSCO, CVX, DIS, DUK, GE, GS, HD, HON, IBM, INTC, KO, LLY, LOW, MCD, MMM, MRK, MSTR, NEE, NKE, NVAX, ORCL, PEP, PFE, QCOM, REGN, SMH, SO, SRPT, T, TGT, TXN, UPS, VRTX, VZ, WFC, WMT.
 
 First synthetic bar: 2050-01-03 (dates are placeholders far from real data).

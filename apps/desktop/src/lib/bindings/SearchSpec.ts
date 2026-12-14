@@ -93,4 +93,10 @@ max_defensive: number,
  * Core-plus-satellite shares tried (each 0.1..=0.9, at most 3; empty = off): that share in
  * the diversifying core in every state, the rest in the risk-on strategies.
  */
-core_shares: Array<number>, };
+core_shares: Array<number>, 
+/**
+ * Crash filter (`null` = off): the app's `blend_search` runs the top ranked candidates (at
+ * most 20) through `bm-lab`'s synthetic stress scenarios (3 seeds each) and drops those
+ * whose worst scenario's median max drawdown is deeper than this (0..1). [`run`] ignores it.
+ */
+max_stress_dd?: number | null, };

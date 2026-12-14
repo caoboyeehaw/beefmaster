@@ -135,10 +135,10 @@ pub fn axes(id: &str, ctx: GridCtx) -> Axes {
             ("skip_months", vec![0.0, 1.0]),
             ("top_frac", vec![0.2, 0.3, 0.4]),
         ],
-        "high52_momentum" => vec![
+        "high52_momentum" => guarded(vec![
             ("window", vec![126.0, 252.0]),
             ("top_frac", vec![0.2, 0.3, 0.4]),
-        ],
+        ]),
         "low_vol_stocks" => vec![
             ("window", vec![60.0, 126.0, 252.0]),
             ("top_frac", vec![0.1, 0.2, 0.3]),
@@ -259,16 +259,16 @@ pub fn axes(id: &str, ctx: GridCtx) -> Axes {
             ("close_dte", vec![30.0, 60.0]),
         ],
         // Aggressive additions (S69-S78): small grids, position size left at the default.
-        "lev_rotation" => vec![
+        "lev_rotation" => guarded(vec![
             ("lookback", vec![21.0, 63.0, 126.0]),
             ("sma", vec![0.0, 50.0, 100.0]),
             ("vix_max", vec![0.0, 30.0]),
             ("hold", vec![5.0, 21.0]),
-        ],
-        "lev_dual_momentum" => vec![
+        ]),
+        "lev_dual_momentum" => guarded(vec![
             ("lookback", vec![63.0, 126.0, 252.0]),
             ("sma", vec![0.0, 50.0, 200.0]),
-        ],
+        ]),
         "high52_breakout_atr" => vec![
             ("window", vec![126.0, 252.0]),
             ("atr_mult", vec![2.0, 3.0, 4.0]),
@@ -316,12 +316,12 @@ pub fn axes(id: &str, ctx: GridCtx) -> Axes {
             ("pre_holiday", vec![0.0, 1.0]),
             ("trend", vec![0.0, 200.0]),
         ],
-        "iv_rank_covered_call" => vec![
+        "iv_rank_covered_call" => guarded(vec![
             ("lo_delta", vec![0.1, 0.2]),
             ("hi_delta", vec![0.3, 0.5]),
             ("min_rank", vec![0.0, 0.3, 0.5]),
             ("dte", vec![14.0, 30.0]),
-        ],
+        ]),
         "momentum_overwrite" => vec![
             ("trend", vec![0.0, 100.0, 200.0]),
             ("mom_lookback", vec![10.0, 20.0, 63.0]),
@@ -489,8 +489,21 @@ pub fn axes(id: &str, ctx: GridCtx) -> Axes {
             ("put_pct", vec![0.90, 0.95, 0.98]),
             ("dte", vec![30.0, 60.0, 90.0]),
         ],
+        // Round 8: the aggressive rules without a grid of their own search the crash guard
+        // only (their position-size and signal knobs stay at the defaults).
+        "daily_momentum" | "daily_reversal" | "breakout_runner" | "gap_go" | "momentum_calls" => {
+            guarded(Vec::new())
+        }
         _ => Vec::new(),
     }
+}
+
+/// The crash guard's levels (`strategies/guard.rs`: 0 off, 1 market signals, 2 plus a
+/// drawdown stop) as the first axis, so the unguarded block comes first in the same order
+/// as before the guard existed. Thresholds stay at their defaults to keep grids small.
+fn guarded(mut ax: Axes) -> Axes {
+    ax.insert(0, ("guard", vec![0.0, 1.0, 2.0]));
+    ax
 }
 
 /// Orderings the strategies assume but do not validate.

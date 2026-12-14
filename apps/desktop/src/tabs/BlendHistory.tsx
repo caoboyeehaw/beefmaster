@@ -5,6 +5,8 @@
 // strategy added and notes. Up to 4 runs can be overlaid in Compare. Each saved blend's forward
 // paper track (an append-only ledger booked close by close since it was saved, never a backtest)
 // is shown first with its curve vs SPY over the same days, and can be turned off per blend.
+// Crash test runs a saved blend through bm-lab's synthetic stress scenarios (generated prices,
+// not market data) and keeps a per-scenario table as a `stress` run.
 import { For, Show, createMemo, createResource, createSignal, onMount } from "solid-js";
 import { ask } from "../components/Confirm";
 import { LineChart, type Mark, type Series } from "../components/SvgCharts";
@@ -14,6 +16,7 @@ import { loadBlends } from "../lib/store";
 import type { BlendHistory as History } from "../lib/bindings/BlendHistory";
 import type { BlendRun } from "../lib/bindings/BlendRun";
 import type { BlendRuns } from "../lib/bindings/BlendRuns";
+import type { BlendStressReport } from "../lib/bindings/BlendStressReport";
 import type { LabImport } from "../lib/bindings/LabImport";
 import type { Metrics } from "../lib/bindings/Metrics";
 import type { RunSource } from "../lib/bindings/RunSource";
@@ -28,10 +31,12 @@ const SOURCE: Record<RunSource, [string, string]> = {
   lab_daily: ["lab daily", "Strategy lab, daily bars"],
   lab_folds: ["lab folds", "Strategy lab, yearly walk-forward folds"],
   paper: ["forward", "Forward paper track: each close decided from data up to it and booked at the next close, since the blend was saved. Not a backtest."],
+  stress: ["crash test", "Crash test on synthetic scenarios (generated prices, not market data): metrics are the worst scenario's median return and drawdown"],
 };
 /** Closes a forward track needs before its metrics mean anything (the backend's MIN_DAYS). */
 const MIN_DAYS = 20;
 const isPaper = (r: { source: RunSource }) => r.source === "paper";
+const isStress = (r: { source: RunSource }) => r.source === "stress";
 const COLORS = ["var(--coral)", "var(--teal-hi)", "var(--gold)", "var(--link)"];
 const ROWS: [keyof Metrics, string, (v: number) => string][] = [
   ["total_return", "Total return", (v) => pct(v, 1)], ["cagr", "CAGR", (v) => pct(v, 1)], ["vol", "Volatility", (v) => pct(v, 1)],
@@ -52,9 +57,37 @@ function Badges(p: { r: RunSummary | BlendRun }) {
     <span class="bh-badges">
       <span class={`badge bh-src ${p.r.source}`} data-tip={SOURCE[p.r.source]?.[1]}>{SOURCE[p.r.source]?.[0] ?? p.r.source}</span>
       <span class="badge" data-tip={p.r.bars === "yearly" ? "One point per year (walk-forward folds)" : "Daily bars"}>{p.r.bars || "daily"}</span>
-      <Show when={p.r.synthetic_data}><span class="badge bh-test" data-tip="Ran on made-up test data, not real prices: left out of the best run">test data</span></Show>
+      <Show when={p.r.synthetic_data && !isStress(p.r)}><span class="badge bh-test" data-tip="Ran on made-up test data, not real prices: left out of the best run">test data</span></Show>
       <Show when={p.r.synthetic_option_prices}><span class="badge" data-tip="Option legs priced with Black-Scholes (no historical chains)">model options</span></Show>
     </span>
+  );
+}
+
+/** A crash test's per-scenario table. Synthetic scenarios, not market data. */
+function StressTable(p: { r: BlendStressReport }) {
+  return (
+    <div class="bh-stress" data-testid="history-stress">
+      <div class="note bh-test-note" data-testid="history-stress-label">{p.r.label || "Synthetic scenarios, not market data"}: generated prices with crashes of a known shape, {p.r.seeds} seed{p.r.seeds === 1 ? "" : "s"} per scenario. It shows whether the blend survives such a shape, not how it did in history.</div>
+      <table class="grid bh-metrics">
+        <thead><tr><th>Scenario</th><th class="r" data-tip="Median over the seeds, first trading bar to last">Return</th><th class="r">Median max DD</th><th class="r" data-tip="Deepest max drawdown of any seed">Worst seed DD</th><th class="r" data-tip={`Seeds with a drawdown of ${pct(p.r.blowup_dd, 0)} or more`}>Blow-ups</th><th class="r">SPY return</th><th class="r">SPY max DD</th></tr></thead>
+        <tbody>
+          <For each={p.r.scenarios}>
+            {(s) => (
+              <tr classList={{ sel: s.id === p.r.worst_scenario }} data-testid={`history-stress-${s.id}`}>
+                <td data-tip={s.about}>{s.title}<Show when={s.errors.length}><span class="dim small" data-tip={s.errors.join("; ")}> · {s.errors.length} error{s.errors.length === 1 ? "" : "s"}</span></Show></td>
+                <td class={`r ${pnlClass(s.median_return)}`}>{s.seeds ? pct(s.median_return, 1) : "—"}</td>
+                <td class="r">{s.seeds ? pct(s.median_dd, 1) : "—"}</td>
+                <td class="r">{s.seeds ? pct(s.worst_dd, 1) : "—"}</td>
+                <td class={`r ${s.blowups ? "down" : ""}`}>{s.blowups} of {s.seeds}</td>
+                <td class={`r dim ${pnlClass(s.spy_return)}`}>{pct(s.spy_return, 1)}</td>
+                <td class="r dim">{pct(s.spy_dd, 1)}</td>
+              </tr>
+            )}
+          </For>
+        </tbody>
+      </table>
+      <div class="dim small">Worst scenario (highlighted): {p.r.scenarios.find((s) => s.id === p.r.worst_scenario)?.title ?? "—"}, median max drawdown {pct(p.r.worst_dd, 1)} · {p.r.blowups} blow-up{p.r.blowups === 1 ? "" : "s"} in all.</div>
+    </div>
   );
 }
 
@@ -74,6 +107,8 @@ export function BlendHistory(props: { focus: string | null; onOpenBlend: (id: st
   const [importing, setImporting] = createSignal(false);
   const [imported, setImported] = createSignal<LabImport | null>(null);
   const [tracks, setTracks] = createSignal<TrackSummary[]>([]);
+  const [stressing, setStressing] = createSignal(false);
+  const [stressed, setStressed] = createSignal<BlendStressReport | null>(null);
   const cache = new Map<string, BlendRun>();
   const fetchRun = async (id: string) => {
     const hit = cache.get(id);
@@ -109,9 +144,19 @@ export function BlendHistory(props: { focus: string | null; onOpenBlend: (id: st
   };
   const runs = createMemo(() => (hist()?.runs ?? []).filter((r) => r.blend_id === sel()));
   const [run] = createResource(runId, (id) => fetchRun(id).catch((e) => { setError(String(e)); return null; }));
+  const [runStress] = createResource(() => { const r = run(); return r && isStress(r) ? r.id : null; }, (run_id) => call<BlendStressReport>("blend_stress_report", { run_id }).catch(() => null));
   const [compared] = createResource(compare, (ids) => Promise.all(ids.map((id) => fetchRun(id).catch(() => null))).then((v) => v.filter((x): x is BlendRun => !!x)));
 
-  const pick = (id: string) => { setSel(id); setRunId(null); };
+  const pick = (id: string) => { setSel(id); setRunId(null); setStressed(null); };
+  const crashTest = async (blend_id: string) => {
+    setStressing(true); setError(""); setStressed(null);
+    try {
+      const r = await call<BlendStressReport>("blend_stress", { id: blend_id });
+      setStressed(r);
+      await load();
+    } catch (e) { setError(String(e)); }
+    setStressing(false);
+  };
   const toggleCompare = (id: string) => setCompare((c) => (c.includes(id) ? c.filter((x) => x !== id) : c.length >= 4 ? c : [...c, id]));
   const y = (v: number) => (log() ? Math.log10(Math.max(v, 1e-6)) : v);
   const yfmt = (v: number) => `${num(log() ? 10 ** v : v, 2)}x`;
@@ -217,9 +262,20 @@ export function BlendHistory(props: { focus: string | null; onOpenBlend: (id: st
             <h3>
               {b().blend_name} <span class="dim small">· {b().runs} backtest run{b().runs === 1 ? "" : "s"}</span>
               <div class="grow" />
-              <Show when={b().saved}><button class="btn" onClick={() => props.onOpenBlend(b().blend_id)}>Open blend</button></Show>
+              <Show when={b().saved}>
+                <button class="btn" data-testid="history-crash-test" disabled={stressing()} data-tip="Run this blend through six synthetic stress scenarios (generated prices, not market data), 5 seeds each, and keep the table in its history" onClick={() => void crashTest(b().blend_id)}>{stressing() ? "Crash testing…" : "Crash test"}</button>
+                <button class="btn" onClick={() => props.onOpenBlend(b().blend_id)}>Open blend</button>
+              </Show>
               <Show when={b().runs}><button class="btn" data-testid="history-delete-all" onClick={() => void removeHistory(b())}>Delete history</button></Show>
             </h3>
+            <Show when={stressed()?.blend_id === b().blend_id ? stressed() : null}>
+              {(r) => (
+                <div class="bh-detail" data-testid="history-crash">
+                  <h3>Crash test <span class="dim small">· {when(r().at)}</span><div class="grow" /><button class="btn" onClick={() => setStressed(null)}>Close</button></h3>
+                  <StressTable r={r()} />
+                </div>
+              )}
+            </Show>
             <div class="bh-track" data-testid="history-track">
               <div class="bh-track-h">
                 <span class="badge bh-src paper">forward</span>
@@ -271,7 +327,7 @@ export function BlendHistory(props: { focus: string | null; onOpenBlend: (id: st
                         <td>{when(r.at)}</td>
                         <td><Badges r={r} /></td>
                         <td class="dim small">{isPaper(r) ? `${span(r)} · ${trackByRun(r.id)?.days ?? 0} closes` : span(r)}</td>
-                        <Show when={!young(r)} fallback={<td colspan={3} class="dim small c" data-tip={`Metrics show after ${MIN_DAYS} closes`}>{trackByRun(r.id)?.days ?? 0} of {MIN_DAYS} closes</td>}>
+                        <Show when={!young(r) && !isStress(r)} fallback={isStress(r) ? <><td colspan={2} class="dim small c" data-tip={SOURCE.stress[1]}>synthetic scenarios</td><td class="r" data-tip="Median max drawdown in the worst scenario">{pct(r.metrics.max_drawdown, 1)}</td></> : <td colspan={3} class="dim small c" data-tip={`Metrics show after ${MIN_DAYS} closes`}>{trackByRun(r.id)?.days ?? 0} of {MIN_DAYS} closes</td>}>
                           <td class={`r ${pnlClass(r.metrics.cagr)}`}>{pct(r.metrics.cagr, 1)}</td>
                           <td class="r">{num(r.metrics.sharpe)}</td>
                           <td class="r">{pct(r.metrics.max_drawdown, 1)}</td>
@@ -323,20 +379,27 @@ export function BlendHistory(props: { focus: string | null; onOpenBlend: (id: st
                 <div class="grow" />
                 <button class="btn" onClick={() => toggleCompare(r().id)} disabled={!compare().includes(r().id) && compare().length >= 4}>{compare().includes(r().id) ? "Remove from compare" : "Add to compare"}</button>
               </h3>
-              <Show when={r().synthetic_data}><div class="note bh-test-note">Test data: this run used made-up prices, not market history. It shows the pipeline works, not how the blend would have done.</div></Show>
-              <Show when={r().t.length} fallback={<div class="dim small">this run kept no curve</div>}>
+              <Show when={isStress(r())}>
+                <Show when={runStress()} fallback={<div class="note bh-test-note">Synthetic scenarios, not market data. {r().notes.slice(1).join(" · ")}</div>}>
+                  {(x) => <StressTable r={x()} />}
+                </Show>
+              </Show>
+              <Show when={r().synthetic_data && !isStress(r())}><div class="note bh-test-note">Test data: this run used made-up prices, not market history. It shows the pipeline works, not how the blend would have done.</div></Show>
+              <Show when={r().t.length} fallback={<Show when={!isStress(r())}><div class="dim small">this run kept no curve</div></Show>}>
                 <LineChart series={runSeries(r())} marks={splitMarks(r())} testid="history-equity" yfmt={yfmt} />
                 <div class="dim small">Growth of 1 vs buy-and-hold {r().benchmark_symbol}{r().split_t != null ? ` · out-of-sample from ${dateStr(r().split_t!)}` : ""}{log() ? " · log scale" : ""}</div>
                 <LineChart series={ddSeries(r())} testid="history-drawdown" yfmt={(v) => pct(v, 0)} />
               </Show>
-              <table class="grid bh-metrics" data-testid="history-metrics">
+              <Show when={!isStress(r())}>
+                <table class="grid bh-metrics" data-testid="history-metrics">
                 <thead><tr><th /><th class="r">Full</th><th class="r">In-sample</th><th class="r">Out-of-sample</th><th class="r">{r().benchmark_symbol || "Benchmark"}</th></tr></thead>
                 <tbody>
                   <For each={ROWS}>{([k, label, f]) => (
                     <tr><td>{label}</td><td class="r">{cell(r().metrics, k, f)}</td><td class="r">{cell(r().is_metrics, k, f)}</td><td class="r">{cell(r().oos_metrics, k, f)}</td><td class="r dim">{cell(r().benchmark_metrics, k, f)}</td></tr>
                   )}</For>
                 </tbody>
-              </table>
+                </table>
+              </Show>
               <Show when={r().sleeves.length}>
                 <h3>What each strategy added</h3>
                 <div class="bh-sleeves" data-testid="history-sleeves">

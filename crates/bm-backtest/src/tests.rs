@@ -2973,3 +2973,372 @@ fn vaa_breadth_moves_to_defence_as_markets_weaken() {
     assert!((mx["R1"] - 0.375).abs() < 1e-9, "{mx:?}");
     assert!(!mx.contains_key("R4") && !mx.contains_key("C1"));
 }
+
+// ------------------------------------------------------------ crash guard (round 8)
+
+mod crash_guard {
+    use super::*;
+    use crate::engine::{Order, Params};
+    use crate::strategies::guard::{guarded, CrashGuard, GuardConfig, IndexSyms};
+
+    const GUARDED: [&str; 9] = [
+        "daily_momentum",
+        "daily_reversal",
+        "breakout_runner",
+        "gap_go",
+        "momentum_calls",
+        "iv_rank_covered_call",
+        "high52_momentum",
+        "lev_rotation",
+        "lev_dual_momentum",
+    ];
+
+    /// Default-request results on `market(2500)` recorded before the guard existed, as
+    /// `(strategy, equity checksum, final equity, trades)`.
+    const PRE_GUARD: [(&str, f64, f64, usize); 9] = [
+        ("daily_momentum", 294_235_697.259_459, 167_132.486_979, 2068),
+        ("daily_reversal", 276_382_726.576_375, 121_840.156_699, 0),
+        ("breakout_runner", 378_927_327.007_276, 214_589.155_215, 254),
+        ("gap_go", 276_382_726.576_375, 121_840.156_699, 0),
+        ("momentum_calls", 383_154_219.911_114, 89_020.428_652, 701),
+        (
+            "iv_rank_covered_call",
+            459_472_080.577_154,
+            353_424.178_226,
+            101,
+        ),
+        ("high52_momentum", 515_550_329.763_905, 350_156.210_167, 413),
+        ("lev_rotation", 581_398_882.194_857, 418_490.760_204, 139),
+        (
+            "lev_dual_momentum",
+            345_319_322.150_144,
+            263_982.966_552,
+            30,
+        ),
+    ];
+
+    fn with(id: &str, params: &[(&str, f64)]) -> BacktestRequest {
+        let mut r = req(id);
+        r.params = params.iter().map(|(k, v)| (k.to_string(), *v)).collect();
+        r
+    }
+
+    /// Six names on one market factor: a calm rise for 600 bars, a 150-bar crash of about
+    /// 60% at three times the vol, then a slow recovery. No VIX series.
+    fn crash_data() -> HashMap<String, Vec<Bar>> {
+        let n = 900;
+        let mut rng = Lcg(42);
+        let mut f = vec![100.0];
+        for k in 1..n {
+            let (mu, sd) = match k {
+                0..600 => (0.0006, 0.012),
+                600..750 => (-0.006, 0.035),
+                _ => (0.001, 0.02),
+            };
+            f.push(f[k - 1] * (1.0 + mu + sd * rng.gauss()));
+        }
+        let mut m = HashMap::new();
+        for (j, s) in ["TQQQ", "S1", "S2", "S3", "S4", "S5"].iter().enumerate() {
+            let mut x = 1.0;
+            let px: Vec<f64> = f
+                .iter()
+                .map(|v| {
+                    x *= 1.0 + 0.004 * rng.gauss() + 0.0001 * j as f64;
+                    v * x
+                })
+                .collect();
+            m.insert(s.to_string(), path_bars(&px, 0.005));
+        }
+        m
+    }
+
+    #[test]
+    fn guard_off_reproduces_the_pre_guard_results_exactly() {
+        let data = market(2500);
+        // The guard's thresholds do nothing while `guard` is 0.
+        let off = [
+            ("guard", 0.0),
+            ("guard_sma", 20.0),
+            ("guard_vol", 0.5),
+            ("guard_vix", 10.0),
+            ("guard_dd", 0.05),
+            ("guard_cool", 5.0),
+        ];
+        for (id, sum, last, n) in PRE_GUARD {
+            for r in [req(id), with(id, &off)] {
+                let res = run(&r, &data).unwrap();
+                let (s, l, k) = fingerprint(&res);
+                assert!((s - sum).abs() < 1e-3, "{id}: equity checksum {s} vs {sum}");
+                assert!((l - last).abs() < 1e-5, "{id}: final equity {l} vs {last}");
+                assert_eq!(k, n, "{id}: trades");
+            }
+        }
+    }
+
+    #[test]
+    fn guarded_strategies_declare_the_params_and_a_grid() {
+        let cat = catalog();
+        for id in GUARDED {
+            let i = cat.iter().find(|i| i.id == id).unwrap();
+            let g = i.params.iter().find(|p| p.key == "guard").unwrap();
+            assert_eq!(g.default, 0.0, "{id}: guard must default to off");
+            for k in [
+                "guard_sma",
+                "guard_vol",
+                "guard_vix",
+                "guard_dd",
+                "guard_cool",
+            ] {
+                assert!(i.params.iter().any(|p| p.key == k), "{id}: {k}");
+            }
+            // No new data needs: the VIX tests run only when the caller supplies the series.
+            assert!(!i.optional_symbols.iter().any(|s| s == "^VIX3M"), "{id}");
+            let ax = crate::grid::axes(
+                id,
+                crate::grid::GridCtx {
+                    median_price: 100.0,
+                    n_symbols: i.required_symbols.len(),
+                },
+            );
+            assert_eq!(ax[0], ("guard", vec![0.0, 1.0, 2.0]), "{id}");
+            let n = crate::grid::configs(id, &ax).len();
+            assert!((4..=120).contains(&n), "{id}: {n} grid configs");
+        }
+        // Strategies outside the list are untouched.
+        for i in &cat {
+            if !GUARDED.contains(&i.id.as_str()) {
+                assert!(!i.params.iter().any(|p| p.key == "guard"), "{}", i.id);
+            }
+        }
+    }
+
+    #[test]
+    fn guard_cuts_exposure_in_a_synthetic_crash() {
+        let data = crash_data();
+        let cases: [(&str, &[&str]); 3] = [
+            ("iv_rank_covered_call", &["TQQQ"]),
+            ("high52_momentum", &["TQQQ", "S1", "S2", "S3", "S4", "S5"]),
+            ("lev_dual_momentum", &["TQQQ", "S1", "S2", "S3"]),
+        ];
+        for (id, syms) in cases {
+            for level in [1.0, 2.0] {
+                let mut base = with_syms(id, syms, &[]);
+                base.start = Some(data["TQQQ"][300].t);
+                let mut guard = base.clone();
+                guard.params.insert("guard".into(), level);
+                let (a, _) = watched_weights(&base, &data);
+                let (b, ws) = watched_weights(&guard, &data);
+                assert!(
+                    b.metrics.max_drawdown < 0.75 * a.metrics.max_drawdown,
+                    "{id} guard {level}: drawdown {} vs {} unguarded",
+                    b.metrics.max_drawdown,
+                    a.metrics.max_drawdown
+                );
+                // Deep in the crash (bars 680..750; `ctx.i` counts from the first bar of the data,
+                // warm-up included) nothing is bought.
+                let late: Vec<_> = ws
+                    .iter()
+                    .filter(|(i, _, w)| (680..750).contains(i) && *w > 0.0)
+                    .collect();
+                assert!(late.is_empty(), "{id} guard {level}: bought {late:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn guard_never_looks_ahead() {
+        let data = market(1200);
+        let cut = 900;
+        let mut poisoned = data.clone();
+        for (sym, bars) in poisoned.iter_mut() {
+            for b in &mut bars[cut..] {
+                // The VIX series too: the guard reads them.
+                let f = if sym.starts_with('^') { 4.0 } else { 0.2 };
+                b.open *= f;
+                b.high *= f;
+                b.low *= f;
+                b.close *= f;
+                b.adj_close *= f;
+            }
+        }
+        for id in GUARDED {
+            for level in [1.0, 2.0] {
+                let r = with(id, &[("guard", level), ("guard_vix", 19.0)]);
+                let a = run(&r, &data).unwrap();
+                let b = run(&r, &poisoned).unwrap();
+                for k in 0..cut {
+                    assert_eq!(a.equity[k], b.equity[k], "{id} guard {level}: bar {k}");
+                }
+            }
+        }
+        // The signal itself: the multipliers up to `cut` ignore every later close.
+        let px: Vec<f64> = (0..600)
+            .map(|k| 100.0 * (1.0 + 0.3 * ((k as f64) / 40.0).sin()) * (1.0 + 0.001 * k as f64))
+            .collect();
+        let mut alt = px.clone();
+        for v in &mut alt[400..] {
+            *v *= 0.3;
+        }
+        let cfg = GuardConfig {
+            level: 2,
+            sma: 50,
+            vol_pct: 0.8,
+            vix: 30.0,
+            dd: 0.2,
+            cool: 10,
+        };
+        let path = |c: &[f64]| {
+            let mut g = CrashGuard::new(cfg);
+            (1..=c.len())
+                .map(|k| g.step(&[&c[..k]], None, None, c[k - 1] * 1000.0))
+                .collect::<Vec<f64>>()
+        };
+        let (pa, pb) = (path(&px), path(&alt));
+        assert_eq!(pa[..400], pb[..400]);
+        assert!(
+            pa[400..] != pb[400..],
+            "the alteration must matter after the cut"
+        );
+    }
+
+    #[test]
+    fn guard_signals_and_cooldown() {
+        let calm: Vec<f64> = (0..300).map(|k| 100.0 * 1.001f64.powi(k)).collect();
+        let cfg = GuardConfig {
+            level: 1,
+            sma: 200,
+            vol_pct: 0.9,
+            vix: 30.0,
+            dd: 0.2,
+            cool: 5,
+        };
+        let mut g = CrashGuard::new(cfg);
+        assert_eq!(g.step(&[&calm], Some(15.0), Some(17.0), 1.0), 1.0);
+        let mut g = CrashGuard::new(cfg);
+        assert_eq!(g.step(&[&calm], Some(31.0), None, 1.0), 0.0, "VIX level");
+        let mut g = CrashGuard::new(cfg);
+        assert_eq!(
+            g.step(&[&calm], Some(20.0), Some(19.0), 1.0),
+            0.0,
+            "inversion"
+        );
+        // Below the SMA: out.
+        let mut fall = calm.clone();
+        fall.extend((1..60).map(|k| calm[299] * 0.995f64.powi(k)));
+        let mut g = CrashGuard::new(cfg);
+        assert_eq!(g.step(&[&fall], None, None, 1.0), 0.0, "trend");
+        // A vol burst on a rising index scales down without going to zero.
+        let mut wild: Vec<f64> = calm
+            .iter()
+            .enumerate()
+            .map(|(k, v)| v * if k % 2 == 0 { 1.0 } else { 0.995 })
+            .collect();
+        for k in 0..20 {
+            let last = wild[wild.len() - 1];
+            wild.push(last * if k % 2 == 0 { 1.04 } else { 0.97 });
+        }
+        let cfg_vol = GuardConfig { sma: 0, ..cfg };
+        let mut g = CrashGuard::new(cfg_vol);
+        let m = g.step(&[&wild], None, None, 1.0);
+        assert!(m > 0.0 && m < 1.0, "vol scale {m}");
+        // Drawdown stop: out for the cooldown, then back with the peak reset.
+        let cfg_dd = GuardConfig {
+            level: 2,
+            sma: 0,
+            vol_pct: 0.0,
+            vix: 0.0,
+            ..cfg
+        };
+        let mut g = CrashGuard::new(cfg_dd);
+        let eq = [100.0, 110.0, 85.0, 80.0, 80.0, 80.0, 80.0, 80.0, 81.0];
+        let ms: Vec<f64> = eq
+            .iter()
+            .enumerate()
+            .map(|(k, e)| g.step(&[&calm[..k + 1]], None, None, *e))
+            .collect();
+        assert_eq!(ms, [1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]);
+    }
+
+    /// Asks for fixed weights (0.7 and 0.3) and a debit-sized call every bar.
+    struct Fixed;
+    impl Strategy for Fixed {
+        fn info(&self) -> StrategyInfo {
+            catalog().into_iter().find(|i| i.id == "buy_hold").unwrap()
+        }
+        fn on_bar(&mut self, ctx: &mut BarContext) {
+            ctx.set_weight("TQQQ", 0.7);
+            ctx.set_weight("S1", 0.3);
+            if ctx.combos().is_empty() {
+                let k = ctx.strike_for_delta("TQQQ", bm_core::OptionRight::Call, 0.5, 30);
+                ctx.open_combo(OpenCombo {
+                    tag: "probe".into(),
+                    underlying: "TQQQ".into(),
+                    legs: vec![LegSpec {
+                        right: bm_core::OptionRight::Call,
+                        strike: k,
+                        qty: 1.0,
+                        extra_days: 0,
+                    }],
+                    dte: 30,
+                    sizing: Sizing::MaxLossPct(0.1),
+                });
+            }
+        }
+    }
+
+    /// Checks every order the guarded `Fixed` queues against what `Fixed` asked for.
+    struct Audit {
+        g: Box<dyn Strategy>,
+        scaled: usize,
+    }
+    impl Strategy for Audit {
+        fn info(&self) -> StrategyInfo {
+            self.g.info()
+        }
+        fn on_bar(&mut self, ctx: &mut BarContext) {
+            self.g.on_bar(ctx);
+            let mut total = 0.0;
+            for o in ctx.queued() {
+                match o {
+                    Order::Weight(s, w) => {
+                        let cap = if s == "TQQQ" { 0.7 } else { 0.3 };
+                        assert!(*w >= 0.0 && *w <= cap + 1e-12, "bar {}: {s} {w}", ctx.i);
+                        if *w < cap - 1e-12 {
+                            self.scaled += 1;
+                        }
+                        total += w;
+                    }
+                    Order::Open(c, _) => match c.sizing {
+                        Sizing::MaxLossPct(x) => assert!((0.0..=0.1 + 1e-12).contains(&x)),
+                        Sizing::CoveredShares => panic!("not asked for"),
+                    },
+                    Order::Close(_) => {}
+                }
+            }
+            assert!(total <= 1.0 + 1e-12, "bar {}: total weight {total}", ctx.i);
+        }
+    }
+
+    #[test]
+    fn guarded_exposure_stays_within_the_strategy_caps() {
+        let data = crash_data();
+        for level in [1.0, 2.0] {
+            let p = Params(HashMap::from([
+                ("guard".to_string(), level),
+                ("guard_sma".to_string(), 200.0),
+                ("guard_vol".to_string(), 0.9),
+                ("guard_vix".to_string(), 35.0),
+                ("guard_dd".to_string(), 0.25),
+                ("guard_cool".to_string(), 21.0),
+            ]));
+            let mut a = Audit {
+                g: guarded(Fixed, &p, IndexSyms::All),
+                scaled: 0,
+            };
+            let syms = ["TQQQ".to_string(), "S1".to_string()];
+            let res = run_strategy(&req("buy_hold"), &mut a, &syms, &data).unwrap();
+            assert!(a.scaled > 0, "guard {level} never engaged");
+            assert!(res.equity.iter().all(|e| e.is_finite() && *e > 0.0));
+        }
+    }
+}

@@ -142,6 +142,11 @@ pub struct SearchSpec {
     /// Core-plus-satellite shares tried (each 0.1..=0.9, at most 3; empty = off): that share in
     /// the diversifying core in every state, the rest in the risk-on strategies.
     pub core_shares: Vec<f64>,
+    /// Crash filter (`null` = off): the app's `blend_search` runs the top ranked candidates (at
+    /// most 20) through `bm-lab`'s synthetic stress scenarios (3 seeds each) and drops those
+    /// whose worst scenario's median max drawdown is deeper than this (0..1). [`run`] ignores it.
+    #[ts(optional = nullable)]
+    pub max_stress_dd: Option<f64>,
 }
 
 impl Default for SearchSpec {
@@ -169,6 +174,7 @@ impl Default for SearchSpec {
             caps: None,
             max_defensive: 1,
             core_shares: Vec::new(),
+            max_stress_dd: None,
         }
     }
 }
