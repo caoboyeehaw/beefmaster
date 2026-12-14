@@ -268,10 +268,55 @@ fn subsets(n: usize, k: usize) -> Vec<Vec<usize>> {
     out
 }
 
-/// Run the search over daily bars keyed by symbol (see [`data_symbols`]).
-pub fn run(spec: &SearchSpec, data: &HashMap<String, Vec<Bar>>) -> Result<SearchResult, String> {
-    let max_sleeves = spec.max_sleeves.clamp(1, 4) as usize;
-    let is_frac = spec.is_frac.clamp(0.5, 0.9);
+/// One strategy's own run on the search's timeline.
+struct Ran {
+    sleeve: SleeveSpec,
+    stat: SleeveStat,
+}
+
+/// Every strategy run once on the window, the regime rules and the weightings tried: what each
+/// candidate blend is built from (the plain search and every walk-forward window share it).
+struct Pool {
+    f: Frame,
+    /// Risk-on candidates, then defensives, in one index space.
+    all: Vec<Ran>,
+    n_on: usize,
+    ratios: Vec<Vec<f64>>,
+    labels: Vec<String>,
+    rules: Vec<(u32, f64)>,
+    /// Per rule: risk on at each close.
+    regimes: Vec<Vec<bool>>,
+    modes: Vec<WeightMode>,
+    cost: f64,
+    skipped: Vec<String>,
+}
+
+/// One candidate blend: risk-on strategies (indices into [`Pool::all`]), regime rule, risk-off
+/// strategy (`None` = cash) and weighting.
+#[derive(Debug, Clone, PartialEq)]
+struct Pick {
+    set: Vec<usize>,
+    rule: usize,
+    off: Option<usize>,
+    mode: WeightMode,
+}
+
+fn weighting_of(spec: &SearchSpec, mode: WeightMode) -> Option<Weighting> {
+    (mode != WeightMode::Equal).then(|| Weighting {
+        mode,
+        lookback: spec.lookback.clamp(2, crate::MAX_LOOKBACK),
+        rebalance: spec.rebalance,
+        ..Weighting::default()
+    })
+}
+
+/// Run every strategy once and read the regime rules at every close. `split_of(n)` is where
+/// the in-sample part of the strategies' own stats ends.
+fn prepare(
+    spec: &SearchSpec,
+    data: &HashMap<String, Vec<Bar>>,
+    split_of: &dyn Fn(usize) -> usize,
+) -> Result<Pool, String> {
     let (cands, defs) = pools(spec);
     if cands.is_empty() {
         return Err("no candidate strategies (puts are excluded unless allowed)".into());
@@ -288,11 +333,11 @@ pub fn run(spec: &SearchSpec, data: &HashMap<String, Vec<Bar>>) -> Result<Search
     if n < 60 {
         return Err("the window has fewer than 60 trading days".into());
     }
-    let split = ((n as f64) * is_frac) as usize;
+    let split = split_of(n).min(n);
 
     // Run every strategy once.
     let mut skipped = Vec::new();
-    let mut run_one = |s: &SleeveSpec| -> Option<(SleeveSpec, Vec<f64>, SleeveStat)> {
+    let mut run_one = |s: &SleeveSpec| -> Option<(Ran, Vec<f64>)> {
         let mut s = s.clone();
         let info = match s.check() {
             Ok(i) => i,
@@ -317,7 +362,7 @@ pub fn run(spec: &SearchSpec, data: &HashMap<String, Vec<Bar>>) -> Result<Search
                     oos: metrics(&f, &eq, split, n),
                     sleeve: s.clone(),
                 };
-                Some((s, ratios, stat))
+                Some((Ran { sleeve: s, stat }, ratios))
             }
             Err(e) => {
                 skipped.push(format!("{}: {e}", s.label()));
@@ -358,17 +403,6 @@ pub fn run(spec: &SearchSpec, data: &HashMap<String, Vec<Bar>>) -> Result<Search
         })
         .collect();
 
-    // All sleeves in one index space: risk-on candidates, then defensives.
-    let all: Vec<&(SleeveSpec, Vec<f64>, SleeveStat)> = on.iter().chain(off.iter()).collect();
-    let ratios: Vec<Vec<f64>> = all.iter().map(|x| x.1.clone()).collect();
-    let labels: Vec<String> = all.iter().map(|x| x.0.label()).collect();
-    let cost = spec.request.slippage_bps + spec.request.commission_bps;
-    let bench_eq: Vec<f64> = f.base.benchmark.clone();
-    let (benchmark_is, benchmark_oos) = (
-        metrics(&f, &bench_eq, 0, split),
-        metrics(&f, &bench_eq, split, n),
-    );
-
     // Weightings tried: equal first (`fixed` is equal here), each mode once.
     let mut modes: Vec<WeightMode> = Vec::new();
     for m in spec.weightings.iter().map(|m| match m {
@@ -382,20 +416,171 @@ pub fn run(spec: &SearchSpec, data: &HashMap<String, Vec<Bar>>) -> Result<Search
     if modes.is_empty() {
         modes.push(WeightMode::Equal);
     }
-    let weighting = |mode: WeightMode| {
-        (mode != WeightMode::Equal).then(|| Weighting {
-            mode,
-            lookback: spec.lookback.clamp(2, crate::MAX_LOOKBACK),
-            rebalance: spec.rebalance,
-            ..Weighting::default()
-        })
-    };
+
+    let n_on = on.len();
+    let mut all = Vec::new();
+    let mut ratios = Vec::new();
+    for (r, x) in on.into_iter().chain(off) {
+        all.push(r);
+        ratios.push(x);
+    }
+    let labels = all.iter().map(|x| x.sleeve.label()).collect();
+    Ok(Pool {
+        f,
+        all,
+        n_on,
+        ratios,
+        labels,
+        rules,
+        regimes,
+        modes,
+        cost: spec.request.slippage_bps + spec.request.commission_bps,
+        skipped,
+    })
+}
+
+impl Pool {
+    /// Every candidate blend, in the order the plain search has always tried them.
+    fn picks(&self, max_sleeves: usize) -> Vec<Pick> {
+        let mut out = Vec::new();
+        let offs: Vec<Option<usize>> = std::iter::once(None)
+            .chain((self.n_on..self.all.len()).map(Some))
+            .collect();
+        for set in subsets(self.n_on, max_sleeves) {
+            for (ri, rule) in self.rules.iter().enumerate() {
+                let always_on = rule.0 == 0 && rule.1 <= 0.0;
+                for &o in &offs {
+                    if always_on && o.is_some() {
+                        continue;
+                    }
+                    for &mode in &self.modes {
+                        // One strategy takes the whole share whatever the weighting.
+                        if mode != WeightMode::Equal && set.len() < 2 {
+                            continue;
+                        }
+                        out.push(Pick {
+                            set: set.clone(),
+                            rule: ri,
+                            off: o,
+                            mode,
+                        });
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Risk-on and risk-off splits of a pick over every sleeve.
+    fn splits(&self, p: &Pick) -> (Vec<f64>, Vec<f64>) {
+        let mut w_on = vec![0.0; self.all.len()];
+        for &i in &p.set {
+            w_on[i] = 1.0 / p.set.len() as f64;
+        }
+        let mut w_off = vec![0.0; self.all.len()];
+        if let Some(i) = p.off {
+            w_off[i] = 1.0;
+        }
+        (w_on, w_off)
+    }
+
+    /// The pick as a plan over every sleeve: ALLOCATE `on` (weighted) and `off`, chosen by its
+    /// rule at each close.
+    fn plan(&self, spec: &SearchSpec, p: &Pick) -> Plan {
+        let (w_on, w_off) = self.splits(p);
+        let node = |id: &str, base: Vec<f64>, weighting| NodePlan {
+            id: id.into(),
+            base,
+            weighting,
+            guard: None,
+            fallback: None,
+        };
+        Plan {
+            nodes: vec![
+                node("on", w_on, weighting_of(spec, p.mode)),
+                node("off", w_off, None),
+            ],
+            choices: self.regimes[p.rule]
+                .iter()
+                .map(|on| Choice::Node(if *on { 0 } else { 1 }))
+                .collect(),
+        }
+    }
+
+    /// Names of the risk-on strategies, the rule in words (empty = always on) and risk off.
+    fn describe(&self, spec: &SearchSpec, p: &Pick) -> (Vec<String>, Vec<String>, String) {
+        let (sma, vix) = self.rules[p.rule];
+        let names = p
+            .set
+            .iter()
+            .map(|i| self.all[*i].stat.name.clone())
+            .collect();
+        let mut rule = Vec::new();
+        if sma > 0 {
+            rule.push(format!("{} above its {sma}-day average", regime(spec)));
+        }
+        if vix > 0.0 {
+            rule.push(format!("VIX below {vix:.0}"));
+        }
+        let off = p
+            .off
+            .map(|i| self.all[i].stat.name.clone())
+            .unwrap_or_else(|| "cash".into());
+        (names, rule, off)
+    }
+
+    /// The pick as a blend ready to save (no id yet).
+    fn blend(&self, spec: &SearchSpec, p: &Pick, name: String, description: String) -> Blend {
+        let (sma, vix) = self.rules[p.rule];
+        let w = 1.0 / p.set.len() as f64;
+        let on_s: Vec<SleeveSpec> = p
+            .set
+            .iter()
+            .map(|i| SleeveSpec {
+                weight: w,
+                ..self.all[*i].sleeve.clone()
+            })
+            .collect();
+        let off_s: Vec<SleeveSpec> = p
+            .off
+            .map(|i| self.all[i].sleeve.clone())
+            .into_iter()
+            .collect();
+        Blend {
+            id: String::new(),
+            name: name.chars().take(60).collect(),
+            description: description.chars().take(500).collect(),
+            symbols: vec![regime(spec)],
+            nodes: regime_nodes_with(sma, vix, &on_s, &off_s, weighting_of(spec, p.mode), None),
+            updated: 0,
+        }
+    }
+}
+
+fn mode_tag(m: WeightMode) -> &'static str {
+    match m {
+        WeightMode::InverseVol => " (inverse vol)",
+        WeightMode::Momentum => " (momentum)",
+        WeightMode::Fixed | WeightMode::Equal => "",
+    }
+}
+
+/// Run the search over daily bars keyed by symbol (see [`data_symbols`]).
+pub fn run(spec: &SearchSpec, data: &HashMap<String, Vec<Bar>>) -> Result<SearchResult, String> {
+    let max_sleeves = spec.max_sleeves.clamp(1, 4) as usize;
+    let is_frac = spec.is_frac.clamp(0.5, 0.9);
+    let pool = prepare(spec, data, &|n| ((n as f64) * is_frac) as usize)?;
+    let f = &pool.f;
+    let n = f.len();
+    let split = ((n as f64) * is_frac) as usize;
+    let bench_eq: Vec<f64> = f.base.benchmark.clone();
+    let (benchmark_is, benchmark_oos) = (
+        metrics(f, &bench_eq, 0, split),
+        metrics(f, &bench_eq, split, n),
+    );
 
     struct Row {
-        set: Vec<usize>,
-        rule: usize,
-        off: Option<usize>,
-        mode: WeightMode,
+        pick: Pick,
         is: Metrics,
         oos: Metrics,
         full: Metrics,
@@ -403,73 +588,33 @@ pub fn run(spec: &SearchSpec, data: &HashMap<String, Vec<Bar>>) -> Result<Search
     }
     let mut rows: Vec<Row> = Vec::new();
     let mut tried = 0u32;
-    let offs: Vec<Option<usize>> = std::iter::once(None)
-        .chain((0..off.len()).map(|i| Some(on.len() + i)))
-        .collect();
-    for set in subsets(on.len(), max_sleeves) {
-        for (ri, rule) in rules.iter().enumerate() {
-            let always_on = rule.0 == 0 && rule.1 <= 0.0;
-            for &o in &offs {
-                if always_on && o.is_some() {
-                    continue;
-                }
-                let mut w_on = vec![0.0; all.len()];
-                for &i in &set {
-                    w_on[i] = 1.0 / set.len() as f64;
-                }
-                let mut w_off = vec![0.0; all.len()];
-                if let Some(i) = o {
-                    w_off[i] = 1.0;
-                }
-                for &mode in &modes {
-                    // One strategy takes the whole share whatever the weighting.
-                    if mode != WeightMode::Equal && set.len() < 2 {
-                        continue;
-                    }
-                    tried += 1;
-                    let c = match weighting(mode) {
-                        None => {
-                            let decisions: Vec<Decision> = regimes[ri]
-                                .iter()
-                                .map(|on| Some(if *on { w_on.clone() } else { w_off.clone() }))
-                                .collect();
-                            combine(&f, &ratios, &decisions, &labels, 1.0, cost)
-                        }
-                        Some(w) => {
-                            let node = |id: &str, base: &[f64], weighting| NodePlan {
-                                id: id.into(),
-                                base: base.to_vec(),
-                                weighting,
-                                guard: None,
-                                fallback: None,
-                            };
-                            let plan = Plan {
-                                nodes: vec![node("on", &w_on, Some(w)), node("off", &w_off, None)],
-                                choices: regimes[ri]
-                                    .iter()
-                                    .map(|on| Choice::Node(if *on { 0 } else { 1 }))
-                                    .collect(),
-                            };
-                            simulate(&f, &ratios, &plan, &labels, 1.0, cost).combined
-                        }
-                    };
-                    let is = metrics(&f, &c.equity, 0, split);
-                    if is.max_drawdown > spec.max_drawdown {
-                        continue;
-                    }
-                    rows.push(Row {
-                        oos: metrics(&f, &c.equity, split, n),
-                        full: metrics(&f, &c.equity, 0, n),
-                        is,
-                        set: set.clone(),
-                        rule: ri,
-                        off: o,
-                        mode,
-                        switches: c.switches,
-                    });
-                }
+    for pick in pool.picks(max_sleeves) {
+        tried += 1;
+        let c = match weighting_of(spec, pick.mode) {
+            None => {
+                let (w_on, w_off) = pool.splits(&pick);
+                let decisions: Vec<Decision> = pool.regimes[pick.rule]
+                    .iter()
+                    .map(|on| Some(if *on { w_on.clone() } else { w_off.clone() }))
+                    .collect();
+                combine(f, &pool.ratios, &decisions, &pool.labels, 1.0, pool.cost)
             }
+            Some(_) => {
+                let plan = pool.plan(spec, &pick);
+                simulate(f, &pool.ratios, &plan, &pool.labels, 1.0, pool.cost).combined
+            }
+        };
+        let is = metrics(f, &c.equity, 0, split);
+        if is.max_drawdown > spec.max_drawdown {
+            continue;
         }
+        rows.push(Row {
+            oos: metrics(f, &c.equity, split, n),
+            full: metrics(f, &c.equity, 0, n),
+            is,
+            pick,
+            switches: c.switches,
+        });
     }
     rows.sort_by(|a, b| spec.score.of(&b.is).total_cmp(&spec.score.of(&a.is)));
     let top = spec.top.clamp(1, 200) as usize;
@@ -478,26 +623,8 @@ pub fn run(spec: &SearchSpec, data: &HashMap<String, Vec<Bar>>) -> Result<Search
         .take(top)
         .enumerate()
         .map(|(k, r)| {
-            let (sma, vix) = rules[r.rule];
-            let w = 1.0 / r.set.len() as f64;
-            let on_s: Vec<SleeveSpec> = r
-                .set
-                .iter()
-                .map(|i| SleeveSpec {
-                    weight: w,
-                    ..all[*i].0.clone()
-                })
-                .collect();
-            let off_s: Vec<SleeveSpec> = r.off.map(|i| all[i].0.clone()).into_iter().collect();
-            let names: Vec<String> = r.set.iter().map(|i| all[*i].2.name.clone()).collect();
-            let mut rule = Vec::new();
-            if sma > 0 {
-                rule.push(format!("{} above its {sma}-day average", regime(spec)));
-            }
-            if vix > 0.0 {
-                rule.push(format!("VIX below {vix:.0}"));
-            }
-            let wt = weighting(r.mode);
+            let (names, rule, off) = pool.describe(spec, &r.pick);
+            let wt = weighting_of(spec, r.pick.mode);
             let description = format!(
                 "Found by the blend search ({:?} score). Risk on{}: {}{}. Risk off: {}.",
                 spec.score,
@@ -510,26 +637,15 @@ pub fn run(spec: &SearchSpec, data: &HashMap<String, Vec<Bar>>) -> Result<Search
                 wt.as_ref()
                     .map(|w| format!(" ({})", w.text()))
                     .unwrap_or_default(),
-                r.off
-                    .map(|i| all[i].2.name.clone())
-                    .unwrap_or_else(|| "cash".into())
+                off
             );
-            let tag = match r.mode {
-                WeightMode::InverseVol => " (inverse vol)",
-                WeightMode::Momentum => " (momentum)",
-                WeightMode::Fixed | WeightMode::Equal => "",
-            };
-            let blend = Blend {
-                id: String::new(),
-                name: format!("Search #{}{tag}: {}", k + 1, names.join(" + "))
-                    .chars()
-                    .take(60)
-                    .collect(),
-                description: description.chars().take(500).collect(),
-                symbols: vec![regime(spec)],
-                nodes: regime_nodes_with(sma, vix, &on_s, &off_s, wt, None),
-                updated: 0,
-            };
+            let name = format!(
+                "Search #{}{}: {}",
+                k + 1,
+                mode_tag(r.pick.mode),
+                names.join(" + ")
+            );
+            let blend = pool.blend(spec, &r.pick, name, description);
             let (is_score, oos_score) = (spec.score.of(&r.is), spec.score.of(&r.oos));
             Candidate {
                 rank: k as u32 + 1,
@@ -554,7 +670,23 @@ pub fn run(spec: &SearchSpec, data: &HashMap<String, Vec<Bar>>) -> Result<Search
         "Holding a strategy keeps its own trades, fills and costs; capital moves between strategies only when the regime flips.".into(),
         "Today's tickers are survivors and many results reuse the same history, so treat every number as optimistic.".into(),
     ];
-    if all.iter().any(|x| x.2.synthetic_options) {
+    notes.extend(pool_notes(spec, &pool));
+    Ok(SearchResult {
+        candidates,
+        sleeves: pool.all.iter().map(|x| x.stat.clone()).collect(),
+        benchmark_is,
+        benchmark_oos,
+        split_date: f.t(split.min(n - 1)).to_string(),
+        tried,
+        skipped: pool.skipped.clone(),
+        notes,
+    })
+}
+
+/// Notes on synthetic option prices, puts left out and the weightings tried.
+fn pool_notes(spec: &SearchSpec, pool: &Pool) -> Vec<String> {
+    let mut notes = Vec::new();
+    if pool.all.iter().any(|x| x.stat.synthetic_options) {
         notes.push(
             "Option strategies use synthetic Black-Scholes prices (no historical chains).".into(),
         );
@@ -562,6 +694,7 @@ pub fn run(spec: &SearchSpec, data: &HashMap<String, Vec<Bar>>) -> Result<Search
     if !spec.allow_puts {
         notes.push("Strategies that buy or sell puts were left out.".into());
     }
+    let modes = &pool.modes;
     if modes.iter().any(|m| *m != WeightMode::Equal) {
         notes.push(format!(
             "Besides equal shares, blends of two or more strategies were tried with {} weights over {} days, recomputed {} from each strategy's own trailing equity; every extra weighting is one more chance to fit noise.",
@@ -583,14 +716,9 @@ pub fn run(spec: &SearchSpec, data: &HashMap<String, Vec<Bar>>) -> Result<Search
             }
         ));
     }
-    Ok(SearchResult {
-        candidates,
-        sleeves: all.iter().map(|x| x.2.clone()).collect(),
-        benchmark_is,
-        benchmark_oos,
-        split_date: f.t(split.min(n - 1)).to_string(),
-        tried,
-        skipped,
-        notes,
-    })
+    notes
 }
+
+#[path = "search_wf.rs"]
+mod wf;
+pub use wf::*;

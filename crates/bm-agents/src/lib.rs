@@ -29,7 +29,7 @@ pub use doc::{
 pub use research::{
     auto_goal, goal_allows_puts, oos_collapse, oos_score, AgentPatch, Limits, LogLine, PhaseSecs,
     ResearchAgent, ResearchCrew, ResearchTools, RoundStatus, AUTO_GOALS, BLEND, BLEND_SEARCH,
-    EFFORTS, MAX_TEAM, MODELS, RESEARCH_CONTEXT, TEAM_ROLES,
+    BLEND_WALK_FORWARD, EFFORTS, MAX_TEAM, MODELS, RESEARCH_CONTEXT, TEAM_ROLES,
 };
 pub use runner::{CliRunner, Runner, TurnRequest};
 pub use sheet::render_pdf;

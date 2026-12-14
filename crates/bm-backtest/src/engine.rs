@@ -399,6 +399,11 @@ impl<'a> BarContext<'a> {
     pub fn close_combo(&mut self, id: u64) {
         self.orders.push(Order::Close(id));
     }
+    /// Orders queued so far on this bar (tests check what a strategy asked for).
+    #[cfg(test)]
+    pub(crate) fn queued(&self) -> &[Order] {
+        self.orders.as_slice()
+    }
 
     /// Listed strike with |delta| nearest `delta` for an option `dte` days out.
     pub fn strike_for_delta(&self, sym: &str, right: OptionRight, delta: f64, dte: u32) -> f64 {

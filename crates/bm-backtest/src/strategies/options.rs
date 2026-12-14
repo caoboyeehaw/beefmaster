@@ -1,10 +1,11 @@
 //! Options strategies on SPY (or any single symbol). Legs are priced with
 //! `bm-options` from a vol model, so results carry `synthetic_option_prices`.
 
-use super::{options_info, p, with_aux, Def, Meta};
+use super::spreads::vol_rank;
+use super::{make_info, options_info, p, with_aux, Def, Meta};
 use crate::engine::{BarContext, LegSpec, OpenCombo, Params, Sizing, Strategy};
-use crate::indicators::{log_returns, stdev_sample};
-use crate::types::{ParamSpec, StrategyInfo};
+use crate::indicators::{log_returns, sma, stdev_sample};
+use crate::types::{ParamSpec, StrategyCategory, StrategyInfo};
 use bm_core::OptionRight::{self, Call, Put};
 
 macro_rules! def {
@@ -27,6 +28,9 @@ pub(crate) fn defs() -> Vec<Def> {
         def!(straddle_info, Straddle),
         def!(wheel_info, Wheel),
         def!(vrp_put_info, VrpPut),
+        def!(iv_rank_cc_info, IvRankCoveredCall),
+        def!(momentum_overwrite_info, MomentumOverwrite),
+        def!(call_overlay_info, CallOverlay),
     ]
 }
 
@@ -94,6 +98,37 @@ fn has(ctx: &BarContext, tag: &str) -> bool {
 
 fn spot(ctx: &BarContext, sym: &str) -> f64 {
     ctx.bars(sym).last()
+}
+
+/// Covered calls stay covered: close any `tag` combo (one short call per unit) that has more
+/// units than the shares now held cover, which happens after the engine sold shares to bring
+/// cash back to zero. Returns true while a `tag` combo stays open.
+fn keep_covered(ctx: &mut BarContext, sym: &str, tag: &str) -> bool {
+    let held = ctx.shares(sym);
+    let mut open = false;
+    for c in ctx.combos().into_iter().filter(|c| c.tag == tag) {
+        if c.units * 100.0 > held + 1e-6 {
+            ctx.close_combo(c.id);
+        } else {
+            open = true;
+        }
+    }
+    open
+}
+
+fn close_tag(ctx: &mut BarContext, tag: &str) {
+    for c in ctx.combos().into_iter().filter(|c| c.tag == tag) {
+        ctx.close_combo(c.id);
+    }
+}
+
+/// Calls are written or bought only at or above this share price: the engine lists strikes
+/// $0.50 apart below $25, too coarse for delta selection on a cheap (split-adjusted) share.
+const MIN_CALL_SPOT: f64 = 15.0;
+
+/// Close above the `n`-bar SMA (true when `n` = 0, false without the history).
+fn above(c: &[f64], n: usize) -> bool {
+    n == 0 || sma(c, n).is_some_and(|m| c[c.len() - 1] > m)
 }
 
 // ------------------------------------------------------------------ S27
@@ -583,6 +618,220 @@ impl Strategy for VrpPut {
             legs: vec![leg(Put, k, -1.0)],
             dte,
             sizing: Sizing::MaxLossPct(1.0),
+        });
+    }
+}
+
+// ------------------------------------------------------------------ S76
+
+fn iv_rank_cc_info() -> StrategyInfo {
+    make_info(
+        Meta {
+            id: "iv_rank_covered_call",
+            name: "Covered call on a leveraged ETF, delta set by IV rank",
+            citation: "Israelov & Nielsen (2015), Covered Calls Uncovered, FAJ 71(6); Whaley (2002), J. Derivatives 10(2); Bollerslev, Tauchen & Zhou (2009), RFS 22(11)",
+            description: "Hold the shares (3x Nasdaq by default) and sell one call per 100 shares, `dte` days out, at a delta that rises with the implied-vol rank: `lo_delta` at rank 0 and `hi_delta` at rank 1, so the call is written close to the money when premium is rich and far out when it is cheap; below `min_rank` no call is written and the upside stays open. Held to expiry and cash-settled; the shares are bought back to full weight when no call is open. Covered only: a call is closed if the shares behind it are sold. No call below a $15 share price (split-adjusted TQQQ was under that until the late 2010s, so early years hold shares only). The model's IV is 1.1 x 20-day realised vol off SPY, so the rank is a realised-vol rank and the premium carries a built-in risk premium: synthetic prices, a hypothesis.",
+        },
+        StrategyCategory::Options,
+        vec![
+            p("lo_delta", "Call delta at IV rank 0", 0.15, 0.05, 0.5),
+            p("hi_delta", "Call delta at IV rank 1", 0.4, 0.1, 0.7),
+            p("min_rank", "Write only at IV rank >=", 0.0, 0.0, 0.9),
+            p("dte", "Days to expiry", 30.0, 7.0, 60.0),
+        ],
+        &["TQQQ"],
+        (1, 1),
+    )
+}
+
+struct IvRankCoveredCall(Params);
+impl IvRankCoveredCall {
+    fn new(p: Params) -> Self {
+        Self(p)
+    }
+}
+impl Strategy for IvRankCoveredCall {
+    fn info(&self) -> StrategyInfo {
+        iv_rank_cc_info()
+    }
+    fn on_bar(&mut self, ctx: &mut BarContext) {
+        let sym = ctx.sym(0);
+        let tag = "ivcc";
+        if keep_covered(ctx, sym, tag) {
+            return;
+        }
+        if ctx.first || ctx.weight(sym) < 0.95 {
+            ctx.set_weight(sym, 1.0);
+            return;
+        }
+        let rank = vol_rank(ctx.bars(sym).close);
+        if ctx.shares(sym) < 100.0
+            || rank < self.0.get("min_rank")
+            || spot(ctx, sym) < MIN_CALL_SPOT
+        {
+            return;
+        }
+        let (lo, hi) = (self.0.get("lo_delta"), self.0.get("hi_delta"));
+        let delta = lo.min(hi) + (hi - lo).abs() * rank;
+        let dte = self.0.get("dte") as u32;
+        let k = ctx.strike_for_delta(sym, Call, delta, dte);
+        ctx.open_combo(OpenCombo {
+            tag: tag.into(),
+            underlying: sym.into(),
+            legs: vec![leg(Call, k, -1.0)],
+            dte,
+            sizing: Sizing::CoveredShares,
+        });
+    }
+}
+
+// ------------------------------------------------------------------ S77
+
+fn momentum_overwrite_info() -> StrategyInfo {
+    make_info(
+        Meta {
+            id: "momentum_overwrite",
+            name: "Trend-held stock, calls written only when momentum fades",
+            citation: "Moskowitz, Ooi & Pedersen (2012), Time Series Momentum, JFE 104(2); Israelov & Nielsen (2015), Covered Calls Uncovered, FAJ 71(6); Faber (2007), A Quantitative Approach to Tactical Asset Allocation",
+            description: "Hold the shares while the close is above the `trend`-bar SMA (0 = always) and sit in cash otherwise. While holding, sell one `delta` call per 100 shares, `dte` days out, only when the `mom_lookback`-bar return is below `fade` (momentum has faded); in a strong run no call is written, so the upside stays open. A trend exit buys the call back in the same order as the shares are sold. Calls are held to expiry and cash-settled; covered only; none below a $15 share price. Synthetic option prices: a hypothesis.",
+        },
+        StrategyCategory::Options,
+        vec![
+            p("trend", "Hold shares above SMA (0 = always)", 200.0, 0.0, 300.0),
+            p("mom_lookback", "Momentum lookback (bars)", 20.0, 5.0, 126.0),
+            p("fade", "Write calls when momentum <", 0.0, -0.2, 0.2),
+            p("delta", "Call delta", 0.3, 0.1, 0.6),
+            p("dte", "Days to expiry", 30.0, 7.0, 60.0),
+        ],
+        &["QQQ"],
+        (1, 1),
+    )
+}
+
+struct MomentumOverwrite(Params);
+impl MomentumOverwrite {
+    fn new(p: Params) -> Self {
+        Self(p)
+    }
+}
+impl Strategy for MomentumOverwrite {
+    fn info(&self) -> StrategyInfo {
+        momentum_overwrite_info()
+    }
+    fn on_bar(&mut self, ctx: &mut BarContext) {
+        let sym = ctx.sym(0);
+        let tag = "mocc";
+        let p = &self.0;
+        let c = ctx.bars(sym).close;
+        if !above(c, p.get("trend") as usize) {
+            close_tag(ctx, tag);
+            if ctx.shares(sym) > 0.0 {
+                ctx.set_weight(sym, 0.0);
+            }
+            return;
+        }
+        if keep_covered(ctx, sym, tag) {
+            return;
+        }
+        if ctx.weight(sym) < 0.95 {
+            ctx.set_weight(sym, 1.0);
+            return;
+        }
+        let faded = ret_n(c, p.get("mom_lookback") as usize).is_some_and(|r| r < p.get("fade"));
+        if ctx.shares(sym) >= 100.0 && faded && c[c.len() - 1] >= MIN_CALL_SPOT {
+            let dte = p.get("dte") as u32;
+            let k = ctx.strike_for_delta(sym, Call, p.get("delta"), dte);
+            ctx.open_combo(OpenCombo {
+                tag: tag.into(),
+                underlying: sym.into(),
+                legs: vec![leg(Call, k, -1.0)],
+                dte,
+                sizing: Sizing::CoveredShares,
+            });
+        }
+    }
+}
+
+/// Return over the last `n` bars.
+fn ret_n(c: &[f64], n: usize) -> Option<f64> {
+    (n > 0 && c.len() > n).then(|| c[c.len() - 1] / c[c.len() - 1 - n] - 1.0)
+}
+
+// ------------------------------------------------------------------ S78
+
+fn call_overlay_info() -> StrategyInfo {
+    make_info(
+        Meta {
+            id: "trend_call_overlay",
+            name: "Stock plus small OTM calls in strong trends",
+            citation: "Coval & Shumway (2001), Expected Option Returns, JF 56(3); Moskowitz, Ooi & Pedersen (2012), Time Series Momentum, JFE 104(2); Brock, Lakonishok & LeBaron (1992), JF 47(5)",
+            description: "Hold `stock_w` of equity in the shares at all times (rebalanced when it drifts by more than 0.1). In a strong trend (close above the `trend_fast` SMA, that SMA above the `trend_slow` SMA, and a 20-bar return above `min_mom`) also buy one `delta` call `dte` days out with a debit of at most `risk_pct` of equity, paid from the cash beside the shares. The call is sold at a gain of `profit_take` x the debit, at `close_dte` days to expiry, or when the close drops below the fast SMA. One call position at a time, none below a $15 share price; never short options. Long premium usually loses on average (implied above realised vol), so the overlay is a bet on trend persistence. Synthetic option prices.",
+        },
+        StrategyCategory::Options,
+        vec![
+            p("stock_w", "Share of equity in the shares", 0.9, 0.0, 1.0),
+            p("trend_fast", "Fast SMA (bars)", 50.0, 5.0, 150.0),
+            p("trend_slow", "Slow SMA (bars)", 200.0, 20.0, 300.0),
+            p("min_mom", "Minimum 20-bar return", 0.03, 0.0, 0.3),
+            p("delta", "Call delta", 0.3, 0.1, 0.6),
+            p("dte", "Days to expiry", 30.0, 7.0, 90.0),
+            p("risk_pct", "Debit per trade (fraction of equity)", 0.03, 0.005, 0.1),
+            p("profit_take", "Close at gain (x debit)", 1.0, 0.2, 5.0),
+            p("close_dte", "Close at DTE", 7.0, 0.0, 30.0),
+        ],
+        &["QQQ"],
+        (1, 1),
+    )
+}
+
+struct CallOverlay(Params);
+impl CallOverlay {
+    fn new(p: Params) -> Self {
+        Self(p)
+    }
+}
+impl Strategy for CallOverlay {
+    fn info(&self) -> StrategyInfo {
+        call_overlay_info()
+    }
+    fn on_bar(&mut self, ctx: &mut BarContext) {
+        let sym = ctx.sym(0);
+        let tag = "tco";
+        let p = &self.0;
+        let w = p.get("stock_w");
+        if ctx.first || (ctx.weight(sym) - w).abs() > 0.1 {
+            ctx.set_weight(sym, w);
+        }
+        let c = ctx.bars(sym).close;
+        let (fast, slow) = (p.get("trend_fast") as usize, p.get("trend_slow") as usize);
+        let fast_sma = sma(c, fast);
+        let above_fast = fast_sma.is_some_and(|m| c[c.len() - 1] > m);
+        let strong = above_fast
+            && fast_sma.zip(sma(c, slow)).is_some_and(|(f, s)| f > s)
+            && ret_n(c, 20).is_some_and(|r| r > p.get("min_mom"));
+        let mut open = false;
+        for cb in ctx.combos().into_iter().filter(|cb| cb.tag == tag) {
+            let debit = (-cb.entry_cash).max(1e-9);
+            if cb.pnl >= p.get("profit_take") * debit
+                || cb.days_to_expiry <= p.get("close_dte")
+                || !above_fast
+            {
+                ctx.close_combo(cb.id);
+            } else {
+                open = true;
+            }
+        }
+        if open || !strong || ctx.first || c[c.len() - 1] < MIN_CALL_SPOT {
+            return;
+        }
+        let dte = p.get("dte") as u32;
+        let k = ctx.strike_for_delta(sym, Call, p.get("delta"), dte);
+        ctx.open_combo(OpenCombo {
+            tag: tag.into(),
+            underlying: sym.into(),
+            legs: vec![leg(Call, k, 1.0)],
+            dte,
+            sizing: Sizing::MaxLossPct(p.get("risk_pct")),
         });
     }
 }

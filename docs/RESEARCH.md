@@ -35,7 +35,7 @@ These come up repeatedly in the catalog. Each needs an explicit owner decision r
 
 ---
 
-## 1. Strategy catalog (36 strategies, plus 15 added in section G and 11 in section H)
+## 1. Strategy catalog (36 strategies, plus 15 added in section G, 11 in section H and 10 in section I)
 
 Legend for each entry: **Src** = origin and citation. **Rules** = entry, exit and sizing. **Data** = data required.
 **YD** = Yahoo daily OHLCV is enough. **Pit** = known pitfalls. **LLM** = overlay suitability.
@@ -544,6 +544,60 @@ General evidence behind the short-premium family (S51, S53, S54, S56, S57, S60):
 Summary: 36 entries in sections A-F; section G adds 15 more (S36-S50) and section H adds 11 defined-risk option spreads (S51-S61). 24 (S01-S24) are YD-backtestable. Some of those (S13, S14, S18, S24) carry the survivorship caveat.
 S27-S35 (9) are synthetic-only. S25, S26 and S36 are not backtestable with free data.
 The best LLM-overlay candidates are S13-S19, S25, S26 and S30-S32.
+
+### 1.I Aggressive additions, no puts (S69-S78)
+
+Added for the user's request for the most aggressive, highest-return rules the engine can run without puts: leveraged ETFs, concentrated momentum, covered calls and small long-call overlays. Long only, no margin, short calls only against shares. None of these has been through the walk-forward lab yet (no market data where they were written): the only evidence so far is the cited work and unit tests on synthetic bars. Leveraged ETFs reset daily, so they decay in sideways markets and can lose most of their value in a crash week (Cheng & Madhavan 2009); every result on them is also survivor-biased (today's surviving 3x funds).
+
+**S69 Leveraged-ETF rotation with trend and VIX filters (`lev_rotation`)** - evidence B for the momentum and trend parts, C for the combination
+- Idea: hold the strongest 3x ETF by trailing return, only while it is above its own SMA and the VIX is below a cap; a broken trend or a VIX spike sends it to cash before the next re-rank. Code: `crates/bm-backtest/src/strategies/aggressive.rs`.
+- Src: Moskowitz, Ooi & Pedersen (2012), Time Series Momentum, J. Financial Economics 104(2); Whaley (2000), The Investor Fear Gauge, J. Portfolio Management 26(3); Cheng & Madhavan (2009), The Dynamics of Leveraged and Inverse Exchange-Traded Funds, J. Investment Management 7(4).
+- Not yet run in the lab.
+
+**S70 Leveraged dual momentum (`lev_dual_momentum`)** - evidence C
+- Idea: Antonacci's dual momentum with 3x equity ETFs as the risk assets and 3x and plain long Treasuries as the defensive ones, each needing to beat cash (absolute momentum), else cash. The absolute test on the bonds matters: leveraged Treasuries lost about 90% from 2020 to 2023.
+- Src: Antonacci (2014), Dual Momentum Investing, McGraw-Hill; Asness, Moskowitz & Pedersen (2013), Value and Momentum Everywhere, J. Finance 68(3).
+- Not yet run in the lab.
+
+**S71 52-week-high breakout with an ATR trailing stop (`high52_breakout_atr`)** - evidence B for the 52-week-high effect, C for the stop
+- Idea: buy high-beta names on a new 252-day closing high, exit on a chandelier stop (a multiple of ATR below the highest close since entry).
+- Src: George & Hwang (2004), The 52-Week High and Momentum Investing, J. Finance 59(5); Wilder (1978), New Concepts in Technical Trading Systems; LeBeau & Lucas (1992), Technical Traders Guide to Computer Analysis of the Futures Markets.
+- Not yet run in the lab.
+
+**S72 Leveraged-ETF dip buyer (`lev_dip_buyer`)** - evidence C
+- Idea: Connors-style RSI(2) dip buying, signalled on the index and traded in its 3x ETF, only above the index's 200-day SMA; out on RSI(2) strength or after 10 bars. No stop.
+- Src: Connors & Alvarez (2009), Short Term Trading Strategies That Work, TradingMarkets; Lehmann (1990), Fads, Martingales, and Market Efficiency, Quarterly J. Economics 105(1).
+- Not yet run in the lab. The unlevered `rsi2` is in the lab: median OOS Sharpe 0.31 from 1.03 in-sample, so expect most of any backtest edge to shrink.
+
+**S73 Sector and industry momentum with a crash filter (`sector_momentum_crash`)** - evidence A for industry momentum, B for the crash filter
+- Idea: hold the top sector or industry ETFs by 6-month return, but only while the market is above its 200-day SMA (checked daily) and, optionally, not in a bear state (negative 24-month market return), the state in which momentum crashes.
+- Src: Moskowitz & Grinblatt (1999), Do Industries Explain Momentum?, J. Finance 54(4); Daniel & Moskowitz (2016), Momentum Crashes, J. Financial Economics 122(2).
+- Not yet run in the lab. The unfiltered `sector_rotation` is in the catalog for comparison.
+
+**S74 Accelerating momentum (`accel_momentum`)** - evidence C
+- Idea: rank by 12-1 momentum plus a weight times the change in 3-month momentum, holding names whose momentum beats cash and is still rising.
+- Src: Jegadeesh & Titman (1993), Returns to Buying Winners and Selling Losers, J. Finance 48(1); Gettleman & Marks (2006), Acceleration Strategies, working paper (SSRN).
+- Not yet run in the lab.
+
+**S75 Turn-of-month and pre-holiday on a leveraged ETF (`lev_seasonal`)** - evidence B for the effects, C on 3x ETFs
+- Idea: hold a 3x ETF only over the turn of the month and the session before US market holidays (rule-based NYSE calendar, one-off closures left out).
+- Src: Ariel (1987), A Monthly Effect in Stock Returns, J. Financial Economics 18(1); Ariel (1990), High Stock Returns before Holidays, J. Finance 45(5); Lakonishok & Smidt (1988), Are Seasonal Anomalies Real? A Ninety-Year Perspective, Rev. Financial Studies 1(4).
+- Not yet run in the lab. The unlevered `turn_of_month` showed no stable edge.
+
+**S76 Covered call with delta set by IV rank (`iv_rank_covered_call`)** - evidence B for covered calls, C for the rank rule, †
+- Idea: on a 3x or high-vol ETF, write the covered call nearer the money when the volatility rank is high and further out (or not at all) when it is low. The model's IV is a multiple of realised vol, so the rank is a realised-vol rank.
+- Src: Israelov & Nielsen (2015), Covered Calls Uncovered, Financial Analysts J. 71(6); Whaley (2002), Return and Risk of CBOE Buy Write Monthly Index, J. Derivatives 10(2).
+- Not yet run in the lab. Synthetic option prices.
+
+**S77 Trend-held stock with calls written when momentum fades (`momentum_overwrite`)** - evidence C, †
+- Idea: hold the shares above a long SMA and write covered calls only after short-term momentum fades, leaving the upside open in strong runs; a trend exit buys back the call with the shares.
+- Src: Moskowitz, Ooi & Pedersen (2012), J. Financial Economics 104(2); Israelov & Nielsen (2015), Financial Analysts J. 71(6).
+- Not yet run in the lab. Synthetic option prices.
+
+**S78 Stock plus small OTM calls in strong trends (`trend_call_overlay`)** - evidence C, †
+- Idea: hold about 90% in the shares and, in a strong trend (close above a rising 50/200 SMA stack with positive 20-day momentum), buy a 30-delta call with a debit of about 3% of equity, closed at a 100% gain, near expiry or on a trend break.
+- Src: Coval & Shumway (2001), Expected Option Returns, J. Finance 56(3): long calls lose on average, so this is a bet on trend persistence, not on a premium.
+- Not yet run in the lab. Synthetic option prices.
 
 ---
 

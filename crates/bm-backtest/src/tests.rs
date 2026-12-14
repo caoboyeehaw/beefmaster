@@ -82,12 +82,24 @@ fn index_series(seed: u64, n: usize, level: f64, spread: f64) -> Vec<Bar> {
 fn market(n: usize) -> HashMap<String, Vec<Bar>> {
     let mut m = HashMap::new();
     let mut seed = 1;
-    let mut all: Vec<String> = catalog()
-        .iter()
-        .flat_map(|i| i.required_symbols.clone())
+    // Symbols of the S69-S78 additions get seeds after the rest, so the older symbols keep
+    // the exact paths the pinned baseline was recorded on.
+    let syms = |new: bool| {
+        let mut v: Vec<String> = catalog()
+            .iter()
+            .filter(|i| AGGRESSIVE_NEW.contains(&i.id.as_str()) == new)
+            .flat_map(|i| i.required_symbols.clone())
+            .collect();
+        v.sort();
+        v.dedup();
+        v
+    };
+    let mut all = syms(false);
+    let extra: Vec<String> = syms(true)
+        .into_iter()
+        .filter(|s| !all.contains(s))
         .collect();
-    all.sort();
-    all.dedup();
+    all.extend(extra);
     for s in all {
         seed += 1;
         let (drift, vol) = match s.as_str() {
@@ -1587,4 +1599,496 @@ fn old_requests_without_risk_fields_still_deserialize_to_defaults() {
     assert_eq!(r.risk.stop_loss_pct, Some(7.5));
     assert_eq!(r.risk.rebalance, Rebalance::Monthly);
     assert_eq!(r.risk.max_position_pct, 100.0);
+}
+
+// ------------------------------------------------------------ aggressive additions (S69-S78)
+
+const AGGRESSIVE_NEW: [&str; 10] = [
+    "lev_rotation",
+    "lev_dual_momentum",
+    "high52_breakout_atr",
+    "lev_dip_buyer",
+    "sector_momentum_crash",
+    "accel_momentum",
+    "lev_seasonal",
+    "iv_rank_covered_call",
+    "momentum_overwrite",
+    "trend_call_overlay",
+];
+
+/// What a strategy did that it must not do.
+#[derive(Default)]
+struct Breaches(Vec<String>);
+
+/// Runs a catalog strategy and checks, every bar: no negative cash (no margin), no short
+/// stock, no put legs, every short call opened against shares, and a short call left
+/// uncovered by the engine's cash cover is closed on that bar.
+struct Watch {
+    inner: Box<dyn Strategy>,
+    short_tags: std::collections::BTreeSet<String>,
+    out: std::rc::Rc<std::cell::RefCell<Breaches>>,
+}
+
+impl Strategy for Watch {
+    fn info(&self) -> StrategyInfo {
+        self.inner.info()
+    }
+    fn on_bar(&mut self, ctx: &mut BarContext) {
+        use crate::engine::Order;
+        let mut bad = Vec::new();
+        let combos = ctx.combos();
+        let stock: f64 = ctx
+            .symbols()
+            .iter()
+            .map(|s| ctx.shares(s) * ctx.bars(s).last())
+            .sum();
+        let opts: f64 = combos.iter().map(|c| c.pnl - c.entry_cash).sum();
+        let cash = ctx.equity() - stock - opts;
+        if cash < -1e-6 * ctx.equity().abs().max(1.0) {
+            bad.push(format!("bar {}: cash {cash:.2}", ctx.i));
+        }
+        if ctx.symbols().iter().any(|s| ctx.shares(s) < 0.0) {
+            bad.push(format!("bar {}: short stock", ctx.i));
+        }
+        let uncovered: Vec<u64> = combos
+            .iter()
+            .filter(|c| self.short_tags.contains(&c.tag))
+            .filter(|c| c.units * 100.0 > ctx.shares(&c.underlying) + 1e-6)
+            .map(|c| c.id)
+            .collect();
+        self.inner.on_bar(ctx);
+        for o in ctx.queued() {
+            match o {
+                Order::Open(c, _) => {
+                    if c.legs.iter().any(|l| l.right != bm_core::OptionRight::Call) {
+                        bad.push(format!("bar {}: put leg in {}", ctx.i, c.tag));
+                    }
+                    if c.legs.iter().any(|l| l.qty < 0.0) {
+                        self.short_tags.insert(c.tag.clone());
+                        if c.sizing != Sizing::CoveredShares {
+                            bad.push(format!("bar {}: short call not covered", ctx.i));
+                        }
+                    }
+                }
+                Order::Weight(_, w) if !(0.0..=1.0).contains(w) => {
+                    bad.push(format!("bar {}: weight {w}", ctx.i));
+                }
+                _ => {}
+            }
+        }
+        for id in uncovered {
+            if !ctx
+                .queued()
+                .iter()
+                .any(|o| matches!(o, Order::Close(x) if *x == id))
+            {
+                bad.push(format!(
+                    "bar {}: uncovered short call {id} left open",
+                    ctx.i
+                ));
+            }
+        }
+        self.out.borrow_mut().0.extend(bad);
+    }
+}
+
+/// Run `r` under `Watch`; panics on any breach.
+fn watched(r: &BacktestRequest, data: &HashMap<String, Vec<Bar>>) -> BacktestResult {
+    let (info, inner) = strategy(&r.strategy, &r.params).unwrap();
+    let out = std::rc::Rc::new(std::cell::RefCell::new(Breaches::default()));
+    let mut w = Watch {
+        inner,
+        short_tags: Default::default(),
+        out: out.clone(),
+    };
+    let universe = if r.symbols.is_empty() {
+        info.required_symbols.clone()
+    } else {
+        r.symbols.clone()
+    };
+    let res = run_strategy(r, &mut w, &universe, data).unwrap();
+    let b = out.borrow();
+    assert!(
+        b.0.is_empty(),
+        "{}: {:?}",
+        r.strategy,
+        &b.0[..b.0.len().min(5)]
+    );
+    assert!(
+        res.equity.iter().all(|e| e.is_finite() && *e > 0.0),
+        "{}: equity not positive",
+        r.strategy
+    );
+    res
+}
+
+fn bars_of(px: &[f64]) -> Vec<Bar> {
+    path_bars(px, 0.004)
+}
+
+/// A flat index level (VIX) for `n` weekdays.
+fn level(n: usize, x: f64) -> Vec<Bar> {
+    index_series(1, n, x, 0.0)
+}
+
+/// `n` closes rising `g` a day with a small two-day wobble (so RSI and ranges are defined).
+fn trend_px(n: usize, start: f64, g: f64) -> Vec<f64> {
+    (0..n)
+        .map(|k| start * (1.0 + g).powi(k as i32) * if k % 2 == 0 { 1.0 } else { 0.995 })
+        .collect()
+}
+
+fn with_syms(id: &str, syms: &[&str], params: &[(&str, f64)]) -> BacktestRequest {
+    let mut r = req(id);
+    r.symbols = syms.iter().map(|s| s.to_string()).collect();
+    r.benchmark = Some(syms[0].to_string());
+    r.params = params.iter().map(|(k, v)| (k.to_string(), *v)).collect();
+    r
+}
+
+#[test]
+fn aggressive_additions_are_cited_bounded_and_call_only() {
+    let cat = catalog();
+    for id in AGGRESSIVE_NEW {
+        let i = cat
+            .iter()
+            .find(|i| i.id == id)
+            .unwrap_or_else(|| panic!("{id} missing"));
+        assert!(
+            i.citation.contains("19") || i.citation.contains("20"),
+            "{id}"
+        );
+        assert!(i.description.len() > 150, "{id}: describe it");
+        // Params validate: defaults resolve, out-of-range values and unknown keys do not.
+        assert!(strategy(id, &HashMap::new()).is_ok(), "{id}");
+        for spec in &i.params {
+            for bad in [spec.min - 1.0, spec.max + 1.0, f64::NAN] {
+                let o = HashMap::from([(spec.key.clone(), bad)]);
+                assert!(strategy(id, &o).is_err(), "{id}.{} = {bad}", spec.key);
+            }
+        }
+        assert!(strategy(id, &HashMap::from([("nope".to_string(), 1.0)])).is_err());
+        // Every grid value is inside the bounds (also covered by the grid test) and the
+        // grid is small.
+        let ax = crate::grid::axes(
+            id,
+            crate::grid::GridCtx {
+                median_price: 100.0,
+                n_symbols: i.required_symbols.len(),
+            },
+        );
+        let n = crate::grid::configs(id, &ax).len();
+        assert!((2..=120).contains(&n), "{id}: {n} grid configs");
+    }
+    let opts: Vec<&str> = AGGRESSIVE_NEW
+        .iter()
+        .copied()
+        .filter(|id| {
+            cat.iter()
+                .any(|i| i.id == *id && i.category == StrategyCategory::Options)
+        })
+        .collect();
+    assert_eq!(
+        opts,
+        [
+            "iv_rank_covered_call",
+            "momentum_overwrite",
+            "trend_call_overlay"
+        ]
+    );
+    let rot = cat.iter().find(|i| i.id == "lev_rotation").unwrap();
+    assert!(rot.optional_symbols.iter().any(|s| s == "^VIX"));
+}
+
+#[test]
+fn aggressive_additions_trade_on_the_synthetic_market_within_the_rules() {
+    let data = market(1500);
+    for id in AGGRESSIVE_NEW {
+        let res = watched(&req(id), &data);
+        assert!(res.metrics.trades > 0, "{id} never traded");
+        if res.synthetic_option_prices {
+            assert!(
+                res.trades.iter().any(|t| t.label != "long"),
+                "{id}: no option trades"
+            );
+        }
+    }
+}
+
+#[test]
+fn covered_call_additions_stay_covered_through_a_rally_and_crash() {
+    // 3x rally then an 80% collapse: short calls go deep in the money, cash settlement drives
+    // cash negative and the engine sells shares; the strategies must buy those calls back.
+    let px: Vec<f64> = (0..700)
+        .map(|k| {
+            if k < 350 {
+                100.0 * 1.0032f64.powi(k)
+            } else {
+                100.0 * 1.0032f64.powi(350) * 0.995f64.powi(k - 350)
+            }
+        })
+        .collect();
+    let mut data = one_symbol("XYZ", bars_of(&px));
+    data.insert("^VIX".into(), index_series(7, px.len(), 25.0, 0.5));
+    for (id, params) in [
+        (
+            "iv_rank_covered_call",
+            vec![("hi_delta", 0.7), ("lo_delta", 0.5)],
+        ),
+        (
+            "momentum_overwrite",
+            vec![("trend", 0.0), ("fade", 0.2), ("delta", 0.6)],
+        ),
+        ("trend_call_overlay", vec![("min_mom", 0.0), ("delta", 0.6)]),
+    ] {
+        let res = watched(&with_syms(id, &["XYZ"], &params), &data);
+        assert!(res.trades.iter().any(|t| t.label != "long"), "{id}");
+    }
+}
+
+#[test]
+fn lev_rotation_holds_the_riser_and_respects_the_vix_cap() {
+    let n = 300;
+    let mut data = one_symbol("UPP", bars_of(&trend_px(n, 50.0, 0.004)));
+    data.insert("DWN".into(), bars_of(&trend_px(n, 50.0, -0.004)));
+    data.insert("^VIX".into(), level(n, 15.0));
+    let r = with_syms("lev_rotation", &["UPP", "DWN"], &[("hold", 1.0)]);
+    let res = watched(&r, &data);
+    assert!(res.metrics.trades > 0);
+    assert!(res.trades.iter().all(|t| t.symbol == "UPP"));
+    // Fear above the cap: stays in cash.
+    data.insert("^VIX".into(), level(n, 45.0));
+    assert_eq!(watched(&r, &data).metrics.trades, 0);
+    // A cap without a VIX series: cash too; with the cap off it trades.
+    data.remove("^VIX");
+    assert_eq!(watched(&r, &data).metrics.trades, 0);
+    let off = with_syms("lev_rotation", &["UPP", "DWN"], &[("vix_max", 0.0)]);
+    assert!(watched(&off, &data).metrics.trades > 0);
+}
+
+#[test]
+fn lev_dual_momentum_picks_equity_then_bonds_then_cash() {
+    let n = 400;
+    let up = trend_px(n, 50.0, 0.003);
+    let down = trend_px(n, 50.0, -0.003);
+    let flat: Vec<f64> = vec![50.0; n];
+    let p = [("lookback", 63.0), ("n_risk", 1.0)];
+    // Equity rising: hold it, never the bonds.
+    let mut data = one_symbol("EQ", bars_of(&up));
+    data.insert("BND".into(), bars_of(&up));
+    let res = watched(&with_syms("lev_dual_momentum", &["EQ", "BND"], &p), &data);
+    assert!(res.metrics.trades > 0 && res.trades.iter().all(|t| t.symbol == "EQ"));
+    // Equity falling, bonds rising: the bonds.
+    data.insert("EQ".into(), bars_of(&down));
+    let res = watched(&with_syms("lev_dual_momentum", &["EQ", "BND"], &p), &data);
+    assert!(res.metrics.trades > 0 && res.trades.iter().all(|t| t.symbol == "BND"));
+    // Both lose to cash: flat.
+    data.insert("BND".into(), bars_of(&flat));
+    let res = watched(&with_syms("lev_dual_momentum", &["EQ", "BND"], &p), &data);
+    assert_eq!(res.metrics.trades, 0);
+}
+
+#[test]
+fn high52_breakout_buys_new_highs_and_trails_an_atr_stop() {
+    // 300 bars of rise, then a 15% gap down and drift: bought on the new highs, stopped out.
+    let mut px = trend_px(300, 50.0, 0.003);
+    let top = px[px.len() - 1];
+    px.extend((0..60).map(|k| top * 0.85 * 0.999f64.powi(k)));
+    let mut data = one_symbol("RUN", bars_of(&px));
+    data.insert("SAG".into(), bars_of(&trend_px(px.len(), 50.0, -0.002)));
+    let r = with_syms("high52_breakout_atr", &["RUN", "SAG"], &[("window", 100.0)]);
+    let res = watched(&r, &data);
+    let run: Vec<&TradeRecord> = res.trades.iter().collect();
+    assert!(!run.is_empty() && run.iter().all(|t| t.symbol == "RUN"));
+    assert!(
+        run.iter().any(|t| !t.open),
+        "the gap down must trip the trailing stop"
+    );
+    // A name that only falls never makes a new high.
+    let r = with_syms("high52_breakout_atr", &["SAG"], &[("window", 100.0)]);
+    assert_eq!(watched(&r, &data).metrics.trades, 0);
+}
+
+/// An uptrend with a sharp three-day dip every 40 bars.
+fn dips(n: usize, g: f64) -> Vec<f64> {
+    let mut v = vec![100.0];
+    for k in 1..n {
+        let step = if k % 40 < 3 && k > 220 { -0.03 } else { g };
+        v.push(v[k - 1] * (1.0 + step));
+    }
+    v
+}
+
+#[test]
+fn lev_dip_buyer_buys_dips_only_in_an_uptrend() {
+    let n = 500;
+    let mut data = one_symbol("IDX", bars_of(&dips(n, 0.003)));
+    data.insert("LEV".into(), bars_of(&dips(n, 0.009)));
+    let r = with_syms("lev_dip_buyer", &["IDX", "LEV"], &[]);
+    let res = watched(&r, &data);
+    assert!(res.metrics.trades >= 3, "{}", res.metrics.trades);
+    assert!(res.trades.iter().all(|t| t.symbol == "LEV"));
+    assert!(
+        res.metrics.exposure < 0.5,
+        "it should be out most of the time"
+    );
+    // Index in a downtrend (below its 200-day SMA): never buys.
+    let down: Vec<f64> = dips(n, 0.003).iter().rev().copied().collect();
+    data.insert("IDX".into(), bars_of(&down));
+    assert_eq!(watched(&r, &data).metrics.trades, 0);
+}
+
+#[test]
+fn sector_crash_filter_holds_the_best_sector_and_steps_aside() {
+    let n = 400;
+    let mut data = one_symbol("MKT", bars_of(&trend_px(n, 100.0, 0.001)));
+    data.insert("AAA".into(), bars_of(&trend_px(n, 50.0, 0.003)));
+    data.insert("BBB".into(), bars_of(&trend_px(n, 50.0, 0.0005)));
+    let r = with_syms(
+        "sector_momentum_crash",
+        &["MKT", "AAA", "BBB"],
+        &[("top_n", 1.0), ("crash_sma", 100.0)],
+    );
+    let res = watched(&r, &data);
+    assert!(res.metrics.trades > 0 && res.trades.iter().all(|t| t.symbol == "AAA"));
+    // Market below its SMA: flat, however strong the sector.
+    data.insert("MKT".into(), bars_of(&trend_px(n, 100.0, -0.001)));
+    assert_eq!(watched(&r, &data).metrics.trades, 0);
+}
+
+#[test]
+fn accel_momentum_prefers_the_accelerating_name() {
+    // Both end ~2.1x over 300 bars; STEADY rises evenly, LATE is flat then rises fast.
+    let n = 300;
+    let steady = trend_px(n, 50.0, 0.0025);
+    let late: Vec<f64> = (0..n)
+        .map(|k| {
+            let k0 = k.saturating_sub(200) as i32;
+            50.0 * 1.0075f64.powi(k0) * if k % 2 == 0 { 1.0 } else { 0.995 }
+        })
+        .collect();
+    let falling = trend_px(n, 50.0, -0.002);
+    let mut data = one_symbol("STEADY", bars_of(&steady));
+    data.insert("LATE".into(), bars_of(&late));
+    data.insert("FALL".into(), bars_of(&falling));
+    let p = [("top_n", 1.0), ("accel_w", 2.0), ("lookback_months", 6.0)];
+    let res = watched(
+        &with_syms("accel_momentum", &["STEADY", "LATE", "FALL"], &p),
+        &data,
+    );
+    let last = res.trades.iter().max_by_key(|t| t.entry_t).unwrap();
+    assert_eq!(last.symbol, "LATE");
+    assert!(res.trades.iter().all(|t| t.symbol != "FALL"));
+    // Only falling names: cash.
+    data.insert("STEADY".into(), bars_of(&falling));
+    data.insert("LATE".into(), bars_of(&falling));
+    let res = watched(
+        &with_syms("accel_momentum", &["STEADY", "LATE", "FALL"], &p),
+        &data,
+    );
+    assert_eq!(res.metrics.trades, 0);
+}
+
+#[test]
+fn lev_seasonal_trades_the_calendar_only() {
+    let n = 600;
+    let data = one_symbol("LEV", bars_of(&trend_px(n, 50.0, 0.001)));
+    let ymd = |t: i64| crate::indicators::civil_from_days(t.div_euclid(86_400));
+    // Pre-holiday only: each entry fills on a pre-holiday session. 2010-11-24 is the
+    // Wednesday before Thanksgiving; 2011-05-27 the Friday before Memorial Day.
+    let r = with_syms(
+        "lev_seasonal",
+        &["LEV"],
+        &[("days_before", 0.0), ("days_after", 0.0)],
+    );
+    let res = watched(&r, &data);
+    let entries: Vec<(i64, u32, u32)> = res.trades.iter().map(|t| ymd(t.entry_t)).collect();
+    assert!(entries.contains(&(2010, 11, 24)), "{entries:?}");
+    assert!(entries.contains(&(2011, 5, 27)), "{entries:?}");
+    assert!(res.metrics.exposure < 0.1);
+    // Turn of month only: entries fill in the last days of a month.
+    let r = with_syms(
+        "lev_seasonal",
+        &["LEV"],
+        &[
+            ("days_before", 2.0),
+            ("days_after", 0.0),
+            ("pre_holiday", 0.0),
+        ],
+    );
+    let res = watched(&r, &data);
+    assert!(res.metrics.trades > 10);
+    // (The last bar is a month end to the engine's calendar, so skip the trade still open.)
+    let early: Vec<(i64, u32, u32)> = res
+        .trades
+        .iter()
+        .filter(|t| !t.open)
+        .map(|t| ymd(t.entry_t))
+        .filter(|d| d.2 < 25)
+        .collect();
+    assert!(early.is_empty(), "late-month entries only: {early:?}");
+    // Below its trend: flat.
+    let down = one_symbol("LEV", bars_of(&trend_px(n, 50.0, -0.001)));
+    let r = with_syms("lev_seasonal", &["LEV"], &[("trend", 100.0)]);
+    let res = watched(&r, &down);
+    assert!(res.trades.iter().all(|t| t.entry_t < res.t[100]));
+}
+
+#[test]
+fn iv_rank_covered_call_writes_less_when_the_rank_floor_is_high() {
+    let data = market(1200);
+    let count = |min_rank: f64| {
+        let r = with_syms("iv_rank_covered_call", &["SPY"], &[("min_rank", min_rank)]);
+        let res = watched(&r, &data);
+        res.trades.iter().filter(|t| t.label == "ivcc").count()
+    };
+    let (all, few) = (count(0.0), count(0.9));
+    assert!(all > 0 && few < all, "{all} vs {few}");
+}
+
+#[test]
+fn momentum_overwrite_writes_only_after_momentum_fades() {
+    // A clean run: momentum never fades, so no call is written.
+    let n = 400;
+    let up: Vec<f64> = (0..n).map(|k| 50.0 * 1.003f64.powi(k)).collect();
+    let data = one_symbol("RUN", bars_of(&up));
+    let r = with_syms("momentum_overwrite", &["RUN"], &[("trend", 50.0)]);
+    let res = watched(&r, &data);
+    assert!(res.metrics.trades > 0);
+    assert!(res.trades.iter().all(|t| t.label == "long"));
+    // A threshold above every 20-bar return: calls are written.
+    let r = with_syms(
+        "momentum_overwrite",
+        &["RUN"],
+        &[("trend", 50.0), ("fade", 0.2)],
+    );
+    assert!(watched(&r, &data).trades.iter().any(|t| t.label == "mocc"));
+    // Below the trend: no shares, no calls.
+    let down: Vec<f64> = up.iter().rev().copied().collect();
+    let r = with_syms(
+        "momentum_overwrite",
+        &["RUN"],
+        &[("trend", 50.0), ("fade", 0.2)],
+    );
+    let res = watched(&r, &one_symbol("RUN", bars_of(&down)));
+    assert!(res.trades.iter().all(|t| t.entry_t < res.t[50]));
+    assert!(res.trades.iter().all(|t| t.label == "long"));
+}
+
+#[test]
+fn trend_call_overlay_buys_calls_only_in_a_strong_trend() {
+    let n = 400;
+    let up = trend_px(n, 50.0, 0.004);
+    let r = with_syms("trend_call_overlay", &["RUN"], &[]);
+    let res = watched(&r, &one_symbol("RUN", bars_of(&up)));
+    let calls: Vec<&TradeRecord> = res.trades.iter().filter(|t| t.label == "tco").collect();
+    assert!(!calls.is_empty());
+    // Long premium only: a call never loses more than its debit.
+    assert!(
+        calls.iter().all(|t| t.ret >= -1.0 - 1e-9),
+        "lost more than the debit"
+    );
+    let down = trend_px(n, 50.0, -0.004);
+    let res = watched(&r, &one_symbol("RUN", bars_of(&down)));
+    assert!(res.trades.iter().all(|t| t.label == "long"));
 }

@@ -578,7 +578,7 @@ pub(crate) fn record_search_runs(
 }
 
 /// `docs/lab/zoo` next to the working directory or the executable, or above either.
-fn find_zoo() -> Option<PathBuf> {
+pub(crate) fn find_zoo() -> Option<PathBuf> {
     let mut starts = Vec::new();
     if let Ok(d) = std::env::current_dir() {
         starts.push(d);

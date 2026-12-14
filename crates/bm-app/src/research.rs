@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 use bm_agents::{AgentPatch, ResearchCrew, ResearchTools};
 use bm_backtest::{BacktestRequest, BacktestResult};
 use bm_blend::alloc::RegimeSpec;
-use bm_blend::search::SearchSpec;
+use bm_blend::search::{SearchSpec, WfResult, WfSpec};
 use bm_blend::{Blend, Node};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -351,6 +351,53 @@ pub(crate) fn parse_search(v: &Value, start: i64, end: i64) -> Result<SearchSpec
     Ok(spec)
 }
 
+/// Most candidates, trend filters / VIX ceilings and top K of a research walk-forward: it
+/// ranks every candidate blend once per window, so the pool stays small.
+const MAX_WF_CANDIDATES: usize = 8;
+const MAX_WF_RULES: usize = 3;
+const MAX_WF_TOP_K: u32 = 3;
+
+/// The requested walk-forward: a small search (see [`parse_search`]; empty candidates = the
+/// first [`MAX_WF_CANDIDATES`] of the aggressive pool, at most 2 strategies held, one
+/// weighting) and its windows in trading days (training 126..=1260, default 504; test
+/// 21..=252).
+pub(crate) fn parse_walk_forward(
+    search: &Value,
+    wf: &Value,
+    start: i64,
+    end: i64,
+) -> Result<(SearchSpec, WfSpec), String> {
+    let mut spec = parse_search(search, start, end)?;
+    if spec.candidates.len() > MAX_WF_CANDIDATES {
+        return Err(format!(
+            "a research walk-forward tries at most {MAX_WF_CANDIDATES} candidates"
+        ));
+    }
+    if spec.candidates.is_empty() {
+        spec.candidates = bm_blend::search::aggressive_pool()
+            .into_iter()
+            .take(MAX_WF_CANDIDATES)
+            .collect();
+    }
+    spec.max_sleeves = spec.max_sleeves.clamp(1, 2);
+    spec.smas.truncate(MAX_WF_RULES);
+    spec.vix_max.truncate(MAX_WF_RULES);
+    spec.weightings.truncate(1);
+    let v = if wf.is_object() {
+        wf.clone()
+    } else {
+        json!({})
+    };
+    let mut w: WfSpec = serde_json::from_value(v).map_err(|e| format!("wf: {e}"))?;
+    if wf.get("train_days").is_none_or(Value::is_null) {
+        w.train_days = 504;
+    }
+    w.train_days = w.train_days.clamp(126, 1260);
+    w.test_days = w.test_days.clamp(21, 252);
+    w.top_k = w.top_k.clamp(1, MAX_WF_TOP_K);
+    Ok((spec, w))
+}
+
 /// Read a regime blend back into its plain fields (the blend search builds them with
 /// `regime_nodes`: an IF `trend` on the SMA, an IF `vix`, ALLOCATE `on` and `off`).
 pub(crate) fn regime_spec_of(b: &Blend) -> RegimeSpec {
@@ -411,7 +458,7 @@ pub(crate) fn request_trades_puts(req: &Value) -> bool {
     };
     match req["strategy"].as_str().unwrap_or_default().trim() {
         bm_agents::BLEND => any(&req["blend"]["risk_on"]) || any(&req["blend"]["risk_off"]),
-        bm_agents::BLEND_SEARCH => {
+        bm_agents::BLEND_SEARCH | bm_agents::BLEND_WALK_FORWARD => {
             req["search"]["allow_puts"] == true
                 && (any(&req["search"]["candidates"]) || any(&req["search"]["defensive"]))
         }
@@ -428,6 +475,12 @@ impl ResearchApp<'_> {
                 self.run_blend(&spec, start, end)
             }
             bm_agents::BLEND_SEARCH => self.run_search(&req["search"], start, end),
+            bm_agents::BLEND_WALK_FORWARD => {
+                let (spec, wf) = parse_walk_forward(&req["search"], &req["wf"], start, end)?;
+                let (required, optional) = bm_blend::search::data_symbols(&spec);
+                let data = self.blend_data(required, optional, start, end)?;
+                walk_forward_result(&spec, &wf, &data)
+            }
             _ => self.run_catalog(req, start, end),
         }
     }
@@ -437,7 +490,7 @@ impl ResearchApp<'_> {
         let info = bm_backtest::catalog()
             .into_iter()
             .find(|s| s.id == strategy)
-            .ok_or_else(|| format!("unknown strategy `{strategy}`: use an id from the catalog, `blend` or `blend_search`"))?;
+            .ok_or_else(|| format!("unknown strategy `{strategy}`: use an id from the catalog, `blend`, `blend_search` or `blend_walk_forward`"))?;
         let symbols: Vec<String> =
             serde_json::from_value(req["symbols"].clone()).unwrap_or_default();
         let base = BacktestRequest {
@@ -591,6 +644,70 @@ impl ResearchApp<'_> {
         });
         Ok(out)
     }
+}
+
+/// A walk-forward as a research result: the stitched out-of-sample curve is the curve and the
+/// out-of-sample numbers; the in-sample numbers are the picks' own on their training windows,
+/// averaged over the windows; `blend` is the latest pick, to request again as a plain blend.
+fn walk_forward_result(
+    spec: &SearchSpec,
+    wf: &WfSpec,
+    data: &HashMap<String, Vec<bm_core::Bar>>,
+) -> Result<Value, String> {
+    let r: WfResult = bm_blend::search::walk_forward(spec, wf, data)?;
+    let picked: Vec<&bm_blend::search::WfWindow> =
+        r.windows.iter().filter(|w| !w.sleeves.is_empty()).collect();
+    let avg = |f: fn(&bm_backtest::Metrics) -> f64| {
+        picked.iter().map(|w| f(&w.is)).sum::<f64>() / picked.len().max(1) as f64
+    };
+    let is_m = bm_backtest::Metrics {
+        sharpe: avg(|m| m.sharpe),
+        cagr: avg(|m| m.cagr),
+        max_drawdown: avg(|m| m.max_drawdown),
+        total_return: avg(|m| m.total_return),
+        ..Default::default()
+    };
+    let synthetic = r.best.sleeves.iter().any(|s| {
+        r.sleeves
+            .iter()
+            .any(|x| x.sleeve.label() == s.label && x.synthetic_options)
+    });
+    let regime = spec.regime.trim().to_uppercase();
+    let mut out = json!({
+        "strategy": bm_agents::BLEND_WALK_FORWARD,
+        "name": format!("Walk-forward blend search, {} windows", r.windows.len()),
+        "symbols": [if regime.is_empty() { "SPY".to_string() } else { regime }],
+        "benchmark_symbol": r.benchmark_symbol,
+        "start": clock::ny_date(r.t.first().copied().unwrap_or_default()),
+        "end": clock::ny_date(r.t.last().copied().unwrap_or_default()),
+        "params": {}, "synthetic": synthetic,
+        "metrics": r.best.metrics, "benchmark_metrics": r.benchmark_metrics,
+        "is_metrics": is_m, "oos_metrics": r.best.metrics,
+        "split_date": clock::ny_date(r.oos_start),
+        "t": r.t, "equity": r.best.equity, "benchmark": r.benchmark,
+        "notes": r.notes.iter().take(8).collect::<Vec<_>>(),
+        "walk_forward": {
+            "train_days": r.train_days, "test_days": r.test_days, "anchored": r.anchored,
+            "picked": "each window holds the best blend of the training bars before it; the curve is every test window stitched, all out of sample",
+            "is_metrics": "the picks' own numbers on their training windows, averaged",
+            "changes": r.changes, "change_rate": r.change_rate,
+            "mean_is_score": r.mean_is_score, "mean_oos_score": r.mean_oos_score,
+            "windows_beat_buy_hold": r.best.windows_beat,
+            "top_k": r.top.as_ref().map(|t| json!({ "k": r.top_k, "metrics": t.metrics })),
+            "picked_most": r.picks.iter().take(5).map(|p| json!({
+                "strategy": p.label, "picks": p.picks, "in_top_k": p.in_top_k,
+            })).collect::<Vec<_>>(),
+            "windows": r.windows.iter().take(30).map(|w| json!({
+                "test": format!("{} to {}", clock::ny_date(w.test_start), clock::ny_date(w.test_end)),
+                "pick": w.pick, "is_score": w.is_score, "oos_return": w.oos_return,
+                "buy_hold_return": w.benchmark_return, "changed": w.changed,
+            })).collect::<Vec<_>>(),
+        },
+    });
+    if let Some(b) = &r.latest {
+        out["blend"] = json!(regime_spec_of(b));
+    }
+    Ok(out)
 }
 
 /// The fields every research result shares.
@@ -806,6 +923,75 @@ mod tests {
         let many: Vec<Value> = (0..30).map(|_| json!({"strategy": "rsi2"})).collect();
         assert!(parse_search(&json!({ "candidates": many }), T0, T0 + 1).is_err());
         assert!(parse_search(&json!({"score": "luck"}), T0, T0 + 1).is_err());
+    }
+
+    #[test]
+    fn walk_forward_requests_are_small_and_bounded() {
+        let (s, w) = parse_walk_forward(
+            &json!({"max_sleeves": 4, "smas": [0, 50, 100, 150, 200], "weightings": ["equal", "momentum"]}),
+            &json!({"train_days": 5000, "test_days": 1, "top_k": 9, "anchored": true}),
+            T0,
+            T0 + 900 * 86_400,
+        )
+        .unwrap();
+        assert_eq!(
+            s.candidates.len(),
+            MAX_WF_CANDIDATES,
+            "empty = a slice of the pool"
+        );
+        assert!(s
+            .candidates
+            .iter()
+            .all(|c| !bm_blend::uses_puts(&c.strategy)));
+        assert_eq!((s.max_sleeves, s.smas.len(), s.weightings.len()), (2, 3, 1));
+        assert_eq!(
+            (w.train_days, w.test_days, w.top_k, w.anchored),
+            (1260, 21, 3, true)
+        );
+        assert_eq!(s.request.start, Some(T0));
+        let (_, w) = parse_walk_forward(&Value::Null, &Value::Null, T0, T0 + 1).unwrap();
+        assert_eq!((w.train_days, w.test_days), (504, 126));
+        let many: Vec<Value> = (0..9).map(|_| json!({"strategy": "rsi2"})).collect();
+        assert!(
+            parse_walk_forward(&json!({ "candidates": many }), &Value::Null, T0, T0 + 1).is_err()
+        );
+        assert!(parse_walk_forward(&Value::Null, &json!({"test_days": "x"}), T0, T0 + 1).is_err());
+        let wf = |allow: bool| {
+            json!({"strategy": "blend_walk_forward", "search": {
+                "allow_puts": allow, "candidates": [{"strategy": "bull_put_spread"}]}})
+        };
+        assert!(request_trades_puts(&wf(true)));
+        assert!(!request_trades_puts(&wf(false)));
+    }
+
+    #[test]
+    fn walk_forward_results_are_out_of_sample_and_carry_the_latest_pick() {
+        let d = data(900);
+        let (start, end) = (T0 + 100 * 86_400, T0 + 899 * 86_400);
+        let (s, w) = parse_walk_forward(
+            &json!({"candidates": [
+                {"strategy": "buy_hold", "symbols": ["QQQ"]},
+                {"strategy": "buy_hold", "symbols": ["TQQQ"]}],
+                "defensive": [{"strategy": "buy_hold", "symbols": ["SPY"]}],
+                "smas": [0, 50], "vix_max": [0], "max_drawdown": 1.0}),
+            &json!({"train_days": 200, "test_days": 100, "top_k": 2}),
+            start,
+            end,
+        )
+        .unwrap();
+        let r = walk_forward_result(&s, &w, &d).unwrap();
+        assert_eq!(r["strategy"], "blend_walk_forward");
+        assert_eq!(r["oos_metrics"], r["metrics"]);
+        assert!(r["is_metrics"]["sharpe"].as_f64().unwrap().is_finite());
+        let wf = &r["walk_forward"];
+        assert!(!wf["windows"].as_array().unwrap().is_empty());
+        assert!(wf["top_k"]["metrics"].is_object());
+        assert_eq!(
+            r["t"].as_array().unwrap().len(),
+            r["equity"].as_array().unwrap().len()
+        );
+        // The latest pick comes back as a plain blend request.
+        parse_regime(&r["blend"]).unwrap().blend().unwrap();
     }
 
     #[test]

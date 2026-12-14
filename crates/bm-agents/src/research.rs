@@ -32,6 +32,8 @@ pub struct Limits {
     pub max_curve_points: usize,
     /// `blend_search` requests (each runs every candidate strategy) per round, whole crew.
     pub max_blend_searches_per_round: usize,
+    /// `blend_walk_forward` requests (a search per window) per round, whole crew.
+    pub max_blend_walk_forwards_per_round: usize,
 }
 
 impl Default for Limits {
@@ -44,6 +46,7 @@ impl Default for Limits {
             round_token_budget: 400_000,
             max_curve_points: 240,
             max_blend_searches_per_round: 2,
+            max_blend_walk_forwards_per_round: 1,
         }
     }
 }
@@ -52,7 +55,8 @@ impl Default for Limits {
 pub trait ResearchTools: Sync {
     /// Request `{strategy, symbols, params, start, end}` (dates `YYYY-MM-DD`), or
     /// `{strategy:"blend", blend:{RegimeSpec}, start, end}`, or
-    /// `{strategy:"blend_search", search:{partial SearchSpec}, start, end}`. Returns
+    /// `{strategy:"blend_search", search:{partial SearchSpec}, start, end}`, or
+    /// `{strategy:"blend_walk_forward", search:{partial SearchSpec}, wf:{WfSpec}, start, end}`. Returns
     /// `{"error": ...}` or `{strategy,name,symbols,benchmark_symbol,start,end,params,
     /// synthetic,metrics,benchmark_metrics,is_metrics?,oos_metrics?,split_date?,t,equity,benchmark}`
     /// (blends add `blend` (the RegimeSpec) and `notes`; a search adds `search`).
@@ -68,6 +72,7 @@ pub trait ResearchTools: Sync {
 /// Request kinds besides catalog ids.
 pub const BLEND: &str = "blend";
 pub const BLEND_SEARCH: &str = "blend_search";
+pub const BLEND_WALK_FORWARD: &str = "blend_walk_forward";
 
 /// True when the goal asks for puts in so many words (the user's standing preference is to
 /// avoid them: "it can technically do puts but try not to"). "No puts" or "avoid puts" is not
@@ -1058,7 +1063,8 @@ impl ResearchCrew {
             })
             .sum();
         self.steps_left(planned + assigned.len() as u32 + 1);
-        let mut searches = 0usize;
+        // (blend searches, walk-forward searches) admitted this round.
+        let mut searches = (0usize, 0usize);
         for (i, a, res) in asks {
             if let Ok(t) = &res {
                 let prose = t.split("```").next().unwrap_or_default().trim();
@@ -1393,23 +1399,35 @@ impl ResearchCrew {
     }
 
     /// Check one requested backtest before it runs: `Some(reason)` drops it. A blend search
-    /// takes the round's put setting (the goal decides, not the request) and counts against
-    /// the round's search cap; anything that trades puts is dropped unless the goal asks.
+    /// (plain or walk-forward) takes the round's put setting (the goal decides, not the
+    /// request) and counts against the round's cap for its kind; anything that trades puts is
+    /// dropped unless the goal asks.
     fn admit(
         &self,
         req: &mut Value,
         allow_puts: bool,
-        searches: &mut usize,
+        searches: &mut (usize, usize),
         tools: &dyn ResearchTools,
     ) -> Option<String> {
-        if req["strategy"].as_str().map(str::trim) == Some(BLEND_SEARCH) {
-            if *searches >= self.limits.max_blend_searches_per_round {
-                return Some(format!(
-                    "at most {} blend searches per round",
-                    self.limits.max_blend_searches_per_round
-                ));
+        let kind = req["strategy"].as_str().map(str::trim);
+        if kind == Some(BLEND_SEARCH) || kind == Some(BLEND_WALK_FORWARD) {
+            let (n, cap, what) = if kind == Some(BLEND_SEARCH) {
+                (
+                    &mut searches.0,
+                    self.limits.max_blend_searches_per_round,
+                    "blend searches",
+                )
+            } else {
+                (
+                    &mut searches.1,
+                    self.limits.max_blend_walk_forwards_per_round,
+                    "walk-forward blend searches",
+                )
+            };
+            if *n >= cap {
+                return Some(format!("at most {cap} {what} per round"));
             }
-            *searches += 1;
+            *n += 1;
             if !req["search"].is_object() {
                 req["search"] = Value::Object(Default::default());
             }
@@ -1551,8 +1569,14 @@ fn blend_schema(lim: &Limits) -> String {
          {{\"strategy\":\"blend_search\",\"search\":{{\"candidates\":[{{\"strategy\":\"<id>\",\"symbols\":[],\"params\":{{}}}}],\
          \"max_sleeves\":3,\"smas\":[0,100,200],\"vix_max\":[0,25,30],\"score\":\"aggressive\"}},\"start\":\"YYYY-MM-DD\",\"end\":\"YYYY-MM-DD\"}}\n\
          (empty candidates = a built-in aggressive pool with no puts; score is sharpe, cagr, or aggressive = Sharpe + CAGR / 20%; \
-         \"weightings\":[\"equal\",\"inverse_vol\",\"momentum\"] also tries those weightings, each multiplying the blends tried).",
-        lim.max_blend_searches_per_round
+         \"weightings\":[\"equal\",\"inverse_vol\",\"momentum\"] also tries those weightings, each multiplying the blends tried).\n\
+         Or a WALK-FORWARD BLEND SEARCH (at most {} per round for the whole crew; at most 8 candidates, 2 sleeves): it re-picks the best blend \
+         on each rolling training window, holds it through the next test window and reports the stitched out-of-sample curve, how often the pick changed \
+         and which strategies kept being picked; the most honest test of a search:\n\
+         {{\"strategy\":\"blend_walk_forward\",\"search\":{{same fields as blend_search}},\"wf\":{{\"train_days\":504,\"test_days\":126,\"anchored\":false,\"top_k\":3}},\
+         \"start\":\"YYYY-MM-DD\",\"end\":\"YYYY-MM-DD\"}} (trading days; top_k also reports the top K of each window held in equal shares).",
+        lim.max_blend_searches_per_round,
+        lim.max_blend_walk_forwards_per_round
     )
 }
 
@@ -1701,6 +1725,21 @@ fn req_label(req: &Value) -> String {
     );
     match req["strategy"].as_str() {
         Some(BLEND) => return clip(&format!("{} {dates}", blend_label(&req["blend"])), 600),
+        Some(BLEND_WALK_FORWARD) => {
+            let (s, w) = (&req["search"], &req["wf"]);
+            let n = s["candidates"].as_array().map_or(0, Vec::len);
+            return format!(
+                "blend_walk_forward over {} (train {} / test {} days, score {}) {dates}",
+                if n == 0 {
+                    "the aggressive pool".to_string()
+                } else {
+                    format!("{n} candidates")
+                },
+                w["train_days"].as_u64().unwrap_or(504),
+                w["test_days"].as_u64().unwrap_or(126),
+                s["score"].as_str().unwrap_or("aggressive"),
+            );
+        }
         Some(BLEND_SEARCH) => {
             let s = &req["search"];
             let n = s["candidates"].as_array().map_or(0, Vec::len);

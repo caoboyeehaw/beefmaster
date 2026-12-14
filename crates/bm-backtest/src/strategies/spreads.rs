@@ -125,7 +125,7 @@ fn ladder_param() -> ParamSpec {
 /// Where today's 20-day realised vol sits in the previous 252 days (0..1). Neutral 0.5
 /// until a year of history exists. The synthetic IV is a multiple of realised vol, so this
 /// is the model's own IV rank; for SPY with a VIX series it is a close proxy.
-fn vol_rank(c: &[f64]) -> f64 {
+pub(super) fn vol_rank(c: &[f64]) -> f64 {
     const N: usize = 273;
     if c.len() < N {
         return 0.5;
