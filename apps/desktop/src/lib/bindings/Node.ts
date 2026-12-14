@@ -3,6 +3,7 @@ import type { Act } from "./Act";
 import type { Caps } from "./Caps";
 import type { Cond } from "./Cond";
 import type { Guard } from "./Guard";
+import type { Lever } from "./Lever";
 import type { SleeveSpec } from "./SleeveSpec";
 import type { Weighting } from "./Weighting";
 
@@ -29,4 +30,8 @@ caps?: Caps | null,
  * Leave this node only after the tree has picked a different split at this many
  * closes in a row (0 or 1 = at the first close; absent = 0). Damps regime whipsaws.
  */
-confirm_days?: number | null, };
+confirm_days?: number | null, 
+/**
+ * Leverage overlay on the split (absent = off; above 1x is lab-only, see [`Lever`]).
+ */
+lever?: Lever | null, };

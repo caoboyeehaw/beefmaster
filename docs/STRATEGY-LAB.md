@@ -1404,3 +1404,97 @@ The diversified equal-weight portfolios earn +2% a year but sit mostly near cash
   Expect the median survivor (about 0.06 here, about 0.3 on the chained paths), not the
   screen's 0.76. Use the survivors as a pool (equal weight or top-k) and stop ranking within
   it.
+
+## Round 19: aggressive survivor blends
+
+**SYNTHETIC.** Every number below comes from `bm-lab generate --blend`
+(`docs/lab/generated/blends.md`: 120 screen paths, 12 scenarios x 10 seeds, scored on each path's
+out-of-sample half) and `bm-lab generate --robust` (`docs/lab/generated/robust.md`, chart
+`docs/lab/report/robust.svg`: 50 chained 20-year paths, seeds 5001-5050, scored over the whole 20
+years). None of it is market data, and the survivors were picked on the screen paths.
+
+**Question.** The survivor blends are smooth (screen OOS Sharpe about 0.8, worst drawdown 20% to
+29%) but earn only +8% to +11% a year. Does leverage turn them into a high-return blend worth its
+drawdown?
+
+**Levered twins do not exist.** None of the top-10 survivors has a twin in the 5,243 rules with the
+same entry, filter, sizing, exit and cadence on a 2x or 3x fund (the Latin squares rotate the
+triples across vehicles). Their sizing is vol target or ATR risk on the traded fund, so a twin
+would hold about the same index exposure anyway. Leverage has to come from the blend.
+
+**New allocator option.** An ALLOCATE may carry `lever` (`bm_blend::Lever`, off by default; old
+blends serialise and run exactly as before). It scales the node's split by a multiple: a constant,
+or a volatility target on the unscaled split's trailing 63-day returns. The multiple is capped at
+2x (`MAX_LEVER`), rounded down to 0.05, trued up weekly when gross exposure is 10 points off, and
+read only from bars up to the close it trades at. An optional brake holds at most `brake_to` for a
+cooldown after the blend falls `brake_dd` from its peak, then restarts the peak.
+
+The paper broker refuses margin (`bm-risk`: cash after an order must stay at or above zero), so
+`Blend::validate` refuses leverage above 1x and these blends run in the lab only. The lab models the
+loan as borrowing at the cash yield plus 1% a year. That is about the cost of holding each member's
+index exposure through QLD or SSO instead of shares, which needs no margin. That is why the
+members are share-vehicle survivors only: each holds at most 100% of its capital in shares, so 2x
+fits in a 2x fund. Real 2x funds reset daily; the lab trues the multiple up weekly.
+
+**Rows** (members: the first 10 survivors traded as SPY or QQQ shares: gen_4957, gen_5115,
+gen_5113, gen_5111, gen_5097, gen_4178, gen_3469, gen_4501, gen_4947, gen_4943; equal weight,
+monthly). The settings were fixed before the run: 2x is the 2x funds' multiple; 25% and 20% are
+the vol targets asked for; the 20% brake, 1x floor and 63-day cooldown are those of
+`consensus_lev_braked`.
+- `gen-shares`: the same members at 1x (the baseline, valid in the app).
+- `gen-lev2`: a constant 2x.
+- `gen-lev2-brake`: 2x, cut to 1x for 63 closes after a 20% drawdown.
+- `gen-vol25-brake`: vol target 25% up to 2x, with the same brake.
+- `gen-vol20`: vol target 20% up to 2x, no brake.
+
+The 1x split runs at only about 8% to 10% volatility, so both vol targets sit at the 2x cap most of
+the time. On 34 sample worlds the mean multiple was 1.92 for `gen-vol20` (at the cap 72% of days)
+and 1.91 for `gen-vol25-brake`. The brakes tripped about 2.3 times per world.
+
+| row | screen OOS Sharpe | screen OOS CAGR | screen worst DD | chained CAGR median / p10 | chained Sharpe | chained worst DD / median DD | 10%+ under water | blow-ups (screen, chained) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `hold-spy` | 0.41 | +4% | -68% | +1% / -4% | 0.03 | -93% / -68% | 80% | 0, 14/50 |
+| `hold-qqq` | 0.43 | +6% | -70% | -0% / -4% | 0.04 | -94% / -70% | 85% | 0, 16/50 |
+| `gen-top-10` (round 18) | 0.78 | +11% | -22% | +4.9% / +3.0% | 0.32 | -33% / -20% | 21% | 0, 0 |
+| `gen-family` (round 18) | 0.81 | +11% | -29% | +5% / +3% | 0.30 | -43% / -25% | 32% | 0, 0 |
+| `gen-shares` (1x) | 0.77 | +10% | -20% | +4.6% / +2.9% | 0.31 | -32% / -19% | 17% | 0, 0 |
+| `gen-lev2` | 0.72 | +16% | -41% | +4.8% / +2.1% | 0.26 | -59% / -41% | 65% | 0, 0 |
+| `gen-lev2-brake` | 0.68 | +16% | -42% | +5.2% / +2.2% | 0.26 | -63% / -40% | 65% | 0, 0 |
+| `gen-vol25-brake` | 0.69 | +17% | -42% | +5.1% / +2.1% | 0.27 | -63% / -39% | 65% | 0, 0 |
+| `gen-vol20` | 0.72 | +16% | -41% | +4.9% / +2.1% | 0.25 | -59% / -38% | 63% | 0, 0 |
+
+"10%+ under water" is the median share of the 20 chained years spent 10% or more below the peak.
+For every levered row, the longest such stretch on some path was 20.3 years: it never came back.
+The seven round-18 rows reproduce exactly on both runs, every column. The exception is
+`blends.csv`'s deflated Sharpe, which now deflates for 5,255 trials instead of 5,250 (it moves by
+0.0003 at most).
+
+**Verdict.**
+- **On the screen paths, leverage buys return at a worse price.**
+  - 2x lifts OOS CAGR from +10% to +16% or +17%.
+  - It doubles the worst drawdown (-20% to about -41%) and the worst-scenario median drawdown
+    (-13% to -29%, in sideways chop).
+  - Sharpe falls from 0.77 to 0.68 to 0.72, because the 1% spread, the doubled trading costs and
+    volatility drag take a share of each extra point.
+- **On the fresh chained paths, the extra return disappears.**
+  - Median CAGR is +4.8% to +5.2% against +4.6% at 1x, but the 10th percentile falls from +2.9%
+    to +2.1%.
+  - Sharpe falls from 0.31 to about 0.26, and the worst drawdown nearly doubles (-32% to -59% or
+    -63%).
+  - The levered blends spend about two thirds of the 20 years 10% or more under water.
+  - At a Sharpe near 0.3, 2x at the cash yield plus 1% earns little more than its cost.
+- **The brake does not help.**
+  - It cuts to 1x after the loss has happened and re-levers a quarter later, often into the next
+    leg down.
+  - Its worst drawdowns are no shallower (screen -42% vs -41%; chained -63% vs -59%).
+- **The vol target adds nothing over a constant 2x.** At these blends' volatility it sits at the
+  cap, so `gen-vol20` is `gen-lev2` by another name.
+- **Answer: not worth it.** These blends are aggressive in drawdown, not in risk-adjusted return.
+  On the screen, about +6 points of CAGR cost about 20 points of extra worst drawdown. On paths the
+  survivors were not chosen on, the extra return mostly vanishes while the drawdowns stay.
+  - None blew up (75% drawdown), but none should be paper-traded as it stands, and the broker would
+    refuse the margin anyway.
+  - The 1x blends (`gen-top-10`, `gen-shares`) remain the better trade-off.
+  - Higher returns would need a better underlying edge, not leverage on this one.
+  - `--costs` reads the new rows through `chain_rows` but was not rerun this round. Its delayed
+    replays (`alloc::replay`) do not charge the borrow spread.

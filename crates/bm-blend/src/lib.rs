@@ -268,6 +268,11 @@ pub enum Node {
         #[serde(skip_serializing_if = "Option::is_none")]
         #[ts(optional = nullable)]
         confirm_days: Option<u32>,
+        /// Leverage overlay on the split (absent = off; above 1x is lab-only, see [`Lever`]).
+        #[serde(default)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional = nullable)]
+        lever: Option<Lever>,
     },
 }
 
@@ -504,6 +509,117 @@ impl Guard {
             self.max_drawdown * 100.0,
             back.join(" or ")
         )
+    }
+}
+
+/// Most leverage a [`Lever`] may take: the multiple of the 2x index funds (QLD, SSO). The
+/// paper broker refuses margin (`bm-risk`: cash after an order must stay at or above 0), so
+/// leverage above 1 is only reachable by holding a strategy's index exposure through a 2x fund
+/// in place of shares; it is modelled here as borrowing at the cash yield plus
+/// [`Lever::borrow_spread`]. A blend asking for more than 1 does not validate in the app.
+pub const MAX_LEVER: f64 = 2.0;
+
+/// Leverage overlay of an ALLOCATE (round 19): the node's split, as its weighting sets it, is
+/// scaled by a multiple `L` in `0..=max`. With `target_vol` > 0, `L` = `target_vol` / the
+/// annualised volatility of the unscaled split's daily returns over the trailing `lookback`
+/// closes (the same weights applied to each strategy's own returns, the rest at the cash
+/// yield), capped at `max` and rounded down to 0.05 (1 while there are under `lookback` / 2
+/// returns); with `target_vol` 0, `L` = `max` throughout. The brake: when the blend's equity
+/// is `brake_dd` (> 0) or more under its running peak, `L` is held at most `brake_to` for
+/// `cooldown_days` closes, then the peak restarts from that close. `L` is read at a close from
+/// bars up to that close and traded at it, like every split. It is recomputed whenever the
+/// node sets its split, and at the first close of each week, when it trades if the blend's
+/// gross exposure is more than `band` from the wanted one; a brake trip or release trades at
+/// once. Money borrowed (a negative cash balance) pays the cash yield plus `borrow_spread` a
+/// year. Absent = off (the old behavior).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(default)]
+pub struct Lever {
+    /// Annualised volatility the split is scaled to (0.25 = 25%); 0 = hold `max` throughout.
+    pub target_vol: f64,
+    /// Highest multiple, 0..=[`MAX_LEVER`]; above 1 is lab-only (see [`MAX_LEVER`]).
+    pub max: f64,
+    /// Trailing closes of the volatility estimate.
+    pub lookback: u32,
+    /// Brake at this drawdown of the blend's equity from its peak (0 = no brake).
+    pub brake_dd: f64,
+    /// Most leverage while braked (1 = unlevered, 0 = cash).
+    pub brake_to: f64,
+    /// Closes the brake holds.
+    pub cooldown_days: u32,
+    /// Yearly cost over the cash yield on money borrowed (leveraged-fund fees and financing).
+    pub borrow_spread: f64,
+    /// Gross-exposure gap that makes a weekly check trade (0.1 = 10 points of equity).
+    pub band: f64,
+}
+
+impl Default for Lever {
+    fn default() -> Self {
+        Self {
+            target_vol: 0.0,
+            max: 1.0,
+            lookback: 63,
+            brake_dd: 0.0,
+            brake_to: 1.0,
+            cooldown_days: 63,
+            borrow_spread: 0.01,
+            band: 0.1,
+        }
+    }
+}
+
+impl Lever {
+    /// Ranges only; [`Blend::validate`] also refuses `max` above 1 (margin).
+    pub fn check(&self) -> Result<(), String> {
+        let within = |x: f64, lo: f64, hi: f64| x.is_finite() && (lo..=hi).contains(&x);
+        if !within(self.target_vol, 0.0, 2.0) {
+            return Err("a leverage overlay's target volatility is 0% to 200%".into());
+        }
+        if !within(self.max, 0.0, MAX_LEVER) {
+            return Err(format!("leverage is 0 to {MAX_LEVER}"));
+        }
+        if !(5..=MAX_LOOKBACK).contains(&self.lookback) {
+            return Err(format!(
+                "a leverage overlay's lookback is 5 to {MAX_LOOKBACK} days"
+            ));
+        }
+        if !within(self.brake_dd, 0.0, 0.95) || !within(self.brake_to, 0.0, MAX_LEVER) {
+            return Err("a leverage brake trips at 0% to 95% and holds 0 to 2x".into());
+        }
+        if self.cooldown_days > 2_520 || (self.brake_dd > 0.0 && self.cooldown_days == 0) {
+            return Err("a leverage brake holds 1 to 2520 trading days".into());
+        }
+        if !within(self.borrow_spread, 0.0, 0.2) || !within(self.band, 0.0, 1.0) {
+            return Err("a borrow spread is 0% to 20% and a band 0 to 1".into());
+        }
+        Ok(())
+    }
+
+    /// `leverage: vol target 25% up to 2x, brake to 1x at 20% below the peak for 63 days`.
+    pub fn text(&self) -> String {
+        let fmt_num = |x: f64| {
+            let s = format!("{x:.2}");
+            s.trim_end_matches('0').trim_end_matches('.').to_string()
+        };
+        let mut s = if self.target_vol > 0.0 {
+            format!(
+                "leverage: vol target {:.0}% up to {}x",
+                self.target_vol * 100.0,
+                fmt_num(self.max)
+            )
+        } else {
+            format!("leverage: {}x", fmt_num(self.max))
+        };
+        if self.brake_dd > 0.0 {
+            s.push_str(&format!(
+                ", brake to {}x at {:.0}% below the peak for {} days",
+                fmt_num(self.brake_to),
+                self.brake_dd * 100.0,
+                self.cooldown_days
+            ));
+        }
+        s
     }
 }
 
@@ -1164,8 +1280,9 @@ impl Blend {
     /// strategies' recent equity (or the caps, or past walks), not just today's walk.
     pub fn is_dynamic(&self) -> bool {
         self.all_nodes().iter().any(|n| {
-            matches!(n, Node::Allocate { weighting, guard, caps, confirm_days, .. }
+            matches!(n, Node::Allocate { weighting, guard, caps, confirm_days, lever, .. }
                 if guard.is_some()
+                    || lever.is_some()
                     || confirm_days.is_some_and(|d| d > 1)
                     || caps.is_some_and(|c| c.is_on())
                     || weighting.as_ref().is_some_and(Weighting::is_dynamic))
@@ -1239,9 +1356,16 @@ impl Blend {
                     guard,
                     caps,
                     confirm_days,
+                    lever,
                     ..
                 } = n
                 {
+                    if let Some(l) = lever {
+                        l.check()?;
+                        if l.max > 1.0 || l.brake_to > 1.0 {
+                            return Err("leverage above 1x needs margin, which the paper broker refuses (no margin): it runs in the lab only".into());
+                        }
+                    }
                     if confirm_days.is_some_and(|d| d > MAX_CONFIRM_DAYS) {
                         return Err(format!(
                             "a switch confirmation is at most {MAX_CONFIRM_DAYS} closes"
@@ -1461,11 +1585,15 @@ fn lines(nodes: &[Node], prefix: &str, depth: usize, out: &mut String) {
                 guard,
                 caps,
                 confirm_days,
+                lever,
             } => {
                 out.push_str(&format!(
                     "{pad}{num}. [{id}] {}",
                     alloc_rules_text(sleeves, weighting.as_ref(), guard.as_ref(), caps.as_ref())
                 ));
+                if let Some(l) = lever {
+                    out.push_str(&format!(" [{}]", l.text()));
+                }
                 if let Some(d) = confirm_days.filter(|d| *d > 1) {
                     out.push_str(&format!(
                         " [held until the tree picks another split {d} closes in a row]"

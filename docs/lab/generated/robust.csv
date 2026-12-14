@@ -622,6 +622,11 @@ chained,gen-family,blend,Survivors family-balanced,,,,50,0,,,,,,,,,,0,0.4267,,0.
 chained,gen-decorrelated,blend,Survivors decorrelated,,,,50,0,,,,,,,,,,0,0.2890,,0.0373,0.0223,0.2364,0.1775,0.1437,14.6429
 chained,gen-risk-off,blend,Survivors with diversified risk-off,,,,50,0,,,,,,,,,,0,0.3770,,0.0297,0.0085,0.1233,0.1895,0.2132,19.8929
 chained,gen-core-satellite,blend,Generated survivors core and satellite (60/40),,,,50,0,,,,,,,,,,0,0.3391,,0.0211,0.0073,0.0553,0.2039,0.2846,17.4206
+chained,gen-shares,blend,Survivors (shares) at 1x,,,,50,0,,,,,,,,,,0,0.3172,,0.0457,0.0294,0.3147,0.1942,0.1706,12.7262
+chained,gen-lev2,blend,Survivors (shares) at 2x,,,,50,0,,,,,,,,,,0,0.5915,,0.0482,0.0210,0.2570,0.4069,0.6490,20.3492
+chained,gen-lev2-brake,blend,"Survivors (shares) at 2x, braked",,,,50,0,,,,,,,,,,0,0.6259,,0.0517,0.0217,0.2598,0.3964,0.6460,20.3492
+chained,gen-vol25-brake,blend,"Survivors (shares), vol target 25%, braked",,,,50,0,,,,,,,,,,0,0.6293,,0.0509,0.0214,0.2679,0.3915,0.6480,20.3492
+chained,gen-vol20,blend,"Survivors (shares), vol target 20%",,,,50,0,,,,,,,,,,0,0.5860,,0.0488,0.0212,0.2495,0.3849,0.6331,20.3492
 chained,levered-trend-rider,template,Levered trend rider,,,,50,0,,,,,,,,,,31,0.9387,,0.0038,-0.0596,0.1118,0.7839,0.9457,20.4802
 chained,call-overwriter,template,Call overwriter,,,,50,0,,,,,,,,,,0,0.7408,,-0.0131,-0.0350,-0.1346,0.5596,0.9135,20.3492
 chained,momentum-basket,template,Momentum basket,,,,50,0,,,,,,,,,,35,0.9562,,-0.0432,-0.0825,-0.1409,0.8023,0.9628,20.4921

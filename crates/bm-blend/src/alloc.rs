@@ -12,8 +12,9 @@
 //! volatility or a momentum tilt, read from each strategy's own trailing equity) on a cadence,
 //! and carry a drawdown guard ([`crate::Guard`]) that holds cash or another ALLOCATE after the
 //! blend falls too far below its peak, and cap the money per underlying symbol and per sector
-//! ([`crate::Caps`], applied after the weighting whenever the split is set). [`simulate`] runs
-//! all of it; live, [`live`] runs the same
+//! ([`crate::Caps`], applied after the weighting whenever the split is set), and scale its split
+//! by a leverage overlay ([`crate::Lever`]: a volatility target and a drawdown brake; cash
+//! below zero is borrowed). [`simulate`] runs all of it; live, [`live`] runs the same
 //! simulation over a recent window and reads the split it ends on.
 
 use std::collections::HashMap;
@@ -29,8 +30,8 @@ use ts_rs::TS;
 use crate::caps::{self, Exposure};
 use crate::signals::{self, Aux};
 use crate::{
-    evaluate, Act, Blend, Cadence, Caps, Cond, Guard, Inputs, Node, Op, Operand, SleeveSpec, Src,
-    Trace, WeightMode, Weighting, VOL_FLOOR,
+    evaluate, Act, Blend, Cadence, Caps, Cond, Guard, Inputs, Lever, Node, Op, Operand, SleeveSpec,
+    Src, Trace, WeightMode, Weighting, VOL_FLOOR,
 };
 
 /// A strategy that never trades: its run gives the calendar, the benchmark and the cash yield.
@@ -224,6 +225,8 @@ pub struct Combined {
 struct Book {
     v: Vec<f64>,
     cash: f64,
+    /// Yearly spread over the cash yield paid while cash is below zero (a [`Lever`]; 0 = none).
+    borrow: f64,
     /// Per sleeve: (entry time, capital put in, pnl).
     open: Vec<Option<(i64, f64, f64)>>,
     trades: Vec<TradeRecord>,
@@ -234,6 +237,7 @@ impl Book {
         Self {
             v: vec![0.0; m],
             cash: initial,
+            borrow: 0.0,
             open: vec![None; m],
             trades: Vec::new(),
         }
@@ -246,6 +250,9 @@ impl Book {
     /// Bar k-1 -> k: cash earns its yield, each sleeve its own return.
     fn grow(&mut self, f: &Frame, ratios: &[Vec<f64>], k: usize) {
         self.cash *= f.cash[k];
+        if self.borrow > 0.0 && self.cash < 0.0 {
+            self.cash *= 1.0 + self.borrow / 252.0;
+        }
         for (s, r) in ratios.iter().enumerate() {
             // Most sleeves of a wide pool hold nothing: skip them (same result, less work).
             if self.v[s] == 0.0 {
@@ -466,6 +473,8 @@ pub struct NodePlan {
     pub caps: Option<Caps>,
     /// Where each sleeve's money sits, read by the caps (empty = every sleeve `broad`).
     pub exposure: Vec<Exposure>,
+    /// Leverage overlay on the split (`None` = off).
+    pub lever: Option<Lever>,
 }
 
 /// The nodes and what the tree decided at each close.
@@ -498,6 +507,7 @@ impl Plan {
                 guard,
                 caps,
                 confirm_days,
+                lever,
                 ..
             } = n
             {
@@ -523,6 +533,7 @@ impl Plan {
                     family: sleeves.iter().map(|x| crate::family(&x.strategy)).collect(),
                     caps: caps.filter(|c| c.is_on()),
                     exposure: exposure.clone(),
+                    lever: lever.clone(),
                 });
             }
         }
@@ -554,7 +565,11 @@ impl Plan {
 /// Two ALLOCATEs that set the same split (same shares, weighting and caps), such as the
 /// regime builders' `off` and `off-vix`: moving between them trades nothing.
 fn same_split(a: &NodePlan, b: &NodePlan) -> bool {
-    a.base == b.base && a.weighting == b.weighting && a.caps == b.caps && a.guard == b.guard
+    a.base == b.base
+        && a.weighting == b.weighting
+        && a.caps == b.caps
+        && a.guard == b.guard
+        && a.lever == b.lever
 }
 
 /// The tree's choices with each ALLOCATE's switch confirmation (`confirm[i]` closes for node
@@ -759,6 +774,83 @@ struct Tripped {
     low: f64,
 }
 
+/// The drawdown brake of a [`Lever`] on the blend's own close equity (as `bm-backtest`'s
+/// `consensus_lev_braked` brakes its own).
+#[derive(Debug, Clone, Copy, Default)]
+struct LeverBrake {
+    peak: f64,
+    /// Braked until this bar (exclusive).
+    until: Option<usize>,
+}
+
+impl LeverBrake {
+    /// After the close of bar `k` with equity `eq`: (braked, tripped or released at this
+    /// close). Trips when `eq` is `brake_dd` or more under the running peak, holds
+    /// `cooldown_days` bars, then the peak restarts from the equity of the bar it ends.
+    fn step(&mut self, eq: f64, k: usize, l: &Lever) -> (bool, bool) {
+        if let Some(u) = self.until {
+            if k < u {
+                return (true, false);
+            }
+            self.until = None;
+            self.peak = eq;
+            return (false, true);
+        }
+        self.peak = self.peak.max(eq);
+        if eq <= (1.0 - l.brake_dd) * self.peak {
+            self.until = Some(k + l.cooldown_days as usize);
+            return (true, true);
+        }
+        (false, false)
+    }
+}
+
+/// The multiple a [`Lever`] puts on the unscaled split `w` at the close of bar `k`: `max`, or
+/// with a volatility target, the target over the annualised volatility of `w`'s daily returns
+/// (each strategy's own return, the rest at the cash yield) over the trailing `lookback` bars up
+/// to `k`, capped at `max` and rounded down to 0.05 (1, capped at `max`, while there are under
+/// `lookback` / 2 returns); at most `brake_to` while `braked`. Reads bars up to `k` only.
+pub fn lever_multiple(
+    l: &Lever,
+    w: &[f64],
+    f: &Frame,
+    ratios: &[Vec<f64>],
+    k: usize,
+    braked: bool,
+) -> f64 {
+    let mut x = l.max;
+    if l.target_vol > 0.0 {
+        let from = (k + 1).saturating_sub(l.lookback as usize).max(1);
+        let invested: f64 = w.iter().sum();
+        let r: Vec<f64> = (from..=k)
+            .map(|j| {
+                w.iter()
+                    .zip(ratios)
+                    .map(|(x, r)| x * (r[j] - 1.0))
+                    .sum::<f64>()
+                    + (1.0 - invested) * (f.cash[j] - 1.0)
+            })
+            .collect();
+        x = if r.len() < (l.lookback as usize / 2).max(2) {
+            l.max.min(1.0)
+        } else {
+            let n = r.len() as f64;
+            let mean = r.iter().sum::<f64>() / n;
+            let vol =
+                (r.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (n - 1.0) * 252.0).sqrt();
+            if vol > 1e-9 {
+                ((l.target_vol / vol).min(l.max) * 20.0).floor() / 20.0
+            } else {
+                l.max
+            }
+        };
+    }
+    if braked {
+        x = x.min(l.brake_to);
+    }
+    x.max(0.0)
+}
+
 /// Run a plan: each close, the tree's choice (or the guard's fallback while tripped) sets the
 /// split, recomputed by the node's weighting when it is entered and on its cadence; capital
 /// moves only when the split changes and pays `cost_bps` on every dollar moved. With fixed
@@ -808,6 +900,9 @@ pub fn simulate_range(
     let mut guarded: Option<usize> = None;
     let mut peak = initial;
     let mut tripped: Option<Tripped> = None;
+    // Leverage overlay: its brake and the week of its last check.
+    let mut brake = LeverBrake::default();
+    let mut lever_week: Option<i64> = None;
     for k in from..to {
         if k > from {
             book.grow(f, ratios, k);
@@ -865,6 +960,17 @@ pub fn simulate_range(
             (Some(_), Some(i)) => Some(nodes[i].fallback),
             _ => decided,
         };
+        // Leverage overlay of the node wanted (round 19; `None` changes nothing): its brake
+        // steps on this close's equity, and money borrowed pays its spread from the next bar.
+        let lever = want.flatten().and_then(|i| nodes[i].lever.as_ref());
+        let (mut braked, mut brake_moved) = (false, false);
+        if let Some(l) = lever {
+            book.borrow = l.borrow_spread;
+            if l.brake_dd > 0.0 {
+                (braked, brake_moved) = brake.step(total, k, l);
+            }
+        }
+        let week = Cadence::Weekly.period(f.days[k]);
         if let Some(sel) = want {
             let cadence = sel
                 .and_then(|i| nodes[i].weighting.as_ref())
@@ -874,7 +980,13 @@ pub fn simulate_range(
                     .is_some_and(|j| cadence.period(f.days[j]) != cadence.period(f.days[k]));
             let entered = held != Some(sel);
             if entered || due {
-                let w = sel.map_or_else(|| vec![0.0; m], |i| node_weights(&nodes[i], ratios, k));
+                let mut w =
+                    sel.map_or_else(|| vec![0.0; m], |i| node_weights(&nodes[i], ratios, k));
+                if let Some(l) = lever {
+                    let x = lever_multiple(l, &w, f, ratios, k, braked);
+                    w.iter_mut().for_each(|v| *v *= x);
+                    lever_week = Some(week);
+                }
                 // On its cadence the split is traded back to target even when the target is
                 // unchanged: the shares have drifted with each strategy's returns.
                 let drifted = due && book.moved(&w, total) > 1e-9 * total.abs().max(1.0);
@@ -882,7 +994,8 @@ pub fn simulate_range(
                 let band = sel
                     .and_then(|i| nodes[i].weighting.as_ref())
                     .map_or(0.0, Weighting::band);
-                let outside = entered || band <= 0.0 || book.off_by(&w, total) > band;
+                let outside =
+                    entered || brake_moved || band <= 0.0 || book.off_by(&w, total) > band;
                 if (differs(&w, &target) || drifted) && outside {
                     if entered {
                         switches += 1;
@@ -892,7 +1005,9 @@ pub fn simulate_range(
                     book.set(f, &w, total, k, cost_bps, labels);
                     sets.push((k, w.clone()));
                     causes.push(SetCause {
-                        kind: if !entered {
+                        kind: if !entered && brake_moved {
+                            SetKind::Guard
+                        } else if !entered {
                             SetKind::Rebalance
                         } else if guard_moved {
                             SetKind::Guard
@@ -908,6 +1023,36 @@ pub fn simulate_range(
                 last_check = Some(k);
                 if outside {
                     last_set = Some(k);
+                }
+            } else if let (Some(l), Some(i)) = (lever, sel) {
+                // The overlay's own check: at a brake trip or release, and at the first close
+                // of each week, when gross exposure is more than the band off the wanted one.
+                if brake_moved || lever_week != Some(week) {
+                    lever_week = Some(week);
+                    let mut w = node_weights(&nodes[i], ratios, k);
+                    let x = lever_multiple(l, &w, f, ratios, k, braked);
+                    w.iter_mut().for_each(|v| *v *= x);
+                    let gross = if total > 0.0 {
+                        book.v.iter().sum::<f64>() / total
+                    } else {
+                        0.0
+                    };
+                    if brake_moved || (gross - w.iter().sum::<f64>()).abs() > l.band {
+                        rebalances += 1;
+                        book.set(f, &w, total, k, cost_bps, labels);
+                        sets.push((k, w.clone()));
+                        causes.push(SetCause {
+                            kind: if brake_moved {
+                                SetKind::Guard
+                            } else {
+                                SetKind::Rebalance
+                            },
+                            from: held.flatten(),
+                            to: sel,
+                        });
+                        target = w;
+                        last_set = Some(k);
+                    }
                 }
             }
         }
@@ -1445,6 +1590,7 @@ fn alloc_node(id: &str, s: &[SleeveSpec], note: &str) -> Node {
         guard: None,
         caps: None,
         confirm_days: None,
+        lever: None,
     }
 }
 
@@ -1573,6 +1719,7 @@ pub fn regime_nodes_full(
         guard,
         caps: None,
         confirm_days: None,
+        lever: None,
     };
     for f in fs.iter().rev() {
         inner = Node::If {
@@ -1680,6 +1827,7 @@ pub fn regime_nodes3(
             guard,
             caps: None,
             confirm_days: None,
+            lever: None,
         },
         at(
             "bear",
@@ -1697,3 +1845,7 @@ mod tests;
 #[cfg(test)]
 #[path = "alloc_turnover_tests.rs"]
 mod turnover_tests;
+
+#[cfg(test)]
+#[path = "alloc_lever_tests.rs"]
+mod lever_tests;

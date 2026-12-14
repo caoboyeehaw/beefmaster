@@ -2,7 +2,7 @@
 
 > **SYNTHETIC scenarios, not market data.** Every number here comes from generated price paths; none has been checked on real bars. The 50 survivors were picked by their out-of-sample Sharpe on the 120 paths of part 1 (`bm-lab generate`'s full seeds), so part 1 is not out of sample for that choice: it asks whether nearby settings would have done as well. The chained paths of part 2 come from a new generator and seeds 5001-5050 that no earlier run used: the survivors were picked on other synthetic paths, so these paths are fresh for them (and for the blends and templates).
 
-Command: `bm-lab generate --robust` (121 s)
+Command: `bm-lab generate --robust` (264 s)
 
 ## Setup (SYNTHETIC scenarios)
 
@@ -32,7 +32,7 @@ Command: `bm-lab generate --robust` (121 s)
 - Chained paths, best blend by CAGR p10: `gen-top-5` CAGR median +5% / p10 +3%, Sharpe 0.32, worst DD -35%, 0 blow-ups.
 - Chained paths, best template by CAGR p10: `generated-survivors-core-and-satellite-60-40` CAGR median +2% / p10 +1%, Sharpe 0.10, worst DD -33%, 0 blow-ups.
 - Against hold SPY on the chained paths, 50 survivors: 50 have a higher CAGR p10, 50 a higher median CAGR, 49 a higher median Sharpe, 50 a shallower worst drawdown; 0 blew up on some path.
-- Against hold SPY on the chained paths, 7 blends: 7 have a higher CAGR p10, 7 a higher median CAGR, 7 a higher median Sharpe, 7 a shallower worst drawdown; 0 blew up on some path.
+- Against hold SPY on the chained paths, 12 blends: 12 have a higher CAGR p10, 12 a higher median CAGR, 12 a higher median Sharpe, 12 a shallower worst drawdown; 0 blew up on some path.
 - Against hold SPY on the chained paths, 19 templates: 10 have a higher CAGR p10, 8 a higher median CAGR, 9 a higher median Sharpe, 13 a shallower worst drawdown; 10 blew up on some path.
 - Every survivor passes the stability test, so the chained paths cannot compare stable with unstable survivors; the survivors' median CAGR p10 there is +2%.
 
@@ -157,78 +157,83 @@ Regimes per path: median 9, from 7 to 11.
 | 3 | `gen_5114` | survivor | yes | +6% | +3% | 0.29 | -54% | -32% | 0/50 | 46% | 15.7 y |
 | 4 | `gen-top-10` | blend |  | +5% | +3% | 0.32 | -33% | -20% | 0/50 | 21% | 12.5 y |
 | 5 | `gen_4973` | survivor | yes | +5% | +3% | 0.27 | -46% | -34% | 0/50 | 53% | 12.5 y |
-| 6 | `gen_4544` | survivor | yes | +4% | +3% | 0.33 | -45% | -19% | 0/50 | 19% | 15.4 y |
-| 7 | `gen_5112` | survivor | yes | +5% | +3% | 0.30 | -28% | -17% | 0/50 | 13% | 9.5 y |
-| 8 | `gen-top-20` | blend |  | +5% | +3% | 0.30 | -30% | -18% | 0/50 | 14% | 12.5 y |
-| 9 | `gen_4847` | survivor | yes | +4% | +3% | 0.29 | -34% | -23% | 0/50 | 26% | 11.2 y |
-| 10 | `gen_5155` | survivor | yes | +5% | +3% | 0.32 | -27% | -17% | 0/50 | 14% | 13.3 y |
-| 11 | `gen_5113` | survivor | yes | +4% | +3% | 0.29 | -30% | -17% | 0/50 | 14% | 12.8 y |
-| 12 | `gen_5137` | survivor | yes | +5% | +3% | 0.21 | -55% | -30% | 0/50 | 53% | 16.7 y |
-| 13 | `gen_4982` | survivor | yes | +5% | +3% | 0.32 | -27% | -19% | 0/50 | 16% | 11.1 y |
-| 14 | `gen-family` | blend |  | +5% | +3% | 0.30 | -43% | -25% | 0/50 | 32% | 12.7 y |
-| 15 | `gen_3969` | survivor | yes | +4% | +3% | 0.27 | -33% | -18% | 0/50 | 17% | 15.7 y |
-| 16 | `gen_4501` | survivor | yes | +5% | +2% | 0.33 | -42% | -18% | 0/50 | 15% | 15.2 y |
-| 17 | `gen_5156` | survivor | yes | +4% | +2% | 0.28 | -27% | -17% | 0/50 | 16% | 12.3 y |
-| 18 | `gen_4947` | survivor | yes | +4% | +2% | 0.26 | -32% | -18% | 0/50 | 18% | 10.9 y |
-| 19 | `gen_4993` | survivor | yes | +4% | +2% | 0.25 | -31% | -17% | 0/50 | 14% | 9.9 y |
-| 20 | `gen_5154` | survivor | yes | +4% | +2% | 0.26 | -25% | -17% | 0/50 | 13% | 13.7 y |
-| 21 | `gen_4502` | survivor | yes | +4% | +2% | 0.25 | -36% | -21% | 0/50 | 22% | 16.5 y |
-| 22 | `gen_5135` | survivor | yes | +4% | +2% | 0.26 | -37% | -21% | 0/50 | 26% | 15.4 y |
-| 23 | `gen_5160` | survivor | yes | +4% | +2% | 0.29 | -37% | -20% | 0/50 | 19% | 14.7 y |
-| 24 | `gen_5125` | survivor | yes | +4% | +2% | 0.25 | -38% | -20% | 0/50 | 17% | 15.4 y |
-| 25 | `gen_5138` | survivor | yes | +4% | +2% | 0.26 | -33% | -16% | 0/50 | 13% | 14.7 y |
-| 26 | `gen-decorrelated` | blend |  | +4% | +2% | 0.24 | -29% | -18% | 0/50 | 14% | 14.6 y |
-| 27 | `gen_4957` | survivor | yes | +5% | +2% | 0.29 | -57% | -36% | 0/50 | 49% | 18.2 y |
-| 28 | `gen_5157` | survivor | yes | +5% | +2% | 0.32 | -46% | -30% | 0/50 | 36% | 15.0 y |
-| 29 | `gen_5116` | survivor | yes | +4% | +2% | 0.25 | -31% | -16% | 0/50 | 11% | 15.3 y |
-| 30 | `gen_4500` | survivor | yes | +4% | +2% | 0.25 | -40% | -20% | 0/50 | 19% | 15.1 y |
-| 31 | `gen_4526` | survivor | yes | +6% | +2% | 0.37 | -47% | -28% | 0/50 | 37% | 19.1 y |
-| 32 | `gen_5108` | survivor | yes | +4% | +2% | 0.24 | -37% | -21% | 0/50 | 23% | 15.3 y |
-| 33 | `gen_4990` | survivor | yes | +4% | +2% | 0.24 | -43% | -22% | 0/50 | 25% | 20.3 y |
-| 34 | `gen_5134` | survivor | yes | +4% | +2% | 0.26 | -36% | -16% | 0/50 | 13% | 14.6 y |
-| 35 | `gen_5111` | survivor | yes | +4% | +2% | 0.27 | -33% | -18% | 0/50 | 20% | 14.7 y |
-| 36 | `gen_3469` | survivor | yes | +4% | +2% | 0.26 | -35% | -19% | 0/50 | 16% | 14.3 y |
-| 37 | `gen_5210` | survivor | yes | +3% | +2% | 0.16 | -33% | -20% | 0/50 | 20% | 15.8 y |
-| 38 | `gen_5118` | survivor | yes | +4% | +2% | 0.26 | -41% | -19% | 0/50 | 15% | 14.7 y |
-| 39 | `gen_4943` | survivor | yes | +4% | +2% | 0.18 | -59% | -42% | 0/50 | 53% | 19.7 y |
-| 40 | `gen_4846` | survivor | yes | +3% | +2% | 0.22 | -34% | -16% | 0/50 | 11% | 14.7 y |
-| 41 | `gen_4970` | survivor | yes | +3% | +2% | 0.20 | -34% | -19% | 0/50 | 20% | 18.8 y |
-| 42 | `gen_5106` | survivor | yes | +4% | +2% | 0.21 | -34% | -19% | 0/50 | 21% | 15.3 y |
-| 43 | `gen_4534` | survivor | yes | +5% | +1% | 0.24 | -67% | -37% | 0/50 | 46% | 20.5 y |
-| 44 | `gen_5100` | survivor | yes | +4% | +1% | 0.19 | -39% | -20% | 0/50 | 20% | 15.9 y |
-| 45 | `gen_4816` | survivor | yes | +5% | +1% | 0.24 | -58% | -41% | 0/50 | 56% | 19.8 y |
-| 46 | `gen_5211` | survivor | yes | +3% | +1% | 0.14 | -56% | -29% | 0/50 | 48% | 17.1 y |
-| 47 | `gen_5149` | survivor | yes | +4% | +1% | 0.20 | -72% | -31% | 0/50 | 43% | 15.4 y |
-| 48 | `generated-survivors-core-and-satellite-60-40 (Generated survivors core and satellite (60/40))` | template |  | +2% | +1% | 0.10 | -33% | -19% | 0/50 | 27% | 14.3 y |
-| 49 | `gen_4679` | survivor | yes | +4% | +1% | 0.25 | -59% | -34% | 0/50 | 52% | 19.7 y |
-| 50 | `gen_4207` | survivor | yes | +4% | +1% | 0.18 | -40% | -18% | 0/50 | 14% | 16.2 y |
-| 51 | `slow-generated-survivors-core-and-satellite (Slow generated survivors core and satellite)` | template |  | +2% | +1% | 0.09 | -33% | -21% | 0/50 | 31% | 13.2 y |
-| 52 | `gen_5171` | survivor | yes | +3% | +1% | 0.14 | -38% | -18% | 0/50 | 19% | 17.0 y |
-| 53 | `gen_5197` | survivor | yes | +3% | +1% | 0.09 | -36% | -18% | 0/50 | 16% | 19.8 y |
-| 54 | `gen_4956` | survivor | yes | +4% | +1% | 0.16 | -58% | -34% | 0/50 | 43% | 18.1 y |
-| 55 | `gen-risk-off` | blend |  | +3% | +1% | 0.12 | -38% | -19% | 0/50 | 21% | 19.9 y |
-| 56 | `gen_5097` | survivor | yes | +4% | +1% | 0.21 | -57% | -36% | 0/50 | 51% | 20.4 y |
-| 57 | `gen-core-satellite` | blend |  | +2% | +1% | 0.06 | -34% | -20% | 0/50 | 28% | 17.4 y |
-| 58 | `guarded-core-and-satellite-60-40 (Guarded core and satellite (60/40))` | template |  | +3% | +1% | 0.09 | -71% | -43% | 0/50 | 82% | 20.5 y |
-| 59 | `gen_4178` | survivor | yes | +4% | +0% | 0.15 | -59% | -32% | 0/50 | 40% | 19.4 y |
-| 60 | `crash-aware-core-and-satellite-60-40 (Crash-aware core and satellite (60/40))` | template |  | +2% | -0% | 0.03 | -46% | -31% | 0/50 | 67% | 19.3 y |
-| 61 | `gen_4249` | survivor | yes | +2% | -0% | 0.03 | -57% | -29% | 0/50 | 44% | 20.0 y |
-| 62 | `crash-aware-leverage (Crash-aware leverage)` | template |  | +2% | -0% | 0.07 | -65% | -42% | 0/50 | 75% | 20.4 y |
-| 63 | `core-and-satellite-60-40 (Core and satellite (60/40))` | template |  | +2% | -1% | 0.05 | -75% | -52% | 0/50 | 88% | 20.3 y |
-| 64 | `crash-aware-capped (Crash-aware capped)` | template |  | +1% | -2% | -0.04 | -68% | -40% | 0/50 | 76% | 20.4 y |
-| 65 | `slow-family-balanced-aggressive (Slow family-balanced aggressive)` | template |  | +0% | -2% | 0.01 | -73% | -54% | 0/50 | 87% | 19.8 y |
-| 66 | `family-balanced-aggressive (Family-balanced aggressive)` | template |  | +1% | -3% | -0.00 | -76% | -56% | 1/50 | 86% | 19.8 y |
-| 67 | `call-overwriter (Call overwriter)` | template |  | -1% | -3% | -0.13 | -74% | -56% | 0/50 | 91% | 20.3 y |
-| 68 | `hold-spy` | reference |  | +1% | -4% | 0.03 | -93% | -68% | 14/50 | 80% | 20.5 y |
-| 69 | `credit-confirmed-trend (Credit-confirmed trend)` | template |  | -0% | -4% | 0.01 | -85% | -64% | 10/50 | 91% | 20.5 y |
-| 70 | `aggressive-with-diversified-risk-off (Aggressive with diversified risk-off)` | template |  | +1% | -4% | 0.15 | -93% | -75% | 25/50 | 93% | 20.0 y |
-| 71 | `hold-qqq` | reference |  | -0% | -4% | 0.04 | -94% | -70% | 16/50 | 85% | 20.5 y |
-| 72 | `slow-levered-trend-rider (Slow levered trend rider)` | template |  | -0% | -5% | 0.13 | -95% | -79% | 33/50 | 95% | 20.3 y |
-| 73 | `levered-trend-rider (Levered trend rider)` | template |  | +0% | -6% | 0.11 | -94% | -78% | 31/50 | 95% | 20.5 y |
-| 74 | `guarded-aggressive (Guarded aggressive)` | template |  | +1% | -6% | 0.11 | -94% | -73% | 21/50 | 94% | 20.5 y |
-| 75 | `capped-family-balanced (Capped family-balanced)` | template |  | -4% | -6% | -0.20 | -88% | -69% | 16/50 | 94% | 20.5 y |
-| 76 | `three-state-market-regime (Three-state market regime)` | template |  | -3% | -8% | -0.04 | -95% | -74% | 21/50 | 94% | 20.3 y |
-| 77 | `momentum-basket (Momentum basket)` | template |  | -4% | -8% | -0.14 | -96% | -80% | 35/50 | 96% | 20.5 y |
-| 78 | `risk-balanced-momentum (Risk-balanced momentum)` | template |  | -6% | -9% | -0.29 | -92% | -79% | 33/50 | 95% | 20.5 y |
+| 6 | `gen-shares` | blend |  | +5% | +3% | 0.31 | -32% | -19% | 0/50 | 17% | 12.7 y |
+| 7 | `gen_4544` | survivor | yes | +4% | +3% | 0.33 | -45% | -19% | 0/50 | 19% | 15.4 y |
+| 8 | `gen_5112` | survivor | yes | +5% | +3% | 0.30 | -28% | -17% | 0/50 | 13% | 9.5 y |
+| 9 | `gen-top-20` | blend |  | +5% | +3% | 0.30 | -30% | -18% | 0/50 | 14% | 12.5 y |
+| 10 | `gen_4847` | survivor | yes | +4% | +3% | 0.29 | -34% | -23% | 0/50 | 26% | 11.2 y |
+| 11 | `gen_5155` | survivor | yes | +5% | +3% | 0.32 | -27% | -17% | 0/50 | 14% | 13.3 y |
+| 12 | `gen_5113` | survivor | yes | +4% | +3% | 0.29 | -30% | -17% | 0/50 | 14% | 12.8 y |
+| 13 | `gen_5137` | survivor | yes | +5% | +3% | 0.21 | -55% | -30% | 0/50 | 53% | 16.7 y |
+| 14 | `gen_4982` | survivor | yes | +5% | +3% | 0.32 | -27% | -19% | 0/50 | 16% | 11.1 y |
+| 15 | `gen-family` | blend |  | +5% | +3% | 0.30 | -43% | -25% | 0/50 | 32% | 12.7 y |
+| 16 | `gen_3969` | survivor | yes | +4% | +3% | 0.27 | -33% | -18% | 0/50 | 17% | 15.7 y |
+| 17 | `gen_4501` | survivor | yes | +5% | +2% | 0.33 | -42% | -18% | 0/50 | 15% | 15.2 y |
+| 18 | `gen_5156` | survivor | yes | +4% | +2% | 0.28 | -27% | -17% | 0/50 | 16% | 12.3 y |
+| 19 | `gen_4947` | survivor | yes | +4% | +2% | 0.26 | -32% | -18% | 0/50 | 18% | 10.9 y |
+| 20 | `gen_4993` | survivor | yes | +4% | +2% | 0.25 | -31% | -17% | 0/50 | 14% | 9.9 y |
+| 21 | `gen_5154` | survivor | yes | +4% | +2% | 0.26 | -25% | -17% | 0/50 | 13% | 13.7 y |
+| 22 | `gen_4502` | survivor | yes | +4% | +2% | 0.25 | -36% | -21% | 0/50 | 22% | 16.5 y |
+| 23 | `gen_5135` | survivor | yes | +4% | +2% | 0.26 | -37% | -21% | 0/50 | 26% | 15.4 y |
+| 24 | `gen_5160` | survivor | yes | +4% | +2% | 0.29 | -37% | -20% | 0/50 | 19% | 14.7 y |
+| 25 | `gen_5125` | survivor | yes | +4% | +2% | 0.25 | -38% | -20% | 0/50 | 17% | 15.4 y |
+| 26 | `gen_5138` | survivor | yes | +4% | +2% | 0.26 | -33% | -16% | 0/50 | 13% | 14.7 y |
+| 27 | `gen-decorrelated` | blend |  | +4% | +2% | 0.24 | -29% | -18% | 0/50 | 14% | 14.6 y |
+| 28 | `gen_4957` | survivor | yes | +5% | +2% | 0.29 | -57% | -36% | 0/50 | 49% | 18.2 y |
+| 29 | `gen_5157` | survivor | yes | +5% | +2% | 0.32 | -46% | -30% | 0/50 | 36% | 15.0 y |
+| 30 | `gen-lev2-brake` | blend |  | +5% | +2% | 0.26 | -63% | -40% | 0/50 | 65% | 20.3 y |
+| 31 | `gen-vol25-brake` | blend |  | +5% | +2% | 0.27 | -63% | -39% | 0/50 | 65% | 20.3 y |
+| 32 | `gen-vol20` | blend |  | +5% | +2% | 0.25 | -59% | -38% | 0/50 | 63% | 20.3 y |
+| 33 | `gen-lev2` | blend |  | +5% | +2% | 0.26 | -59% | -41% | 0/50 | 65% | 20.3 y |
+| 34 | `gen_5116` | survivor | yes | +4% | +2% | 0.25 | -31% | -16% | 0/50 | 11% | 15.3 y |
+| 35 | `gen_4500` | survivor | yes | +4% | +2% | 0.25 | -40% | -20% | 0/50 | 19% | 15.1 y |
+| 36 | `gen_4526` | survivor | yes | +6% | +2% | 0.37 | -47% | -28% | 0/50 | 37% | 19.1 y |
+| 37 | `gen_5108` | survivor | yes | +4% | +2% | 0.24 | -37% | -21% | 0/50 | 23% | 15.3 y |
+| 38 | `gen_4990` | survivor | yes | +4% | +2% | 0.24 | -43% | -22% | 0/50 | 25% | 20.3 y |
+| 39 | `gen_5134` | survivor | yes | +4% | +2% | 0.26 | -36% | -16% | 0/50 | 13% | 14.6 y |
+| 40 | `gen_5111` | survivor | yes | +4% | +2% | 0.27 | -33% | -18% | 0/50 | 20% | 14.7 y |
+| 41 | `gen_3469` | survivor | yes | +4% | +2% | 0.26 | -35% | -19% | 0/50 | 16% | 14.3 y |
+| 42 | `gen_5210` | survivor | yes | +3% | +2% | 0.16 | -33% | -20% | 0/50 | 20% | 15.8 y |
+| 43 | `gen_5118` | survivor | yes | +4% | +2% | 0.26 | -41% | -19% | 0/50 | 15% | 14.7 y |
+| 44 | `gen_4943` | survivor | yes | +4% | +2% | 0.18 | -59% | -42% | 0/50 | 53% | 19.7 y |
+| 45 | `gen_4846` | survivor | yes | +3% | +2% | 0.22 | -34% | -16% | 0/50 | 11% | 14.7 y |
+| 46 | `gen_4970` | survivor | yes | +3% | +2% | 0.20 | -34% | -19% | 0/50 | 20% | 18.8 y |
+| 47 | `gen_5106` | survivor | yes | +4% | +2% | 0.21 | -34% | -19% | 0/50 | 21% | 15.3 y |
+| 48 | `gen_4534` | survivor | yes | +5% | +1% | 0.24 | -67% | -37% | 0/50 | 46% | 20.5 y |
+| 49 | `gen_5100` | survivor | yes | +4% | +1% | 0.19 | -39% | -20% | 0/50 | 20% | 15.9 y |
+| 50 | `gen_4816` | survivor | yes | +5% | +1% | 0.24 | -58% | -41% | 0/50 | 56% | 19.8 y |
+| 51 | `gen_5211` | survivor | yes | +3% | +1% | 0.14 | -56% | -29% | 0/50 | 48% | 17.1 y |
+| 52 | `gen_5149` | survivor | yes | +4% | +1% | 0.20 | -72% | -31% | 0/50 | 43% | 15.4 y |
+| 53 | `generated-survivors-core-and-satellite-60-40 (Generated survivors core and satellite (60/40))` | template |  | +2% | +1% | 0.10 | -33% | -19% | 0/50 | 27% | 14.3 y |
+| 54 | `gen_4679` | survivor | yes | +4% | +1% | 0.25 | -59% | -34% | 0/50 | 52% | 19.7 y |
+| 55 | `gen_4207` | survivor | yes | +4% | +1% | 0.18 | -40% | -18% | 0/50 | 14% | 16.2 y |
+| 56 | `slow-generated-survivors-core-and-satellite (Slow generated survivors core and satellite)` | template |  | +2% | +1% | 0.09 | -33% | -21% | 0/50 | 31% | 13.2 y |
+| 57 | `gen_5171` | survivor | yes | +3% | +1% | 0.14 | -38% | -18% | 0/50 | 19% | 17.0 y |
+| 58 | `gen_5197` | survivor | yes | +3% | +1% | 0.09 | -36% | -18% | 0/50 | 16% | 19.8 y |
+| 59 | `gen_4956` | survivor | yes | +4% | +1% | 0.16 | -58% | -34% | 0/50 | 43% | 18.1 y |
+| 60 | `gen-risk-off` | blend |  | +3% | +1% | 0.12 | -38% | -19% | 0/50 | 21% | 19.9 y |
+| 61 | `gen_5097` | survivor | yes | +4% | +1% | 0.21 | -57% | -36% | 0/50 | 51% | 20.4 y |
+| 62 | `gen-core-satellite` | blend |  | +2% | +1% | 0.06 | -34% | -20% | 0/50 | 28% | 17.4 y |
+| 63 | `guarded-core-and-satellite-60-40 (Guarded core and satellite (60/40))` | template |  | +3% | +1% | 0.09 | -71% | -43% | 0/50 | 82% | 20.5 y |
+| 64 | `gen_4178` | survivor | yes | +4% | +0% | 0.15 | -59% | -32% | 0/50 | 40% | 19.4 y |
+| 65 | `crash-aware-core-and-satellite-60-40 (Crash-aware core and satellite (60/40))` | template |  | +2% | -0% | 0.03 | -46% | -31% | 0/50 | 67% | 19.3 y |
+| 66 | `gen_4249` | survivor | yes | +2% | -0% | 0.03 | -57% | -29% | 0/50 | 44% | 20.0 y |
+| 67 | `crash-aware-leverage (Crash-aware leverage)` | template |  | +2% | -0% | 0.07 | -65% | -42% | 0/50 | 75% | 20.4 y |
+| 68 | `core-and-satellite-60-40 (Core and satellite (60/40))` | template |  | +2% | -1% | 0.05 | -75% | -52% | 0/50 | 88% | 20.3 y |
+| 69 | `crash-aware-capped (Crash-aware capped)` | template |  | +1% | -2% | -0.04 | -68% | -40% | 0/50 | 76% | 20.4 y |
+| 70 | `slow-family-balanced-aggressive (Slow family-balanced aggressive)` | template |  | +0% | -2% | 0.01 | -73% | -54% | 0/50 | 87% | 19.8 y |
+| 71 | `family-balanced-aggressive (Family-balanced aggressive)` | template |  | +1% | -3% | -0.00 | -76% | -56% | 1/50 | 86% | 19.8 y |
+| 72 | `call-overwriter (Call overwriter)` | template |  | -1% | -3% | -0.13 | -74% | -56% | 0/50 | 91% | 20.3 y |
+| 73 | `hold-spy` | reference |  | +1% | -4% | 0.03 | -93% | -68% | 14/50 | 80% | 20.5 y |
+| 74 | `credit-confirmed-trend (Credit-confirmed trend)` | template |  | -0% | -4% | 0.01 | -85% | -64% | 10/50 | 91% | 20.5 y |
+| 75 | `aggressive-with-diversified-risk-off (Aggressive with diversified risk-off)` | template |  | +1% | -4% | 0.15 | -93% | -75% | 25/50 | 93% | 20.0 y |
+| 76 | `hold-qqq` | reference |  | -0% | -4% | 0.04 | -94% | -70% | 16/50 | 85% | 20.5 y |
+| 77 | `slow-levered-trend-rider (Slow levered trend rider)` | template |  | -0% | -5% | 0.13 | -95% | -79% | 33/50 | 95% | 20.3 y |
+| 78 | `levered-trend-rider (Levered trend rider)` | template |  | +0% | -6% | 0.11 | -94% | -78% | 31/50 | 95% | 20.5 y |
+| 79 | `guarded-aggressive (Guarded aggressive)` | template |  | +1% | -6% | 0.11 | -94% | -73% | 21/50 | 94% | 20.5 y |
+| 80 | `capped-family-balanced (Capped family-balanced)` | template |  | -4% | -6% | -0.20 | -88% | -69% | 16/50 | 94% | 20.5 y |
+| 81 | `three-state-market-regime (Three-state market regime)` | template |  | -3% | -8% | -0.04 | -95% | -74% | 21/50 | 94% | 20.3 y |
+| 82 | `momentum-basket (Momentum basket)` | template |  | -4% | -8% | -0.14 | -96% | -80% | 35/50 | 96% | 20.5 y |
+| 83 | `risk-balanced-momentum (Risk-balanced momentum)` | template |  | -6% | -9% | -0.29 | -92% | -79% | 33/50 | 95% | 20.5 y |
 
 Chart: `docs/lab/report/robust.svg` (left: own vs median neighbour OOS Sharpe with the 75% line; right: chained-path CAGR p10 vs worst drawdown).
