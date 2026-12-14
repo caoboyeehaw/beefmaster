@@ -18,7 +18,25 @@
 //!   below its running peak: `m = 0` for `guard_cool` bars, then the peak resets to the equity
 //!   of that bar, so the stop cannot lock the account in cash for good.
 //!
-//! The most cautious signal wins (`m` is the minimum). To avoid trading on every wiggle of
+//! The most cautious signal wins (`m` is the minimum).
+//!
+//! Two cheaper modes (round 10), for rules that the binary guard kept in cash through too
+//! much of a steady rise (`docs/lab/stress/stress.md`):
+//!
+//! * **`guard` = 3, scaled**: no exit at all, `m` is a product of three factors. Vol:
+//!   `guard_tvol` times the median of the index's 20-bar vol readings over the last 252 bars,
+//!   divided by the vol now, capped at 1 (so with the default 1.5 it only bites once vol is
+//!   half again its usual level). Trend: 1 at or above the `guard_sma` SMA, falling linearly to
+//!   `guard_floor` at `guard_band` below it (and staying there). VIX: halved while `^VIX` is
+//!   above `guard_vix`, halved again while it is above `^VIX3M`.
+//! * **`guard` = 4, fast re-entry**: exits exactly as guard 1 (trend, VIX, the same vol
+//!   scale), but once out it also re-enters when the index closes above its `guard_fast`-bar
+//!   SMA, the 20-bar vol is below its reading on the exit bar, and neither VIX test fires. Back
+//!   in that way and still below the long SMA, it exits again on a close below the short SMA
+//!   (or a VIX signal); a close above the long SMA returns it to the guard-1 rules. It also
+//!   re-enters whenever guard 1 would, so it is never out longer than guard 1.
+//!
+//! To avoid trading on every wiggle of
 //! the vol scale, `m` is floored to a multiple of 0.1 and only moves by at least 0.2, except
 //! that it always moves straight to 0 or back to 1.
 //!
@@ -53,10 +71,10 @@ pub(crate) fn guard_params() -> Vec<ParamSpec> {
     vec![
         p(
             "guard",
-            "Crash guard (0 = off, 1 = market signals, 2 = also a drawdown stop)",
+            "Crash guard (0 = off, 1 = market signals, 2 = also a drawdown stop, 3 = scaled, 4 = fast re-entry)",
             0.0,
             0.0,
-            2.0,
+            4.0,
         ),
         p(
             "guard_sma",
@@ -93,6 +111,34 @@ pub(crate) fn guard_params() -> Vec<ParamSpec> {
             1.0,
             252.0,
         ),
+        p(
+            "guard_tvol",
+            "Guard 3: target vol, as a multiple of the index's median vol over the past year (0 = off)",
+            1.5,
+            0.0,
+            4.0,
+        ),
+        p(
+            "guard_floor",
+            "Guard 3: exposure kept at guard_band or more below the SMA",
+            0.25,
+            0.0,
+            1.0,
+        ),
+        p(
+            "guard_band",
+            "Guard 3: depth below the SMA over which exposure ramps down",
+            0.1,
+            0.0,
+            0.5,
+        ),
+        p(
+            "guard_fast",
+            "Guard 4: re-enter above this short SMA once vol is below its exit level (0 = off)",
+            20.0,
+            0.0,
+            100.0,
+        ),
     ]
 }
 
@@ -100,7 +146,7 @@ pub(crate) fn guard_params() -> Vec<ParamSpec> {
 pub(crate) fn with_guard(mut info: StrategyInfo) -> StrategyInfo {
     info.params.extend(guard_params());
     info.description.push_str(
-        " Optional crash guard (`guard`, off by default): 1 scales the holdings down or to cash when an equal-weight index of the symbols closes below its `guard_sma` SMA, its 20-bar vol tops the `guard_vol` percentile of the past year, or the VIX is above `guard_vix` or above VIX3M (when supplied); 2 adds an equity drawdown stop (`guard_dd`, then `guard_cool` bars in cash). Untested on real data.",
+        " Optional crash guard (`guard`, off by default): 1 scales the holdings down or to cash when an equal-weight index of the symbols closes below its `guard_sma` SMA, its 20-bar vol tops the `guard_vol` percentile of the past year, or the VIX is above `guard_vix` or above VIX3M (when supplied); 2 adds an equity drawdown stop (`guard_dd`, then `guard_cool` bars in cash); 3 never exits but scales continuously (vol against `guard_tvol` times its past-year median, a trend ramp down to `guard_floor` over `guard_band` below the SMA, VIX signals halve); 4 exits like 1 but re-enters once the index reclaims its `guard_fast` SMA and its vol is below the exit bar's. Untested on real data.",
     );
     info
 }
@@ -108,24 +154,52 @@ pub(crate) fn with_guard(mut info: StrategyInfo) -> StrategyInfo {
 /// Guard settings read from a strategy's parameters.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct GuardConfig {
-    /// 0 off, 1 market signals, 2 market signals and the drawdown stop.
+    /// 0 off, 1 market signals, 2 market signals and the drawdown stop, 3 scaled,
+    /// 4 market signals with a fast re-entry.
     pub level: u8,
     pub sma: usize,
     pub vol_pct: f64,
     pub vix: f64,
     pub dd: f64,
     pub cool: usize,
+    /// Guard 3: target vol as a multiple of the past year's median vol (0 = no vol factor).
+    pub tvol: f64,
+    /// Guard 3: trend factor at `band` or more below the SMA.
+    pub floor: f64,
+    /// Guard 3: relative depth below the SMA over which the trend factor ramps to `floor`.
+    pub band: f64,
+    /// Guard 4: short SMA whose reclaim allows a re-entry (0 = no fast re-entry).
+    pub fast: usize,
 }
 
 impl GuardConfig {
     pub fn from_params(p: &Params) -> Self {
         Self {
-            level: p.get("guard").round().clamp(0.0, 2.0) as u8,
+            level: p.get("guard").round().clamp(0.0, 4.0) as u8,
             sma: p.get("guard_sma").max(0.0) as usize,
             vol_pct: p.get("guard_vol").clamp(0.0, 1.0),
             vix: p.get("guard_vix").max(0.0),
             dd: p.get("guard_dd").clamp(0.0, 1.0),
             cool: p.get("guard_cool").max(1.0) as usize,
+            tvol: p.get("guard_tvol").max(0.0),
+            floor: p.get("guard_floor").clamp(0.0, 1.0),
+            band: p.get("guard_band").max(0.0),
+            fast: p.get("guard_fast").max(0.0) as usize,
+        }
+    }
+
+    /// The catalog defaults at `level`.
+    #[cfg(test)]
+    pub fn defaults(level: u8) -> Self {
+        let p = Params(
+            guard_params()
+                .into_iter()
+                .map(|s| (s.key, s.default))
+                .collect(),
+        );
+        Self {
+            level,
+            ..Self::from_params(&p)
         }
     }
     pub fn on(&self) -> bool {
@@ -146,6 +220,64 @@ pub(crate) struct CrashGuard {
     cool_left: usize,
     /// Multiplier in force after smoothing.
     applied: f64,
+    /// Guard 4's position in its exit / re-entry cycle.
+    phase: Phase,
+}
+
+/// Guard 4's state.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Phase {
+    /// Guard-1 rules.
+    In,
+    /// Out since an exit; the index's 20-bar vol on the exit bar (NaN if none yet).
+    Out(f64),
+    /// Re-entered on the short SMA while still below the long one.
+    Back,
+}
+
+/// What the index and the VIX say at one bar, before any mode turns it into a multiplier.
+struct Signals {
+    /// Index level now.
+    level: f64,
+    /// Long (`guard_sma`) and short (`guard_fast`) SMAs of the index, if enough history.
+    long: Option<f64>,
+    fast: Option<f64>,
+    /// 20-bar vol now, if there is one.
+    vol: Option<f64>,
+    /// The `guard_vol` quantile of the past year's vol (guard 1 / 2 / 4's vol scale).
+    vol_thr: Option<f64>,
+    /// Median of the past year's vol (guard 3's vol target).
+    vol_mid: Option<f64>,
+    vix_high: bool,
+    vix_inverted: bool,
+}
+
+impl Signals {
+    fn below_long(&self) -> bool {
+        self.long.is_some_and(|avg| self.level < avg)
+    }
+    fn vix_any(&self) -> bool {
+        self.vix_high || self.vix_inverted
+    }
+    /// Guard 1's vol scale (1 when it does not apply).
+    fn vol_scale(&self) -> f64 {
+        match (self.vol, self.vol_thr) {
+            (Some(now), Some(thr)) if now > thr => thr / now,
+            _ => 1.0,
+        }
+    }
+    /// Guard 1's multiplier: trend and VIX exits, the vol scale.
+    fn market(&self) -> f64 {
+        let mut m: f64 = 1.0;
+        if self.below_long() {
+            m = 0.0;
+        }
+        m = m.min(self.vol_scale());
+        if self.vix_any() {
+            m = 0.0;
+        }
+        m
+    }
 }
 
 impl CrashGuard {
@@ -157,6 +289,7 @@ impl CrashGuard {
             peak: f64::NAN,
             cool_left: 0,
             applied: 1.0,
+            phase: Phase::In,
         }
     }
 
@@ -200,6 +333,120 @@ impl CrashGuard {
         }
     }
 
+    /// Read the signals at the current (last extended) bar.
+    fn signals(&self, vix: Option<f64>, vix3m: Option<f64>) -> Signals {
+        let lv = &self.levels;
+        let avg = |n: usize| {
+            if n > 0 && !lv.is_empty() {
+                sma(lv, n)
+            } else {
+                None
+            }
+        };
+        let vol = self
+            .vols
+            .last()
+            .copied()
+            .filter(|v| v.is_finite() && *v > 0.0);
+        let want_thr = self.cfg.vol_pct > 0.0 && self.cfg.level != 3;
+        let want_mid = self.cfg.tvol > 0.0 && self.cfg.level == 3;
+        let (mut vol_thr, mut vol_mid) = (None, None);
+        if vol.is_some() && (want_thr || want_mid) {
+            let from = self.vols.len().saturating_sub(VOL_HISTORY);
+            let mut hist: Vec<f64> = self.vols[from..]
+                .iter()
+                .copied()
+                .filter(|v| v.is_finite())
+                .collect();
+            if hist.len() >= MIN_VOL_HISTORY {
+                hist.sort_by(f64::total_cmp);
+                let q = |x: f64| {
+                    let k = ((hist.len() - 1) as f64 * x).round() as usize;
+                    hist[k.min(hist.len() - 1)]
+                };
+                vol_thr = want_thr.then(|| q(self.cfg.vol_pct));
+                vol_mid = want_mid.then(|| q(0.5));
+            }
+        }
+        Signals {
+            level: lv.last().copied().unwrap_or(f64::NAN),
+            long: avg(self.cfg.sma),
+            fast: avg(self.cfg.fast),
+            vol,
+            vol_thr,
+            vol_mid,
+            vix_high: vix.is_some_and(|v| self.cfg.vix > 0.0 && v > self.cfg.vix),
+            vix_inverted: vix.is_some_and(|v| vix3m.is_some_and(|v3| v > v3)),
+        }
+    }
+
+    /// Guard 3: vol factor times trend factor times the VIX halvings.
+    fn scaled(&self, s: &Signals) -> f64 {
+        let fv = match (s.vol, s.vol_mid) {
+            (Some(now), Some(mid)) => (self.cfg.tvol * mid / now).min(1.0),
+            _ => 1.0,
+        };
+        let ft = match s.long {
+            Some(avg) if s.level < avg => {
+                let gap = s.level / avg - 1.0;
+                if self.cfg.band > 0.0 {
+                    let t = (1.0 + gap / self.cfg.band).clamp(0.0, 1.0);
+                    self.cfg.floor + (1.0 - self.cfg.floor) * t
+                } else {
+                    self.cfg.floor
+                }
+            }
+            _ => 1.0,
+        };
+        let mut fx = 1.0;
+        if s.vix_high {
+            fx *= 0.5;
+        }
+        if s.vix_inverted {
+            fx *= 0.5;
+        }
+        fv * ft * fx
+    }
+
+    /// Guard 4: guard 1's exits, plus a re-entry on the short SMA (see the module docs).
+    fn fast_reentry(&mut self, s: &Signals) -> f64 {
+        let base = s.market();
+        if self.phase == Phase::Back && !s.below_long() {
+            self.phase = Phase::In;
+        }
+        match self.phase {
+            Phase::In => {
+                if base <= 0.0 {
+                    self.phase = Phase::Out(s.vol.unwrap_or(f64::NAN));
+                }
+                base
+            }
+            Phase::Back => {
+                if s.vix_any() || s.fast.is_some_and(|f| s.level < f) {
+                    self.phase = Phase::Out(s.vol.unwrap_or(f64::NAN));
+                    0.0
+                } else {
+                    s.vol_scale()
+                }
+            }
+            Phase::Out(exit_vol) => {
+                let calmer = match s.vol {
+                    Some(now) if exit_vol.is_finite() => now < exit_vol,
+                    _ => true,
+                };
+                if base > 0.0 {
+                    self.phase = Phase::In;
+                    base
+                } else if !s.vix_any() && calmer && s.fast.is_some_and(|f| s.level > f) {
+                    self.phase = Phase::Back;
+                    s.vol_scale()
+                } else {
+                    0.0
+                }
+            }
+        }
+    }
+
     /// Unsmoothed multiplier at this bar. `closes`: the index symbols' closes up to now;
     /// `vix` / `vix3m`: their closes if supplied; `equity`: the strategy's equity at this close.
     pub fn raw(
@@ -210,42 +457,13 @@ impl CrashGuard {
         equity: f64,
     ) -> f64 {
         self.extend(closes);
-        let mut m: f64 = 1.0;
-        let lv = &self.levels;
-        if self.cfg.sma > 0 && !lv.is_empty() {
-            if let Some(avg) = sma(lv, self.cfg.sma) {
-                if lv[lv.len() - 1] < avg {
-                    m = 0.0;
-                }
-            }
-        }
-        if self.cfg.vol_pct > 0.0 {
-            if let Some(&now) = self.vols.last().filter(|v| v.is_finite() && **v > 0.0) {
-                let from = self.vols.len().saturating_sub(VOL_HISTORY);
-                let mut hist: Vec<f64> = self.vols[from..]
-                    .iter()
-                    .copied()
-                    .filter(|v| v.is_finite())
-                    .collect();
-                if hist.len() >= MIN_VOL_HISTORY {
-                    hist.sort_by(f64::total_cmp);
-                    let k = ((hist.len() - 1) as f64 * self.cfg.vol_pct).round() as usize;
-                    let thr = hist[k.min(hist.len() - 1)];
-                    if now > thr {
-                        m = m.min(thr / now);
-                    }
-                }
-            }
-        }
-        if let Some(v) = vix {
-            if self.cfg.vix > 0.0 && v > self.cfg.vix {
-                m = 0.0;
-            }
-            if vix3m.is_some_and(|v3| v > v3) {
-                m = 0.0;
-            }
-        }
-        if self.cfg.level >= 2 && equity.is_finite() && equity > 0.0 {
+        let s = self.signals(vix, vix3m);
+        let mut m = match self.cfg.level {
+            3 => self.scaled(&s),
+            4 => self.fast_reentry(&s),
+            _ => s.market(),
+        };
+        if self.cfg.level == 2 && equity.is_finite() && equity > 0.0 {
             if self.cool_left > 0 {
                 self.cool_left -= 1;
                 m = 0.0;

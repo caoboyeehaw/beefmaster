@@ -2,6 +2,8 @@
 //! side of allocating blends' weighting modes and drawdown guard. Synthetic bars only.
 
 use super::*;
+use bm_blend::alloc::RegimeSpec;
+use bm_blend::{Cadence, Guard, WeightMode, Weighting};
 
 fn bars(c: &[f64], adj: &[f64]) -> Vec<Bar> {
     c.iter()

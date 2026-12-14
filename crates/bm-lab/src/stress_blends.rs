@@ -3,8 +3,7 @@
 //!
 //! Three sets, all run with `bm_blend::alloc::run` (the app's allocating-blend backtest):
 //!
-//! * the app's allocator templates, rebuilt here from `bm-blend` types with the same specs as
-//!   `bm-app`'s `allocator_templates` (this crate cannot depend on `bm-app`);
+//! * the app's allocator templates, from `bm_blend::templates` (the same list `bm-app` serves);
 //! * the zoo's exported blends (`docs/lab/zoo/blends/*.json`): each published zoo construction
 //!   and fold-blend proof recipe as an always-on allocating blend of its last-year picks;
 //! * the study's family-balanced method, which has no daily export: its typical members, the top
@@ -20,8 +19,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use bm_backtest::BacktestRequest;
-use bm_blend::alloc::{RegimeFilter, RegimeSpec, ThreeState};
-use bm_blend::{Blend, Cadence, Caps, Guard, SleeveSpec, WeightMode, Weighting};
+use bm_blend::alloc::RegimeSpec;
+use bm_blend::{Blend, Cadence, Caps, SleeveSpec, WeightMode, Weighting};
 
 use crate::stress::{
     agg, analyse, median, on_calendar, or_none, pct, protected, Agg, Crash, RunStats, Scenario,
@@ -88,207 +87,46 @@ fn monthly(mode: WeightMode) -> Weighting {
     }
 }
 
-fn guard20() -> Guard {
-    Guard {
-        max_drawdown: 0.20,
-        recover: 0.08,
-        cooldown_days: 30,
-        fallback: "off".into(),
-    }
+/// Each app template's shape, by name. A template missing here is labelled [`UNMAPPED`] (a test
+/// fails on it) and still runs.
+const TEMPLATE_SHAPES: [(&str, &str); 12] = [
+    ("Levered trend rider", LEVERED_SWITCH),
+    ("Call overwriter", CALLS_SWITCH),
+    ("Momentum basket", LEVERED_SWITCH),
+    ("Risk-balanced momentum", LEVERED_SWITCH),
+    ("Three-state market regime", LEVERED_SWITCH),
+    ("Credit-confirmed trend", LEVERED_SWITCH),
+    ("Family-balanced aggressive", FAMILY_SWITCH),
+    ("Capped family-balanced", FAMILY_SWITCH),
+    ("Core and satellite (60/40)", CORE_SATELLITE),
+    ("Aggressive with diversified risk-off", DIVERSIFIED_OFF),
+    ("Guarded aggressive", DIVERSIFIED_OFF),
+    ("Guarded core and satellite (60/40)", CORE_SATELLITE),
+];
+/// Shape of a template [`TEMPLATE_SHAPES`] does not name.
+pub const UNMAPPED: &str = "unmapped template";
+
+fn template_shape(name: &str) -> &'static str {
+    TEMPLATE_SHAPES
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map_or(UNMAPPED, |(_, s)| s)
 }
 
-/// The app's allocator templates (`bm-app` `allocator_templates`), same specs, in its order.
+/// The app's allocator templates (`bm_blend::templates`, the list `bm-app` serves), in its
+/// order, each with its shape and its name's slug as id.
 pub fn templates() -> Vec<BlendDef> {
-    let s = SleeveSpec::new;
-    let rider_on = || {
-        vec![
-            s("levered_trend", &[], &[], 0.4),
-            s("daily_momentum", &[], &[], 0.3),
-            s("trend_ensemble", &["TQQQ"], &[("target_vol", 0.0)], 0.3),
-        ]
-    };
-    let dual = || vec![s("dual_momentum", &[], &[], 1.0)];
-    let mut v: Vec<(&'static str, RegimeSpec)> = vec![
-        (
-            LEVERED_SWITCH,
-            RegimeSpec {
-                name: "Levered trend rider".into(),
-                regime: "SPY".into(),
-                sma: 200,
-                vix_max: 30.0,
-                risk_on: rider_on(),
-                risk_off: dual(),
-                ..Default::default()
+    bm_blend::templates::allocator_specs()
+        .iter()
+        .filter_map(
+            |spec| match def("template", template_shape(&spec.name), spec) {
+                Ok(d) => Some(d),
+                Err(e) => {
+                    eprintln!("stress: template {} skipped: {e}", spec.name);
+                    None
+                }
             },
-        ),
-        (
-            CALLS_SWITCH,
-            RegimeSpec {
-                name: "Call overwriter".into(),
-                regime: "SPY".into(),
-                sma: 200,
-                risk_on: vec![
-                    s("covered_call", &["QQQ"], &[("delta", 0.3)], 0.4),
-                    s("leaps_trend_call", &["QQQ"], &[], 0.3),
-                    s("xs_momentum", &[], &[], 0.3),
-                ],
-                ..Default::default()
-            },
-        ),
-        (
-            LEVERED_SWITCH,
-            RegimeSpec {
-                name: "Momentum basket".into(),
-                regime: "SPY".into(),
-                sma: 200,
-                vix_max: 30.0,
-                risk_on: vec![
-                    s("xs_momentum", &[], &[], 0.34),
-                    s("high52_momentum", &[], &[], 0.33),
-                    s("breakout_runner", &[], &[], 0.33),
-                ],
-                risk_off: dual(),
-                ..Default::default()
-            },
-        ),
-        (
-            LEVERED_SWITCH,
-            RegimeSpec {
-                name: "Risk-balanced momentum".into(),
-                regime: "SPY".into(),
-                sma: 200,
-                risk_on: vec![
-                    s("xs_momentum", &[], &[], 0.34),
-                    s("high52_momentum", &[], &[], 0.33),
-                    s("levered_trend", &[], &[], 0.33),
-                ],
-                risk_off: dual(),
-                weighting: Some(monthly(WeightMode::InverseVol)),
-                guard: Some(guard20()),
-                ..Default::default()
-            },
-        ),
-        (
-            LEVERED_SWITCH,
-            RegimeSpec {
-                name: "Three-state market regime".into(),
-                regime: "SPY".into(),
-                sma: 200,
-                risk_on: rider_on(),
-                risk_off: dual(),
-                three_state: Some(ThreeState {
-                    bull_at: 4,
-                    bear_at: 1,
-                    neutral: vec![
-                        s("covered_call", &["QQQ"], &[("delta", 0.3)], 0.5),
-                        s("xs_momentum", &[], &[], 0.5),
-                    ],
-                }),
-                ..Default::default()
-            },
-        ),
-        (
-            LEVERED_SWITCH,
-            RegimeSpec {
-                name: "Credit-confirmed trend".into(),
-                regime: "SPY".into(),
-                sma: 200,
-                filters: vec![RegimeFilter::Credit, RegimeFilter::VixTerm],
-                risk_on: vec![
-                    s("levered_trend", &[], &[], 0.4),
-                    s("high52_momentum", &[], &[], 0.3),
-                    s("leaps_trend_call", &["QQQ"], &[], 0.3),
-                ],
-                risk_off: dual(),
-                guard: Some(guard20()),
-                ..Default::default()
-            },
-        ),
-    ];
-    // Family-balanced aggressive, and the same with concentration caps.
-    let mut fam_on = vec![
-        s("levered_trend", &[], &[], 1.0),
-        s("lev_dual_momentum", &[], &[], 1.0),
-        s("xs_momentum", &[], &[], 1.0),
-        s("accel_momentum", &[], &[], 1.0),
-        s("rsi2", &["QQQ"], &[], 1.0),
-        s("lev_dip_buyer", &[], &[], 1.0),
-        s("lev_seasonal", &[], &[], 1.0),
-        s(
-            "vrp_timing",
-            &["QQQ"],
-            &[("rv_window", 10.0), ("smooth", 1.0)],
-            1.0,
-        ),
-        s("covered_call", &["QQQ"], &[("delta", 0.3)], 1.0),
-        s("trend_call_overlay", &[], &[], 1.0),
-    ];
-    family_weights(&mut fam_on, f64::round);
-    let fam = RegimeSpec {
-        name: "Family-balanced aggressive".into(),
-        regime: "SPY".into(),
-        sma: 200,
-        risk_on: fam_on,
-        risk_off: dual(),
-        weighting: Some(monthly(WeightMode::Family)),
-        ..Default::default()
-    };
-    let capped = RegimeSpec {
-        name: "Capped family-balanced".into(),
-        caps: Some(Caps {
-            max_per_symbol: 0.25,
-            max_per_sector: 0.40,
-        }),
-        ..fam.clone()
-    };
-    v.push((FAMILY_SWITCH, fam));
-    v.push((FAMILY_SWITCH, capped));
-    // Core and satellite (60/40).
-    let pool = bm_blend::search::defensive_pool();
-    let mut core_on = vec![
-        s("levered_trend", &[], &[], 0.1333),
-        s("daily_momentum", &[], &[], 0.1333),
-        s("trend_ensemble", &["TQQQ"], &[("target_vol", 0.0)], 0.1334),
-    ];
-    core_on.extend(bm_blend::search::core_sleeves(&pool, 0.6));
-    v.push((
-        CORE_SATELLITE,
-        RegimeSpec {
-            name: "Core and satellite (60/40)".into(),
-            regime: "SPY".into(),
-            sma: 200,
-            risk_on: core_on,
-            risk_off: bm_blend::search::core_sleeves(&pool, 1.0),
-            weighting: Some(monthly(WeightMode::Fixed)),
-            risk_off_weighting: Some(monthly(WeightMode::Fixed)),
-            ..Default::default()
-        },
-    ));
-    v.push((
-        DIVERSIFIED_OFF,
-        RegimeSpec {
-            name: "Aggressive with diversified risk-off".into(),
-            regime: "SPY".into(),
-            sma: 200,
-            vix_max: 30.0,
-            risk_on: rider_on(),
-            risk_off: vec![
-                s("managed_futures_trend", &[], &[], 0.34),
-                s("bond_trend_rotation", &[], &[], 0.33),
-                s("gold_commodity_trend", &[], &[], 0.33),
-            ],
-            risk_off_weighting: Some(monthly(WeightMode::InverseVol)),
-            ..Default::default()
-        },
-    ));
-    v.iter()
-        .filter_map(|(shape, spec)| match def("template", shape, spec) {
-            Ok(d) => Some(d),
-            Err(e) => {
-                eprintln!("stress: template {} skipped: {e}", spec.name);
-                None
-            }
-        })
+        )
         .collect()
 }
 
@@ -711,8 +549,8 @@ pub fn markdown(
     let mut md = String::from("## Blends\n\n");
     let _ = writeln!(
         md,
-        "{} allocating blends through the same worlds: the app's {} allocator templates (same \
-         specs as `bm-app`'s `allocator_templates`, rebuilt from `bm-blend` types), the zoo's \
+        "{} allocating blends through the same worlds: the app's {} allocator templates \
+         (`bm_blend::templates`, the list the app serves), the zoo's \
          {} exported blends (each published zoo construction and fold-blend proof recipe as an \
          always-on blend of its last-year picks, `docs/lab/zoo/blends`) and {} family-balanced \
          sets standing in for the study's method (no daily export: the top two no-put rows by \
@@ -1020,19 +858,30 @@ mod tests {
     use crate::stress::{generate, scenarios};
 
     #[test]
-    fn templates_build_and_hold_no_puts() {
+    fn templates_build_hold_no_puts_and_each_has_a_shape() {
         let t = templates();
+        let specs = bm_blend::templates::allocator_specs();
         assert_eq!(
             t.len(),
-            10,
+            specs.len(),
             "{:?}",
             t.iter().map(|d| &d.id).collect::<Vec<_>>()
         );
         for d in &t {
             assert!(d.blend.is_allocator() && !d.blend.uses_puts(), "{}", d.id);
+            assert!(
+                SHAPES.contains(&d.shape),
+                "{}: add it to TEMPLATE_SHAPES",
+                d.id
+            );
+        }
+        // No stale rows in the shape table either.
+        for (name, _) in TEMPLATE_SHAPES {
+            assert!(specs.iter().any(|s| s.name == name), "{name}");
         }
         let ids: Vec<&str> = t.iter().map(|d| d.id.as_str()).collect();
         assert!(ids.contains(&"core-and-satellite-60-40"), "{ids:?}");
+        assert!(ids.contains(&"guarded-aggressive"), "{ids:?}");
     }
 
     #[test]
@@ -1043,7 +892,9 @@ mod tests {
             .unwrap();
         let defs: Vec<BlendDef> = templates()
             .into_iter()
-            .filter(|d| d.shape == CORE_SATELLITE || d.shape == DIVERSIFIED_OFF)
+            .filter(|d| {
+                d.id == "core-and-satellite-60-40" || d.id == "aggressive-with-diversified-risk-off"
+            })
             .collect();
         assert_eq!(defs.len(), 2);
         let need = symbols(&defs);

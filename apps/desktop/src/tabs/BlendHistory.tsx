@@ -6,10 +6,12 @@
 // paper track (an append-only ledger booked close by close since it was saved, never a backtest)
 // is shown first with its curve vs SPY over the same days, and can be turned off per blend.
 // Crash test runs a saved blend through bm-lab's synthetic stress scenarios (generated prices,
-// not market data) and keeps a per-scenario table as a `stress` run.
+// not market data) and keeps a per-scenario table as a `stress` run. Report opens a one-page
+// summary of every piece of evidence about the blend (BlendReport.tsx).
 import { For, Show, createMemo, createResource, createSignal, onMount } from "solid-js";
 import { ask } from "../components/Confirm";
 import { LineChart, type Mark, type Series } from "../components/SvgCharts";
+import { BlendReport } from "./BlendReport";
 import { call } from "../lib/backend";
 import { dateStr, num, pct, pnlClass } from "../lib/fmt";
 import { loadBlends } from "../lib/store";
@@ -109,6 +111,7 @@ export function BlendHistory(props: { focus: string | null; onOpenBlend: (id: st
   const [tracks, setTracks] = createSignal<TrackSummary[]>([]);
   const [stressing, setStressing] = createSignal(false);
   const [stressed, setStressed] = createSignal<BlendStressReport | null>(null);
+  const [report, setReport] = createSignal<string | null>(null);
   const cache = new Map<string, BlendRun>();
   const fetchRun = async (id: string) => {
     const hit = cache.get(id);
@@ -147,7 +150,7 @@ export function BlendHistory(props: { focus: string | null; onOpenBlend: (id: st
   const [runStress] = createResource(() => { const r = run(); return r && isStress(r) ? r.id : null; }, (run_id) => call<BlendStressReport>("blend_stress_report", { run_id }).catch(() => null));
   const [compared] = createResource(compare, (ids) => Promise.all(ids.map((id) => fetchRun(id).catch(() => null))).then((v) => v.filter((x): x is BlendRun => !!x)));
 
-  const pick = (id: string) => { setSel(id); setRunId(null); setStressed(null); };
+  const pick = (id: string) => { setSel(id); setRunId(null); setStressed(null); setReport(null); };
   const crashTest = async (blend_id: string) => {
     setStressing(true); setError(""); setStressed(null);
     try {
@@ -262,12 +265,16 @@ export function BlendHistory(props: { focus: string | null; onOpenBlend: (id: st
             <h3>
               {b().blend_name} <span class="dim small">· {b().runs} backtest run{b().runs === 1 ? "" : "s"}</span>
               <div class="grow" />
+              <button class="btn" data-testid="history-report" classList={{ sel: report() === b().blend_id }} data-tip="One page with all of this blend's evidence: latest backtest vs the benchmark, walk-forward, crash test, forward track, flags and a verdict" onClick={() => setReport(report() === b().blend_id ? null : b().blend_id)}>Report</button>
               <Show when={b().saved}>
                 <button class="btn" data-testid="history-crash-test" disabled={stressing()} data-tip="Run this blend through six synthetic stress scenarios (generated prices, not market data), 5 seeds each, and keep the table in its history" onClick={() => void crashTest(b().blend_id)}>{stressing() ? "Crash testing…" : "Crash test"}</button>
                 <button class="btn" onClick={() => props.onOpenBlend(b().blend_id)}>Open blend</button>
               </Show>
               <Show when={b().runs}><button class="btn" data-testid="history-delete-all" onClick={() => void removeHistory(b())}>Delete history</button></Show>
             </h3>
+            <Show when={report() === b().blend_id}>
+              <BlendReport id={b().blend_id} onClose={() => setReport(null)} />
+            </Show>
             <Show when={stressed()?.blend_id === b().blend_id ? stressed() : null}>
               {(r) => (
                 <div class="bh-detail" data-testid="history-crash">

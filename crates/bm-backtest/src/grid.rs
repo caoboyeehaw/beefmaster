@@ -499,10 +499,11 @@ pub fn axes(id: &str, ctx: GridCtx) -> Axes {
 }
 
 /// The crash guard's levels (`strategies/guard.rs`: 0 off, 1 market signals, 2 plus a
-/// drawdown stop) as the first axis, so the unguarded block comes first in the same order
-/// as before the guard existed. Thresholds stay at their defaults to keep grids small.
+/// drawdown stop, 3 scaled, 4 fast re-entry) as the first axis, so the unguarded block comes
+/// first in the same order as before the guard existed, and the round-10 modes after the
+/// round-8 ones. Thresholds stay at their defaults to keep grids small.
 fn guarded(mut ax: Axes) -> Axes {
-    ax.insert(0, ("guard", vec![0.0, 1.0, 2.0]));
+    ax.insert(0, ("guard", vec![0.0, 1.0, 2.0, 3.0, 4.0]));
     ax
 }
 

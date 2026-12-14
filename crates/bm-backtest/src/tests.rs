@@ -1806,7 +1806,7 @@ fn aggressive_additions_are_cited_bounded_and_call_only() {
         }
         assert!(strategy(id, &HashMap::from([("nope".to_string(), 1.0)])).is_err());
         // Every grid value is inside the bounds (also covered by the grid test) and the
-        // grid is small.
+        // grid is small (`lev_rotation`'s 36 points times the guard's 5 levels is the largest).
         let ax = crate::grid::axes(
             id,
             crate::grid::GridCtx {
@@ -1815,7 +1815,7 @@ fn aggressive_additions_are_cited_bounded_and_call_only() {
             },
         );
         let n = crate::grid::configs(id, &ax).len();
-        assert!((2..=120).contains(&n), "{id}: {n} grid configs");
+        assert!((2..=200).contains(&n), "{id}: {n} grid configs");
     }
     let opts: Vec<&str> = AGGRESSIVE_NEW
         .iter()
@@ -3088,6 +3088,10 @@ mod crash_guard {
                 "guard_vix",
                 "guard_dd",
                 "guard_cool",
+                "guard_tvol",
+                "guard_floor",
+                "guard_band",
+                "guard_fast",
             ] {
                 assert!(i.params.iter().any(|p| p.key == k), "{id}: {k}");
             }
@@ -3100,9 +3104,9 @@ mod crash_guard {
                     n_symbols: i.required_symbols.len(),
                 },
             );
-            assert_eq!(ax[0], ("guard", vec![0.0, 1.0, 2.0]), "{id}");
+            assert_eq!(ax[0], ("guard", vec![0.0, 1.0, 2.0, 3.0, 4.0]), "{id}");
             let n = crate::grid::configs(id, &ax).len();
-            assert!((4..=120).contains(&n), "{id}: {n} grid configs");
+            assert!((6..=200).contains(&n), "{id}: {n} grid configs");
         }
         // Strategies outside the list are untouched.
         for i in &cat {
@@ -3162,7 +3166,7 @@ mod crash_guard {
             }
         }
         for id in GUARDED {
-            for level in [1.0, 2.0] {
+            for level in [1.0, 2.0, 3.0, 4.0] {
                 let r = with(id, &[("guard", level), ("guard_vix", 19.0)]);
                 let a = run(&r, &data).unwrap();
                 let b = run(&r, &poisoned).unwrap();
@@ -3186,6 +3190,7 @@ mod crash_guard {
             vix: 30.0,
             dd: 0.2,
             cool: 10,
+            ..GuardConfig::defaults(0)
         };
         let path = |c: &[f64]| {
             let mut g = CrashGuard::new(cfg);
@@ -3199,6 +3204,22 @@ mod crash_guard {
             pa[400..] != pb[400..],
             "the alteration must matter after the cut"
         );
+        for level in [3, 4] {
+            let cfg = GuardConfig {
+                sma: 50,
+                fast: 10,
+                ..GuardConfig::defaults(level)
+            };
+            let path = |c: &[f64]| {
+                let mut g = CrashGuard::new(cfg);
+                (1..=c.len())
+                    .map(|k| g.step(&[&c[..k]], None, None, c[k - 1] * 1000.0))
+                    .collect::<Vec<f64>>()
+            };
+            let (pa, pb) = (path(&px), path(&alt));
+            assert_eq!(pa[..400], pb[..400], "guard {level}");
+            assert!(pa[400..] != pb[400..], "guard {level}: the cut must matter");
+        }
     }
 
     #[test]
@@ -3211,6 +3232,7 @@ mod crash_guard {
             vix: 30.0,
             dd: 0.2,
             cool: 5,
+            ..GuardConfig::defaults(0)
         };
         let mut g = CrashGuard::new(cfg);
         assert_eq!(g.step(&[&calm], Some(15.0), Some(17.0), 1.0), 1.0);
@@ -3322,7 +3344,7 @@ mod crash_guard {
     #[test]
     fn guarded_exposure_stays_within_the_strategy_caps() {
         let data = crash_data();
-        for level in [1.0, 2.0] {
+        for level in [1.0, 2.0, 3.0, 4.0] {
             let p = Params(HashMap::from([
                 ("guard".to_string(), level),
                 ("guard_sma".to_string(), 200.0),
@@ -3330,6 +3352,10 @@ mod crash_guard {
                 ("guard_vix".to_string(), 35.0),
                 ("guard_dd".to_string(), 0.25),
                 ("guard_cool".to_string(), 21.0),
+                ("guard_tvol".to_string(), 1.5),
+                ("guard_floor".to_string(), 0.25),
+                ("guard_band".to_string(), 0.1),
+                ("guard_fast".to_string(), 20.0),
             ]));
             let mut a = Audit {
                 g: guarded(Fixed, &p, IndexSyms::All),
@@ -3339,6 +3365,345 @@ mod crash_guard {
             let res = run_strategy(&req("buy_hold"), &mut a, &syms, &data).unwrap();
             assert!(a.scaled > 0, "guard {level} never engaged");
             assert!(res.equity.iter().all(|e| e.is_finite() && *e > 0.0));
+        }
+    }
+
+    /// Default-request results on `market(2500)` at guard 1 and 2, recorded before the
+    /// round-10 modes were added, as `(strategy, guard, equity checksum, final equity, trades)`.
+    const GUARD_1_2: [(&str, f64, f64, f64, usize); 18] = [
+        (
+            "daily_momentum",
+            1.0,
+            260_380_531.314_775,
+            142_751.876_028,
+            1186,
+        ),
+        (
+            "daily_momentum",
+            2.0,
+            282_767_698.758_098,
+            156_262.031_523,
+            1168,
+        ),
+        (
+            "daily_reversal",
+            1.0,
+            276_382_726.576_375,
+            121_840.156_699,
+            0,
+        ),
+        (
+            "daily_reversal",
+            2.0,
+            276_382_726.576_375,
+            121_840.156_699,
+            0,
+        ),
+        (
+            "breakout_runner",
+            1.0,
+            275_685_004.988_280,
+            145_540.492_266,
+            217,
+        ),
+        (
+            "breakout_runner",
+            2.0,
+            278_931_529.520_203,
+            148_009.578_300,
+            214,
+        ),
+        ("gap_go", 1.0, 276_382_726.576_375, 121_840.156_699, 0),
+        ("gap_go", 2.0, 276_382_726.576_375, 121_840.156_699, 0),
+        (
+            "momentum_calls",
+            1.0,
+            125_885_847.629_525,
+            22_817.175_606,
+            465,
+        ),
+        (
+            "momentum_calls",
+            2.0,
+            154_073_694.020_796,
+            26_258.255_254,
+            381,
+        ),
+        (
+            "iv_rank_covered_call",
+            1.0,
+            327_694_779.577_448,
+            217_326.826_751,
+            206,
+        ),
+        (
+            "iv_rank_covered_call",
+            2.0,
+            327_694_779.577_448,
+            217_326.826_751,
+            206,
+        ),
+        (
+            "high52_momentum",
+            1.0,
+            327_452_558.690_682,
+            153_566.787_081,
+            472,
+        ),
+        (
+            "high52_momentum",
+            2.0,
+            327_452_558.690_682,
+            153_566.787_081,
+            472,
+        ),
+        (
+            "lev_rotation",
+            1.0,
+            275_141_650.955_117,
+            110_886.893_411,
+            144,
+        ),
+        (
+            "lev_rotation",
+            2.0,
+            275_248_611.987_253,
+            111_150.776_322,
+            141,
+        ),
+        (
+            "lev_dual_momentum",
+            1.0,
+            305_462_440.666_686,
+            156_947.676_342,
+            45,
+        ),
+        (
+            "lev_dual_momentum",
+            2.0,
+            305_462_440.666_686,
+            156_947.676_342,
+            45,
+        ),
+    ];
+
+    #[test]
+    fn guard_1_and_2_reproduce_their_round_8_results_exactly() {
+        let data = market(2500);
+        for (id, level, sum, last, n) in GUARD_1_2 {
+            // The round-10 parameters do nothing at guard 1 and 2.
+            let odd = [
+                ("guard", level),
+                ("guard_tvol", 0.3),
+                ("guard_floor", 0.0),
+                ("guard_band", 0.01),
+                ("guard_fast", 5.0),
+            ];
+            for r in [with(id, &[("guard", level)]), with(id, &odd)] {
+                let res = run(&r, &data).unwrap();
+                let (s, l, k) = fingerprint(&res);
+                assert!(
+                    (s - sum).abs() < 1e-3,
+                    "{id} guard {level}: checksum {s} vs {sum}"
+                );
+                assert!(
+                    (l - last).abs() < 1e-5,
+                    "{id} guard {level}: final {l} vs {last}"
+                );
+                assert_eq!(k, n, "{id} guard {level}: trades");
+            }
+        }
+    }
+
+    /// One index path: `calm` bars of a quiet rise, then each `(bars, drift, sd)` leg.
+    fn index_path(seed: u64, calm: usize, legs: &[(usize, f64, f64)]) -> Vec<f64> {
+        let mut rng = Lcg(seed);
+        let mut px = vec![100.0];
+        let mut add = |n: usize, mu: f64, sd: f64, px: &mut Vec<f64>| {
+            for _ in 0..n {
+                let last = px[px.len() - 1];
+                px.push(last * (1.0 + mu + sd * rng.gauss()));
+            }
+        };
+        add(calm, 0.0006, 0.01, &mut px);
+        for &(n, mu, sd) in legs {
+            add(n, mu, sd, &mut px);
+        }
+        px
+    }
+
+    /// Multipliers of the guard at `level` (catalog defaults otherwise) along `px`.
+    fn multipliers(level: u8, px: &[f64]) -> Vec<f64> {
+        let mut g = CrashGuard::new(GuardConfig::defaults(level));
+        (1..=px.len())
+            .map(|k| g.step(&[&px[..k]], None, None, 1.0))
+            .collect()
+    }
+
+    /// A V: 400 calm bars, a 30-bar crash of about 44% at three times the vol, a 40-bar
+    /// rebound to about the old high, then a calm rise.
+    fn v_crash() -> (Vec<f64>, usize) {
+        let px = index_path(
+            7,
+            400,
+            &[(30, -0.016, 0.03), (40, 0.013, 0.025), (200, 0.0006, 0.01)],
+        );
+        let trough = (400..440).min_by(|a, b| px[*a].total_cmp(&px[*b])).unwrap();
+        (px, trough)
+    }
+
+    #[test]
+    fn fast_reentry_is_back_invested_sooner_after_a_v_crash() {
+        let (px, trough) = v_crash();
+        let drop = px[trough] / px[400] - 1.0;
+        assert!(drop < -0.3, "crash depth {drop}");
+        let first_in = |ms: &[f64]| (trough..ms.len()).find(|k| ms[*k] > 0.0);
+        let (m1, m4) = (multipliers(1, &px), multipliers(4, &px));
+        // Both are out at the trough.
+        assert_eq!((m1[trough], m4[trough]), (0.0, 0.0));
+        let (b1, b4) = (first_in(&m1), first_in(&m4));
+        let b4 = b4.expect("guard 4 never re-entered");
+        let b1 = b1.unwrap_or(px.len());
+        println!(
+            "V crash: depth {drop:.3}, trough {trough}, back in at guard 1 {b1}, guard 4 {b4}"
+        );
+        assert!(b4 + 10 <= b1, "guard 4 back at {b4}, guard 1 at {b1}");
+        // And never later than guard 1 anywhere on the path.
+        for k in 0..px.len() {
+            assert!(
+                m1[k] == 0.0 || m4[k] > 0.0,
+                "bar {k}: guard 4 out, guard 1 in"
+            );
+        }
+
+        // The same through a strategy: the bar from which `Fixed` under guard 4 holds shares.
+        let mut rng = Lcg(3);
+        let mut data = HashMap::new();
+        for s in ["TQQQ", "S1"] {
+            let p: Vec<f64> = px.iter().map(|v| v * (1.0 + 0.002 * rng.gauss())).collect();
+            data.insert(s.to_string(), path_bars(&p, 0.005));
+        }
+        let syms = ["TQQQ".to_string(), "S1".to_string()];
+        let back = |level: f64| {
+            let mut p: HashMap<String, f64> = crate::strategies::guard::guard_params()
+                .into_iter()
+                .map(|s| (s.key, s.default))
+                .collect();
+            p.insert("guard".into(), level);
+            let p = Params(p);
+            let mut probe = Held {
+                g: guarded(Fixed, &p, IndexSyms::All),
+                held: Vec::new(),
+            };
+            run_strategy(&req("buy_hold"), &mut probe, &syms, &data).unwrap();
+            probe
+                .held
+                .iter()
+                .find(|(i, h)| *i > trough && *h)
+                .map(|(i, _)| *i)
+                .unwrap_or(usize::MAX)
+        };
+        let (s1, s4) = (back(1.0), back(4.0));
+        println!("V crash, Fixed holds shares again at guard 1 {s1}, guard 4 {s4}");
+        assert!(s4 < s1, "strategy back at guard 4 {s4}, guard 1 {s1}");
+    }
+
+    /// Records, at each bar, whether TQQQ shares are held going in.
+    struct Held {
+        g: Box<dyn Strategy>,
+        held: Vec<(usize, bool)>,
+    }
+    impl Strategy for Held {
+        fn info(&self) -> StrategyInfo {
+            self.g.info()
+        }
+        fn on_bar(&mut self, ctx: &mut BarContext) {
+            self.held.push((ctx.i, ctx.shares("TQQQ") > 0.0));
+            self.g.on_bar(ctx);
+        }
+    }
+
+    #[test]
+    fn cheaper_modes_hold_more_in_a_steady_uptrend() {
+        // A steady rise: about 15% a year at 16% vol, 1500 bars.
+        let px = index_path(11, 1500, &[]);
+        let mean = |ms: &[f64]| ms[300..].iter().sum::<f64>() / (ms.len() - 300) as f64;
+        let (e1, e3, e4) = (
+            mean(&multipliers(1, &px)),
+            mean(&multipliers(3, &px)),
+            mean(&multipliers(4, &px)),
+        );
+        println!("uptrend mean exposure: guard 1 {e1:.3}, guard 3 {e3:.3}, guard 4 {e4:.3}");
+        assert!(e3 > e1 + 0.02, "guard 3 {e3} vs guard 1 {e1}");
+        assert!(e4 > e1 + 0.02, "guard 4 {e4} vs guard 1 {e1}");
+        assert!(e3 > 0.9, "guard 3 {e3}");
+    }
+
+    #[test]
+    fn scaled_guard_factors() {
+        let calm: Vec<f64> = (0..300).map(|k| 100.0 * 1.001f64.powi(k)).collect();
+        let cfg = GuardConfig::defaults(3);
+        let at = |c: &[f64], vix: Option<f64>, v3: Option<f64>| {
+            CrashGuard::new(cfg).step(&[c], vix, v3, 1.0)
+        };
+        assert_eq!(at(&calm, Some(20.0), Some(21.0)), 1.0);
+        // VIX signals halve rather than exit, and stack.
+        assert_eq!(at(&calm, Some(20.0), Some(19.0)), 0.5, "inversion");
+        assert_eq!(at(&calm, Some(40.0), None), 0.5, "VIX level");
+        assert_eq!(
+            at(&calm, Some(40.0), Some(30.0)),
+            0.2,
+            "both: 0.25, floored"
+        );
+        // Below the SMA: a ramp from 1 down to the floor, never to zero.
+        let mut fall = calm.clone();
+        let mut ms = Vec::new();
+        let mut g = CrashGuard::new(GuardConfig { tvol: 0.0, ..cfg });
+        for k in 1..120 {
+            fall.push(calm[299] * 0.995f64.powi(k));
+            ms.push(g.step(&[&fall], None, None, 1.0));
+        }
+        assert!(ms.iter().all(|m| *m >= 0.2), "{ms:?}");
+        assert!(ms.contains(&1.0) && ms.iter().any(|m| *m < 1.0 && *m > 0.25));
+        assert_eq!(*ms.last().unwrap(), 0.2, "floor 0.25, floored to 0.2");
+        // A vol burst three times the usual level: about tvol / 3 = 0.5.
+        let mut rng = Lcg(5);
+        let mut px = vec![100.0];
+        for k in 1..400 {
+            let sd = if k < 380 { 0.01 } else { 0.03 };
+            let last = px[k - 1];
+            px.push(last * (1.0 + 0.002 + sd * rng.gauss()));
+        }
+        let m = CrashGuard::new(GuardConfig { sma: 0, ..cfg }).step(&[&px], None, None, 1.0);
+        assert!(m > 0.0 && m < 1.0, "vol factor {m}");
+    }
+
+    #[test]
+    fn fast_reentry_cuts_the_synthetic_crash_too() {
+        let data = crash_data();
+        for (id, syms) in [
+            (
+                "high52_momentum",
+                &["TQQQ", "S1", "S2", "S3", "S4", "S5"][..],
+            ),
+            ("lev_dual_momentum", &["TQQQ", "S1", "S2", "S3"][..]),
+        ] {
+            let mut base = with_syms(id, syms, &[]);
+            base.start = Some(data["TQQQ"][300].t);
+            let mut g4 = base.clone();
+            g4.params.insert("guard".into(), 4.0);
+            let a = run(&base, &data).unwrap();
+            let b = run(&g4, &data).unwrap();
+            println!(
+                "{id}: drawdown {:.3} unguarded, {:.3} guard 4",
+                a.metrics.max_drawdown, b.metrics.max_drawdown
+            );
+            assert!(
+                b.metrics.max_drawdown < 0.75 * a.metrics.max_drawdown,
+                "{id} guard 4: drawdown {} vs {}",
+                b.metrics.max_drawdown,
+                a.metrics.max_drawdown
+            );
         }
     }
 }

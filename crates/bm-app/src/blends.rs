@@ -6,9 +6,8 @@ use crate::{market, now, AppService};
 use bm_backtest::{
     BacktestRequest, BacktestResult, BarContext, Strategy, StrategyCategory, StrategyInfo,
 };
-use bm_blend::alloc::{RegimeFilter, RegimeSpec, ThreeState};
 use bm_blend::search::{SearchResult, SearchSpec};
-use bm_blend::{Blend, Cadence, Caps, Guard, Inputs, SleeveSpec, Trace, WeightMode, Weighting};
+use bm_blend::{Blend, Inputs, SleeveSpec, Trace};
 use bm_core::{Bar, Instrument, OrderLeg, OrderRequest, OrderStatus, Side};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -203,291 +202,10 @@ pub fn blend_kit() -> Value {
     })
 }
 
-/// Aggressive allocating blends to start from (no puts). Each is a regime switch on SPY.
+/// Aggressive allocating blends to start from (no puts). Each is a regime switch on SPY. The
+/// specs live in `bm_blend::templates`, which the lab's crash test runs too.
 pub fn allocator_templates() -> Vec<Blend> {
-    let s = SleeveSpec::new;
-    let specs = [
-        RegimeSpec {
-            name: "Levered trend rider".into(),
-            description: "While SPY is above its 200-day average and the VIX is under 30, ride leveraged-ETF trend and momentum; otherwise fall back to dual momentum. Aggressive: expect deep drawdowns.".into(),
-            regime: "SPY".into(),
-            sma: 200,
-            vix_max: 30.0,
-            risk_on: vec![
-                s("levered_trend", &[], &[], 0.4),
-                s("daily_momentum", &[], &[], 0.3),
-                s("trend_ensemble", &["TQQQ"], &[("target_vol", 0.0)], 0.3),
-            ],
-            risk_off: vec![s("dual_momentum", &[], &[], 1.0)],
-            ..Default::default()
-        },
-        RegimeSpec {
-            name: "Call overwriter".into(),
-            description: "In an uptrend (SPY above its 200-day average), write 0.3-delta covered calls on QQQ, hold a trend-following LEAPS call and cross-sectional momentum; cash otherwise. Calls only, no puts.".into(),
-            regime: "SPY".into(),
-            sma: 200,
-            vix_max: 0.0,
-            risk_on: vec![
-                s("covered_call", &["QQQ"], &[("delta", 0.3)], 0.4),
-                s("leaps_trend_call", &["QQQ"], &[], 0.3),
-                s("xs_momentum", &[], &[], 0.3),
-            ],
-            risk_off: vec![],
-            ..Default::default()
-        },
-        RegimeSpec {
-            name: "Momentum basket".into(),
-            description: "While SPY is above its 200-day average and the VIX is under 30, split between cross-sectional, 52-week-high and breakout momentum; otherwise dual momentum.".into(),
-            regime: "SPY".into(),
-            sma: 200,
-            vix_max: 30.0,
-            risk_on: vec![
-                s("xs_momentum", &[], &[], 0.34),
-                s("high52_momentum", &[], &[], 0.33),
-                s("breakout_runner", &[], &[], 0.33),
-            ],
-            risk_off: vec![s("dual_momentum", &[], &[], 1.0)],
-            ..Default::default()
-        },
-        RegimeSpec {
-            name: "Risk-balanced momentum".into(),
-            description: "While SPY is above its 200-day average, hold three momentum strategies weighted by inverse volatility of their own last 63 days, rebalanced monthly; otherwise dual momentum. If the blend falls 20% below its peak it moves to dual momentum until those three are back up 8% from their low or 30 trading days pass.".into(),
-            regime: "SPY".into(),
-            sma: 200,
-            vix_max: 0.0,
-            risk_on: vec![
-                s("xs_momentum", &[], &[], 0.34),
-                s("high52_momentum", &[], &[], 0.33),
-                s("levered_trend", &[], &[], 0.33),
-            ],
-            risk_off: vec![s("dual_momentum", &[], &[], 1.0)],
-            weighting: Some(Weighting {
-                mode: WeightMode::InverseVol,
-                lookback: 63,
-                rebalance: Cadence::Monthly,
-                ..Default::default()
-            }),
-            guard: Some(Guard {
-                max_drawdown: 0.20,
-                recover: 0.08,
-                cooldown_days: 30,
-                fallback: "off".into(),
-            }),
-            ..Default::default()
-        },
-        RegimeSpec {
-            name: "Three-state market regime".into(),
-            description: "Counts four risk-on signals on SPY: above its 200-day average, VIX below VIX3M, credit (HYG/IEF) and breadth (RSP/SPY) above their 50-day averages. All four (bull): leveraged trend and momentum. Two or three (neutral): QQQ covered calls and cross-sectional momentum. One or none (bear): dual momentum. Missing signal data counts as bear. No puts; aggressive.".into(),
-            regime: "SPY".into(),
-            sma: 200,
-            risk_on: vec![
-                s("levered_trend", &[], &[], 0.4),
-                s("daily_momentum", &[], &[], 0.3),
-                s("trend_ensemble", &["TQQQ"], &[("target_vol", 0.0)], 0.3),
-            ],
-            risk_off: vec![s("dual_momentum", &[], &[], 1.0)],
-            three_state: Some(ThreeState {
-                bull_at: 4,
-                bear_at: 1,
-                neutral: vec![
-                    s("covered_call", &["QQQ"], &[("delta", 0.3)], 0.5),
-                    s("xs_momentum", &[], &[], 0.5),
-                ],
-            }),
-            ..Default::default()
-        },
-        RegimeSpec {
-            name: "Credit-confirmed trend".into(),
-            description: "Risk on only while SPY is above its 200-day average, credit investors are taking risk (HYG/IEF above its 50-day average) and the VIX is below VIX3M: then leveraged trend, 52-week-high momentum and a trend-following LEAPS call on QQQ. Otherwise dual momentum. A 20% drawdown moves it to dual momentum until it recovers. No puts.".into(),
-            regime: "SPY".into(),
-            sma: 200,
-            filters: vec![RegimeFilter::Credit, RegimeFilter::VixTerm],
-            risk_on: vec![
-                s("levered_trend", &[], &[], 0.4),
-                s("high52_momentum", &[], &[], 0.3),
-                s("leaps_trend_call", &["QQQ"], &[], 0.3),
-            ],
-            risk_off: vec![s("dual_momentum", &[], &[], 1.0)],
-            guard: Some(Guard {
-                max_drawdown: 0.20,
-                recover: 0.08,
-                cooldown_days: 30,
-                fallback: "off".into(),
-            }),
-            ..Default::default()
-        },
-        family_balanced(),
-        capped_family_balanced(),
-        core_and_satellite(),
-        diversified_risk_off(),
-        guarded_aggressive(),
-        guarded_core_and_satellite(),
-    ];
-    specs.iter().filter_map(|r| r.blend().ok()).collect()
-}
-
-/// `id` on its defaults with the crash guard on (`guard` = 1: market signals, no drawdown stop).
-fn guarded(id: &str, weight: f64) -> SleeveSpec {
-    SleeveSpec::new(id, &[], &[("guard", 1.0)], weight)
-}
-
-/// Leveraged rotation, daily momentum, breakouts and 52-week-high momentum, each with its own
-/// crash guard on (the round-8 synthetic crash test found them losing 75% or more unguarded),
-/// behind the SPY trend and VIX switch, with [`diversified_risk_off`]'s risk-off side.
-fn guarded_aggressive() -> RegimeSpec {
-    RegimeSpec {
-        name: "Guarded aggressive".into(),
-        description: "While SPY is above its 200-day average and the VIX is under 30, split between leveraged rotation, daily leveraged momentum, breakout runners and 52-week-high momentum, each with its crash guard on: it scales down or moves to cash when its own symbols fall below their 200-day average, their volatility spikes into the top decile of the past year or the VIX tops 35 or VIX3M. Otherwise managed futures, bond trend rotation and gold/commodity trend by inverse volatility, rebalanced monthly. The guards are round numbers, untested on real data. No puts.".into(),
-        risk_on: vec![
-            guarded("lev_rotation", 0.25),
-            guarded("daily_momentum", 0.25),
-            guarded("breakout_runner", 0.25),
-            guarded("high52_momentum", 0.25),
-        ],
-        ..diversified_risk_off()
-    }
-}
-
-/// [`core_and_satellite`] with a guarded satellite: leveraged rotation, daily momentum and
-/// leveraged dual momentum, each with its crash guard on, instead of the unguardable trend
-/// riders.
-fn guarded_core_and_satellite() -> RegimeSpec {
-    let pool = bm_blend::search::defensive_pool();
-    let mut risk_on = vec![
-        guarded("lev_rotation", 0.1333),
-        guarded("daily_momentum", 0.1333),
-        guarded("lev_dual_momentum", 0.1334),
-    ];
-    risk_on.extend(bm_blend::search::core_sleeves(&pool, 0.6));
-    RegimeSpec {
-        name: "Guarded core and satellite (60/40)".into(),
-        description: "60% sits in the same diversifying core as Core and satellite in every state (eight defensive strategies, equal money per family). 40% rides leveraged rotation, daily leveraged momentum and leveraged dual momentum while SPY is above its 200-day average, each with its crash guard on (scaled down or in cash on its own trend, volatility and VIX signals); below the average that 40% moves into the core. Traded back monthly. The guards are untested on real data. No puts.".into(),
-        risk_on,
-        ..core_and_satellite()
-    }
-}
-
-/// One or two strategies from each of six no-put families (trend, momentum, mean reversion,
-/// seasonal, risk-managed, calls), each family the same money (`family` weighting, plain equal
-/// inside a family, rebalanced monthly). The lab found plain equal weight across no-put
-/// families had the best risk-adjusted holdout result.
-fn family_balanced() -> RegimeSpec {
-    let s = SleeveSpec::new;
-    let mut risk_on = vec![
-        s("levered_trend", &[], &[], 1.0),
-        s("lev_dual_momentum", &[], &[], 1.0),
-        s("xs_momentum", &[], &[], 1.0),
-        s("accel_momentum", &[], &[], 1.0),
-        s("rsi2", &["QQQ"], &[], 1.0),
-        s("lev_dip_buyer", &[], &[], 1.0),
-        s("lev_seasonal", &[], &[], 1.0),
-        s(
-            "vrp_timing",
-            &["QQQ"],
-            &[("rv_window", 10.0), ("smooth", 1.0)],
-            1.0,
-        ),
-        s("covered_call", &["QQQ"], &[("delta", 0.3)], 1.0),
-        s("trend_call_overlay", &[], &[], 1.0),
-    ];
-    let ids: Vec<&str> = risk_on.iter().map(|x| x.strategy.as_str()).collect();
-    let shares = bm_blend::family_shares(&ids);
-    for (x, w) in risk_on.iter_mut().zip(shares) {
-        x.weight = (w * 10_000.0).round() / 10_000.0;
-    }
-    RegimeSpec {
-        name: "Family-balanced aggressive".into(),
-        description: "While SPY is above its 200-day average, give each of six no-put strategy families the same money: trend (leveraged trend, leveraged dual momentum), momentum (cross-sectional, accelerating), mean reversion (QQQ RSI(2), leveraged dip buyer), seasonal (leveraged turn of month), risk-managed (QQQ volatility risk premium timing) and calls (QQQ covered calls, trend call overlay), split evenly inside each family and rebalanced monthly; otherwise dual momentum. Aggressive: leveraged ETFs and synthetic option prices.".into(),
-        regime: "SPY".into(),
-        sma: 200,
-        vix_max: 0.0,
-        risk_on,
-        risk_off: vec![s("dual_momentum", &[], &[], 1.0)],
-        weighting: Some(Weighting {
-            mode: WeightMode::Family,
-            lookback: 63,
-            rebalance: Cadence::Monthly,
-            tilt: 0.0,
-        }),
-        ..Default::default()
-    }
-}
-
-/// [`family_balanced`] with concentration caps: at most 25% of the money in one underlying
-/// (QQQ and its leveraged ETFs count as one) and 40% in one sector, trimmed after the family
-/// weighting at each monthly rebalance; what no strategy can take stays in cash.
-fn capped_family_balanced() -> RegimeSpec {
-    RegimeSpec {
-        name: "Capped family-balanced".into(),
-        description: "Family-balanced aggressive with concentration caps: each no-put strategy family gets the same money while SPY is above its 200-day average, but no underlying (QQQ and TQQQ count as one) may hold more than 25% of the blend and no sector (semis, tech, broad index, bonds, commodities) more than 40%. Excess goes pro rata to strategies with room, else cash; rebalanced monthly. Otherwise dual momentum.".into(),
-        caps: Some(Caps {
-            max_per_symbol: 0.25,
-            max_per_sector: 0.40,
-        }),
-        ..family_balanced()
-    }
-}
-
-/// 60% in a diversifying core held in every state (eight defensive strategies from four
-/// families, equal money per family), 40% in leveraged trend and momentum while SPY is above its
-/// 200-day average; below it the 40% moves into the core too. Traded back monthly.
-fn core_and_satellite() -> RegimeSpec {
-    let s = SleeveSpec::new;
-    let pool = bm_blend::search::defensive_pool();
-    let mut risk_on = vec![
-        s("levered_trend", &[], &[], 0.1333),
-        s("daily_momentum", &[], &[], 0.1333),
-        s("trend_ensemble", &["TQQQ"], &[("target_vol", 0.0)], 0.1334),
-    ];
-    risk_on.extend(bm_blend::search::core_sleeves(&pool, 0.6));
-    let monthly = Weighting {
-        mode: WeightMode::Fixed,
-        lookback: 63,
-        rebalance: Cadence::Monthly,
-        tilt: 0.0,
-    };
-    RegimeSpec {
-        name: "Core and satellite (60/40)".into(),
-        description: "60% sits in a diversifying core in every state: dual momentum, bond trend rotation, credit/curve switch, VAA breadth, gold and commodity trend, diversified dual momentum, risk parity and managed futures, equal money per family (trend, momentum, risk-managed, allocation). 40% rides leveraged trend and momentum while SPY is above its 200-day average; below it that 40% moves into the core. Traded back to these shares monthly. No puts.".into(),
-        regime: "SPY".into(),
-        sma: 200,
-        vix_max: 0.0,
-        risk_on,
-        risk_off: bm_blend::search::core_sleeves(&pool, 1.0),
-        weighting: Some(monthly.clone()),
-        risk_off_weighting: Some(monthly),
-        ..Default::default()
-    }
-}
-
-/// The levered trend rider with a diversified risk-off side: managed futures, bond trend
-/// rotation and gold/commodity trend weighted by inverse volatility instead of dual momentum.
-fn diversified_risk_off() -> RegimeSpec {
-    let s = SleeveSpec::new;
-    RegimeSpec {
-        name: "Aggressive with diversified risk-off".into(),
-        description: "While SPY is above its 200-day average and the VIX is under 30, ride leveraged-ETF trend and momentum. Otherwise hold three diversifiers instead of cash: managed futures trend, bond trend rotation and gold/commodity trend, weighted by inverse volatility of their own last 63 days and rebalanced monthly. Aggressive: expect deep drawdowns while risk is on. No puts.".into(),
-        regime: "SPY".into(),
-        sma: 200,
-        vix_max: 30.0,
-        risk_on: vec![
-            s("levered_trend", &[], &[], 0.4),
-            s("daily_momentum", &[], &[], 0.3),
-            s("trend_ensemble", &["TQQQ"], &[("target_vol", 0.0)], 0.3),
-        ],
-        risk_off: vec![
-            s("managed_futures_trend", &[], &[], 0.34),
-            s("bond_trend_rotation", &[], &[], 0.33),
-            s("gold_commodity_trend", &[], &[], 0.33),
-        ],
-        risk_off_weighting: Some(Weighting {
-            mode: WeightMode::InverseVol,
-            lookback: 63,
-            rebalance: Cadence::Monthly,
-            ..Default::default()
-        }),
-        ..Default::default()
-    }
+    bm_blend::templates::allocator_templates()
 }
 
 pub(crate) fn slug(name: &str, taken: &[Blend]) -> String {
@@ -1352,6 +1070,8 @@ mod engine_tests;
 mod tests {
     use super::*;
     use crate::AppService;
+    use bm_blend::alloc::RegimeSpec;
+    use bm_blend::{Cadence, Caps, WeightMode, Weighting};
 
     fn order(account: &str, side: Side, qty: f64) -> OrderRequest {
         OrderRequest {
@@ -1753,6 +1473,44 @@ mod tests {
             .unwrap()
             .iter()
             .any(|p| p == "cash_secured_put"));
+    }
+
+    /// The templates' JSON (names, order, empty ids, descriptions, trees) pinned by a
+    /// fingerprint: moving the specs into `bm_blend::templates` changed none of it. An
+    /// intended template change updates the constant.
+    #[test]
+    fn allocator_templates_json_is_pinned() {
+        let t = allocator_templates();
+        assert!(t.iter().all(|b| b.id.is_empty()));
+        let json = serde_json::to_string(&t).unwrap();
+        let fnv = json.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+            (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+        });
+        assert_eq!(fnv, 0x25d28057600cc9d3, "{} bytes", json.len());
+    }
+
+    /// `bm-lab stress` crash-tests exactly the templates the app serves, same order and trees,
+    /// each with a shape label.
+    #[test]
+    fn the_lab_stresses_exactly_the_app_templates() {
+        let app = allocator_templates();
+        let lab = bm_lab::stress_blends::templates();
+        let names = |v: Vec<&str>| v.join(" | ");
+        assert_eq!(
+            names(lab.iter().map(|d| d.blend.name.as_str()).collect()),
+            names(app.iter().map(|b| b.name.as_str()).collect())
+        );
+        for (a, d) in app.iter().zip(&lab) {
+            assert_eq!(d.source, "template");
+            assert_ne!(d.shape, bm_lab::stress_blends::UNMAPPED, "{}", a.name);
+            assert_eq!(d.blend.symbols, a.symbols, "{}", a.name);
+            assert_eq!(
+                serde_json::to_value(&d.blend.nodes).unwrap(),
+                serde_json::to_value(&a.nodes).unwrap(),
+                "{}",
+                a.name
+            );
+        }
     }
 
     #[test]

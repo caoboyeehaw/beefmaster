@@ -7,6 +7,7 @@
 
 pub mod about;
 pub mod blend_history;
+pub mod blend_report;
 pub mod blend_stress;
 pub mod blend_track;
 pub mod blend_wf;
@@ -401,6 +402,10 @@ impl AppService {
             }
             "blend_stress_report" => {
                 to_value(self.blend_stress_report(&arg::<String>(a, "run_id")?)?)
+            }
+            "blend_report" => to_value(self.blend_report(&arg::<String>(a, "id")?)?),
+            "blend_report_markdown" => {
+                to_value(self.blend_report_markdown(&arg::<String>(a, "id")?)?)
             }
             "delete_blend_run" => self.delete_blend_run(&arg::<String>(a, "id")?),
             "delete_blend_history" => self.delete_blend_history(&arg::<String>(a, "blend_id")?),

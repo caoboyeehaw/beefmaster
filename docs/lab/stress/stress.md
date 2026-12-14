@@ -85,19 +85,19 @@
 
 ## Blends
 
-22 allocating blends through the same worlds: the app's 10 allocator templates (same specs as `bm-app`'s `allocator_templates`, rebuilt from `bm-blend` types), the zoo's 10 exported blends (each published zoo construction and fold-blend proof recipe as an always-on blend of its last-year picks, `docs/lab/zoo/blends`) and 2 family-balanced sets standing in for the study's method (no daily export: the top two no-put rows by CAGR in each family of the zoo leaderboard, equal money per family, uncapped and capped). Each runs with the app's allocating-blend engine (`bm_blend::alloc::run`); its members are its own sleeves run alone on the same world. A blend **protected** in a crash when its median crash-window loss was under half of the crash asset's; it **blew up** when a seed's drawdown reached 75%. Single stocks outside the profile table (most zoo and study picks) get the generic high-beta stock profile, so those blends are tested on stand-ins, not their names.
+24 allocating blends through the same worlds: the app's 12 allocator templates (`bm_blend::templates`, the list the app serves), the zoo's 10 exported blends (each published zoo construction and fold-blend proof recipe as an always-on blend of its last-year picks, `docs/lab/zoo/blends`) and 2 family-balanced sets standing in for the study's method (no daily export: the top two no-put rows by CAGR in each family of the zoo leaderboard, equal money per family, uncapped and capped). Each runs with the app's allocating-blend engine (`bm_blend::alloc::run`); its members are its own sleeves run alone on the same world. A blend **protected** in a crash when its median crash-window loss was under half of the crash asset's; it **blew up** when a seed's drawdown reached 75%. Single stocks outside the profile table (most zoo and study picks) get the generic high-beta stock profile, so those blends are tested on stand-ins, not their names.
 
 **Conclusions**
 
-- **Steady bull** (SPY +44%): 0 of 22 blends beat SPY's median return; best `levered-trend-rider` (+41%), `proof-aggressive-stock-only` (+34%), `aggressive-with-diversified-risk-off` (+30%); worst `zoo-top-cagr` (+15%), `momentum-basket` (+15%), `call-overwriter` (+11%). Blew up: none.
-- **2008-like slow crash** (SPY -65% over the crash window, max drawdown -65%): 16 of 22 blends protected without a blow-up: `credit-confirmed-trend` (-9%), `family-balanced-aggressive` (-9%), `risk-balanced-momentum` (-13%), `core-and-satellite-60-40` (-13%), `capped-family-balanced` (-14%), `momentum-basket` (-17%), `call-overwriter` (-18%), `zoo-corr-greedy` (-19%), `zoo-risk-parity` (-19%), `aggressive-with-diversified-risk-off` (-21%), `proof-balanced` (-22%), `zoo-inverse-vol` (-22%), `three-state-market-regime` (-23%), `zoo-top-sharpe` (-24%), `levered-trend-rider` (-24%), `zoo-momentum-tilt` (-26%). Blew up: none.
-- **2020-like V crash** (SPY -41% over the crash window, max drawdown -41%): 7 of 22 blends protected without a blow-up: `aggressive-with-diversified-risk-off` (-8%), `call-overwriter` (-17%), `zoo-risk-parity` (-18%), `zoo-corr-greedy` (-18%), `zoo-inverse-vol` (-19%), `zoo-top-sharpe` (-19%), `proof-balanced` (-20%). Blew up: none.
-- **2022-like stock and bond selloff** (SPY -36% over the crash window, max drawdown -36%): 7 of 22 blends protected without a blow-up: `zoo-risk-parity` (-11%), `zoo-corr-greedy` (-12%), `proof-balanced` (-12%), `zoo-inverse-vol` (-13%), `zoo-top-sharpe` (-13%), `zoo-momentum-tilt` (-16%), `call-overwriter` (-16%). Blew up: none.
-- **Sideways chop** (SPY +9%): 0 of 22 blends beat SPY's median return; best `zoo-corr-greedy` (+3%), `zoo-risk-parity` (+0%), `zoo-inverse-vol` (-3%); worst `momentum-basket` (-45%), `levered-trend-rider` (-48%), `aggressive-with-diversified-risk-off` (-55%). Blew up: `levered-trend-rider` (2/10), `aggressive-with-diversified-risk-off` (2/10).
-- **Tech-only crash** (QQQ crash; SPY +13% return, -33% max drawdown): 10 of 22 blends had a shallower median drawdown than SPY and no blow-up: `family-balanced-aggressive`, `core-and-satellite-60-40`, `proof-aggressive`, `proof-balanced`, `zoo-corr-greedy`, `zoo-inverse-vol`, `zoo-momentum-tilt`, `zoo-risk-parity`, `zoo-top-sharpe`, `study-family-balanced-capped`. Blew up: none.
-- **By shape** (median across the shape's blends of their median crash-window return; full-run return where there is no crash; blew up = blends with a blow-up seed): *regime switch, leveraged risk-on* (5): steady_bull +17%, slow_crash_2008 -17%, v_crash_2020 -37%, rates_2022 -32%, sideways_chop -37% (1 blew up), tech_crash -28%; *regime switch, calls* (1): steady_bull +11%, slow_crash_2008 -18%, v_crash_2020 -17%, rates_2022 -16%, sideways_chop -27%, tech_crash -22%; *regime switch, family-balanced* (2): steady_bull +26%, slow_crash_2008 -12%, v_crash_2020 -35%, rates_2022 -24%, sideways_chop -21%, tech_crash -28%; *regime switch, diversified risk-off* (1): steady_bull +30%, slow_crash_2008 -21%, v_crash_2020 -8%, rates_2022 -35%, sideways_chop -55% (1 blew up), tech_crash -30%; *core and satellite* (1): steady_bull +27%, slow_crash_2008 -13%, v_crash_2020 -27%, rates_2022 -23%, sideways_chop -25%, tech_crash -20%; *always on, zoo picks* (10): steady_bull +18%, slow_crash_2008 -25%, v_crash_2020 -20%, rates_2022 -14%, sideways_chop -5%, tech_crash -15%; *always on, family-balanced picks* (2): steady_bull +25%, slow_crash_2008 -37%, v_crash_2020 -28%, rates_2022 -26%, sideways_chop -25%, tech_crash -28%.
-- **Against their own members**: a blend's median max drawdown was below the median of its members' in 103 of 132 blend-scenario cells, and below its shallowest member's in 5. Mixing helps most when the members fall at different times; members that all hold the same crash asset fall together.
-- **2020-like V crash, defensive shapes**: SPY -41% over the crash window. `core-and-satellite-60-40` -27% over the crash window, -32% max drawdown, 0 blow-ups (members' median -19%; weakest members daily_momentum -84%, trend_ensemble on TQQQ (target_vol=0.00) -52%, diversified_dual_momentum -37%); `aggressive-with-diversified-risk-off` -8% over the crash window, -30% max drawdown, 0 blow-ups (members' median -18%; weakest members daily_momentum -84%, trend_ensemble on TQQQ (target_vol=0.00) -52%, levered_trend -27%). The leveraged regime switches: median -37%.
+- **Steady bull** (SPY +44%): 0 of 24 blends beat SPY's median return; best `levered-trend-rider` (+41%), `proof-aggressive-stock-only` (+34%), `guarded-aggressive` (+30%); worst `zoo-top-cagr` (+15%), `momentum-basket` (+15%), `call-overwriter` (+11%). Blew up: none.
+- **2008-like slow crash** (SPY -65% over the crash window, max drawdown -65%): 18 of 24 blends protected without a blow-up: `guarded-core-and-satellite-60-40` (-4%), `guarded-aggressive` (-8%), `credit-confirmed-trend` (-9%), `family-balanced-aggressive` (-9%), `risk-balanced-momentum` (-13%), `core-and-satellite-60-40` (-13%), `capped-family-balanced` (-14%), `momentum-basket` (-17%), `call-overwriter` (-18%), `zoo-corr-greedy` (-19%), `zoo-risk-parity` (-19%), `aggressive-with-diversified-risk-off` (-21%), `proof-balanced` (-22%), `zoo-inverse-vol` (-22%), `three-state-market-regime` (-23%), `zoo-top-sharpe` (-24%), `levered-trend-rider` (-24%), `zoo-momentum-tilt` (-26%). Blew up: none.
+- **2020-like V crash** (SPY -41% over the crash window, max drawdown -41%): 9 of 24 blends protected without a blow-up: `guarded-aggressive` (-1%), `aggressive-with-diversified-risk-off` (-8%), `guarded-core-and-satellite-60-40` (-15%), `call-overwriter` (-17%), `zoo-risk-parity` (-18%), `zoo-corr-greedy` (-18%), `zoo-inverse-vol` (-19%), `zoo-top-sharpe` (-19%), `proof-balanced` (-20%). Blew up: none.
+- **2022-like stock and bond selloff** (SPY -36% over the crash window, max drawdown -36%): 9 of 24 blends protected without a blow-up: `zoo-risk-parity` (-11%), `zoo-corr-greedy` (-12%), `guarded-core-and-satellite-60-40` (-12%), `proof-balanced` (-12%), `zoo-inverse-vol` (-13%), `zoo-top-sharpe` (-13%), `guarded-aggressive` (-15%), `zoo-momentum-tilt` (-16%), `call-overwriter` (-16%). Blew up: none.
+- **Sideways chop** (SPY +9%): 0 of 24 blends beat SPY's median return; best `zoo-corr-greedy` (+3%), `zoo-risk-parity` (+0%), `zoo-inverse-vol` (-3%); worst `levered-trend-rider` (-48%), `guarded-aggressive` (-53%), `aggressive-with-diversified-risk-off` (-55%). Blew up: `levered-trend-rider` (2/10), `aggressive-with-diversified-risk-off` (2/10), `guarded-aggressive` (1/10).
+- **Tech-only crash** (QQQ crash; SPY +13% return, -33% max drawdown): 11 of 24 blends had a shallower median drawdown than SPY and no blow-up: `family-balanced-aggressive`, `core-and-satellite-60-40`, `guarded-core-and-satellite-60-40`, `proof-aggressive`, `proof-balanced`, `zoo-corr-greedy`, `zoo-inverse-vol`, `zoo-momentum-tilt`, `zoo-risk-parity`, `zoo-top-sharpe`, `study-family-balanced-capped`. Blew up: none.
+- **By shape** (median across the shape's blends of their median crash-window return; full-run return where there is no crash; blew up = blends with a blow-up seed): *regime switch, leveraged risk-on* (5): steady_bull +17%, slow_crash_2008 -17%, v_crash_2020 -37%, rates_2022 -32%, sideways_chop -37% (1 blew up), tech_crash -28%; *regime switch, calls* (1): steady_bull +11%, slow_crash_2008 -18%, v_crash_2020 -17%, rates_2022 -16%, sideways_chop -27%, tech_crash -22%; *regime switch, family-balanced* (2): steady_bull +25%, slow_crash_2008 -12%, v_crash_2020 -35%, rates_2022 -24%, sideways_chop -20%, tech_crash -27%; *regime switch, diversified risk-off* (2): steady_bull +30%, slow_crash_2008 -14%, v_crash_2020 -4%, rates_2022 -25%, sideways_chop -54% (2 blew up), tech_crash -18%; *core and satellite* (2): steady_bull +26%, slow_crash_2008 -8%, v_crash_2020 -21%, rates_2022 -18%, sideways_chop -27%, tech_crash -14%; *always on, zoo picks* (10): steady_bull +18%, slow_crash_2008 -25%, v_crash_2020 -20%, rates_2022 -14%, sideways_chop -5%, tech_crash -15%; *always on, family-balanced picks* (2): steady_bull +25%, slow_crash_2008 -37%, v_crash_2020 -28%, rates_2022 -26%, sideways_chop -25%, tech_crash -28%.
+- **Against their own members**: a blend's median max drawdown was below the median of its members' in 107 of 144 blend-scenario cells, and below its shallowest member's in 5. Mixing helps most when the members fall at different times; members that all hold the same crash asset fall together.
+- **2020-like V crash, defensive shapes**: SPY -41% over the crash window. `core-and-satellite-60-40` -27% over the crash window, -32% max drawdown, 0 blow-ups (members' median -19%; weakest members daily_momentum -84%, trend_ensemble on TQQQ (target_vol=0.00) -52%, diversified_dual_momentum -37%); `aggressive-with-diversified-risk-off` -8% over the crash window, -30% max drawdown, 0 blow-ups (members' median -18%; weakest members daily_momentum -84%, trend_ensemble on TQQQ (target_vol=0.00) -52%, levered_trend -27%); `guarded-aggressive` -1% over the crash window, -33% max drawdown, 0 blow-ups (members' median -1%; weakest members managed_futures_trend -2%, lev_rotation (guard=1.00) -2%, high52_momentum (guard=1.00) -1%); `guarded-core-and-satellite-60-40` -15% over the crash window, -22% max drawdown, 0 blow-ups (members' median -3%; weakest members diversified_dual_momentum -37%, dual_momentum -36%, vaa_breadth -22%). The leveraged regime switches: median -37%.
 
 **Return / max drawdown, crash-window return in brackets** (median of seeds; `!` = a blow-up in some seed)
 
@@ -109,10 +109,12 @@
 | `risk-balanced-momentum` | regime switch, leveraged risk-on | 4 | +16% / -22% | +4% / -27% (-13%) | -15% / -43% (-36%) | -25% / -35% (-28%) | -37% / -47% | -22% / -38% (-28%) |
 | `three-state-market-regime` | regime switch, leveraged risk-on | 6 | +19% / -28% | +56% / -28% (-23%) | +44% / -42% (-37%) | -24% / -45% (-33%) | -35% / -51% | -26% / -49% (-36%) |
 | `credit-confirmed-trend` | regime switch, leveraged risk-on | 4 | +17% / -23% | +35% / -23% (-9%) | +17% / -43% (-37%) | -12% / -38% (-29%) | -24% / -44% | -6% / -37% (-25%) |
-| `family-balanced-aggressive` | regime switch, family-balanced | 11 | +27% / -18% | +29% / -20% (-9%) | +13% / -37% (-33%) | -7% / -32% (-25%) | -14% / -33% | +6% / -32% (-27%) |
-| `capped-family-balanced` | regime switch, family-balanced | 11 | +25% / -21% | +1% / -26% (-14%) | -6% / -41% (-37%) | -24% / -35% (-23%) | -29% / -44% | -11% / -40% (-28%) |
+| `family-balanced-aggressive` | regime switch, family-balanced | 11 | +27% / -18% | +29% / -20% (-9%) | +15% / -36% (-33%) | -7% / -32% (-25%) | -13% / -33% | +7% / -31% (-26%) |
+| `capped-family-balanced` | regime switch, family-balanced | 11 | +24% / -21% | +1% / -26% (-14%) | -4% / -41% (-37%) | -24% / -35% (-23%) | -27% / -43% | -11% / -39% (-28%) |
 | `core-and-satellite-60-40` | core and satellite | 11 | +27% / -19% | +35% / -23% (-13%) | +25% / -32% (-27%) | -5% / -30% (-23%) | -25% / -42% | -8% / -31% (-20%) |
 | `aggressive-with-diversified-risk-off` | regime switch, diversified risk-off | 6 | +30% / -38% | +35% / -46% (-21%) | +108% / -30% (-8%) | -0% / -45% (-35%) | -55% / -71% ! | -9% / -48% (-30%) |
+| `guarded-aggressive` | regime switch, diversified risk-off | 7 | +30% / -34% | +25% / -32% (-8%) | +51% / -33% (-1%) | +12% / -29% (-15%) | -53% / -69% ! | -26% / -41% (-6%) |
+| `guarded-core-and-satellite-60-40` | core and satellite | 11 | +24% / -20% | +29% / -16% (-4%) | +33% / -22% (-15%) | +0% / -22% (-12%) | -29% / -41% | -5% / -22% (-7%) |
 | `proof-aggressive-stock-only` | always on, zoo picks | 5 | +34% / -20% | -11% / -51% (-47%) | +22% / -34% (-32%) | -11% / -34% (-29%) | -5% / -35% | +9% / -39% (-31%) |
 | `proof-aggressive` | always on, zoo picks | 5 | +29% / -18% | -6% / -42% (-37%) | +13% / -24% (-22%) | -10% / -30% (-24%) | -17% / -29% | +3% / -32% (-22%) |
 | `proof-balanced` | always on, zoo picks | 10 | +17% / -7% | -7% / -24% (-22%) | +2% / -21% (-20%) | -2% / -14% (-12%) | -8% / -16% | +2% / -16% (-13%) |
@@ -137,9 +139,11 @@
 | `three-state-market-regime` | +19% / -28% | 2/10 ret, 0/10 DD | +32% / -26% | -13% / -74% | 0 | 3/10 |
 | `credit-confirmed-trend` | +17% / -23% | 2/10 ret, 0/10 DD | +21% / -28% | -16% / -66% | 0 | 6/10 |
 | `family-balanced-aggressive` | +27% / -18% | 1/10 ret, 1/10 DD | +26% / -21% | -9% / -71% | 0 | 7/10 |
-| `capped-family-balanced` | +25% / -21% | 1/10 ret, 0/10 DD | +26% / -21% | -9% / -71% | 0 | 4/10 |
+| `capped-family-balanced` | +24% / -21% | 1/10 ret, 0/10 DD | +26% / -21% | -9% / -71% | 0 | 4/10 |
 | `core-and-satellite-60-40` | +27% / -19% | 2/10 ret, 3/10 DD | +18% / -15% | -7% / -74% | 0 | 2/10 |
 | `aggressive-with-diversified-risk-off` | +30% / -38% | 4/10 ret, 0/10 DD | +21% / -22% | -10% / -74% | 0 | 0/10 |
+| `guarded-aggressive` | +30% / -34% | 3/10 ret, 0/10 DD | +7% / -20% | -10% / -77% | 0 | 1/10 |
+| `guarded-core-and-satellite-60-40` | +24% / -20% | 1/10 ret, 1/10 DD | +14% / -15% | -7% / -77% | 0 | 0/10 |
 | `proof-aggressive-stock-only` | +34% / -20% | 4/10 ret, 2/10 DD | +40% / -33% | -25% / -58% | 0 | 10/10 |
 | `proof-aggressive` | +29% / -18% | 2/10 ret, 4/10 DD | +25% / -29% | -14% / -58% | 0 | 10/10 |
 | `proof-balanced` | +17% / -7% | 0/10 ret, 10/10 DD | +10% / -15% | -3% / -46% | 0 | 10/10 |
@@ -167,6 +171,8 @@
 | `capped-family-balanced` | +1% / -26% | 10/10 ret, 10/10 DD | -14% / -54% | -8% / -83% | 0 | 10/10 |
 | `core-and-satellite-60-40` | +35% / -23% | 10/10 ret, 10/10 DD | +18% / -19% | -10% / -100% | 1 | 2/10 |
 | `aggressive-with-diversified-risk-off` | +35% / -46% | 10/10 ret, 10/10 DD | +10% / -37% | -10% / -100% | 1 | 3/10 |
+| `guarded-aggressive` | +25% / -32% | 10/10 ret, 10/10 DD | +15% / -21% | -10% / -73% | 0 | 0/10 |
+| `guarded-core-and-satellite-60-40` | +29% / -16% | 10/10 ret, 10/10 DD | +20% / -19% | -10% / -67% | 0 | 9/10 |
 | `proof-aggressive-stock-only` | -11% / -51% | 10/10 ret, 10/10 DD | -10% / -62% | -48% / -80% | 0 | 10/10 |
 | `proof-aggressive` | -6% / -42% | 10/10 ret, 10/10 DD | -11% / -58% | -16% / -76% | 0 | 10/10 |
 | `proof-balanced` | -7% / -24% | 10/10 ret, 10/10 DD | -3% / -26% | -6% / -86% | 1 | 9/10 |
@@ -190,10 +196,12 @@
 | `risk-balanced-momentum` | -15% / -43% | 0/10 ret, 3/10 DD | -10% / -43% | -35% / -67% | 0 | 6/10 |
 | `three-state-market-regime` | +44% / -42% | 5/10 ret, 3/10 DD | +23% / -43% | -32% / -95% | 1 | 6/10 |
 | `credit-confirmed-trend` | +17% / -43% | 3/10 ret, 4/10 DD | +5% / -41% | -32% / -67% | 0 | 3/10 |
-| `family-balanced-aggressive` | +13% / -37% | 0/10 ret, 7/10 DD | +15% / -38% | -10% / -92% | 1 | 8/10 |
-| `capped-family-balanced` | -6% / -41% | 0/10 ret, 6/10 DD | +15% / -38% | -10% / -92% | 1 | 6/10 |
+| `family-balanced-aggressive` | +15% / -36% | 0/10 ret, 9/10 DD | +15% / -38% | -10% / -92% | 1 | 8/10 |
+| `capped-family-balanced` | -4% / -41% | 0/10 ret, 6/10 DD | +15% / -38% | -10% / -92% | 1 | 6/10 |
 | `core-and-satellite-60-40` | +25% / -32% | 2/10 ret, 10/10 DD | +11% / -28% | -7% / -95% | 1 | 3/10 |
 | `aggressive-with-diversified-risk-off` | +108% / -30% | 9/10 ret, 8/10 DD | +19% / -29% | -9% / -95% | 1 | 2/10 |
+| `guarded-aggressive` | +51% / -33% | 7/10 ret, 8/10 DD | +7% / -21% | -9% / -72% | 0 | 0/10 |
+| `guarded-core-and-satellite-60-40` | +33% / -22% | 5/10 ret, 10/10 DD | +8% / -24% | -7% / -72% | 0 | 6/10 |
 | `proof-aggressive-stock-only` | +22% / -34% | 1/10 ret, 9/10 DD | +16% / -47% | -33% / -63% | 0 | 10/10 |
 | `proof-aggressive` | +13% / -24% | 0/10 ret, 10/10 DD | +5% / -37% | -10% / -63% | 0 | 9/10 |
 | `proof-balanced` | +2% / -21% | 0/10 ret, 10/10 DD | +1% / -28% | -12% / -51% | 0 | 10/10 |
@@ -221,6 +229,8 @@
 | `capped-family-balanced` | -24% / -35% | 3/10 ret, 5/10 DD | -8% / -39% | -7% / -73% | 0 | 7/10 |
 | `core-and-satellite-60-40` | -5% / -30% | 4/10 ret, 9/10 DD | -8% / -25% | -8% / -93% | 1 | 1/10 |
 | `aggressive-with-diversified-risk-off` | -0% / -45% | 5/10 ret, 2/10 DD | +2% / -32% | -9% / -93% | 1 | 3/10 |
+| `guarded-aggressive` | +12% / -29% | 7/10 ret, 6/10 DD | +0% / -24% | -9% / -73% | 0 | 3/10 |
+| `guarded-core-and-satellite-60-40` | +0% / -22% | 8/10 ret, 10/10 DD | -5% / -24% | -8% / -73% | 0 | 9/10 |
 | `proof-aggressive-stock-only` | -11% / -34% | 5/10 ret, 7/10 DD | -10% / -46% | -32% / -66% | 0 | 10/10 |
 | `proof-aggressive` | -10% / -30% | 5/10 ret, 8/10 DD | -10% / -40% | -15% / -62% | 0 | 10/10 |
 | `proof-balanced` | -2% / -14% | 8/10 ret, 10/10 DD | +1% / -17% | -4% / -64% | 0 | 10/10 |
@@ -244,10 +254,12 @@
 | `risk-balanced-momentum` | -37% / -47% | 0/10 ret, 0/10 DD | -29% / -47% | -25% / -71% | 0 | 5/10 |
 | `three-state-market-regime` | -35% / -51% | 1/10 ret, 0/10 DD | -24% / -46% | -19% / -98% | 1 | 4/10 |
 | `credit-confirmed-trend` | -24% / -44% | 0/10 ret, 0/10 DD | -34% / -54% | -25% / -72% | 0 | 9/10 |
-| `family-balanced-aggressive` | -14% / -33% | 0/10 ret, 1/10 DD | -8% / -33% | -12% / -94% | 1 | 5/10 |
-| `capped-family-balanced` | -29% / -44% | 0/10 ret, 0/10 DD | -8% / -33% | -12% / -94% | 1 | 3/10 |
+| `family-balanced-aggressive` | -13% / -33% | 0/10 ret, 1/10 DD | -8% / -33% | -12% / -94% | 1 | 5/10 |
+| `capped-family-balanced` | -27% / -43% | 0/10 ret, 0/10 DD | -8% / -33% | -12% / -94% | 1 | 3/10 |
 | `core-and-satellite-60-40` | -25% / -42% | 0/10 ret, 0/10 DD | -13% / -26% | -8% / -98% | 1 | 0/10 |
 | `aggressive-with-diversified-risk-off` | -55% / -71% ! | 0/10 ret, 0/10 DD | -17% / -35% | -17% / -98% | 1 | 0/10 |
+| `guarded-aggressive` | -53% / -69% ! | 0/10 ret, 0/10 DD | -29% / -44% | -17% / -90% | 1 | 0/10 |
+| `guarded-core-and-satellite-60-40` | -29% / -41% | 0/10 ret, 0/10 DD | -15% / -26% | -8% / -90% | 1 | 0/10 |
 | `proof-aggressive-stock-only` | -5% / -35% | 3/10 ret, 1/10 DD | -8% / -49% | -31% / -81% | 0 | 10/10 |
 | `proof-aggressive` | -17% / -29% | 3/10 ret, 2/10 DD | -18% / -47% | -15% / -81% | 0 | 10/10 |
 | `proof-balanced` | -8% / -16% | 0/10 ret, 10/10 DD | -5% / -24% | -4% / -71% | 0 | 10/10 |
@@ -271,10 +283,12 @@
 | `risk-balanced-momentum` | -22% / -38% | 0/10 ret, 2/10 DD | -30% / -45% | -24% / -79% | 0 | 10/10 |
 | `three-state-market-regime` | -26% / -49% | 0/10 ret, 1/10 DD | -19% / -53% | -24% / -97% | 1 | 6/10 |
 | `credit-confirmed-trend` | -6% / -37% | 0/10 ret, 3/10 DD | -18% / -45% | -24% / -79% | 0 | 10/10 |
-| `family-balanced-aggressive` | +6% / -32% | 4/10 ret, 5/10 DD | -1% / -41% | -11% / -79% | 0 | 8/10 |
-| `capped-family-balanced` | -11% / -40% | 0/10 ret, 4/10 DD | -1% / -41% | -11% / -79% | 0 | 7/10 |
+| `family-balanced-aggressive` | +7% / -31% | 3/10 ret, 5/10 DD | -1% / -41% | -11% / -79% | 0 | 8/10 |
+| `capped-family-balanced` | -11% / -39% | 0/10 ret, 4/10 DD | -1% / -41% | -11% / -79% | 0 | 7/10 |
 | `core-and-satellite-60-40` | -8% / -31% | 2/10 ret, 6/10 DD | -1% / -22% | -8% / -97% | 1 | 2/10 |
 | `aggressive-with-diversified-risk-off` | -9% / -48% | 1/10 ret, 1/10 DD | -8% / -37% | -11% / -97% | 1 | 0/10 |
+| `guarded-aggressive` | -26% / -41% | 1/10 ret, 1/10 DD | -6% / -22% | -11% / -81% | 0 | 1/10 |
+| `guarded-core-and-satellite-60-40` | -5% / -22% | 1/10 ret, 10/10 DD | +2% / -22% | -8% / -81% | 0 | 5/10 |
 | `proof-aggressive-stock-only` | +9% / -39% | 4/10 ret, 4/10 DD | +6% / -52% | -30% / -85% | 0 | 10/10 |
 | `proof-aggressive` | +3% / -32% | 3/10 ret, 6/10 DD | -2% / -43% | -13% / -85% | 0 | 10/10 |
 | `proof-balanced` | +2% / -16% | 1/10 ret, 10/10 DD | +2% / -26% | -4% / -56% | 0 | 10/10 |

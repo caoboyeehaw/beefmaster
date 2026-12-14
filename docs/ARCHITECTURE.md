@@ -204,6 +204,9 @@ Round 9: `aggressive_pool()` appends a `guard` = 1 twin of each of its seven cra
 (`search::GUARDED`, 35 strategies, sampled to `MAX_SETS` three at a time), the templates add "Guarded
 aggressive" and "Guarded core and satellite (60/40)", and the Blend tab has a "Crash-safe 50%" filter
 preset and a guard toggle on every ALLOCATE strategy whose catalog params include `guard`.
+The allocator templates have one source, `bm_blend::templates::allocator_specs()`: the app's
+`blend_templates` and `bm-lab stress` both build from it (the lab adds a shape label per name), and a
+`bm-app` test fails if the lab's stressed set drifts from the app's list.
 
 Forward paper tracks (`bm-app/src/blend_track.rs`, `<home>/blends/track/<blend id>.jsonl`): every saved
 blend (on by default, `set_blend_track {blend_id, on}`) gets an append-only ledger that starts when it is
@@ -220,6 +223,18 @@ next run; holidays have no line. It places no orders and never calls the broker.
 backtest history as a `BlendRun` with source `paper` (id `paper:<blend id>:<track>`, metrics after 20
 closes, append-only so it cannot be deleted). Commands: `blend_tracks`, `blend_track {blend_id}` (the
 ledger), `set_blend_track`, `run_blend_tracks` (book due closes now).
+
+Blend report (`bm-app/src/blend_report.rs`, read-only): `blend_report {id}` gathers one blend's evidence
+into a typed `BlendReport` (saved blend, else as its newest run or track stored it): the latest backtest
+vs its benchmark (market data before test data; the IS/OOS split from the newest run that has one), the
+best walk-forward whose latest pick has the blend's content hash, the latest crash test table (labelled
+synthetic), the forward track (open, else newest; return vs SPY over the same closes) and the latest run's
+per-sleeve contribution. Flags by fixed rules: model option prices, leveraged funds (`caps::underlying`
+plus a list of inverse/leveraged ETFs, or a `lever*` strategy), a crash blow-up, out-of-sample Sharpe
+0.5 below in-sample or under half of it, under `MIN_YEARS` (5) of backtest, test data only; a headline and
+one verdict sentence per section ("No forward record yet", "Crash test (synthetic): wiped out in sideways
+chop"), no model calls. `blend_report_markdown {id}` returns the same as Markdown text. The History view's
+Report button shows it (`BlendReport.tsx`) with a Markdown view to select and copy.
 
 Strategy zoo (`bm-app/src/zoo.rs`): `zoo_leaderboard {dir?, filter?}` reads `docs/lab/zoo/leaderboard.csv`
 (found like `import_lab_blends`; rows with bootstrap intervals, PSR and the deflated Sharpe ratio that

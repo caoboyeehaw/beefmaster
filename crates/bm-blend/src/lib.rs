@@ -20,6 +20,7 @@ pub mod caps;
 pub mod history;
 pub mod search;
 pub mod signals;
+pub mod templates;
 
 pub use caps::Caps;
 pub use signals::Aux;
