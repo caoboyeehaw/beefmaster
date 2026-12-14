@@ -20,13 +20,21 @@
 //! vote is low but still long. Long only, no margin, no puts; the only short option is a call
 //! covered by shares. Signals use bars up to the current close and fill at the next open, like
 //! the rest of the catalog. Backtests only.
+//!
+//! Round seventeen (S109-S110): `consensus_lev` had 5 of 50 chained 20-year paths below a 75%
+//! drawdown, and the generated rules' costs come from turnover. `consensus_lev_braked` keeps
+//! the leverage tiers but allows 2x or 3x only in a calm market near its high, and drops to at
+//! most 1x for a quarter after a 20% drawdown of its own; `consensus_slow` reads the same vote
+//! once a week with wide hysteresis bands and holds QQQ all in or all out. Every constant is
+//! set from what it is for, not from results (see each rule's notes).
 
 use super::generated::{
-    filter_vote, generated_specs, Entry, EntryVoter, Filter, Vehicle, SECTORS, V1_RULES,
+    filter_vote, generated_specs, week_of, Entry, EntryVoter, Filter, Vehicle, SECTORS, V1_RULES,
 };
 use super::riskmanaged::{ann_vol, call, MIN_CALL_SPOT};
 use super::{equity_info, make_info, p, with_aux, Def, Meta};
 use crate::engine::{BarContext, OpenCombo, Params, Sizing, Strategy};
+use crate::indicators::highest;
 use crate::types::{StrategyCategory, StrategyInfo};
 use bm_core::OptionRight::Call;
 
@@ -44,6 +52,8 @@ pub(crate) fn defs() -> Vec<Def> {
         def!(consensus_trend_info, ConsensusTrend),
         def!(consensus_lev_info, ConsensusLev),
         def!(consensus_calls_info, ConsensusCalls),
+        def!(consensus_lev_braked_info, ConsensusLevBraked),
+        def!(consensus_slow_info, ConsensusSlow),
     ]
 }
 
@@ -309,19 +319,24 @@ impl Strategy for ConsensusLev {
         let v = self.panel.vote(ctx);
         let calm = ann_vol(ctx.bars(BASE).close, VOL_N).is_some_and(|x| x < self.p.get("vol_cap"));
         let want = lev_tier(v, self.p.get("threshold"), calm, self.tier);
-        let held = |ctx: &BarContext, s: &str| ctx.shares(s) > 0.0;
-        // Trade on a tier change, or when the holding is not the tier's (a first bar).
-        let syms = [BASE, LEV2, LEV3];
-        let in_place = (1..=3).all(|k| held(ctx, syms[k - 1]) == (want as usize == k));
-        if want != self.tier || !in_place {
-            for (k, s) in syms.iter().enumerate() {
-                let w = if want as usize == k + 1 { 1.0 } else { 0.0 };
-                if w > 0.0 || held(ctx, s) {
-                    ctx.set_weight(s, w);
-                }
+        hold_tier(ctx, want, &mut self.tier);
+    }
+}
+
+/// Hold tier `want` (0 cash, 1 QQQ, 2 QLD, 3 TQQQ) at full weight: trade on a tier change, or
+/// when the holding is not the tier's (a first bar).
+fn hold_tier(ctx: &mut BarContext, want: u8, tier: &mut u8) {
+    let held = |ctx: &BarContext, s: &str| ctx.shares(s) > 0.0;
+    let syms = [BASE, LEV2, LEV3];
+    let in_place = (1..=3).all(|k| held(ctx, syms[k - 1]) == (want as usize == k));
+    if want != *tier || !in_place {
+        for (k, s) in syms.iter().enumerate() {
+            let w = if want as usize == k + 1 { 1.0 } else { 0.0 };
+            if w > 0.0 || held(ctx, s) {
+                ctx.set_weight(s, w);
             }
-            self.tier = want;
         }
+        *tier = want;
     }
 }
 
@@ -406,6 +421,184 @@ impl Strategy for ConsensusCalls {
     }
 }
 
+// ------------------------------------------------------------------ S109
+
+/// Leverage only while QQQ's 21-bar realised vol is under this. A daily-reset fund of
+/// multiple L loses about L(L - 1) / 2 x variance a year to rebalancing: 12% a year for 3x at
+/// 20% vol, 19% at 25%. 20% is under QQQ's long-run vol, so leverage waits for a calm market.
+const BRAKE_VOL_CAP: f64 = 0.20;
+/// Leverage only while QQQ is within this fraction of its 1-year high: a fall of 10% is the
+/// usual line of a correction, and the long crashes of the paths all start with one.
+const NEAR_HIGH: f64 = 0.10;
+const HIGH_N: usize = 252;
+/// Bars the brake keeps the holding at 1x or cash: one quarter, long enough for the vote and
+/// the vol test to turn on their own.
+const BRAKE_COOLDOWN: usize = 63;
+
+fn consensus_lev_braked_info() -> StrategyInfo {
+    let mut syms = panel_symbols();
+    syms.extend([LEV2, LEV3]);
+    let n = syms.len() as u32;
+    with_aux(
+        equity_info(
+            Meta {
+                id: "consensus_lev_braked",
+                name: "Consensus of the generated rules, braked leverage tiers (cash, 1x, 2x, 3x QQQ)",
+                citation: "Timmermann (2006), Forecast Combinations, Handbook of Economic Forecasting 1; Avellaneda & Zhang (2010), Path-Dependence of Leveraged ETF Returns, SIAM J. Financial Mathematics 1(1); Moreira & Muir (2017), Volatility-Managed Portfolios, J. Finance 72(4); Grossman & Zhou (1993), Optimal Investment Strategies for Controlling Drawdowns, Mathematical Finance 3(3)",
+                description: "`consensus_lev` with a hard brake. The panel vote (the share of every distinct QQQ entry x filter pair of the generated rules that is long, `panel` 0 or 1, chosen by rule; mean of the last 5 days) picks one holding at full weight: below `threshold` cash, then three equal bands up to a vote of 1: QQQ, QLD (2x), TQQQ (3x), stepping down only 0.05 under a band's floor. 2x and 3x need all three of: the vote in their band, QQQ's 21-bar realised vol under 20% (rebalancing decay of a 3x fund is about 12% a year there and grows with the square of vol), and QQQ within 10% of its 252-bar high. The brake: when the rule's own equity is `dd_brake` (20%) under its running peak, the holding drops at once to QQQ (or cash on a weak vote) and stays at most 1x for 63 bars; then the peak restarts from that day's equity. Long only, no margin.",
+            },
+            vec![
+                panel_param(),
+                p("threshold", "Cash below this vote share", 0.25, 0.05, 0.9),
+                p("dd_brake", "Brake at this drawdown of the rule's equity", 0.20, 0.05, 0.5),
+            ],
+            &syms,
+            (n, n),
+        ),
+        &["^VIX", "^VIX3M"],
+    )
+}
+
+/// The drawdown brake of `consensus_lev_braked` on the rule's own close equity.
+#[derive(Debug, Default)]
+pub(crate) struct Brake {
+    peak: f64,
+    /// Braked until this bar (exclusive).
+    until: Option<usize>,
+}
+
+impl Brake {
+    /// After this close (bar `bar`, equity `eq`): true while leverage is barred. Trips when
+    /// `eq` is `dd` or more under the running peak; stays on for `BRAKE_COOLDOWN` bars, then
+    /// the peak restarts from the equity of the bar it ends.
+    pub(crate) fn step(&mut self, eq: f64, bar: usize, dd: f64) -> bool {
+        if !eq.is_finite() || eq <= 0.0 {
+            return true;
+        }
+        if let Some(u) = self.until {
+            if bar < u {
+                return true;
+            }
+            self.until = None;
+            self.peak = eq;
+        }
+        self.peak = self.peak.max(eq);
+        if eq <= (1.0 - dd) * self.peak {
+            self.until = Some(bar + BRAKE_COOLDOWN);
+            return true;
+        }
+        false
+    }
+}
+
+struct ConsensusLevBraked {
+    p: Params,
+    panel: Panel,
+    tier: u8,
+    bar: usize,
+    brake: Brake,
+}
+impl ConsensusLevBraked {
+    fn new(p: Params) -> Self {
+        Self {
+            panel: panel_of(&p),
+            p,
+            tier: 0,
+            bar: 0,
+            brake: Brake::default(),
+        }
+    }
+}
+impl Strategy for ConsensusLevBraked {
+    fn info(&self) -> StrategyInfo {
+        consensus_lev_braked_info()
+    }
+    fn on_bar(&mut self, ctx: &mut BarContext) {
+        let v = self.panel.vote(ctx);
+        let q = ctx.bars(BASE).close;
+        let calm = ann_vol(q, VOL_N).is_some_and(|x| x < BRAKE_VOL_CAP);
+        let near_high = highest(q, HIGH_N).is_some_and(|h| q[q.len() - 1] >= (1.0 - NEAR_HIGH) * h);
+        let braked = self
+            .brake
+            .step(ctx.equity(), self.bar, self.p.get("dd_brake"));
+        self.bar += 1;
+        let want = lev_tier(
+            v,
+            self.p.get("threshold"),
+            calm && near_high && !braked,
+            self.tier,
+        );
+        hold_tier(ctx, want, &mut self.tier);
+    }
+}
+
+// ------------------------------------------------------------------ S110
+
+fn consensus_slow_info() -> StrategyInfo {
+    let syms = panel_symbols();
+    let n = syms.len() as u32;
+    with_aux(
+        equity_info(
+            Meta {
+                id: "consensus_slow",
+                name: "Consensus of the generated rules on QQQ, weekly check with hysteresis",
+                citation: "Timmermann (2006), Forecast Combinations, Handbook of Economic Forecasting 1; Hurst, Ooi & Pedersen (2017), A Century of Evidence on Trend-Following Investing, JPM 44(1); Garleanu & Pedersen (2013), Dynamic Trading with Predictable Returns and Transaction Costs, J. Finance 68(6)",
+                description: "A low-turnover reading of the `consensus_trend` vote (the share of every distinct QQQ entry x filter pair of the generated rules that is long, `panel` 0 or 1, chosen by rule; mean of the last 5 days, so about the week's average). The vote is computed every bar but acted on only on the first bar of each calendar week: from cash, QQQ is bought at full weight when the vote is above `enter`; once long it is sold only when the vote is below `exit`. Between the bands nothing trades, and there is no resizing, so a round trip needs the panel to swing from mostly long to mostly flat. Long only, no margin.",
+            },
+            vec![
+                panel_param(),
+                p("enter", "Buy QQQ above this vote share (weekly)", 0.6, 0.1, 1.0),
+                p("exit", "Sell below this vote share (weekly)", 0.4, 0.0, 0.9),
+            ],
+            &syms,
+            (n, n),
+        ),
+        &["^VIX", "^VIX3M"],
+    )
+}
+
+struct ConsensusSlow {
+    p: Params,
+    panel: Panel,
+    long: bool,
+    last_week: Option<i64>,
+}
+impl ConsensusSlow {
+    fn new(p: Params) -> Self {
+        Self {
+            panel: panel_of(&p),
+            p,
+            long: false,
+            last_week: None,
+        }
+    }
+}
+impl Strategy for ConsensusSlow {
+    fn info(&self) -> StrategyInfo {
+        consensus_slow_info()
+    }
+    fn on_bar(&mut self, ctx: &mut BarContext) {
+        // Every bar: the breakout and dip voters carry their state, the vote its 5-day mean.
+        let v = self.panel.vote(ctx);
+        let week = week_of(ctx.t);
+        let due = ctx.first || self.last_week != Some(week);
+        self.last_week = Some(week);
+        if due {
+            if self.long {
+                self.long = v >= self.p.get("exit");
+            } else {
+                self.long = v > self.p.get("enter");
+            }
+        }
+        let held = ctx.shares(BASE) > 0.0;
+        if self.long && !held {
+            ctx.set_weight(BASE, 1.0);
+        } else if !self.long && held {
+            ctx.set_weight(BASE, 0.0);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -469,5 +662,23 @@ mod tests {
             assert_eq!(lev_tier(0.1, th, false, cur), 0);
         }
         assert_eq!(lev_tier(0.9, th, false, 0), 1);
+    }
+
+    #[test]
+    fn the_brake_trips_at_the_drawdown_holds_a_quarter_and_rearms() {
+        let mut b = Brake::default();
+        assert!(!b.step(100.0, 0, 0.2));
+        assert!(!b.step(120.0, 1, 0.2));
+        assert!(!b.step(97.0, 2, 0.2), "19% under the peak");
+        assert!(b.step(96.0, 3, 0.2), "20% under the peak");
+        // On for the cooldown whatever the equity does.
+        for k in 4..3 + BRAKE_COOLDOWN {
+            assert!(b.step(130.0, k, 0.2), "bar {k}");
+        }
+        // Then the peak restarts from that bar's equity (80), not the old 120.
+        assert!(!b.step(80.0, 3 + BRAKE_COOLDOWN, 0.2));
+        assert!(!b.step(70.0, 4 + BRAKE_COOLDOWN, 0.2), "12.5% under 80");
+        assert!(b.step(63.0, 5 + BRAKE_COOLDOWN, 0.2));
+        assert!(Brake::default().step(f64::NAN, 0, 0.2));
     }
 }

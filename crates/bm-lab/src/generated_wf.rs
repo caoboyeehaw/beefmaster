@@ -19,8 +19,8 @@
 //!   from the top [`DECOR_POOL`].
 //!
 //! References over the same years, on the same paths and the same yearly rebalance and costs:
-//! buy-and-hold SPY and QQQ; the three consensus catalog rules ([`CONSENSUS`], round 16: one
-//! rule each, QQQ exposure set by the vote of a fixed panel of generated rules); the static
+//! buy-and-hold SPY and QQQ; the five consensus catalog rules ([`CONSENSUS`], rounds 16 and 17:
+//! one rule each, QQQ exposure set by the vote of a fixed panel of generated rules); the static
 //! survivor blends (the gen-top-10 members and all 50
 //! survivors of `survivors.csv`, fixed, which were chosen with hindsight on other synthetic
 //! paths); and an equal weight of every rule (the all-rules average).
@@ -74,9 +74,15 @@ pub const DECOR: usize = 8;
 pub const DECOR_POOL: usize = 40;
 /// Members of the static top survivor blend (`gen-top-10`).
 pub const STATIC_TOP: usize = 10;
-/// Catalog rules held as fixed references (round 16): each votes with a fixed panel of the
-/// generated rules (`bm_backtest` `strategies/consensus.rs`) and trades one position.
-pub const CONSENSUS: [&str; 3] = ["consensus_trend", "consensus_lev", "consensus_calls"];
+/// Catalog rules held as fixed references (rounds 16 and 17): each votes with a fixed panel of
+/// the generated rules (`bm_backtest` `strategies/consensus.rs`) and trades one position.
+pub const CONSENSUS: [&str; 5] = [
+    "consensus_trend",
+    "consensus_lev",
+    "consensus_calls",
+    "consensus_lev_braked",
+    "consensus_slow",
+];
 
 // ------------------------------------------------------------------ methods
 
@@ -973,7 +979,7 @@ pub fn markdown(st: &WfStudy, command: &str) -> String {
     let _ = writeln!(md, "- **Years**: {YEAR}-bar years from the first trading bar, the last one running to the end of the path. The first {LOOKBACK_YEARS} years are history only; years {} to the end are held ({} held years per path, {} path-years in all).", FIRST_YEAR + 1, st.years_held, st.years_held as u64 * st.seeds);
     let _ = writeln!(md, "- **Scores** at each year's start, from the trailing {LOOKBACK_YEARS} years only: `sharpe` is the Sharpe over the cash yield; `sharpe-dd` is that Sharpe minus {DD_PENALTY} x the window's max drawdown. A rule with a flat window scores 0 (cash). Ties go to the lower rule id.");
     let _ = writeln!(md, "- **Picks**: the top 1, 5, 10 and 20; `family-{FAMILY_TOP}` the best rule of each entry family (momentum, trend, breakout, mean reversion, rotation); `decor-{DECOR}` greedy from the top {DECOR_POOL}: the best rule, then repeatedly the one with the lowest mean trailing daily-return correlation to those picked (`generated_blends::decorrelated`). Picks are held at equal weight for the year.");
-    let _ = writeln!(md, "- **References**, on the same held years, paths, yearly rebalance and costs: buy-and-hold SPY and QQQ; the consensus catalog rules {} (each one rule: QQQ exposure set daily by the share of a fixed panel, every distinct entry x filter pair of the generated rules on QQQ shares, that is long; chosen by rule, not by results); `static-top-{STATIC_TOP}` (the gen-top-{STATIC_TOP} members, the first {STATIC_TOP} rows of `survivors.csv`) and `static-{}` (all survivors), fixed: chosen with hindsight on the paths of `bm-lab generate`, so not a fair walk-forward rival but the yardstick the walk-forward picks have to beat; `all-rules`, every rule that ran at equal weight.", CONSENSUS.map(|c| format!("`{c}`")).join(", "), st.survivors.len());
+    let _ = writeln!(md, "- **References**, on the same held years, paths, yearly rebalance and costs: buy-and-hold SPY and QQQ; the consensus catalog rules {} (each one rule: QQQ exposure set by the share of a fixed panel, every distinct entry x filter pair of the generated rules on QQQ shares, that is long; chosen by rule, not by results); `static-top-{STATIC_TOP}` (the gen-top-{STATIC_TOP} members, the first {STATIC_TOP} rows of `survivors.csv`) and `static-{}` (all survivors), fixed: chosen with hindsight on the paths of `bm-lab generate`, so not a fair walk-forward rival but the yardstick the walk-forward picks have to beat; `all-rules`, every rule that ran at equal weight.", CONSENSUS.map(|c| format!("`{c}`")).join(", "), st.survivors.len());
     let _ = writeln!(md, "- **Costs**: between rebalances each holding drifts with its own returns; at each rebalance the set trades back to equal weights at {} bps per unit of turnover (sum of absolute weight changes: the first buy from cash is 1, a full switch 2). Rule returns already carry the backtest engine's own costs; the {} bps charge the switching between rules.", COST * 10_000.0, COST * 10_000.0);
     let _ = writeln!(md, "- **Columns**: over the held years of each path; **CAGR** median and 10th percentile over paths; **Sharpe** over the cash yield, median; **worst DD** the deepest drawdown of any path; a **blow-up** a path with a drawdown of 75% or more; **turnover** per held year (median over paths, the first buy included); **skill** the share of held path-years whose net return beat the all-rules average's that year (50% is a coin flip); **excess** the mean over held path-years of the year's net return minus the all-rules average's, in percentage points; **survivor share** the share of held rule-years that went to one of the {} survivors.\n", st.survivors.len());
 
@@ -1232,8 +1238,8 @@ pub fn main(
 mod tests {
     use super::*;
 
-    /// A deterministic pseudo-random path: `n` rules plus five reference assets (SPY, QQQ and
-    /// the three consensus rules), `years` years.
+    /// A deterministic pseudo-random path: `n` rules plus seven reference assets (SPY, QQQ and
+    /// the five consensus rules), `years` years.
     fn fake(n: usize, years: usize, seed: u64) -> PathRets {
         let days = years * YEAR + 30;
         let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
@@ -1250,7 +1256,7 @@ mod tests {
             "mean reversion",
             "rotation",
         ];
-        let r: Vec<Vec<f64>> = (0..n + 5)
+        let r: Vec<Vec<f64>> = (0..n + 7)
             .map(|i| {
                 // Each rule has its own drift that changes every year, so picks move.
                 let drifts: Vec<f64> = (0..=years).map(|_| next() * 0.002).collect();
@@ -1265,7 +1271,7 @@ mod tests {
             rf: vec![0.02; days],
             t: (0..=days as i64).map(|d| d * 86_400 * 365 / 252).collect(),
             n_rules: n,
-            ok: vec![true; n + 5],
+            ok: vec![true; n + 7],
             family: (0..n).map(|i| fams[i % 5]).collect(),
         }
     }
@@ -1276,7 +1282,7 @@ mod tests {
             n + 1,
             &[0, 1, 2],
             &[0, 1, 2, 3, 4, 5],
-            &[n + 2, n + 3, n + 4],
+            &[n + 2, n + 3, n + 4, n + 5, n + 6],
         )
     }
 
@@ -1303,10 +1309,12 @@ mod tests {
             "consensus_trend",
             "consensus_lev",
             "consensus_calls",
+            "consensus_lev_braked",
+            "consensus_slow",
         ] {
             assert!(ids.iter().any(|x| x == id), "{id}");
         }
-        assert_eq!(ids.len(), 20);
+        assert_eq!(ids.len(), 22);
         // Without consensus columns the pre-registered 17 are unchanged.
         assert_eq!(methods(30, 31, &[0], &[0, 1], &[]).len(), 17);
     }
