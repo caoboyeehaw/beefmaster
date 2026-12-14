@@ -420,6 +420,18 @@ impl<'a> BarContext<'a> {
     pub fn round_strike(&self, k: f64) -> f64 {
         round_strike(k)
     }
+    /// Model mid price per share of an option `dte` calendar days out at this close (the
+    /// fill comes at the next open, so this is an estimate, used for sizing).
+    pub fn option_mid(&self, sym: &str, right: OptionRight, strike: f64, dte: u32) -> f64 {
+        mid_price(
+            right,
+            self.bars(sym).last(),
+            strike,
+            f64::from(dte) / 365.0,
+            self.m.atm_vol(sym, self.i),
+            self.m.rate(self.i),
+        )
+    }
     /// Open option combos valued at this close.
     pub fn combos(&self) -> Vec<ComboView> {
         let ts = self.t + OPEN_TO_CLOSE;

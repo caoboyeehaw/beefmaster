@@ -53,7 +53,8 @@ top: number,
 allow_puts: boolean, 
 /**
  * Weightings tried for the risk-on strategies (empty = equal). `fixed` is `equal` here;
- * the others only change blends of two or more strategies.
+ * the others only change blends of two or more strategies (`family` only blends with two
+ * or more families and two strategies sharing one, where it differs from `equal`).
  */
 weightings: Array<WeightMode>, 
 /**

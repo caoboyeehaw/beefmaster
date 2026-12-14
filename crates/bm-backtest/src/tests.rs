@@ -1616,9 +1616,26 @@ const AGGRESSIVE_NEW: [&str; 10] = [
     "trend_call_overlay",
 ];
 
-/// What a strategy did that it must not do.
+/// What a strategy did that it must not do, plus every stock weight it asked for
+/// (`(bar, symbol, weight)`) so tests can check position caps.
 #[derive(Default)]
-struct Breaches(Vec<String>);
+struct Breaches(Vec<String>, Vec<(usize, String, f64)>);
+
+/// Short calls inside one combo are covered by its long calls: at least as many long calls,
+/// none struck above the lowest short strike, none expiring before the shorts (a bull call
+/// spread or a call diagonal, never a naked call).
+fn calls_cover_shorts(legs: &[crate::engine::LegSpec]) -> bool {
+    type Legs<'a> = Vec<&'a crate::engine::LegSpec>;
+    let (long, short): (Legs, Legs) = legs.iter().partition(|l| l.qty > 0.0);
+    let q = |v: &[&crate::engine::LegSpec]| v.iter().map(|l| l.qty.abs()).sum::<f64>();
+    let lo_short = short.iter().map(|l| l.strike).fold(f64::INFINITY, f64::min);
+    let short_days = short.iter().map(|l| l.extra_days).max().unwrap_or(0);
+    !long.is_empty()
+        && q(&long) >= q(&short) - 1e-9
+        && long
+            .iter()
+            .all(|l| l.strike <= lo_short && l.extra_days >= short_days)
+}
 
 /// Runs a catalog strategy and checks, every bar: no negative cash (no margin), no short
 /// stock, no put legs, every short call opened against shares, and a short call left
@@ -1663,15 +1680,18 @@ impl Strategy for Watch {
                     if c.legs.iter().any(|l| l.right != bm_core::OptionRight::Call) {
                         bad.push(format!("bar {}: put leg in {}", ctx.i, c.tag));
                     }
-                    if c.legs.iter().any(|l| l.qty < 0.0) {
+                    if c.legs.iter().any(|l| l.qty < 0.0) && !calls_cover_shorts(&c.legs) {
                         self.short_tags.insert(c.tag.clone());
                         if c.sizing != Sizing::CoveredShares {
                             bad.push(format!("bar {}: short call not covered", ctx.i));
                         }
                     }
                 }
-                Order::Weight(_, w) if !(0.0..=1.0).contains(w) => {
-                    bad.push(format!("bar {}: weight {w}", ctx.i));
+                Order::Weight(s, w) => {
+                    if !(0.0..=1.0).contains(w) {
+                        bad.push(format!("bar {}: weight {w}", ctx.i));
+                    }
+                    self.out.borrow_mut().1.push((ctx.i, s.clone(), *w));
                 }
                 _ => {}
             }
@@ -1694,6 +1714,14 @@ impl Strategy for Watch {
 
 /// Run `r` under `Watch`; panics on any breach.
 fn watched(r: &BacktestRequest, data: &HashMap<String, Vec<Bar>>) -> BacktestResult {
+    watched_weights(r, data).0
+}
+
+/// `watched`, also returning every stock weight the strategy queued.
+fn watched_weights(
+    r: &BacktestRequest,
+    data: &HashMap<String, Vec<Bar>>,
+) -> (BacktestResult, Vec<(usize, String, f64)>) {
     let (info, inner) = strategy(&r.strategy, &r.params).unwrap();
     let out = std::rc::Rc::new(std::cell::RefCell::new(Breaches::default()));
     let mut w = Watch {
@@ -1719,7 +1747,7 @@ fn watched(r: &BacktestRequest, data: &HashMap<String, Vec<Bar>>) -> BacktestRes
         "{}: equity not positive",
         r.strategy
     );
-    res
+    (res, b.1.clone())
 }
 
 fn bars_of(px: &[f64]) -> Vec<Bar> {
@@ -2091,4 +2119,389 @@ fn trend_call_overlay_buys_calls_only_in_a_strong_trend() {
     let down = trend_px(n, 50.0, -0.004);
     let res = watched(&r, &one_symbol("RUN", bars_of(&down)));
     assert!(res.trades.iter().all(|t| t.label == "long"));
+}
+
+// ------------------------------------------------------------ round five (S79-S88)
+
+const ROUND5: [&str; 10] = [
+    "lev_tsmom_vol",
+    "drawdown_floor_trend",
+    "atr_trail_reentry",
+    "multi_tsmom_vol",
+    "vol_scaled_momentum",
+    "chandelier_breakout",
+    "itm_call_replacement",
+    "adaptive_overwrite",
+    "call_spread_overlay",
+    "vol_regime_leverage",
+];
+
+/// Closes of a random walk: `drift` and `vol` per bar.
+fn walk(seed: u64, n: usize, start: f64, drift: f64, vol: f64) -> Vec<f64> {
+    let mut rng = Lcg(seed);
+    let mut x = start;
+    (0..n)
+        .map(|_| {
+            x *= 1.0 + drift + vol * rng.gauss();
+            x
+        })
+        .collect()
+}
+
+/// Largest weight queued for each symbol.
+fn max_weight(ws: &[(usize, String, f64)]) -> HashMap<String, f64> {
+    let mut m: HashMap<String, f64> = HashMap::new();
+    for (_, s, w) in ws {
+        let e = m.entry(s.clone()).or_insert(0.0);
+        *e = e.max(*w);
+    }
+    m
+}
+
+#[test]
+fn round5_additions_are_cited_bounded_and_call_only() {
+    let cat = catalog();
+    for id in ROUND5 {
+        let i = cat
+            .iter()
+            .find(|i| i.id == id)
+            .unwrap_or_else(|| panic!("{id} missing"));
+        assert!(
+            i.citation.contains("19") || i.citation.contains("20"),
+            "{id}"
+        );
+        assert!(i.description.len() > 150, "{id}: describe it");
+        assert!(strategy(id, &HashMap::new()).is_ok(), "{id}");
+        for spec in &i.params {
+            for bad in [spec.min - 1.0, spec.max + 1.0, f64::NAN] {
+                let o = HashMap::from([(spec.key.clone(), bad)]);
+                assert!(strategy(id, &o).is_err(), "{id}.{} = {bad}", spec.key);
+            }
+        }
+        let ax = crate::grid::axes(
+            id,
+            crate::grid::GridCtx {
+                median_price: 100.0,
+                n_symbols: i.required_symbols.len(),
+            },
+        );
+        assert!(!ax.is_empty(), "{id}: no grid");
+        let n = crate::grid::configs(id, &ax).len();
+        assert!((10..=120).contains(&n), "{id}: {n} grid configs");
+        if i.category == StrategyCategory::Options {
+            assert!(i.description.contains("Synthetic"), "{id} must say so");
+        }
+    }
+    let opts: Vec<&str> = ROUND5
+        .iter()
+        .copied()
+        .filter(|id| {
+            cat.iter()
+                .any(|i| i.id == *id && i.category == StrategyCategory::Options)
+        })
+        .collect();
+    assert_eq!(
+        opts,
+        [
+            "itm_call_replacement",
+            "adaptive_overwrite",
+            "call_spread_overlay"
+        ]
+    );
+}
+
+#[test]
+fn round5_additions_trade_on_the_synthetic_market_within_the_rules() {
+    // `watched` fails on margin, short stock, any put leg, a naked short call or a weight
+    // outside [0, 1].
+    let data = market(1500);
+    for id in ROUND5 {
+        let (res, ws) = watched_weights(&req(id), &data);
+        assert!(res.metrics.trades > 0, "{id} never traded");
+        assert!(!ws.is_empty() || res.synthetic_option_prices, "{id}");
+        if res.synthetic_option_prices {
+            assert!(
+                res.trades.iter().any(|t| t.label != "long"),
+                "{id}: no option trades"
+            );
+            // Long premium is capped at the debit, plus the exit half-spreads and commissions
+            // of an early close (two legs for the spread).
+            let worst = res
+                .trades
+                .iter()
+                .filter(|t| t.label == "itmc" || t.label == "csov")
+                .map(|t| t.ret)
+                .fold(0.0, f64::min);
+            assert!(worst > -1.25, "{id}: lost {worst:.3}x the debit");
+        }
+    }
+}
+
+#[test]
+fn round5_additions_do_not_look_ahead() {
+    // Trending data (so every rule is active), then the future is rewritten: a crash and a
+    // spike in every series. Equity before the cut must not move.
+    let data = market(1300);
+    let cut = 1000;
+    let mut poisoned = data.clone();
+    for (sym, bars) in poisoned.iter_mut() {
+        if sym.starts_with('^') {
+            continue;
+        }
+        for (k, b) in bars[cut..].iter_mut().enumerate() {
+            let f = if k % 7 < 3 { 0.4 } else { 2.5 };
+            b.open *= f;
+            b.high *= f * 1.1;
+            b.low *= f * 0.9;
+            b.close *= f;
+            b.adj_close *= f;
+        }
+    }
+    for id in ROUND5 {
+        let a = run(&req(id), &data).unwrap();
+        let b = run(&req(id), &poisoned).unwrap();
+        for k in 0..cut {
+            assert_eq!(a.equity[k], b.equity[k], "{id}: bar {k}");
+        }
+        // And cutting the data short changes nothing before the cut either.
+        let short = truncate(&data, cut);
+        let c = run(&req(id), &short).unwrap();
+        assert_eq!(&a.equity[..cut - 1], &c.equity[..cut - 1], "{id}");
+    }
+}
+
+#[test]
+fn lev_tsmom_vol_scales_the_etf_by_its_volatility() {
+    let n = 500;
+    let idx = walk(3, n, 100.0, 0.0015, 0.005);
+    let calm = walk(4, n, 50.0, 0.0045, 0.015);
+    let wild = walk(4, n, 50.0, 0.0045, 0.06);
+    let p = [("target_vol", 0.3), ("band", 0.02)];
+    let mut data = one_symbol("IDX", bars_of(&idx));
+    let mut cap = |lev: &[f64]| {
+        data.insert("LEV".into(), bars_of(lev));
+        let (res, ws) = watched_weights(&with_syms("lev_tsmom_vol", &["IDX", "LEV"], &p), &data);
+        assert!(res.metrics.trades > 0);
+        assert!(ws.iter().all(|(_, s, _)| s == "LEV"));
+        max_weight(&ws)["LEV"]
+    };
+    let (w_calm, w_wild) = (cap(&calm), cap(&wild));
+    assert!(
+        w_calm <= 1.0 && w_wild < 0.5 * w_calm,
+        "{w_calm} vs {w_wild}"
+    );
+    // Index falling on every lookback: never in.
+    let mut data = one_symbol("IDX", bars_of(&trend_px(n, 100.0, -0.0015)));
+    data.insert("LEV".into(), bars_of(&calm));
+    let res = watched(&with_syms("lev_tsmom_vol", &["IDX", "LEV"], &p), &data);
+    assert_eq!(res.metrics.trades, 0);
+}
+
+#[test]
+fn drawdown_floor_limits_the_loss_in_a_long_slide() {
+    // 300 bars up, then 250 bars down 0.8% a day (about -87%).
+    let mut px = walk(5, 300, 100.0, 0.001, 0.008);
+    let top = px[px.len() - 1];
+    px.extend((1..=250).map(|k| top * 0.992f64.powi(k)));
+    let data = one_symbol("XYZ", bars_of(&px));
+    let r = with_syms(
+        "drawdown_floor_trend",
+        &["XYZ"],
+        &[("trend", 0.0), ("floor", 0.8), ("peak_window", 1000.0)],
+    );
+    let (res, ws) = watched_weights(&r, &data);
+    assert!(res.metrics.trades > 0);
+    assert!(ws.iter().all(|(_, _, w)| *w <= 1.0));
+    assert!(
+        res.metrics.max_drawdown < 0.25,
+        "drawdown {}",
+        res.metrics.max_drawdown
+    );
+    let hold = run(&with_syms("buy_hold", &["XYZ"], &[]), &data).unwrap();
+    assert!(hold.metrics.max_drawdown > 0.8);
+}
+
+#[test]
+fn atr_trail_stops_out_and_re_enters() {
+    // Rise, a sharp 15% break, then a new rise: stopped out once, then back in.
+    let mut px = trend_px(250, 50.0, 0.003);
+    let top = px[px.len() - 1];
+    px.extend((1..=10).map(|k| top * (1.0 - 0.015 * k as f64)));
+    let low = px[px.len() - 1];
+    px.extend(trend_px(200, low, 0.004).into_iter().skip(1));
+    let data = one_symbol("XYZ", bars_of(&px));
+    let r = with_syms("atr_trail_reentry", &["XYZ"], &[("trend", 50.0)]);
+    let res = watched(&r, &data);
+    assert!(res.trades.len() >= 2, "{} trades", res.trades.len());
+    assert!(!res.trades[0].open, "the break must trip the stop");
+    let exit = res.trades[0].exit_t;
+    assert!(res.trades.iter().any(|t| t.entry_t > exit), "no re-entry");
+    // A falling market never qualifies.
+    let down: Vec<f64> = trend_px(400, 50.0, -0.002);
+    let res = watched(&r, &one_symbol("XYZ", bars_of(&down)));
+    assert_eq!(res.metrics.trades, 0);
+}
+
+#[test]
+fn multi_tsmom_weights_trends_by_inverse_vol_and_skips_downtrends() {
+    let n = 600;
+    let mut data = one_symbol("CALM", bars_of(&walk(6, n, 50.0, 0.001, 0.004)));
+    data.insert("WILD".into(), bars_of(&walk(7, n, 50.0, 0.003, 0.02)));
+    data.insert("FALL".into(), bars_of(&trend_px(n, 50.0, -0.002)));
+    let r = with_syms("multi_tsmom_vol", &["CALM", "WILD", "FALL"], &[]);
+    let (res, ws) = watched_weights(&r, &data);
+    assert!(res.metrics.trades > 0);
+    let mx = max_weight(&ws);
+    assert!(mx.get("FALL").copied().unwrap_or(0.0) == 0.0, "{mx:?}");
+    assert!(mx["CALM"] > mx["WILD"], "{mx:?}");
+    // Never levered: the weights queued on one bar add up to at most 1.
+    let mut per_bar: HashMap<usize, f64> = HashMap::new();
+    for (i, _, w) in &ws {
+        *per_bar.entry(*i).or_insert(0.0) += w;
+    }
+    assert!(per_bar.values().all(|t| *t <= 1.0 + 1e-9));
+}
+
+#[test]
+fn vol_scaled_momentum_holds_winners_and_brakes_on_volatility() {
+    let n = 600;
+    let mut data = one_symbol("AAA", bars_of(&trend_px(n, 50.0, 0.002)));
+    data.insert("BBB".into(), bars_of(&trend_px(n, 50.0, 0.0005)));
+    data.insert("CCC".into(), bars_of(&trend_px(n, 50.0, -0.001)));
+    let syms = ["AAA", "BBB", "CCC"];
+    let r = with_syms("vol_scaled_momentum", &syms, &[("top_n", 1.0)]);
+    let (res, ws) = watched_weights(&r, &data);
+    assert!(res.metrics.trades > 0);
+    assert!(res.trades.iter().all(|t| t.symbol == "AAA"));
+    assert!(ws.iter().all(|(_, _, w)| *w <= 1.0));
+    // Two slots: each name at most half the book.
+    let r2 = with_syms("vol_scaled_momentum", &syms, &[("top_n", 2.0)]);
+    let (_, ws) = watched_weights(&r2, &data);
+    assert!(ws.iter().all(|(_, _, w)| *w <= 0.5 + 1e-9));
+    // A brake below the basket's own vol: never invested.
+    let r = with_syms(
+        "vol_scaled_momentum",
+        &syms,
+        &[("top_n", 1.0), ("crash_vol", 0.02)],
+    );
+    assert_eq!(watched(&r, &data).metrics.trades, 0);
+}
+
+#[test]
+fn chandelier_breakout_sizes_by_atr_and_trails_the_high() {
+    let mut px = trend_px(300, 50.0, 0.003);
+    let top = px[px.len() - 1];
+    px.extend((1..=60).map(|k| top * 0.85 * 0.999f64.powi(k)));
+    let mut data = one_symbol("RUN", bars_of(&px));
+    data.insert("SAG".into(), bars_of(&trend_px(px.len(), 50.0, -0.002)));
+    let r = with_syms(
+        "chandelier_breakout",
+        &["RUN", "SAG"],
+        &[("risk_pct", 0.05)],
+    );
+    let (res, ws) = watched_weights(&r, &data);
+    assert!(!res.trades.is_empty() && res.trades.iter().all(|t| t.symbol == "RUN"));
+    assert!(
+        res.trades.iter().any(|t| !t.open),
+        "the drop must hit the stop"
+    );
+    // Capped at one slot of two.
+    assert!(ws.iter().all(|(_, _, w)| *w <= 0.5 + 1e-9));
+    // A small risk budget buys a small position.
+    let r = with_syms(
+        "chandelier_breakout",
+        &["RUN", "SAG"],
+        &[("risk_pct", 0.0025)],
+    );
+    let (_, ws) = watched_weights(&r, &data);
+    let big = ws.iter().map(|x| x.2).fold(0.0, f64::max);
+    assert!(big > 0.0 && big < 0.5, "{big}");
+}
+
+#[test]
+fn itm_call_replacement_tracks_the_shares_with_calls_only() {
+    let px = walk(10, 900, 100.0, 0.0006, 0.01);
+    let data = one_symbol("XYZ", bars_of(&px));
+    let r = with_syms("itm_call_replacement", &["XYZ"], &[]);
+    let res = watched(&r, &data);
+    assert!(res.trades.len() >= 3, "it rolls");
+    assert!(res.trades.iter().all(|t| t.label == "itmc"));
+    // About 1x exposure: the equity moves close to one for one with the shares.
+    assert_eq!(res.equity.len(), px.len());
+    let rets = |v: &[f64]| -> Vec<f64> { v.windows(2).map(|w| w[1] / w[0] - 1.0).collect() };
+    let (ra, rb) = (rets(&res.equity), rets(&px));
+    let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;
+    let (ma, mb) = (mean(&ra), mean(&rb));
+    let cov: f64 = ra.iter().zip(&rb).map(|(a, b)| (a - ma) * (b - mb)).sum();
+    let var: f64 = rb.iter().map(|b| (b - mb).powi(2)).sum();
+    let beta = cov / var;
+    assert!((0.5..1.3).contains(&beta), "beta {beta}");
+    // Trend-gated: nothing below the SMA.
+    let r = with_syms("itm_call_replacement", &["XYZ"], &[("trend", 200.0)]);
+    let down = one_symbol("XYZ", bars_of(&trend_px(600, 100.0, -0.002)));
+    assert_eq!(watched(&r, &down).metrics.trades, 0);
+}
+
+#[test]
+fn adaptive_overwrite_skips_strong_trends_and_writes_in_weak_ones() {
+    // A clean run: the trend score is always 3, so no call is written.
+    let up: Vec<f64> = (0..500).map(|k| 50.0 * 1.003f64.powi(k)).collect();
+    let r = with_syms("adaptive_overwrite", &["RUN"], &[]);
+    let res = watched(&r, &one_symbol("RUN", bars_of(&up)));
+    assert!(res.metrics.trades > 0);
+    assert!(res.trades.iter().all(|t| t.label == "long"));
+    // Sideways chop: calls are written, always covered.
+    let chop = walk(11, 600, 50.0, 0.0, 0.01);
+    let res = watched(&r, &one_symbol("RUN", bars_of(&chop)));
+    assert!(res.trades.iter().any(|t| t.label == "aow"));
+    // Rally then crash: deep in-the-money calls stay covered.
+    let px: Vec<f64> = (0..700)
+        .map(|k| {
+            if k < 350 {
+                100.0 * 1.0032f64.powi(k)
+            } else {
+                100.0 * 1.0032f64.powi(350) * 0.995f64.powi(k - 350)
+            }
+        })
+        .collect();
+    let r = with_syms(
+        "adaptive_overwrite",
+        &["RUN"],
+        &[("max_score", 2.0), ("delta", 0.6), ("buyback", 0.0)],
+    );
+    watched(&r, &one_symbol("RUN", bars_of(&px)));
+}
+
+#[test]
+fn call_spread_overlay_buys_covered_spreads_only_in_uptrends() {
+    let up = trend_px(500, 50.0, 0.003);
+    let r = with_syms("call_spread_overlay", &["RUN"], &[]);
+    let res = watched(&r, &one_symbol("RUN", bars_of(&up)));
+    let spreads: Vec<&TradeRecord> = res.trades.iter().filter(|t| t.label == "csov").collect();
+    assert!(!spreads.is_empty());
+    assert!(spreads.iter().all(|t| t.ret >= -1.0 - 1e-9));
+    let down = trend_px(500, 50.0, -0.003);
+    let res = watched(&r, &one_symbol("RUN", bars_of(&down)));
+    assert!(res.trades.iter().all(|t| t.label == "long"));
+}
+
+#[test]
+fn vol_regime_leverage_levers_only_when_calm() {
+    let n = 500;
+    let run_with = |vol: f64| {
+        let idx = walk(12, n, 100.0, 0.001, vol);
+        let mut data = one_symbol("IDX", bars_of(&idx));
+        data.insert("LEV".into(), bars_of(&walk(12, n, 100.0, 0.003, 3.0 * vol)));
+        let r = with_syms("vol_regime_leverage", &["IDX", "LEV"], &[("trend", 100.0)]);
+        watched(&r, &data)
+    };
+    // ~5% annual vol: the leveraged ETF.
+    let calm = run_with(0.003);
+    assert!(calm.metrics.trades > 0 && calm.trades.iter().all(|t| t.symbol == "LEV"));
+    // ~17%: the index itself.
+    let mid = run_with(0.011);
+    assert!(mid.metrics.trades > 0 && mid.trades.iter().any(|t| t.symbol == "IDX"));
+    // ~50%: cash.
+    let wild = run_with(0.032);
+    assert_eq!(wild.metrics.trades, 0);
 }

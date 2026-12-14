@@ -1,6 +1,7 @@
 // Options of one ALLOCATE node (allocating blends). How the node's total (the sum of its
 // shares; the rest is cash) is split among its strategies: the fixed shares, equal, inverse
-// volatility or a momentum tilt, read from each strategy's own trailing equity; how often that
+// volatility, a momentum tilt, read from each strategy's own trailing equity, or equal per
+// strategy family (bm-blend `family`), optionally tilted inside each family; how often that
 // split is recomputed and traded back to target; and a drawdown guard that holds cash or another
 // ALLOCATE once the blend falls too far below its peak. The backtest, the live check and the
 // pool's rebalance all apply them the same way (bm-blend `alloc::simulate`).
@@ -19,6 +20,7 @@ const MODES: [WeightMode, string, string][] = [
   ["equal", "Equal", "The node's total split evenly across its strategies"],
   ["inverse_vol", "Inverse volatility", "More to the calmer strategies: shares in proportion to 1 / volatility of each strategy's own equity over the lookback"],
   ["momentum", "Momentum tilt", "Each share times (1 + tilt x the strategy's return over the lookback), floored at 0; all cash if every strategy is floored"],
+  ["family", "Equal per family", "Each strategy family (trend, momentum, mean reversion, seasonal, risk-managed, calls) gets the same money, split evenly inside it (tilt 0) or tilted to the trailing return (tilt above 0)"],
 ];
 const CADENCES: [Cadence, string][] = [
   ["never", "only when the tree switches"],
@@ -51,14 +53,16 @@ export function AllocateOptions(p: { node: AllocNode; nodes: Node[]; tid: string
     n.weighting = next.mode === "fixed" && next.rebalance === "never" ? null : next;
   });
   const setG = (patch: Partial<Guard>) => p.edit((n) => { n.guard = { ...GUARD, ...(n.guard ?? {}), ...patch }; });
-  const reads = () => w().mode === "inverse_vol" || w().mode === "momentum";
+  const reads = () => w().mode === "inverse_vol" || w().mode === "momentum" || (w().mode === "family" && w().tilt > 0);
+  /** Family starts plain equal inside each family; momentum needs a tilt to do anything. */
+  const setMode = (mode: WeightMode) => setW(mode === "family" ? { mode, tilt: 0 } : mode === "momentum" && w().tilt === 0 ? { mode, tilt: 2 } : { mode });
 
   return (
     <div class="al-opts" data-testid={`${p.tid}-opts`}>
       <div class="bl-row">
         <span class="al-tag">SPLIT</span>
         <label data-tip={MODES.find((m) => m[0] === w().mode)?.[2] ?? ""}>
-          <select value={w().mode} data-testid={`${p.tid}-mode`} onChange={(e) => setW({ mode: e.currentTarget.value as WeightMode })}>
+          <select value={w().mode} data-testid={`${p.tid}-mode`} onChange={(e) => setMode(e.currentTarget.value as WeightMode)}>
             <For each={MODES}>{([m, label]) => <option value={m} selected={m === w().mode}>{label}</option>}</For>
           </select>
         </label>
@@ -70,8 +74,8 @@ export function AllocateOptions(p: { node: AllocNode; nodes: Node[]; tid: string
             days
           </label>
         </Show>
-        <Show when={w().mode === "momentum"}>
-          <label data-tip="How hard to lean on the trailing return: 0 keeps the fixed shares, 2 doubles a 10% return's pull">
+        <Show when={w().mode === "momentum" || w().mode === "family"}>
+          <label data-tip={w().mode === "family" ? "Inside each family, how hard to lean on the trailing return: 0 splits the family's money evenly" : "How hard to lean on the trailing return: 0 keeps the fixed shares, 2 doubles a 10% return's pull"}>
             tilt
             <input type="number" class="bl-num" min={0} max={10} step={0.5} value={w().tilt} data-testid={`${p.tid}-tilt`}
               onChange={(e) => { const v = Number(e.currentTarget.value); if (Number.isFinite(v) && v >= 0 && v <= 10) setW({ tilt: v }); }} />

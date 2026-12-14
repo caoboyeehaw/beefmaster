@@ -1,0 +1,125 @@
+config,role,cut,removed,hold_cagr,hold_sharpe,hold_max_dd,beat_spy_cagr,beat_spy_sharpe
+zoo:top_cagr:top5:lb3,2020 return choice (best 2008-2020 CAGR),as run,,0.2647,0.740,0.2596,true,false
+zoo:top_cagr:top5:lb3,2020 return choice (best 2008-2020 CAGR),without top 1 (MU),MU,0.1801,0.740,0.2596,true,false
+zoo:top_cagr:top5:lb3,2020 return choice (best 2008-2020 CAGR),without top 2 (MU; NVDA),MU+NVDA,0.1243,0.223,0.3372,false,false
+zoo:top_cagr:top5:lb3,2020 return choice (best 2008-2020 CAGR),without top 3 (MU; NVDA; MSFT),MU+NVDA+MSFT,0.0317,0.097,0.2473,false,false
+zoo:top_cagr:top5:lb3,2020 return choice (best 2008-2020 CAGR),without semiconductors,NVDA+AMD+MU+INTC+AVGO+QCOM+TXN,0.1603,0.571,0.1673,true,false
+zoo:top_cagr:top5:lb3,2020 return choice (best 2008-2020 CAGR),without AMD,AMD,0.2630,0.733,0.2676,true,false
+zoo:top_cagr:top5:lb3,2020 return choice (best 2008-2020 CAGR),without AMZN,AMZN,0.2624,0.731,0.2596,true,false
+zoo:top_cagr:top5:lb3,2020 return choice (best 2008-2020 CAGR),without BIIB,BIIB,0.2670,0.710,0.3314,true,false
+zoo:top_cagr:top5:lb3,2020 return choice (best 2008-2020 CAGR),without MSFT,MSFT,0.2484,0.681,0.2532,true,false
+zoo:top_cagr:top5:lb3,2020 return choice (best 2008-2020 CAGR),without MU,MU,0.1801,0.740,0.2596,true,false
+zoo:top_cagr:top5:lb3,2020 return choice (best 2008-2020 CAGR),without NVDA,NVDA,0.1041,0.223,0.3372,false,false
+zoo:top_cagr:top5:lb3,2020 return choice (best 2008-2020 CAGR),without REGN,REGN,0.2659,0.742,0.2596,true,false
+zoo:top_cagr:top5:lb3,2020 return choice (best 2008-2020 CAGR),without VRTX,VRTX,0.2974,0.783,0.2593,true,false
+zoo:top_cagr,published trailing-CAGR method,as run,,0.3398,0.839,0.2015,true,true
+zoo:top_cagr,published trailing-CAGR method,without top 1 (VRTX),VRTX,0.2154,0.636,0.2015,true,false
+zoo:top_cagr,published trailing-CAGR method,without top 2 (VRTX; MSFT),VRTX+MSFT,0.1909,0.787,0.2097,true,false
+zoo:top_cagr,published trailing-CAGR method,without top 3 (VRTX; MSFT; MU),VRTX+MSFT+MU,0.1306,0.683,0.2185,false,false
+zoo:top_cagr,published trailing-CAGR method,without semiconductors,NVDA+AMD+MU+INTC+AVGO+QCOM+TXN,0.2473,0.670,0.1496,true,false
+zoo:top_cagr,published trailing-CAGR method,without AAPL,AAPL,0.3127,0.761,0.2492,true,false
+zoo:top_cagr,published trailing-CAGR method,without AMD,AMD,0.3188,0.793,0.2187,true,false
+zoo:top_cagr,published trailing-CAGR method,without BIIB,BIIB,0.3276,0.793,0.2355,true,false
+zoo:top_cagr,published trailing-CAGR method,without DIA,DIA,0.3348,0.828,0.2015,true,true
+zoo:top_cagr,published trailing-CAGR method,without INTC,INTC,0.3485,0.861,0.2015,true,true
+zoo:top_cagr,published trailing-CAGR method,without MSFT,MSFT,0.2712,0.774,0.2097,true,false
+zoo:top_cagr,published trailing-CAGR method,without MU,MU,0.3033,0.839,0.2015,true,true
+zoo:top_cagr,published trailing-CAGR method,without NVDA,NVDA,0.2632,0.583,0.2144,true,false
+zoo:top_cagr,published trailing-CAGR method,without QQQ,QQQ,0.3138,0.770,0.1998,true,false
+zoo:top_cagr,published trailing-CAGR method,without REGN,REGN,0.3451,0.828,0.2015,true,true
+zoo:top_cagr,published trailing-CAGR method,without VRTX,VRTX,0.2154,0.636,0.2015,true,false
+zoo:concentrated,published trailing-CAGR method,as run,,0.2769,0.566,0.3088,true,false
+zoo:concentrated,published trailing-CAGR method,without top 1 (MSTR),MSTR,0.1549,0.468,0.3088,true,false
+zoo:concentrated,published trailing-CAGR method,without top 2 (MSTR; MU),MSTR+MU,0.0840,0.468,0.3088,false,false
+zoo:concentrated,published trailing-CAGR method,without top 3 (MSTR; MU; NVDA),MSTR+MU+NVDA,0.0297,0.237,0.3569,false,false
+zoo:concentrated,published trailing-CAGR method,without semiconductors,NVDA+AMD+MU+INTC+AVGO+QCOM+TXN,0.5192,0.500,0.2552,true,false
+zoo:concentrated,published trailing-CAGR method,without AMD,AMD,0.2915,0.600,0.3088,true,false
+zoo:concentrated,published trailing-CAGR method,without MSFT,MSFT,0.2801,0.589,0.3009,true,false
+zoo:concentrated,published trailing-CAGR method,without MSTR,MSTR,0.1549,0.468,0.3088,true,false
+zoo:concentrated,published trailing-CAGR method,without MU,MU,0.2146,0.566,0.3088,true,false
+zoo:concentrated,published trailing-CAGR method,without NVAX,NVAX,0.3245,0.670,0.3528,true,false
+zoo:concentrated,published trailing-CAGR method,without NVDA,NVDA,0.2390,0.559,0.3430,true,false
+zoo:concentrated,published trailing-CAGR method,without QQQ,QQQ,0.2492,0.526,0.3088,true,false
+zoo:concentrated,published trailing-CAGR method,without SRPT,SRPT,0.3841,0.736,0.3034,true,false
+study:family_cagr,published trailing-CAGR method,as run,,0.1803,0.857,0.1813,true,true
+study:family_cagr,published trailing-CAGR method,without top 1 (MU),MU,0.1486,0.833,0.1624,true,true
+study:family_cagr,published trailing-CAGR method,without top 2 (MU; NVDA),MU+NVDA,0.1235,0.733,0.1252,false,false
+study:family_cagr,published trailing-CAGR method,without top 3 (MU; NVDA; AMD),MU+NVDA+AMD,0.0774,0.647,0.1362,false,false
+study:family_cagr,published trailing-CAGR method,without semiconductors,NVDA+AMD+MU+INTC+AVGO+QCOM+TXN,0.1510,0.753,0.1362,true,false
+study:family_cagr,published trailing-CAGR method,without AAPL,AAPL,0.1776,0.867,0.1683,true,true
+study:family_cagr,published trailing-CAGR method,without AMD,AMD,0.1977,0.974,0.1462,true,true
+study:family_cagr,published trailing-CAGR method,without AMZN,AMZN,0.1822,0.856,0.1812,true,true
+study:family_cagr,published trailing-CAGR method,without BIIB,BIIB,0.1755,0.820,0.2003,true,true
+study:family_cagr,published trailing-CAGR method,without INTC,INTC,0.2556,0.986,0.1813,true,true
+study:family_cagr,published trailing-CAGR method,without MSFT,MSFT,0.1696,0.868,0.1787,true,true
+study:family_cagr,published trailing-CAGR method,without MU,MU,0.1486,0.833,0.1624,true,true
+study:family_cagr,published trailing-CAGR method,without NVDA,NVDA,0.1543,0.802,0.1273,true,false
+study:family_cagr,published trailing-CAGR method,without QQQ,QQQ,0.1898,0.826,0.1804,true,true
+study:family_cagr,published trailing-CAGR method,without SPY,SPY,0.1805,0.858,0.1813,true,true
+study:family_cagr,published trailing-CAGR method,without VRTX,VRTX,0.2078,0.842,0.1813,true,true
+proof:aggressive,published trailing-CAGR method,as run,,0.1074,0.457,0.3238,false,false
+proof:aggressive,published trailing-CAGR method,without top 1 (MSTR),MSTR,0.0895,0.349,0.2980,false,false
+proof:aggressive,published trailing-CAGR method,without top 2 (MSTR; NVDA),MSTR+NVDA,0.0006,0.038,0.4812,false,false
+proof:aggressive,published trailing-CAGR method,without top 3 (MSTR; NVDA; AMD),MSTR+NVDA+AMD,0.2202,0.373,0.5819,true,false
+proof:aggressive,published trailing-CAGR method,without semiconductors,NVDA+AMD+MU+INTC+AVGO+QCOM+TXN,0.4469,0.543,0.3534,true,false
+proof:aggressive,published trailing-CAGR method,without AMD,AMD,0.1078,0.452,0.3537,false,false
+proof:aggressive,published trailing-CAGR method,without MSFT,MSFT,0.1090,0.460,0.3238,false,false
+proof:aggressive,published trailing-CAGR method,without MSTR,MSTR,0.0895,0.349,0.2980,false,false
+proof:aggressive,published trailing-CAGR method,without NVAX,NVAX,0.1120,0.474,0.3163,false,false
+proof:aggressive,published trailing-CAGR method,without NVDA,NVDA,0.1191,0.375,0.2974,false,false
+proof:aggressive,published trailing-CAGR method,without QQQ,QQQ,0.1146,0.468,0.3238,false,false
+proof:aggressive,published trailing-CAGR method,without SRPT,SRPT,0.2074,0.520,0.2519,true,false
+proof:aggressive_stock_only,published trailing-CAGR method,as run,,0.2372,0.593,0.2116,true,false
+proof:aggressive_stock_only,published trailing-CAGR method,without top 1 (MSTR),MSTR,0.2032,0.559,0.2116,true,false
+proof:aggressive_stock_only,published trailing-CAGR method,without top 2 (MSTR; MU),MSTR+MU,0.1286,0.559,0.2116,false,false
+proof:aggressive_stock_only,published trailing-CAGR method,without top 3 (MSTR; MU; NVDA),MSTR+MU+NVDA,0.0329,0.098,0.2001,false,false
+proof:aggressive_stock_only,published trailing-CAGR method,without semiconductors,NVDA+AMD+MU+INTC+AVGO+QCOM+TXN,0.1879,0.422,0.1531,true,false
+proof:aggressive_stock_only,published trailing-CAGR method,without AMD,AMD,0.3135,0.533,0.1961,true,false
+proof:aggressive_stock_only,published trailing-CAGR method,without MSTR,MSTR,0.2032,0.559,0.2116,true,false
+proof:aggressive_stock_only,published trailing-CAGR method,without MU,MU,0.2013,0.593,0.2116,true,false
+proof:aggressive_stock_only,published trailing-CAGR method,without NVAX,NVAX,0.3388,0.577,0.2399,true,false
+proof:aggressive_stock_only,published trailing-CAGR method,without NVDA,NVDA,0.2740,0.427,0.1874,true,false
+study:family_cagr:top2:lb3,family-balanced; 2020 CAGR choice,as run,,0.1839,0.867,0.1481,true,true
+study:family_cagr:top2:lb3,family-balanced; 2020 CAGR choice,without top 1 (NVDA),NVDA,0.1023,0.477,0.1596,false,false
+study:family_cagr:top2:lb3,family-balanced; 2020 CAGR choice,without top 2 (NVDA; MU),NVDA+MU,0.0823,0.441,0.1596,false,false
+study:family_cagr:top2:lb3,family-balanced; 2020 CAGR choice,without top 3 (NVDA; MU; AMD),NVDA+MU+AMD,0.0695,0.509,0.1065,false,false
+study:family_cagr:top2:lb3,family-balanced; 2020 CAGR choice,without semiconductors,NVDA+AMD+MU+INTC+AVGO+QCOM+TXN,0.0575,0.547,0.1065,false,false
+study:family_cagr:top2:lb3,family-balanced; 2020 CAGR choice,without AAPL,AAPL,0.1882,0.878,0.1481,true,true
+study:family_cagr:top2:lb3,family-balanced; 2020 CAGR choice,without AMD,AMD,0.1692,0.805,0.1588,true,false
+study:family_cagr:top2:lb3,family-balanced; 2020 CAGR choice,without AMZN,AMZN,0.1847,0.872,0.1481,true,true
+study:family_cagr:top2:lb3,family-balanced; 2020 CAGR choice,without BIIB,BIIB,0.1930,0.843,0.1781,true,true
+study:family_cagr:top2:lb3,family-balanced; 2020 CAGR choice,without INTC,INTC,0.1891,0.863,0.1481,true,true
+study:family_cagr:top2:lb3,family-balanced; 2020 CAGR choice,without MSFT,MSFT,0.1863,0.886,0.1455,true,true
+study:family_cagr:top2:lb3,family-balanced; 2020 CAGR choice,without MU,MU,0.1444,0.869,0.1481,true,true
+study:family_cagr:top2:lb3,family-balanced; 2020 CAGR choice,without NVDA,NVDA,0.1023,0.477,0.1596,false,false
+study:family_cagr:top2:lb3,family-balanced; 2020 CAGR choice,without QQQ,QQQ,0.1935,0.867,0.1481,true,true
+study:family_cagr:top2:lb3,family-balanced; 2020 CAGR choice,without REGN,REGN,0.1885,0.864,0.1481,true,true
+study:family_cagr:top2:lb3,family-balanced; 2020 CAGR choice,without VRTX,VRTX,0.2162,0.883,0.1480,true,true
+zoo:all_eligible,unranked baseline,as run,,0.1190,0.984,0.0758,false,true
+zoo:all_eligible,unranked baseline,without top 1 (MU),MU,0.1128,0.937,0.0727,false,true
+zoo:all_eligible,unranked baseline,without top 2 (MU; MSTR),MU+MSTR,0.1018,0.871,0.0641,false,true
+zoo:all_eligible,unranked baseline,without top 3 (MU; MSTR; AMD),MU+MSTR+AMD,0.0954,0.852,0.0580,false,true
+zoo:all_eligible,unranked baseline,without semiconductors,NVDA+AMD+MU+INTC+AVGO+QCOM+TXN,0.0985,0.869,0.0640,false,true
+zoo:all_eligible,unranked baseline,without AAPL,AAPL,0.1199,0.994,0.0753,false,true
+zoo:all_eligible,unranked baseline,without AMD,AMD,0.1145,0.976,0.0712,false,true
+zoo:all_eligible,unranked baseline,without AMZN,AMZN,0.1218,0.992,0.0740,false,true
+zoo:all_eligible,unranked baseline,without BIIB,BIIB,0.1245,0.988,0.0778,false,true
+zoo:all_eligible,unranked baseline,without DIA,DIA,0.1243,0.988,0.0774,false,true
+zoo:all_eligible,unranked baseline,without EWA,EWA,0.1193,0.985,0.0757,false,true
+zoo:all_eligible,unranked baseline,without EWC,EWC,0.1193,0.985,0.0757,false,true
+zoo:all_eligible,unranked baseline,without INTC,INTC,0.1207,0.984,0.0764,false,true
+zoo:all_eligible,unranked baseline,without MDY,MDY,0.1194,0.982,0.0762,false,true
+zoo:all_eligible,unranked baseline,without MSFT,MSFT,0.1199,1.000,0.0742,false,true
+zoo:all_eligible,unranked baseline,without MSTR,MSTR,0.1089,0.917,0.0679,false,true
+zoo:all_eligible,unranked baseline,without MU,MU,0.1128,0.937,0.0727,false,true
+zoo:all_eligible,unranked baseline,without NVAX,NVAX,0.1299,1.023,0.0730,false,true
+zoo:all_eligible,unranked baseline,without NVDA,NVDA,0.1116,0.954,0.0732,false,true
+zoo:all_eligible,unranked baseline,without QQQ,QQQ,0.1216,0.995,0.0723,false,true
+zoo:all_eligible,unranked baseline,without REGN,REGN,0.1238,0.993,0.0789,false,true
+zoo:all_eligible,unranked baseline,without SPY,SPY,0.1221,0.989,0.0750,false,true
+zoo:all_eligible,unranked baseline,without SRPT,SRPT,0.1094,0.979,0.0829,false,true
+zoo:all_eligible,unranked baseline,without VRTX,VRTX,0.1155,0.873,0.0881,false,true
+zoo:all_eligible,unranked baseline,without XLI,XLI,0.1195,0.983,0.0761,false,true
+zoo:all_eligible,unranked baseline,without XLP,XLP,0.1191,0.982,0.0763,false,true
+zoo:all_eligible,unranked baseline,without XLU,XLU,0.1191,0.982,0.0763,false,true
+zoo:all_eligible,unranked baseline,without XLV,XLV,0.1195,0.983,0.0762,false,true

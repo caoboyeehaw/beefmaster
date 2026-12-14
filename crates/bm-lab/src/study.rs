@@ -23,6 +23,7 @@ use std::path::PathBuf;
 use crate::ci::{self, CiMethod, CI_LEVEL};
 use crate::foldblend::{self, option_ids, spy_years, FoldRec, Rank, Variant};
 use crate::proof::{day_of, pct, period_stats, svg_chart, Line, PeriodStats};
+use crate::robust;
 use crate::zoo::{self, geo_mean, sharpe_of, Method, Pool, Rng, ZPick, ZYear, Zoo};
 
 // ------------------------------------------------------------------ settings (fixed first)
@@ -127,7 +128,7 @@ pub fn binom_upper(k: usize, n: usize, p: f64) -> f64 {
     tail.min(1.0)
 }
 
-fn stats_of(ys: &[&ZYear], spy: bool) -> PeriodStats {
+pub(crate) fn stats_of(ys: &[&ZYear], spy: bool) -> PeriodStats {
     let rets: Vec<f64> = ys.iter().map(|y| if spy { y.spy } else { y.ret }).collect();
     let full: Vec<bool> = ys.iter().map(|y| !y.partial).collect();
     let span = match (ys.first(), ys.last()) {
@@ -140,7 +141,7 @@ fn stats_of(ys: &[&ZYear], spy: bool) -> PeriodStats {
     period_stats(&rets, &full, span)
 }
 
-fn num(x: f64) -> String {
+pub(crate) fn num(x: f64) -> String {
     if x.is_finite() {
         format!("{x:.2}")
     } else {
@@ -158,6 +159,9 @@ fn opt2(x: Option<f64>) -> String {
 pub enum Kind {
     Zoo(Method),
     Proof(Variant),
+    /// Equal money across the no-put strategy families; inside each family the method's own
+    /// rule (top `top` rows by its rank) picks the rows.
+    Family(Method),
 }
 
 /// One method at one setting.
@@ -179,9 +183,36 @@ impl Config {
     pub fn settings(&self) -> String {
         if self.baseline {
             format!("every row, lookback {}", self.lookback)
+        } else if matches!(self.kind, Kind::Family(_)) {
+            format!("top {} per family, lookback {}", self.top, self.lookback)
         } else {
             format!("top {}, lookback {}", self.top, self.lookback)
         }
+    }
+}
+
+/// The family-balanced method (fixed before its first run): each no-put family gets an equal
+/// share of the money, and inside a family the top 3 rows by trailing CAGR (the zoo's
+/// `top_cagr` rule: no speculative names, at most 2 per symbol and 3 per strategy) share it
+/// equally. A family with no eligible row that year is left out and the others share its money.
+pub fn family_method() -> Method {
+    Method {
+        id: "family_cagr",
+        name: "Family-balanced: top 3 by trailing CAGR in each no-put family",
+        top: 3,
+        ..zoo::methods()
+            .into_iter()
+            .find(|m| m.id == "top_cagr")
+            .expect("zoo has top_cagr")
+    }
+}
+
+/// The family a row's strategy belongs to, for the family-balanced method (no puts, no
+/// unclassified strategies).
+pub fn balanced_family(strategy: &str) -> Option<&'static str> {
+    match family(strategy) {
+        "puts†" | "other" => None,
+        f => Some(f),
     }
 }
 
@@ -234,6 +265,33 @@ pub fn grid() -> Vec<Config> {
             }
         }
     }
+    let m = family_method();
+    let base = format!("study:{}", m.id);
+    for mult in TOP_MULTS {
+        for lb in LOOKBACKS {
+            let top = scaled(m.top, mult);
+            let published = mult == 1.0 && lb == m.lookback;
+            out.push(Config {
+                id: if published {
+                    base.clone()
+                } else {
+                    format!("{base}:top{top}:lb{lb}")
+                },
+                base: base.clone(),
+                name: format!("Study: {}", m.name),
+                published,
+                baseline: false,
+                top,
+                lookback: lb,
+                kind: Kind::Family(Method {
+                    top,
+                    lookback: lb,
+                    min_history: m.min_history.min(lb),
+                    ..m.clone()
+                }),
+            });
+        }
+    }
     for v in foldblend::variants() {
         let base = format!("proof:{}", v.id);
         let baseline = v.rank == Rank::All;
@@ -279,11 +337,14 @@ pub fn grid() -> Vec<Config> {
     out
 }
 
-type SpyYears = BTreeMap<i64, (f64, String, String, bool)>;
+pub type SpyYears = BTreeMap<i64, (f64, String, String, bool)>;
+pub type Rows<'a> = BTreeMap<String, Vec<&'a FoldRec>>;
 
 /// The rows and pools every config reads.
 pub struct Inputs<'a> {
-    pub zrows: BTreeMap<String, Vec<&'a FoldRec>>,
+    pub zrows: Rows<'a>,
+    /// `zrows` split by [`balanced_family`] (rows of no family left out).
+    pub fam_rows: BTreeMap<&'static str, Rows<'a>>,
     pub pool: Pool,
     pub prows: HashMap<String, Vec<&'a FoldRec>>,
     pub options: HashSet<String>,
@@ -312,6 +373,7 @@ impl<'a> Inputs<'a> {
             allow_puts: false,
         };
         Inputs {
+            fam_rows: split_families(&zrows),
             zrows,
             pool,
             prows,
@@ -319,6 +381,40 @@ impl<'a> Inputs<'a> {
             spy: spy_years(zoo_recs),
         }
     }
+}
+
+pub fn split_families<'a>(zrows: &Rows<'a>) -> BTreeMap<&'static str, Rows<'a>> {
+    let mut out: BTreeMap<&'static str, Rows<'a>> = BTreeMap::new();
+    for (k, v) in zrows {
+        if let Some(f) = balanced_family(&v[0].strategy) {
+            out.entry(f).or_default().insert(k.clone(), v.clone());
+        }
+    }
+    out
+}
+
+/// The family-balanced picks for `year`: `m`'s own rule inside each family, then equal money
+/// per family that picked something.
+pub fn family_picks(
+    m: &Method,
+    year: i64,
+    year_start: i64,
+    fam_rows: &BTreeMap<&'static str, Rows>,
+    pool: &Pool,
+) -> Vec<ZPick> {
+    let per: Vec<Vec<ZPick>> = fam_rows
+        .values()
+        .map(|rows| zoo::select(m, year, year_start, rows, pool))
+        .filter(|p| !p.is_empty())
+        .collect();
+    let n = per.len() as f64;
+    per.into_iter()
+        .flatten()
+        .map(|mut p| {
+            p.weight /= n;
+            p
+        })
+        .collect()
 }
 
 fn proof_pick(p: &foldblend::Pick) -> ZPick {
@@ -341,19 +437,23 @@ fn proof_pick(p: &foldblend::Pick) -> ZPick {
 
 /// The config's picks for every SPY year (empty where it has nothing to pick).
 pub fn picks_of(cfg: &Config, inp: &Inputs) -> Vec<Vec<ZPick>> {
-    inp.spy
-        .iter()
-        .map(|(y, s)| match &cfg.kind {
-            Kind::Zoo(m) => {
-                let ys = day_of(&s.1).unwrap_or(i64::MIN);
-                zoo::select(m, *y, ys, &inp.zrows, &inp.pool)
-            }
-            Kind::Proof(v) => foldblend::select(v, *y, &inp.prows, &inp.options)
-                .iter()
-                .map(proof_pick)
-                .collect(),
-        })
-        .collect()
+    inp.spy.keys().map(|y| picks_in(cfg, inp, *y)).collect()
+}
+
+/// The config's picks for one SPY year (empty where it has nothing to pick or no SPY row).
+pub fn picks_in(cfg: &Config, inp: &Inputs, y: i64) -> Vec<ZPick> {
+    let Some(s) = inp.spy.get(&y) else {
+        return Vec::new();
+    };
+    let ys = day_of(&s.1).unwrap_or(i64::MIN);
+    match &cfg.kind {
+        Kind::Zoo(m) => zoo::select(m, y, ys, &inp.zrows, &inp.pool),
+        Kind::Proof(v) => foldblend::select(v, y, &inp.prows, &inp.options)
+            .iter()
+            .map(proof_pick)
+            .collect(),
+        Kind::Family(m) => family_picks(m, y, ys, &inp.fam_rows, &inp.pool),
+    }
 }
 
 /// One config's walk-forward record, split at the holdout.
@@ -1301,7 +1401,7 @@ fn choice_table(h: &Holdout) -> String {
     md
 }
 
-fn beat_words(s: &PeriodStats, spy: &PeriodStats) -> &'static str {
+pub(crate) fn beat_words(s: &PeriodStats, spy: &PeriodStats) -> &'static str {
     match (s.cagr > spy.cagr, s.sharpe > spy.sharpe) {
         (true, true) => "yes: CAGR and Sharpe",
         (true, false) => "CAGR yes, Sharpe no",
@@ -1387,6 +1487,7 @@ pub struct Study {
     pub coverage: Vec<Coverage>,
     pub lb_ci: Vec<(CiMethod, usize, f64, f64, usize, usize)>,
     pub method_ci: Vec<(String, Vec<(CiMethod, zoo::MethodLuck)>)>,
+    pub robust: robust::Robust,
 }
 
 fn wf_row(name: &str, ys: &[&WfYear], spy: &PeriodStats) -> String {
@@ -1556,7 +1657,7 @@ pub fn study_md(st: &Study, command: &str, zoo_rows: usize) -> String {
         h.last
     );
     let rank_of = |s: &Scored| match &s.cfg.kind {
-        Kind::Zoo(m) => m.rank,
+        Kind::Zoo(m) | Kind::Family(m) => m.rank,
         Kind::Proof(v) => v.rank,
     };
     let group = |r: Rank| -> Vec<&Scored> {
@@ -1606,6 +1707,11 @@ pub fn study_md(st: &Study, command: &str, zoo_rows: usize) -> String {
             String::new()
         }
     );
+    let tb = robust::trust_bullet(&st.robust, h);
+    if !tb.is_empty() {
+        md.push_str(&tb);
+        md.push('\n');
+    }
     let ov = |pop: &str, m: Metric| -> Option<Hit> {
         st.persist
             .iter()
@@ -1860,6 +1966,8 @@ pub fn study_md(st: &Study, command: &str, zoo_rows: usize) -> String {
         md,
         "\nEvery config's numbers: `holdout_configs.csv`; year by year: `holdout_years.csv`; chart: ![holdout](holdout.svg)\n"
     );
+
+    md.push_str(&robust::robust_md(&st.robust, h));
 
     // ---------- 2. persistence
     md.push_str("## Persistence: does a top-fifth five-year block predict the next?\n\n");
@@ -2495,6 +2603,12 @@ pub fn run_all(
     let (all, _, _) = zoo::calendar_recs(z, true);
     let inp = Inputs::new(&strict, proof_recs);
     let holdout = holdout(&inp, cost)?;
+    let draws = if sim_trials < SIM_TRIALS {
+        robust::LUCK_DRAWS / 10
+    } else {
+        robust::LUCK_DRAWS
+    };
+    let robust = robust::run(&inp, &holdout, cost, draws);
     let persist = persistence(&all, "all rows, interpolated");
     let persist_strict = persistence(&strict, "calendar-aligned rows");
     let fy = family_years(&strict);
@@ -2537,6 +2651,7 @@ pub fn run_all(
         coverage,
         lb_ci,
         method_ci,
+        robust,
     })
 }
 
@@ -2589,6 +2704,18 @@ pub fn main(args: &[String]) -> Result<(), String> {
     w("intervals.csv", &intervals_csv(&z))?;
     w("holdout.svg", &holdout_chart(&st.holdout))?;
     w("regime.svg", &regime_chart(&st.wf))?;
+    w(
+        "robust_leaveout.csv",
+        &robust::leaveout_csv(&st.robust, &st.holdout),
+    )?;
+    w(
+        "robust_costs.csv",
+        &robust::costs_csv(&st.robust, &st.holdout),
+    )?;
+    w(
+        "robust_luck.csv",
+        &robust::luck_csv(&st.robust, &st.holdout),
+    )?;
     let h = &st.holdout;
     for c in &h.choices {
         let s = &h.scored[c.idx];
@@ -2683,8 +2810,8 @@ mod tests {
         assert_eq!(h.first, 2008);
         assert_eq!(h.last, 2026);
         assert_eq!(h.choices.len(), 3);
-        assert_eq!(h.scored.len(), 92);
-        assert_eq!(h.published().len(), 12);
+        assert_eq!(h.scored.len(), 101);
+        assert_eq!(h.published().len(), 13);
         // Rewrite every fold after 2020 (returns and SPY): no 2020 choice may move.
         let mut other = recs();
         for (i, r) in other.iter_mut().enumerate() {
@@ -2745,6 +2872,64 @@ mod tests {
             h.scored[0].years.len() + 1
         );
         assert!(holdout_chart(&h).contains("SPY buy-and-hold"));
+    }
+
+    #[test]
+    fn family_balanced_splits_money_by_family_and_robustness_reruns_match() {
+        let base = recs();
+        let inp = Inputs::new(&base, &base);
+        let h = holdout(&inp, 10.0).unwrap();
+        let fam = h
+            .scored
+            .iter()
+            .find(|s| s.cfg.id == robust::FAMILY_BASE)
+            .unwrap();
+        for y in &fam.years {
+            let total: f64 = y.picks.iter().map(|p| p.weight).sum();
+            assert!((total - 1.0).abs() < 1e-9, "{}", y.year);
+            let mut per: BTreeMap<&str, f64> = BTreeMap::new();
+            for p in &y.picks {
+                assert!(!p.puts);
+                *per.entry(balanced_family(&p.strategy).unwrap())
+                    .or_default() += p.weight;
+            }
+            for w in per.values() {
+                assert!((w - 1.0 / per.len() as f64).abs() < 1e-9, "{}", y.year);
+            }
+        }
+        // The holdout-only rerun gives the full run's holdout numbers.
+        for s in h.published() {
+            let ys = robust::hold_run(&s.cfg, &inp, 10.0);
+            let st = stats_of(&ys.iter().collect::<Vec<_>>(), false);
+            assert!((st.cagr - s.hold.cagr).abs() < 1e-12, "{}", s.cfg.id);
+            assert!((st.sharpe - s.hold.sharpe).abs() < 1e-9, "{}", s.cfg.id);
+        }
+        // Taking a symbol out removes its rows and never moves the benchmark.
+        let out: HashSet<&str> = ["QQQ"].into_iter().collect();
+        let sub = robust::without(&inp, &out);
+        assert!(sub.zrows.values().all(|v| v[0].symbols != "QQQ"));
+        assert!(sub.zrows.len() < inp.zrows.len());
+        assert_eq!(sub.spy, inp.spy);
+        // Zero cost reproduces the zero-cost holdout; the luck draws are deterministic.
+        let r = robust::run(&inp, &h, 10.0, 50);
+        let h0 = holdout(&inp, 0.0).unwrap();
+        let c0 = &r.costs[0];
+        assert_eq!(c0.choices, h0.choices);
+        for (a, b) in c0.scored.iter().zip(&h0.scored) {
+            assert!((a.1.cagr - b.hold.cagr).abs() < 1e-12);
+        }
+        let again = robust::run(&inp, &h, 10.0, 50);
+        assert_eq!(r.luck, again.luck);
+        assert!(r.luck.iter().all(|d| d.cagr.len() == 50));
+        assert!(!r.leave.is_empty() && r.fam.len() == 3);
+        let md = robust::robust_md(&r, &h);
+        assert!(md.contains("### Leave-out") && md.contains("### Switching costs"));
+        assert!(robust::leaveout_csv(&r, &h).lines().count() > r.leave.len());
+        assert_eq!(
+            robust::costs_csv(&r, &h).lines().count(),
+            1 + robust::COSTS_BPS.len() * h.scored.len()
+        );
+        assert!(robust::luck_csv(&r, &h).contains("SPY buy-and-hold"));
     }
 
     #[test]
@@ -2962,6 +3147,8 @@ mod tests {
         for s in [
             "## What to trust",
             "## Headline: the 2020 holdout",
+            "## Robustness: does the return result survive?",
+            "### Luck baseline",
             "## Persistence",
             "## Regimes",
             "## Intervals",

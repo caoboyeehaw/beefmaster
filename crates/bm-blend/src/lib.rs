@@ -62,6 +62,91 @@ pub fn uses_puts(id: &str) -> bool {
     PUT_STRATEGIES.contains(&id)
 }
 
+/// Strategy family of a catalog id, by what the strategy is designed to do: the groups the
+/// `family` weighting gives equal money. Same names as the lab's study families (`trend`,
+/// `momentum`, `mean reversion`, `seasonal`, `risk-managed`, `allocation`, `calls`), plus the
+/// round-3 no-put strategies; put strategies are `puts`, anything unlisted is `other`.
+pub fn family(strategy: &str) -> &'static str {
+    if uses_puts(strategy) {
+        return "puts";
+    }
+    match strategy {
+        "golden_cross"
+        | "macd"
+        | "donchian"
+        | "kama_trend"
+        | "keltner_breakout"
+        | "trend_ensemble"
+        | "tsmom"
+        | "faber_gtaa"
+        | "dual_momentum"
+        | "levered_trend"
+        | "lev_dual_momentum"
+        | "breakout_runner"
+        | "high52_breakout_atr"
+        | "atr_trail_reentry"
+        | "chandelier_breakout"
+        | "multi_tsmom_vol" => "trend",
+        "xs_momentum"
+        | "high52_momentum"
+        | "sector_rotation"
+        | "daily_momentum"
+        | "lev_rotation"
+        | "sector_momentum_crash"
+        | "accel_momentum"
+        | "vol_scaled_momentum"
+        | "gap_go" => "momentum",
+        "rsi2"
+        | "bollinger"
+        | "ibs_reversion"
+        | "double_sevens"
+        | "st_reversal"
+        | "pairs_ratio_reversion"
+        | "vix_spike_reversion"
+        | "lev_dip_buyer"
+        | "daily_reversal" => "mean reversion",
+        "turn_of_month" | "sell_in_may" | "lev_seasonal" => "seasonal",
+        "vol_target"
+        | "low_vol_stocks"
+        | "risk_parity"
+        | "vrp_timing"
+        | "vix_term_structure"
+        | "lev_tsmom_vol"
+        | "drawdown_floor_trend"
+        | "vol_regime_leverage" => "risk-managed",
+        "equal_weight" | "sixty_forty" | "permanent_portfolio" | "buy_hold" => "allocation",
+        "covered_call"
+        | "pmcc"
+        | "momentum_calls"
+        | "leaps_trend_call"
+        | "call_debit_spread"
+        | "call_butterfly"
+        | "calendar_spread"
+        | "iv_rank_covered_call"
+        | "itm_call_replacement"
+        | "adaptive_overwrite"
+        | "call_spread_overlay"
+        | "momentum_overwrite"
+        | "trend_call_overlay" => "calls",
+        _ => "other",
+    }
+}
+
+/// Family-balanced shares of strategies by catalog id: 1 / (families) per family, split
+/// evenly inside it. Sums to 1 (empty in, empty out).
+pub fn family_shares(strategies: &[&str]) -> Vec<f64> {
+    let fams: Vec<&str> = strategies.iter().map(|s| family(s)).collect();
+    let mut distinct: Vec<&str> = fams.clone();
+    distinct.sort_unstable();
+    distinct.dedup();
+    fams.iter()
+        .map(|f| {
+            let in_fam = fams.iter().filter(|g| *g == f).count();
+            1.0 / (distinct.len() * in_fam) as f64
+        })
+        .collect()
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 #[serde(default)]
@@ -132,6 +217,12 @@ pub enum WeightMode {
     /// Each share times (1 + tilt x trailing return of the strategy's own equity), floored at 0
     /// and scaled back to the total; all cash when every strategy is floored.
     Momentum,
+    /// The total split evenly across strategy families ([`family`]: trend, momentum, mean
+    /// reversion, calls, ...), then within each family evenly (`tilt` 0) or tilted to the
+    /// trailing return (`tilt` > 0, as `momentum` but inside the family; a family whose
+    /// strategies are all floored keeps its part, split evenly). Every family always holds its
+    /// equal part.
+    Family,
 }
 
 /// How often an ALLOCATE's split is recomputed and traded back to target, besides when the
@@ -217,6 +308,12 @@ impl Weighting {
                 fmt_num(self.tilt),
                 self.lookback
             ),
+            WeightMode::Family if self.tilt > 0.0 => format!(
+                "equal per strategy family, momentum tilt {} over {} days within each",
+                fmt_num(self.tilt),
+                self.lookback
+            ),
+            WeightMode::Family => "equal per strategy family, equal within each".to_string(),
         };
         let when = match self.rebalance {
             Cadence::Never => "only when the tree switches",
