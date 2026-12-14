@@ -1261,7 +1261,9 @@ mod tests {
     }
 
     fn put(d: &Path, rel: &str, text: &str) {
-        std::fs::write(d.join(rel), text).unwrap();
+        let p = d.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
     }
 
     const LB: &str = "rank,ranked,strategy,symbols,source,puts,options_synthetic,full_folds,cagr,sharpe_annual,max_dd_year_end,bh_cagr,bh_sharpe_annual,bh_max_dd_year_end,dsr,survives_dsr\n\
@@ -1515,8 +1517,14 @@ synthetic,unseen,volatile_chop,itm_leaps_trend,strategy,0.7700,2,\n";
         put(&d, STRESS_BLENDS, SB_FULL);
         put(&d, STRESS_GUARD, SG_FULL);
         put(&d, "stress/unseen.csv", UN);
+        put(&d, crate::report_charts::PROGRESS_CSV, PROGRESS);
         d
     }
+
+    const PROGRESS: &str = "round,strategies_in_catalog,strategy_rows_tested,templates,notes\n\
+1,,,,\n\
+2,,,7,\n\
+3,94,1564,15,\"current, from the catalog\"\n";
 
     /// Balanced tags: every opened element is closed in order (self-closing allowed).
     fn well_formed(svg: &str) -> Result<(), String> {
@@ -1614,11 +1622,19 @@ synthetic,unseen,volatile_chop,itm_leaps_trend,strategy,0.7700,2,\n";
         let un = std::fs::read_to_string(d.join("report/unseen.svg")).unwrap();
         assert!(un.contains("S100 lev_trend_atr") && un.contains("-63%") && un.contains("-77%"));
         assert!(!un.contains("S99 "), "rule without rows is left out");
+        let pg = std::fs::read_to_string(d.join("report/progress.svg")).unwrap();
+        well_formed(&pg).unwrap();
+        assert!(pg.contains("Source: ") && pg.contains("progress.csv"));
+        assert!(pg.contains(">1564<") && pg.contains(">94<") && pg.contains(">7<"));
+        assert!(pg.contains(">R1<") && pg.contains("round 3: current, from the catalog"));
+        // Empty cells are skipped: 1 catalog bar, 1 rows bar, 2 template bars.
+        assert_eq!(pg.matches("<rect ").count(), 4);
 
         let md = std::fs::read_to_string(d.join("REPORT.md")).unwrap();
         let at = |h: &str| md.find(h).unwrap_or_else(|| panic!("no {h}"));
         assert!(at("## What didn't") < at("## Charts") && at("## Charts") < at("## Evidence"));
         for f in [
+            "progress",
             "equity",
             "holdout",
             "leaveout",
@@ -1628,7 +1644,11 @@ synthetic,unseen,volatile_chop,itm_leaps_trend,strategy,0.7700,2,\n";
         ] {
             assert!(md.contains(&format!("](report/{f}.svg)")), "{f}");
         }
-        assert!(md.contains("(6 of 6 charts;"));
+        assert!(md.contains("(7 of 7 charts;"));
+        assert!(
+            at("](report/progress.svg)") < at("](report/equity.svg)"),
+            "progress first"
+        );
         assert!(!md.contains("Not drawn"));
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -1644,7 +1664,9 @@ synthetic,unseen,volatile_chop,itm_leaps_trend,strategy,0.7700,2,\n";
         assert!(!d.join("report/guard.svg").exists(), "stale chart removed");
         assert!(!d.join("report/equity.svg").exists());
         let md = std::fs::read_to_string(d.join("REPORT.md")).unwrap();
-        assert!(md.contains("(1 of 6 charts;"));
+        assert!(md.contains("(1 of 7 charts;"));
+        assert!(md.contains("- Not drawn: `progress.svg`:"));
+        assert!(!d.join("report/progress.svg").exists());
         assert!(md.contains("](report/stress_templates.svg)"));
         assert!(md.contains(&format!(
             "- Not drawn: `guard.svg`: `{}`: missing, not read.",

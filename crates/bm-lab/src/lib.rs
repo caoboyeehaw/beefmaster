@@ -17,6 +17,7 @@ pub mod ci;
 pub mod cli;
 pub mod daily;
 pub mod foldblend;
+pub mod generated;
 pub mod grid;
 pub mod lab;
 pub mod proof;

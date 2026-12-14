@@ -29,6 +29,8 @@ pub const SYNTH: &str = "SYNTHETIC scenarios, not market data";
 
 pub const EQUITY_CSV: &str = "zoo/equity.csv";
 pub const HISTORY_DIR: &str = "zoo/history";
+/// Hand-maintained research history, one row per round, next to the charts it feeds.
+pub const PROGRESS_CSV: &str = "report/progress.csv";
 
 /// One chart: its file name, a caption for the report, and the SVG or why it was not drawn.
 pub struct Chart {
@@ -52,6 +54,11 @@ pub fn draw(lab: &Path) -> Vec<Chart> {
         .map(|p| Input::load(lab, p))
         .find(|i| i.table.is_some());
     vec![
+        Chart {
+            file: "progress.svg",
+            caption: "Research progress per round: catalog size, strategy rows tested, allocator templates (hand-maintained)".into(),
+            svg: progress(&Input::load(lab, PROGRESS_CSV)),
+        },
         Chart {
             file: "equity.svg",
             caption: format!("Blend methods vs SPY, growth of $1, log scale ({REAL})"),
@@ -166,6 +173,42 @@ impl Svg {
         );
     }
 
+    /// Text rotated a quarter turn counterclockwise about (x, y), centred there (a y-axis label).
+    fn text_up(&mut self, x: f64, y: f64, size: f64, t: &str) {
+        let _ = writeln!(
+            self.s,
+            r#"<text x="{x:.1}" y="{y:.1}" text-anchor="middle" font-size="{size}" transform="rotate(-90 {x:.1} {y:.1})">{}</text>"#,
+            esc(t)
+        );
+    }
+
+    /// A vertical (`vertical`) or horizontal line at `at` from `a` to `b` that leaves a gap
+    /// wherever it would cross one of `boxes`, so it never runs through a label.
+    fn gapped(&mut self, vertical: bool, at: f64, a: f64, b: f64, boxes: &[BBox], stroke: Stroke) {
+        let holes: Vec<(f64, f64)> = boxes
+            .iter()
+            .filter_map(|bx| {
+                let (lo, hi, from, to) = if vertical {
+                    (bx.x0, bx.x1, bx.y0, bx.y1)
+                } else {
+                    (bx.y0, bx.y1, bx.x0, bx.x1)
+                };
+                (at > lo - GAP && at < hi + GAP).then_some((from - GAP, to + GAP))
+            })
+            .collect();
+        for (p, q) in segments(a.min(b), a.max(b), holes) {
+            let (x1, y1, x2, y2) = if vertical {
+                (at, p, at, q)
+            } else {
+                (p, at, q, at)
+            };
+            match stroke {
+                Stroke::Grid => self.grid(x1, y1, x2, y2),
+                Stroke::Line(c, w, d) => self.line(x1, y1, x2, y2, c, w, d),
+            }
+        }
+    }
+
     /// A faint grid line.
     fn grid(&mut self, x1: f64, y1: f64, x2: f64, y2: f64) {
         let _ = writeln!(
@@ -213,6 +256,65 @@ impl Svg {
         self.s.push_str("</svg>\n");
         self.s
     }
+}
+
+/// How a [`Svg::gapped`] line is drawn.
+#[derive(Clone, Copy)]
+enum Stroke {
+    Grid,
+    /// Color, width, dash pattern ("" for solid).
+    Line(&'static str, f64, &'static str),
+}
+
+/// Space kept between a gapped line and a label.
+const GAP: f64 = 2.0;
+
+/// The approximate box a text occupies (monospace estimate, as [`text_w`]).
+#[derive(Clone, Copy, Debug)]
+struct BBox {
+    x0: f64,
+    y0: f64,
+    x1: f64,
+    y1: f64,
+}
+
+impl BBox {
+    /// The box of a horizontal text with baseline `y`.
+    fn text(x: f64, y: f64, anchor: &str, size: f64, t: &str) -> BBox {
+        let w = text_w(t, size);
+        let x0 = match anchor {
+            "middle" => x - w / 2.0,
+            "end" => x - w,
+            _ => x,
+        };
+        BBox {
+            x0,
+            y0: y - size * 0.8,
+            x1: x0 + w,
+            y1: y + size * 0.25,
+        }
+    }
+}
+
+/// The parts of `[a, b]` left after removing the `holes`, each at least a pixel long.
+fn segments(a: f64, b: f64, mut holes: Vec<(f64, f64)>) -> Vec<(f64, f64)> {
+    holes.sort_by(|p, q| p.0.total_cmp(&q.0));
+    let mut out = Vec::new();
+    let mut at = a;
+    for (p, q) in holes {
+        if p > at {
+            out.push((at, p.min(b)));
+        }
+        at = at.max(q);
+        if at >= b {
+            break;
+        }
+    }
+    if at < b {
+        out.push((at, b));
+    }
+    out.retain(|(p, q)| q - p >= 1.0);
+    out
 }
 
 fn dash_attr(dash: &str) -> String {
@@ -348,11 +450,59 @@ fn hbars(svg: &mut Svg, label_right: f64, top: f64, rows: &[Row], panels: &[Pane
         let y = top + i as f64 * row_h + row_h / 2.0 + 4.0;
         svg.text(label_right, y, "end", 11.0, false, &r.label);
     }
+    // Lay out every bar and its value label first, so grid and reference lines (drawn behind
+    // the bars) can leave a gap at each label instead of running through it.
+    struct Bar<'a> {
+        x: f64,
+        y: f64,
+        w: f64,
+        h: f64,
+        color: &'a str,
+        size: f64,
+        label: &'a str,
+    }
+    let mut bars_of: Vec<Vec<Bar>> = Vec::new();
     for (k, p) in panels.iter().enumerate() {
+        let zero = p.sx(0.0);
+        let mut out = Vec::new();
+        for (i, r) in rows.iter().enumerate() {
+            let bars: Vec<&(f64, &str, String)> = if panels.len() == 1 {
+                r.bars.iter().collect()
+            } else {
+                r.bars.get(k).into_iter().collect()
+            };
+            let n = bars.len().max(1) as f64;
+            let bh = (row_h - 6.0) / n;
+            for (j, (v, color, label)) in bars.into_iter().enumerate() {
+                let y = top + i as f64 * row_h + 3.0 + j as f64 * bh;
+                let (a, b) = (zero.min(p.sx(*v)), zero.max(p.sx(*v)));
+                out.push(Bar {
+                    x: a,
+                    y: y + 1.0,
+                    w: b - a,
+                    h: bh - 2.0,
+                    color,
+                    size: if n > 1.0 { 9.0 } else { 10.0 },
+                    label,
+                });
+            }
+        }
+        bars_of.push(out);
+    }
+    let label_at = |b: &Bar| (b.x + b.w + 4.0, b.y + b.h / 2.0 + b.size * 0.35);
+    let boxes: Vec<BBox> = bars_of
+        .iter()
+        .flatten()
+        .map(|b| {
+            let (x, y) = label_at(b);
+            BBox::text(x, y, "start", b.size, b.label)
+        })
+        .collect();
+    for (p, bars) in panels.iter().zip(&bars_of) {
         svg.text(p.x, top - 22.0, "start", 12.0, true, &p.title);
         for v in ticks(p.lo, p.hi, 5.0) {
             let x = p.sx(v);
-            svg.grid(x, top - 4.0, x, bottom);
+            svg.gapped(true, x, top - 4.0, bottom, &boxes, Stroke::Grid);
             svg.text(x, bottom + 14.0, "middle", 10.0, false, &(p.tick)(v));
         }
         svg.text(
@@ -363,36 +513,19 @@ fn hbars(svg: &mut Svg, label_right: f64, top: f64, rows: &[Row], panels: &[Pane
             false,
             &p.axis,
         );
-        let zero = p.sx(0.0);
-        svg.line(zero, top - 4.0, zero, bottom, TEXT, 1.0, "");
-        for (i, r) in rows.iter().enumerate() {
-            let bars: Vec<&(f64, &str, String)> = if panels.len() == 1 {
-                r.bars.iter().collect()
-            } else {
-                r.bars.get(k).into_iter().collect()
-            };
-            let n = bars.len().max(1) as f64;
-            let inner = row_h - 6.0;
-            let bh = inner / n;
-            for (j, (v, color, label)) in bars.into_iter().enumerate() {
-                let y = top + i as f64 * row_h + 3.0 + j as f64 * bh;
-                let (a, b) = (zero.min(p.sx(*v)), zero.max(p.sx(*v)));
-                svg.rect(a, y + 1.0, b - a, bh - 2.0, color);
-                let size = if n > 1.0 { 9.0 } else { 10.0 };
-                svg.text(
-                    b + 4.0,
-                    y + bh / 2.0 + size * 0.35,
-                    "start",
-                    size,
-                    false,
-                    label,
-                );
-            }
-        }
+        // The reference sits behind the bars and breaks at every value label.
         if let Some((v, label)) = &p.reference {
             let x = p.sx(*v);
-            svg.line(x, top - 8.0, x, bottom, TEXT, 1.5, "5 3");
+            let dash = Stroke::Line(TEXT, 1.5, "5 3");
+            svg.gapped(true, x, top - 4.0, bottom, &boxes, dash);
             svg.text(x + 3.0, top - 8.0, "start", 10.0, false, label);
+        }
+        let zero = p.sx(0.0);
+        svg.line(zero, top - 4.0, zero, bottom, TEXT, 1.0, "");
+        for b in bars {
+            svg.rect(b.x, b.y, b.w, b.h, b.color);
+            let (x, y) = label_at(b);
+            svg.text(x, y, "start", b.size, false, b.label);
         }
     }
     bottom + 34.0
@@ -617,7 +750,13 @@ fn equity(lab: &Path, eq: &Input) -> Result<String, String> {
         (f64::MAX, f64::MIN, f64::MAX, f64::MIN),
         |(a, b, c, d), p| (a.min(p.0), b.max(p.0), c.min(p.1), d.max(p.1)),
     );
-    let (flo, fhi) = ((lo * 0.9).ln(), (hi * 1.1).ln());
+    // One log scale for every panel, snapped out to 1-2-5 ticks so every series fits inside it
+    // and the top and bottom ticks bound the data.
+    let yt = log_ticks(lo, hi);
+    let (flo, fhi) = match (yt.first(), yt.last()) {
+        (Some(a), Some(b)) if b > a => (a.ln(), b.ln()),
+        _ => ((lo * 0.9).ln(), (hi * 1.1).ln()),
+    };
     let cols = 4usize;
     let nrows = series.len().div_ceil(cols);
     let (pw, ph, gx, gy) = (190.0, 120.0, 46.0, 58.0);
@@ -642,15 +781,6 @@ fn equity(lab: &Path, eq: &Input) -> Result<String, String> {
             (TEXT, Key::Dash, "SPY buy and hold"),
         ],
     );
-    let mut yt: Vec<f64> = Vec::new();
-    for e in -2..6 {
-        for m in [1.0, 2.0, 5.0] {
-            let v = m * 10f64.powi(e);
-            if v >= lo * 0.9 && v <= hi * 1.1 {
-                yt.push(v);
-            }
-        }
-    }
     let span = (last - first).max(1) as f64;
     let xt: Vec<i64> = (first..=last).filter(|y| y % 5 == 0).collect();
     for (i, s) in series.iter().enumerate() {
@@ -665,21 +795,30 @@ fn equity(lab: &Path, eq: &Input) -> Result<String, String> {
             if s.synthetic_options { "\u{2020}" } else { "" }
         );
         svg.text(px, py - 8.0, "start", 11.0, true, &name);
+        let end = s.pts.last().map_or(f64::NAN, |p| p.1);
+        let spy_end = spy.last().map(|p| p.1);
+        let label = match spy_end {
+            Some(b) => format!("{end:.1}x vs SPY {b:.1}x"),
+            None => format!("{end:.1}x"),
+        };
+        let at = (px + 4.0, py + 12.0);
+        let boxes = [BBox::text(at.0, at.1, "start", 10.0, &label)];
         for v in &yt {
             let y = sy(*v);
-            svg.grid(px, y, px + pw, y);
+            svg.gapped(false, y, px, px + pw, &boxes, Stroke::Grid);
             svg.text(px - 4.0, y + 3.5, "end", 9.0, false, &format!("{v}x"));
         }
         for x in &xt {
             let xx = sx(*x as f64);
-            svg.grid(xx, py, xx, py + ph);
+            svg.gapped(true, xx, py, py + ph, &boxes, Stroke::Grid);
             svg.text(xx, py + ph + 12.0, "middle", 9.0, false, &x.to_string());
         }
         svg.line(px, py, px, py + ph, TEXT, 1.0, "");
         svg.line(px, py + ph, px + pw, py + ph, TEXT, 1.0, "");
         let hx = sx(HOLD_FIRST as f64);
         if hx > px && hx < px + pw {
-            svg.line(hx, py, hx, py + ph, TEXT, 1.0, "1 3");
+            let dot = Stroke::Line(TEXT, 1.0, "1 3");
+            svg.gapped(true, hx, py, py + ph, &boxes, dot);
         }
         let pts = |v: &[(f64, f64)]| -> Vec<(f64, f64)> {
             v.iter()
@@ -691,15 +830,9 @@ fn equity(lab: &Path, eq: &Input) -> Result<String, String> {
             svg.poly(&pts(&spy), TEXT, 1.5, "5 3");
         }
         svg.poly(&pts(&s.pts), BLUE, 2.0, "");
-        let end = s.pts.last().map_or(f64::NAN, |p| p.1);
-        let spy_end = spy.last().map(|p| p.1);
-        let label = match spy_end {
-            Some(b) => format!("{end:.1}x vs SPY {b:.1}x"),
-            None => format!("{end:.1}x"),
-        };
-        svg.text(px + 4.0, py + 12.0, "start", 10.0, false, &label);
+        svg.text(at.0, at.1, "start", 10.0, false, &label);
         if c == 0 {
-            svg.text(px - 40.0, py + ph / 2.0, "middle", 10.0, false, "growth");
+            svg.text_up(px - 36.0, py + ph / 2.0, 10.0, "growth");
         }
         if r + 1 == nrows || i + cols >= series.len() {
             svg.text(px + pw / 2.0, py + ph + 26.0, "middle", 10.0, false, "year");
@@ -708,6 +841,26 @@ fn equity(lab: &Path, eq: &Input) -> Result<String, String> {
     Ok(svg.finish(&source(
         &sources.iter().map(String::as_str).collect::<Vec<_>>(),
     )))
+}
+
+/// 1-2-5 ticks from the largest one at or below `lo` to the smallest one at or above `hi`
+/// (both positive), so a log axis on the first and last tick holds the whole range.
+fn log_ticks(lo: f64, hi: f64) -> Vec<f64> {
+    if !(lo > 0.0 && hi >= lo && hi.is_finite()) {
+        return Vec::new();
+    }
+    let all: Vec<f64> = (-4..9)
+        .flat_map(|e| [1.0, 2.0, 5.0].map(|m| m * 10f64.powi(e)))
+        .collect();
+    let first = all
+        .iter()
+        .rposition(|v| *v <= lo * (1.0 + 1e-9))
+        .unwrap_or(0);
+    let last = all
+        .iter()
+        .position(|v| *v >= hi * (1.0 - 1e-9))
+        .unwrap_or(all.len() - 1);
+    all[first..=last.max(first)].to_vec()
 }
 
 // ---------------------------------------------------------------- (b) holdout bars
@@ -1158,6 +1311,116 @@ fn unseen_chart(u: &Input) -> Result<String, String> {
     Ok(svg.finish(&source(&[&u.path])))
 }
 
+// ---------------------------------------------------------------- (g) research progress
+
+/// The progress columns drawn, each in its own panel: column, panel title, color.
+const PROGRESS: [(&str, &str, &str); 3] = [
+    ("strategies_in_catalog", "Strategies in the catalog", BLUE),
+    (
+        "strategy_rows_tested",
+        "Strategy rows tested (zoo leaderboard rows)",
+        AQUA,
+    ),
+    ("templates", "Allocator templates", ORANGE),
+];
+
+/// A progress panel: title, color, and (round index, value) for each recorded cell.
+type ProgressPanel = (&'static str, &'static str, Vec<(usize, f64)>);
+
+fn progress(pr: &Input) -> Result<String, String> {
+    let mut cols = vec!["round"];
+    cols.extend(PROGRESS.iter().map(|p| p.0));
+    let t = pr.need(&cols)?;
+    let mut rounds: Vec<(i64, &Vec<String>)> = t
+        .rows
+        .iter()
+        .filter_map(|r| Some((t.num(r, "round")? as i64, r)))
+        .collect();
+    rounds.sort_by_key(|x| x.0);
+    rounds.dedup_by_key(|x| x.0);
+    // Panels with at least one recorded value; empty cells are skipped, never drawn as zero.
+    let panels: Vec<ProgressPanel> = PROGRESS
+        .iter()
+        .map(|(col, title, color)| {
+            let vals: Vec<(usize, f64)> = rounds
+                .iter()
+                .enumerate()
+                .filter_map(|(i, (_, r))| Some((i, t.num(r, col)?)))
+                .collect();
+            (*title, *color, vals)
+        })
+        .filter(|p| !p.2.is_empty())
+        .collect();
+    if panels.is_empty() {
+        return Err(format!("`{}`: no recorded values", pr.path));
+    }
+    let notes: Vec<String> = rounds
+        .iter()
+        .filter(|(_, r)| !t.get(r, "notes").is_empty())
+        .map(|(n, r)| format!("round {n}: {}", t.get(r, "notes")))
+        .collect();
+    let (cw, ph, gy) = (46.0, 78.0, 62.0);
+    let (left, top) = (64.0, 112.0);
+    let pw = rounds.len() as f64 * cw;
+    let notes_top = top + panels.len() as f64 * (ph + gy) - 18.0;
+    let h = notes_top + notes.len() as f64 * 14.0 + 30.0;
+    let w = notes
+        .iter()
+        .map(|n| text_w(n, 10.0) + 32.0)
+        .fold(left + pw + 40.0, f64::max)
+        .max(560.0);
+    let (a, b) = (rounds[0].0, rounds[rounds.len() - 1].0);
+    let title = format!("Research progress, rounds {a}-{b}");
+    let sub = "Hand-maintained history, one row per round; empty cells (not recorded) are left out, not drawn as zero.";
+    let mut svg = Svg::new(w, h, &title, &[sub]);
+    for (k, (ptitle, color, vals)) in panels.iter().enumerate() {
+        let py = top + k as f64 * (ph + gy);
+        let max = vals.iter().map(|v| v.1).fold(0.0, f64::max);
+        // Headroom above the tallest bar for its value label.
+        let hi = (max * 1.25).max(1.0);
+        let sy = |v: f64| py + ph * (1.0 - v / hi);
+        svg.text(left, py - 22.0, "start", 11.0, true, ptitle);
+        let boxes: Vec<BBox> = vals
+            .iter()
+            .map(|(i, v)| {
+                let x = left + (*i as f64 + 0.5) * cw;
+                BBox::text(x, sy(*v) - 4.0, "middle", 10.0, &num0(*v))
+            })
+            .collect();
+        for v in ticks(0.0, hi, 3.0) {
+            let y = sy(v);
+            svg.gapped(false, y, left, left + pw, &boxes, Stroke::Grid);
+            svg.text(left - 5.0, y + 3.5, "end", 9.0, false, &num0(v));
+        }
+        svg.line(left, py, left, py + ph, TEXT, 1.0, "");
+        svg.line(left, py + ph, left + pw, py + ph, TEXT, 1.0, "");
+        for (i, (n, _)) in rounds.iter().enumerate() {
+            let x = left + (i as f64 + 0.5) * cw;
+            svg.text(x, py + ph + 13.0, "middle", 9.0, false, &format!("R{n}"));
+        }
+        for (i, v) in vals {
+            let x = left + (*i as f64 + 0.5) * cw;
+            let bw = cw * 0.6;
+            svg.rect(x - bw / 2.0, sy(*v), bw, ph - (sy(*v) - py), color);
+            svg.text(x, sy(*v) - 4.0, "middle", 10.0, false, &num0(*v));
+        }
+        if k + 1 == panels.len() {
+            svg.text(
+                left + pw / 2.0,
+                py + ph + 28.0,
+                "middle",
+                10.0,
+                false,
+                "round",
+            );
+        }
+    }
+    for (i, n) in notes.iter().enumerate() {
+        svg.text(16.0, notes_top + 14.0 * i as f64, "start", 10.0, false, n);
+    }
+    Ok(svg.finish(&source(&[&pr.path])))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1178,5 +1441,38 @@ mod tests {
         assert!((year_of("2021-01-01").unwrap() - 2021.0).abs() < 1e-9);
         assert!((year_of_unix(1_609_459_200) - 2021.0).abs() < 1e-9);
         assert_eq!(esc("a<b & \"c\""), "a&lt;b &amp; &quot;c&quot;");
+    }
+
+    #[test]
+    fn log_axis_covers_the_data() {
+        // The zoo:top_cagr case: 34.8x must sit under the top tick, not above 20x.
+        assert_eq!(
+            log_ticks(0.6729, 34.8),
+            vec![0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0]
+        );
+        assert_eq!(log_ticks(1.0, 2.0), vec![1.0, 2.0]);
+        assert!(log_ticks(0.0, 2.0).is_empty());
+    }
+
+    #[test]
+    fn gapped_lines_skip_labels() {
+        assert_eq!(
+            segments(0.0, 100.0, vec![(40.0, 50.0), (10.0, 20.0)]),
+            vec![(0.0, 10.0), (20.0, 40.0), (50.0, 100.0)]
+        );
+        assert_eq!(segments(0.0, 10.0, vec![(-5.0, 9.5)]), vec![]);
+        let mut svg = Svg::new(200.0, 100.0, "t", &[]);
+        let label = BBox::text(50.0, 50.0, "start", 10.0, "41% (sideways_chop)");
+        svg.gapped(
+            true,
+            60.0,
+            0.0,
+            100.0,
+            &[label],
+            Stroke::Line(TEXT, 1.0, "5 3"),
+        );
+        let out = svg.finish("f");
+        assert_eq!(out.matches("<line ").count(), 2, "{out}");
+        assert!(out.contains(r#"y2="40.0""#) && out.contains(r#"y1="54.5""#));
     }
 }

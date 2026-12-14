@@ -4,6 +4,8 @@ mod aggressive;
 mod crashaware;
 mod diversifiers;
 mod equity;
+/// Generated rules (`gen_0001`...): built by `resolve`, not listed in `catalog()`.
+pub(crate) mod generated;
 pub(crate) mod guard;
 mod options;
 mod riskmanaged;
@@ -110,6 +112,15 @@ pub(crate) fn resolve(
     id: &str,
     overrides: &HashMap<String, f64>,
 ) -> Result<(StrategyInfo, Box<dyn Strategy>)> {
+    if let Some(spec) = generated::spec_by_id(id) {
+        if let Some(k) = overrides.keys().next() {
+            return Err(BacktestError::InvalidParam {
+                key: k.clone(),
+                reason: "unknown parameter".into(),
+            });
+        }
+        return Ok((spec.info(), Box::new(spec.build())));
+    }
     let def = defs()
         .into_iter()
         .find(|d| (d.info)().id == id)

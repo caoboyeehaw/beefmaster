@@ -79,7 +79,11 @@ In the SYNTHETIC crash scenarios, 63 of 78 strategies never blew up (drawdown of
 - **Blends that blew up** (SYNTHETIC, `docs/lab/stress/stress_blends.csv`): `levered-trend-rider` (template, blow-up seeds 2), `aggressive-with-diversified-risk-off` (template, blow-up seeds 2), `guarded-aggressive` (template, blow-up seeds 1).
 
 ## Charts
-Drawn by `bm-lab report` from the files under Evidence (6 of 6 charts; SVG in `docs/lab/report`). Each chart's footer names its source file; synthetic ones say so on the chart.
+Drawn by `bm-lab report` from the files under Evidence (7 of 7 charts; SVG in `docs/lab/report`). Each chart's footer names its source file; synthetic ones say so on the chart.
+
+**Research progress per round: catalog size, strategy rows tested, allocator templates (hand-maintained)**
+
+![Research progress per round: catalog size, strategy rows tested, allocator templates (hand-maintained)](report/progress.svg)
 
 **Blend methods vs SPY, growth of $1, log scale (real data, walk-forward folds)**
 

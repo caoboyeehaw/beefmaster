@@ -1,0 +1,13 @@
+round,strategies_in_catalog,strategy_rows_tested,templates,notes
+1,,,,
+2,,,,
+3,,,,
+4,,,,
+5,,,,
+6,,,,
+7,,,,
+8,,,,
+9,,,12,
+10,,,,
+11,,,,S99-S105 crash-aware rules (stress_unseen::ROUND11)
+12,94,1564,15,catalog = bm_backtest::catalog() length; rows = zoo/leaderboard.csv data rows
