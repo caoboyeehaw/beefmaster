@@ -140,7 +140,11 @@ ALLOCATE until the left split, followed on paper, is up `recover` or `cooldown_d
 their index, and `max_per_sector` over an explicit map of semis, tech, broad, bonds and commodities;
 a sleeve counts an equal part on each of its own or catalog-default symbols, unknown = `broad`;
 after the weighting at each set, shares over a cap are trimmed and the excess goes pro rata to
-sleeves with room, iterated until stable, else cash). All are optional (`null` = the old
+sleeves with room, iterated until stable, else cash), a weighting `band` (a cadence rebalance trades only
+when a share is more than that far off; a switch always trades) and the node's `confirm_days` (leave this
+node only after the tree picks another split that many closes in a row; `alloc::confirmed`, causal;
+`RegimeSpec` sets it with `confirm_days`, `reentry_days` for every node but risk-on, and
+`rebalance_band`). All are optional (`null` = the old
 behavior, so saved blends load unchanged). Live, `blend_eval` runs such a
 blend over the last two years and its trace carries the split that run ends on, so the pool's
 rebalance and the agents' brief use the backtest's own weights. `blend_search` takes

@@ -735,6 +735,7 @@ fn rebalanced(spec: &SearchSpec) -> Weighting {
         lookback: spec.lookback.clamp(2, crate::MAX_LOOKBACK),
         rebalance: spec.rebalance,
         tilt: 0.0,
+        band: None,
     }
 }
 
@@ -762,6 +763,7 @@ fn weighting_of(spec: &SearchSpec, mode: WeightMode) -> Option<Weighting> {
         } else {
             Weighting::default().tilt
         },
+        band: None,
     })
 }
 

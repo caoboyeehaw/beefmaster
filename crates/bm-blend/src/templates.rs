@@ -137,7 +137,83 @@ pub fn allocator_specs() -> Vec<RegimeSpec> {
         crash_aware_core_and_satellite(),
         crash_aware_capped(),
         generated_core_and_satellite(),
+        slow_levered_trend_rider(),
+        slow_family_balanced(),
+        slow_generated_core_and_satellite(),
     ]
+}
+
+/// Closes the tree must pick risk on in a row before a slow template leaves risk off (exits
+/// stay at the first close): round 17 measured 5 and 10 on SYNTHETIC paths.
+pub const SLOW_REENTRY_DAYS: u32 = 5;
+/// No-trade band of the slow templates' monthly rebalances: 5 points of the blend.
+pub const SLOW_BAND: f64 = 0.05;
+
+/// Levered trend rider with its turnover cut (round 17, `docs/lab/generated/costs.md`): the
+/// same three strategies on slower settings (leveraged trend on a 50-day average and 21-day
+/// return instead of 20 and 5, daily momentum re-ranked every 20 days on 20-day returns instead
+/// of daily, the TQQQ trend ensemble on 63/126/252-day instead of 21/63/252-day trends), and
+/// risk back on only after [`SLOW_REENTRY_DAYS`] closes in a row above the average.
+fn slow_levered_trend_rider() -> RegimeSpec {
+    let s = SleeveSpec::new;
+    RegimeSpec {
+        name: "Slow levered trend rider".into(),
+        description: "Levered trend rider on slower settings to cut trading costs: while SPY is above its 200-day average and the VIX is under 30, ride leveraged trend (50-day average, 21-day return), momentum re-ranked every 20 days on 20-day returns, and a TQQQ trend ensemble on 63, 126 and 252-day trends; otherwise dual momentum. It leaves risk on at the first close the switch says so, but goes back only after 5 closes in a row say risk on. Settings picked on SYNTHETIC scenarios; untested on real data. Aggressive: expect deep drawdowns. No puts.".into(),
+        regime: "SPY".into(),
+        sma: 200,
+        vix_max: 30.0,
+        risk_on: vec![
+            s("levered_trend", &[], &[("sma", 50.0), ("lookback", 21.0)], 0.4),
+            s("daily_momentum", &[], &[("lookback", 20.0), ("hold", 20.0)], 0.3),
+            s(
+                "trend_ensemble",
+                &["TQQQ"],
+                &[("target_vol", 0.0), ("l1", 63.0), ("l2", 126.0)],
+                0.3,
+            ),
+        ],
+        risk_off: vec![s("dual_momentum", &[], &[], 1.0)],
+        reentry_days: SLOW_REENTRY_DAYS,
+        ..Default::default()
+    }
+}
+
+/// [`family_balanced`] with its turnover cut: leveraged trend on a 50-day average and 21-day
+/// return, QQQ volatility risk premium timing on its default 21-day window with 5-day smoothing
+/// (instead of 10 and 1), risk back on only after 10 closes in a row above the average, and the
+/// monthly rebalance skipped while every share is within [`SLOW_BAND`] of its target.
+fn slow_family_balanced() -> RegimeSpec {
+    let mut x = family_balanced();
+    for sl in x.risk_on.iter_mut() {
+        match sl.strategy.as_str() {
+            "levered_trend" => {
+                sl.params.insert("sma".into(), 50.0);
+                sl.params.insert("lookback".into(), 21.0);
+            }
+            "vrp_timing" => sl.params.clear(),
+            _ => {}
+        }
+    }
+    RegimeSpec {
+        name: "Slow family-balanced aggressive".into(),
+        description: "Family-balanced aggressive on slower settings to cut trading costs: the same six no-put families get the same money while SPY is above its 200-day average, with leveraged trend on a 50-day average and 21-day return and QQQ volatility risk premium timing on a 21-day window smoothed over 5 days. It leaves risk on at the first close below the average but goes back only after 10 closes in a row above it, and skips a monthly rebalance while every share is within 5 points of its target. Otherwise dual momentum. Settings picked on SYNTHETIC scenarios; untested on real data. Aggressive: leveraged ETFs and synthetic option prices.".into(),
+        reentry_days: 10,
+        rebalance_band: SLOW_BAND,
+        ..x
+    }
+}
+
+/// [`generated_core_and_satellite`] with a slower allocator only: the same strategies, the 40%
+/// satellite back on only after [`SLOW_REENTRY_DAYS`] closes in a row above the average, and
+/// monthly rebalances skipped while every share is within [`SLOW_BAND`] of its target.
+fn slow_generated_core_and_satellite() -> RegimeSpec {
+    RegimeSpec {
+        name: "Slow generated survivors core and satellite".into(),
+        description: "Generated survivors core and satellite with a slower allocator to cut trading costs: the same 60% diversifying core and 40% satellite of four generated rules, but the satellite goes back on only after 5 closes in a row with SPY above its 200-day average (it still leaves at the first close below), and a monthly rebalance is skipped while every share is within 5 points of its target. Picked on SYNTHETIC scenarios only; untested on real data. No puts.".into(),
+        reentry_days: SLOW_REENTRY_DAYS,
+        rebalance_band: SLOW_BAND,
+        ..generated_core_and_satellite()
+    }
 }
 
 /// `id` on its defaults with the crash guard on (`guard` = 1: market signals, no drawdown stop).
@@ -215,6 +291,7 @@ fn crash_aware_leverage() -> RegimeSpec {
             lookback: 63,
             rebalance: Cadence::Monthly,
             tilt: 0.0,
+            band: None,
         }),
         ..diversified_risk_off()
     }
@@ -331,6 +408,7 @@ fn family_balanced() -> RegimeSpec {
             lookback: 63,
             rebalance: Cadence::Monthly,
             tilt: 0.0,
+            band: None,
         }),
         ..Default::default()
     }
@@ -368,6 +446,7 @@ fn core_and_satellite() -> RegimeSpec {
         lookback: 63,
         rebalance: Cadence::Monthly,
         tilt: 0.0,
+        band: None,
     };
     RegimeSpec {
         name: "Core and satellite (60/40)".into(),

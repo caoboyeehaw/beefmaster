@@ -248,6 +248,12 @@ pub enum Node {
         #[serde(default)]
         #[ts(optional = nullable)]
         caps: Option<Caps>,
+        /// Leave this node only after the tree has picked a different split at this many
+        /// closes in a row (0 or 1 = at the first close; absent = 0). Damps regime whipsaws.
+        #[serde(default)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional = nullable)]
+        confirm_days: Option<u32>,
     },
 }
 
@@ -312,6 +318,10 @@ pub const MAX_LOOKBACK: u32 = 252;
 /// Daily volatility floor for inverse-vol weights, so a strategy sitting in cash (near-zero
 /// volatility) does not take the whole split.
 pub const VOL_FLOOR: f64 = 0.001;
+/// Widest no-trade band of a [`Weighting`] (50 points).
+pub const MAX_BAND: f64 = 0.5;
+/// Most closes an ALLOCATE's `confirm_days` may ask for (one year).
+pub const MAX_CONFIRM_DAYS: u32 = 252;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -323,6 +333,12 @@ pub struct Weighting {
     pub rebalance: Cadence,
     /// Momentum only: how hard to lean on the trailing return (0 = the fixed shares).
     pub tilt: f64,
+    /// No-trade band on the cadence's rebalances, 0..0.5: trade back to target only when some
+    /// strategy's share is more than this far (as a share of the blend, 0.05 = 5 points) from
+    /// its target. Absent or 0 = always trade back. Switches between nodes always trade.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub band: Option<f64>,
 }
 
 impl Default for Weighting {
@@ -332,6 +348,7 @@ impl Default for Weighting {
             lookback: 63,
             rebalance: Cadence::Monthly,
             tilt: 2.0,
+            band: None,
         }
     }
 }
@@ -344,7 +361,15 @@ impl Weighting {
         if !self.tilt.is_finite() || !(0.0..=10.0).contains(&self.tilt) {
             return Err("momentum tilt is 0 to 10".into());
         }
+        if !(0.0..=MAX_BAND).contains(&self.band()) {
+            return Err("a rebalance band is 0% to 50%".into());
+        }
         Ok(())
+    }
+
+    /// The no-trade band (0 = none).
+    pub fn band(&self) -> f64 {
+        self.band.unwrap_or(0.0)
     }
 
     /// `inverse-vol over 63 days, rebalanced monthly`.
@@ -371,7 +396,15 @@ impl Weighting {
             Cadence::Monthly => "rebalanced monthly",
             Cadence::Quarterly => "rebalanced quarterly",
         };
-        format!("{how}, {when}")
+        if self.band() > 0.0 && self.rebalance != Cadence::Never {
+            let pts = format!("{:.1}", self.band() * 100.0);
+            format!(
+                "{how}, {when} when a share is over {} points off",
+                pts.trim_end_matches(".0")
+            )
+        } else {
+            format!("{how}, {when}")
+        }
     }
 
     /// True when the weighting does anything beyond the fixed shares moved on switches.
@@ -1112,13 +1145,14 @@ impl Blend {
         (req, opt)
     }
 
-    /// True when an ALLOCATE re-weights its strategies over time, has a drawdown guard or
-    /// concentration caps: its current split then depends on the strategies' recent equity (or
-    /// the caps), not just today's walk.
+    /// True when an ALLOCATE re-weights its strategies over time, has a drawdown guard,
+    /// concentration caps or a switch confirmation: its current split then depends on the
+    /// strategies' recent equity (or the caps, or past walks), not just today's walk.
     pub fn is_dynamic(&self) -> bool {
         self.all_nodes().iter().any(|n| {
-            matches!(n, Node::Allocate { weighting, guard, caps, .. }
+            matches!(n, Node::Allocate { weighting, guard, caps, confirm_days, .. }
                 if guard.is_some()
+                    || confirm_days.is_some_and(|d| d > 1)
                     || caps.is_some_and(|c| c.is_on())
                     || weighting.as_ref().is_some_and(Weighting::is_dynamic))
         })
@@ -1190,9 +1224,15 @@ impl Blend {
                     weighting,
                     guard,
                     caps,
+                    confirm_days,
                     ..
                 } = n
                 {
+                    if confirm_days.is_some_and(|d| d > MAX_CONFIRM_DAYS) {
+                        return Err(format!(
+                            "a switch confirmation is at most {MAX_CONFIRM_DAYS} closes"
+                        ));
+                    }
                     if let Some(w) = weighting {
                         w.check()?;
                     }
@@ -1406,11 +1446,17 @@ fn lines(nodes: &[Node], prefix: &str, depth: usize, out: &mut String) {
                 weighting,
                 guard,
                 caps,
+                confirm_days,
             } => {
                 out.push_str(&format!(
                     "{pad}{num}. [{id}] {}",
                     alloc_rules_text(sleeves, weighting.as_ref(), guard.as_ref(), caps.as_ref())
                 ));
+                if let Some(d) = confirm_days.filter(|d| *d > 1) {
+                    out.push_str(&format!(
+                        " [held until the tree picks another split {d} closes in a row]"
+                    ));
+                }
                 if !note.trim().is_empty() {
                     out.push_str(&format!(" ({})", note.trim()));
                 }

@@ -5,8 +5,10 @@
 // split is recomputed and traded back to target; and a drawdown guard that holds cash or another
 // ALLOCATE once the blend falls too far below its peak; and concentration caps (most of the
 // blend's money in one underlying symbol and in one sector, trimmed after the weighting, the
-// excess moved pro rata to strategies with room, else cash). The backtest, the live check and the
-// pool's rebalance all apply them the same way (bm-blend `alloc::simulate`).
+// excess moved pro rata to strategies with room, else cash); a no-trade band that skips a
+// scheduled rebalance while every share is close to target; and a switch confirmation that
+// holds the node until the tree has picked another split several closes in a row. The backtest,
+// the live check and the pool's rebalance all apply them the same way (bm-blend `alloc::simulate`).
 import { For, Show } from "solid-js";
 import type { Cadence } from "../../lib/bindings/Cadence";
 import type { Caps } from "../../lib/bindings/Caps";
@@ -97,6 +99,23 @@ export function AllocateOptions(p: { node: AllocNode; nodes: Node[]; tid: string
           <select value={w().rebalance} data-testid={`${p.tid}-cadence`} onChange={(e) => setW({ rebalance: e.currentTarget.value as Cadence })}>
             <For each={CADENCES}>{([c, label]) => <option value={c} selected={c === w().rebalance}>{label}</option>}</For>
           </select>
+        </label>
+        <Show when={w().rebalance !== "never"}>
+          <label data-tip="No-trade band: skip a scheduled rebalance while every strategy's share is within this many points of its target (0 = always trade back). Switches always trade">
+            when off by
+            <input type="number" class="bl-num" min={0} max={50} value={Math.round((w().band ?? 0) * 100)} data-testid={`${p.tid}-band`}
+              onChange={(e) => { const v = int(e.currentTarget.value, 0, 50); if (v !== null) setW({ band: v > 0 ? v / 100 : null }); }} />
+            pts
+          </label>
+        </Show>
+      </div>
+      <div class="bl-row">
+        <span class="al-tag" classList={{ "al-off": (p.node.confirm_days ?? 0) <= 1 }}>CONFIRM</span>
+        <label data-tip="Hold this node until the tree has picked a different split this many closes in a row (0 or 1 = switch at the first close). Fewer whipsaw switches, but slower to leave">
+          leave after
+          <input type="number" class="bl-num" min={0} max={252} value={p.node.confirm_days ?? 0} data-testid={`${p.tid}-confirm`}
+            onChange={(e) => { const v = int(e.currentTarget.value, 0, 252); if (v !== null) p.edit((n) => { n.confirm_days = v > 1 ? v : null; }); }} />
+          closes in a row
         </label>
       </div>
       <div class="bl-row">

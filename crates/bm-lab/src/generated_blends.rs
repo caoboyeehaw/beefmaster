@@ -164,6 +164,7 @@ fn monthly(mode: WeightMode) -> Weighting {
         lookback: 63,
         rebalance: Cadence::Monthly,
         tilt: 0.0,
+        band: None,
     }
 }
 

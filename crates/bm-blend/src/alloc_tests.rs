@@ -150,6 +150,7 @@ fn mode(m: WeightMode, lookback: u32, tilt: f64) -> Option<Weighting> {
         lookback,
         rebalance: Cadence::Never,
         tilt,
+        band: None,
     })
 }
 

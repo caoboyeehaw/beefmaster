@@ -11,7 +11,7 @@
 //! 2. **Chained regimes.** A new generator chains bull, chop, slow crash, V crash, rates shock
 //!    and tech crash regimes in random order with random lengths over 20 years, seeds from
 //!    5001 (a range no earlier run used). The survivors were picked on other synthetic paths,
-//!    so these are fresh for them. Survivors, their blends, the 16 allocator templates and
+//!    so these are fresh for them. Survivors, their blends, the 19 allocator templates and
 //!    buy-and-hold SPY and QQQ run on every chained path and are scored over the whole 20
 //!    years: CAGR (median and 10th percentile), Sharpe, drawdowns, blow-ups, time under water.
 //!

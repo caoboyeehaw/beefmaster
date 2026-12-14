@@ -10,4 +10,10 @@ lookback: number, rebalance: Cadence,
 /**
  * Momentum only: how hard to lean on the trailing return (0 = the fixed shares).
  */
-tilt: number, };
+tilt: number, 
+/**
+ * No-trade band on the cadence's rebalances, 0..0.5: trade back to target only when some
+ * strategy's share is more than this far (as a share of the blend, 0.05 = 5 points) from
+ * its target. Absent or 0 = always trade back. Switches between nodes always trade.
+ */
+band?: number | null, };

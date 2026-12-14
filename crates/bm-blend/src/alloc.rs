@@ -259,6 +259,18 @@ impl Book {
         }
     }
 
+    /// Largest gap between a sleeve's share of `total` and its share in the split `w`.
+    fn off_by(&self, w: &[f64], total: f64) -> f64 {
+        if total.is_nan() || total <= 0.0 {
+            return 0.0;
+        }
+        self.v
+            .iter()
+            .zip(w)
+            .map(|(v, w)| (v / total - w).abs())
+            .fold(0.0, f64::max)
+    }
+
     /// Dollars a move to the split `w` of `total` would trade.
     fn moved(&self, w: &[f64], total: f64) -> f64 {
         self.v
@@ -468,6 +480,7 @@ impl Plan {
     pub fn of(b: &Blend, sleeves: &[SleeveSpec], f: &Frame) -> Self {
         let mut nodes: Vec<NodePlan> = Vec::new();
         let mut fallbacks: Vec<String> = Vec::new();
+        let mut confirm: Vec<u32> = Vec::new();
         let capped = b
             .all_nodes()
             .iter()
@@ -484,9 +497,11 @@ impl Plan {
                 weighting,
                 guard,
                 caps,
+                confirm_days,
                 ..
             } = n
             {
+                confirm.push(confirm_days.unwrap_or(0));
                 let mut base = vec![0.0; sleeves.len()];
                 for s in own {
                     if let Some(i) = sleeves.iter().position(|x| x.key() == s.key()) {
@@ -515,7 +530,7 @@ impl Plan {
         for (n, fb) in nodes.iter_mut().zip(&fallbacks) {
             n.fallback = ids.iter().position(|i| i == fb);
         }
-        let choices = (0..f.len())
+        let raw: Vec<Choice> = (0..f.len())
             .map(|k| {
                 let t = f.trace(&b.nodes, k);
                 if t.alloc.is_some() {
@@ -531,8 +546,65 @@ impl Plan {
                 }
             })
             .collect();
+        let choices = confirmed(&raw, &nodes, &confirm);
         Plan { nodes, choices }
     }
+}
+
+/// Two ALLOCATEs that set the same split (same shares, weighting and caps), such as the
+/// regime builders' `off` and `off-vix`: moving between them trades nothing.
+fn same_split(a: &NodePlan, b: &NodePlan) -> bool {
+    a.base == b.base && a.weighting == b.weighting && a.caps == b.caps && a.guard == b.guard
+}
+
+/// The tree's choices with each ALLOCATE's switch confirmation (`confirm[i]` closes for node
+/// i): the node held is left only once the tree has picked a different split at that many
+/// closes in a row, and then for the latest pick. A pick of the same split (or HOLD) breaks the
+/// run. 0 or 1 = the raw choices. Reads only closes up to each one (no look-ahead).
+pub fn confirmed(raw: &[Choice], nodes: &[NodePlan], confirm: &[u32]) -> Vec<Choice> {
+    if confirm.iter().all(|c| *c <= 1) {
+        return raw.to_vec();
+    }
+    let same = |a: Choice, b: Choice| match (a, b) {
+        (Choice::Node(i), Choice::Node(j)) => {
+            i == j || (i < nodes.len() && j < nodes.len() && same_split(&nodes[i], &nodes[j]))
+        }
+        _ => a == b,
+    };
+    let mut out = Vec::with_capacity(raw.len());
+    let mut held: Option<Choice> = None;
+    let mut run = 0u32;
+    for &c in raw {
+        match (c, held) {
+            (Choice::Keep, _) => {
+                run = 0;
+                out.push(held.unwrap_or(Choice::Keep));
+            }
+            (_, None) => {
+                held = Some(c);
+                out.push(c);
+            }
+            (_, Some(h)) if same(c, h) => {
+                run = 0;
+                out.push(h);
+            }
+            (_, Some(h)) => {
+                run += 1;
+                let need = match h {
+                    Choice::Node(i) => confirm.get(i).copied().unwrap_or(0),
+                    _ => 0,
+                };
+                if run >= need.max(1) {
+                    held = Some(c);
+                    run = 0;
+                    out.push(c);
+                } else {
+                    out.push(h);
+                }
+            }
+        }
+    }
+    out
 }
 
 /// A node's split at the close of bar k: its total (the sum of its shares) divided by its
@@ -654,9 +726,28 @@ pub struct Simulated {
     pub state: State,
     /// Every close the split was set (a switch or a rebalance) and the split set there.
     pub sets: Vec<(usize, Vec<f64>)>,
+    /// Why each of [`Simulated::sets`] happened (same order and length).
+    pub causes: Vec<SetCause>,
     /// Moves back to a node's weighting on its cadence (switches not counted).
     pub rebalances: u32,
     pub guard_trips: u32,
+}
+
+/// Why the split was set at a close: the tree switched nodes, a node's cadence traded it back to
+/// target, or the drawdown guard tripped or released.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SetKind {
+    Switch,
+    Rebalance,
+    Guard,
+}
+
+/// One set of the split: why, and the node held before and after (`None` = cash or nothing).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SetCause {
+    pub kind: SetKind,
+    pub from: Option<usize>,
+    pub to: Option<usize>,
 }
 
 /// A tripped drawdown guard: when, and the split it left, valued on paper from then on.
@@ -701,6 +792,7 @@ pub fn simulate_range(
     let span = to.saturating_sub(from);
     let m = ratios.len();
     let mut sets: Vec<(usize, Vec<f64>)> = Vec::new();
+    let mut causes: Vec<SetCause> = Vec::new();
     let nodes = &plan.nodes;
     let mut book = Book::new(m, initial);
     let mut target: Vec<f64> = vec![0.0; m];
@@ -709,6 +801,8 @@ pub fn simulate_range(
     let mut decided: Option<Option<usize>> = None;
     let mut held: Option<Option<usize>> = None;
     let mut last_set: Option<usize> = None;
+    // Last close the cadence was checked (= `last_set` unless a band skipped a rebalance).
+    let mut last_check: Option<usize> = None;
     // Guard: the guarded node in force and its peak; while tripped, the bar it tripped and the
     // value (and low) of the split it left, kept on paper to see when that split recovers.
     let mut guarded: Option<usize> = None;
@@ -725,6 +819,8 @@ pub fn simulate_range(
             _ => {}
         }
         let g_node = decided.flatten().filter(|i| nodes[*i].guard.is_some());
+        // Set when the guard itself trips or releases at this close (not when the tree moves).
+        let mut guard_moved = false;
         if g_node != guarded {
             guarded = g_node;
             peak = total;
@@ -746,6 +842,7 @@ pub fn simulate_range(
                     if up || waited {
                         tripped = None;
                         peak = total;
+                        guard_moved = true;
                     }
                 }
                 None => {
@@ -759,6 +856,7 @@ pub fn simulate_range(
                             low: 1.0,
                         });
                         trips += 1;
+                        guard_moved = true;
                     }
                 }
             }
@@ -772,14 +870,20 @@ pub fn simulate_range(
                 .and_then(|i| nodes[i].weighting.as_ref())
                 .map_or(Cadence::Never, |w| w.rebalance);
             let due = cadence != Cadence::Never
-                && last_set.is_some_and(|j| cadence.period(f.days[j]) != cadence.period(f.days[k]));
+                && last_check
+                    .is_some_and(|j| cadence.period(f.days[j]) != cadence.period(f.days[k]));
             let entered = held != Some(sel);
             if entered || due {
                 let w = sel.map_or_else(|| vec![0.0; m], |i| node_weights(&nodes[i], ratios, k));
                 // On its cadence the split is traded back to target even when the target is
                 // unchanged: the shares have drifted with each strategy's returns.
                 let drifted = due && book.moved(&w, total) > 1e-9 * total.abs().max(1.0);
-                if differs(&w, &target) || drifted {
+                // A rebalance (not a switch) inside the node's no-trade band is skipped.
+                let band = sel
+                    .and_then(|i| nodes[i].weighting.as_ref())
+                    .map_or(0.0, Weighting::band);
+                let outside = entered || band <= 0.0 || book.off_by(&w, total) > band;
+                if (differs(&w, &target) || drifted) && outside {
                     if entered {
                         switches += 1;
                     } else {
@@ -787,10 +891,24 @@ pub fn simulate_range(
                     }
                     book.set(f, &w, total, k, cost_bps, labels);
                     sets.push((k, w.clone()));
+                    causes.push(SetCause {
+                        kind: if !entered {
+                            SetKind::Rebalance
+                        } else if guard_moved {
+                            SetKind::Guard
+                        } else {
+                            SetKind::Switch
+                        },
+                        from: held.flatten(),
+                        to: sel,
+                    });
                     target = w;
                 }
                 held = Some(sel);
-                last_set = Some(k);
+                last_check = Some(k);
+                if outside {
+                    last_set = Some(k);
+                }
             }
         }
         if target.iter().any(|w| *w > 0.0) {
@@ -820,6 +938,7 @@ pub fn simulate_range(
         },
         state,
         sets,
+        causes,
         rebalances,
         guard_trips: trips,
     }
@@ -1103,6 +1222,17 @@ pub struct RegimeSpec {
     /// shares), e.g. inverse volatility across a diversified risk-off side.
     #[ts(optional = nullable)]
     pub risk_off_weighting: Option<Weighting>,
+    /// Switch confirmation on every ALLOCATE: the split held is left only after the tree has
+    /// picked a different one at this many closes in a row (0 or 1 = at the first close, the
+    /// old behavior). Damps whipsaws of the SMA, VIX and signal switches, exits included.
+    pub confirm_days: u32,
+    /// Re-entry confirmation: the risk-off (and neutral) splits are left only after the tree has
+    /// picked another at this many closes in a row, while risk-on is still left at the first
+    /// close (0 or 1 = off). Exits stay fast; whipsaw re-entries wait.
+    pub reentry_days: u32,
+    /// No-trade band on the scheduled rebalances of `weighting` and `risk_off_weighting`
+    /// (0..0.5 of the blend; 0 = always trade back to target). See [`Weighting::band`].
+    pub rebalance_band: f64,
 }
 
 /// A market-condition filter for a two-state regime switch: risk is on only while it holds.
@@ -1273,6 +1403,15 @@ impl RegimeSpec {
         };
         set_caps(&mut b.nodes, "on", self.caps);
         set_weighting_where(&mut b.nodes, &is_off_id, self.risk_off_weighting.clone());
+        if self.rebalance_band > 0.0 {
+            set_band(&mut b.nodes, self.rebalance_band);
+        }
+        if self.confirm_days > 1 {
+            set_confirm_where(&mut b.nodes, &|_| true, self.confirm_days);
+        }
+        if self.reentry_days > 1 {
+            set_confirm_where(&mut b.nodes, &|id| id != "on", self.reentry_days);
+        }
         b.validate()?;
         Ok(b)
     }
@@ -1305,6 +1444,7 @@ fn alloc_node(id: &str, s: &[SleeveSpec], note: &str) -> Node {
         weighting: None,
         guard: None,
         caps: None,
+        confirm_days: None,
     }
 }
 
@@ -1322,6 +1462,46 @@ pub fn set_caps(nodes: &mut [Node], id: &str, caps: Option<Caps>) {
                 set_caps(otherwise, id, caps);
             }
             Node::Prompt { children, .. } => set_caps(children, id, caps),
+            _ => {}
+        }
+    }
+}
+
+/// Set the no-trade band of every ALLOCATE's weighting in `nodes` (at any depth; nodes with no
+/// weighting have no scheduled rebalance to skip).
+pub fn set_band(nodes: &mut [Node], band: f64) {
+    for n in nodes {
+        match n {
+            Node::Allocate {
+                weighting: Some(w), ..
+            } => w.band = Some(band),
+            Node::If {
+                then, otherwise, ..
+            } => {
+                set_band(then, band);
+                set_band(otherwise, band);
+            }
+            Node::Prompt { children, .. } => set_band(children, band),
+            _ => {}
+        }
+    }
+}
+
+/// Raise the switch confirmation of every ALLOCATE whose id `pick` accepts (at any depth) to
+/// at least `days`.
+pub fn set_confirm_where(nodes: &mut [Node], pick: &dyn Fn(&str) -> bool, days: u32) {
+    for n in nodes {
+        match n {
+            Node::Allocate {
+                id, confirm_days, ..
+            } if pick(id) => *confirm_days = Some(confirm_days.unwrap_or(0).max(days)),
+            Node::If {
+                then, otherwise, ..
+            } => {
+                set_confirm_where(then, pick, days);
+                set_confirm_where(otherwise, pick, days);
+            }
+            Node::Prompt { children, .. } => set_confirm_where(children, pick, days),
             _ => {}
         }
     }
@@ -1392,6 +1572,7 @@ pub fn regime_nodes_full(
         weighting,
         guard,
         caps: None,
+        confirm_days: None,
     };
     for f in fs.iter().rev() {
         inner = Node::If {
@@ -1498,6 +1679,7 @@ pub fn regime_nodes3(
             weighting,
             guard,
             caps: None,
+            confirm_days: None,
         },
         at(
             "bear",
@@ -1511,3 +1693,7 @@ pub fn regime_nodes3(
 #[cfg(test)]
 #[path = "alloc_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "alloc_turnover_tests.rs"]
+mod turnover_tests;

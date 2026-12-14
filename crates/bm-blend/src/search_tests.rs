@@ -234,6 +234,7 @@ fn family_weighting_splits_a_nodes_total_equally_per_family() {
             lookback: 5,
             rebalance: Cadence::Monthly,
             tilt,
+            band: None,
         }),
         guard: None,
         fallback: None,

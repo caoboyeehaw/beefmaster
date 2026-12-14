@@ -4,7 +4,7 @@
 //!
 //! * Rows: buy-and-hold SPY and QQQ, the survivors of `survivors.csv`, the seven survivor
 //!   blends (`generated_blends::blend_rows`, decorrelated pick read from `blends.csv`) and the
-//!   16 allocator templates: the rows of `generate --robust`'s chained test.
+//!   19 allocator templates: the rows of `generate --robust`'s chained test.
 //! * Paths: the 120 screening paths the survivors were chosen on (12 scenarios x 10 seeds,
 //!   scored on each path's out-of-sample second half, as `generate` does) and 20 fresh 20-year
 //!   chained-regime paths (seeds from [`COST_SEED`], a range no earlier run used), scored over
@@ -399,6 +399,42 @@ pub struct RowRun {
     pub turnover: Vec<f64>,
     pub exposure: f64,
     pub on_time: usize,
+    /// A blend on time only: its turnover of each bar split by source ([`PARTS`]), on the
+    /// world calendar (empty otherwise).
+    pub parts: Vec<[f64; NPARTS]>,
+}
+
+/// Where a blend's turnover comes from: its strategies' own trading (weighted by the capital
+/// each holds) and the allocator's moves, by why the split was set: a regime switch on the
+/// SPY trend (price vs its SMA), on the VIX level, on the other signals (the credit, VIX term
+/// structure or breadth filters, or the three-state risk score), a scheduled rebalance back to
+/// target, or the drawdown guard tripping or releasing.
+pub const PARTS: [&str; 6] = ["own", "trend", "vix", "signals", "rebalance", "guard"];
+pub const NPARTS: usize = PARTS.len();
+
+/// The [`PARTS`] index of one allocator move.
+fn part_of(plan: &Plan, c: &bm_blend::alloc::SetCause) -> usize {
+    use bm_blend::alloc::SetKind;
+    match c.kind {
+        SetKind::Rebalance => 4,
+        SetKind::Guard => 5,
+        SetKind::Switch => {
+            let id = |i: Option<usize>| i.map_or("", |i| plan.nodes[i].id.as_str());
+            if plan.nodes.iter().any(|n| n.id == "neutral") {
+                return 3;
+            }
+            let side = if id(c.to) != "on" {
+                id(c.to)
+            } else {
+                id(c.from)
+            };
+            match side {
+                "off-vix" => 2,
+                s if s.starts_with("off-") => 3,
+                _ => 1,
+            }
+        }
+    }
 }
 
 /// A blend's timeline and plan (they depend on the world, not on the cost).
@@ -530,6 +566,14 @@ fn blend_runs(
                     .collect()
             })
             .collect();
+        // On time only: the move at each close and its source.
+        let mut why: Vec<Option<usize>> = vec![None; if d == 0 { n } else { 0 }];
+        if d == 0 {
+            for ((k, _), c) in sim.sets.iter().zip(&sim.causes) {
+                why[*k] = Some(part_of(&p.plan, c));
+            }
+        }
+        let mut parts: Vec<[f64; NPARTS]> = vec![[0.0; NPARTS]; why.len()];
         let mut v = vec![0.0; m];
         let mut c = 1.0;
         let mut tv = vec![0.0; n];
@@ -551,9 +595,15 @@ fn blend_runs(
                     x += v[s] / total * turn[s].get(&dk).copied().unwrap_or(0.0);
                 }
             }
+            if let Some(pt) = parts.get_mut(k) {
+                pt[0] = x;
+            }
             if let Some(w) = &moves[k] {
                 let moved: f64 = v.iter().zip(w).map(|(a, b)| (b * total - a).abs()).sum();
                 x += moved / total;
+                if let (Some(pt), Some(Some(j))) = (parts.get_mut(k), why.get(k)) {
+                    pt[*j] += moved / total;
+                }
                 for s in 0..m {
                     v[s] = w[s] * total;
                 }
@@ -561,11 +611,21 @@ fn blend_runs(
             }
             tv[k] = x;
         }
+        let mut parts_cal: Vec<[f64; NPARTS]> = Vec::new();
+        if !parts.is_empty() {
+            parts_cal = vec![[0.0; NPARTS]; n_world];
+            for (tk, pt) in t.iter().zip(&parts) {
+                if let Some(&i) = index.get(tk) {
+                    parts_cal[i] = *pt;
+                }
+            }
+        }
         out.push(Ok(RowRun {
             eq: on_calendar(&t, &equity, index, n_world, f64::NAN),
             turnover: on_calendar(&t, &tv, index, n_world, 0.0),
             exposure,
             on_time: kept,
+            parts: parts_cal,
         }));
     }
     out
@@ -664,6 +724,7 @@ pub fn world_rows(
                                 turnover: on_calendar(&r.res.t, &r.turnover, &index, n_world, 0.0),
                                 exposure: r.res.metrics.exposure,
                                 on_time: 0,
+                                parts: Vec::new(),
                             }),
                             None => Err("trades options: delay not modelled".into()),
                         })
@@ -688,6 +749,26 @@ fn turnover_per_year(r: &RowRun, t: &[i64], start: usize) -> f64 {
     r.turnover[start + 1..].iter().sum::<f64>() / years
 }
 
+/// Turnover per year of each source ([`PARTS`]) over bars `start..` of a world (`None` when
+/// the run has no split).
+fn parts_per_year(r: &RowRun, t: &[i64], start: usize) -> Option<[f64; NPARTS]> {
+    if r.parts.is_empty() {
+        return None;
+    }
+    let last = t.len() - 1;
+    let years = (t[last] - t[start]) as f64 / 86_400.0 / 365.25;
+    if years <= 0.0 {
+        return None;
+    }
+    let mut out = [0.0; NPARTS];
+    for pt in &r.parts[start + 1..] {
+        for (o, x) in out.iter_mut().zip(pt) {
+            *o += x;
+        }
+    }
+    Some(out.map(|x| x / years))
+}
+
 // ------------------------------------------------------------------ the study
 
 /// One row at one cost and delay over every path of one set.
@@ -699,6 +780,9 @@ pub struct Cell {
     pub chain: ChainAgg,
     pub turn_screen: Vec<f64>,
     pub turn_chain: Vec<f64>,
+    /// A blend's turnover per year by source ([`PARTS`]), one entry per path (on time only).
+    pub parts_screen: Vec<[f64; NPARTS]>,
+    pub parts_chain: Vec<[f64; NPARTS]>,
     /// Largest count of strategies kept on time (options) on any path.
     pub on_time: usize,
 }
@@ -771,6 +855,7 @@ pub fn study(
                                 cell.screen
                                     .push(&p.scenario, Ok(score(&p, &r.eq, &rf, r.exposure)));
                                 cell.turn_screen.push(turnover_per_year(&r, &w.t, w.start));
+                                cell.parts_screen.extend(parts_per_year(&r, &w.t, w.start));
                                 cell.on_time = cell.on_time.max(r.on_time);
                             }
                             Err(e) => cell.screen.push(&p.scenario, Err(e)),
@@ -798,6 +883,7 @@ pub fn study(
                         Ok(r) => {
                             cell.chain.runs.push(chain_stats(&r.eq, &rf, &w.t, w.start));
                             cell.turn_chain.push(turnover_per_year(&r, &w.t, w.start));
+                            cell.parts_chain.extend(parts_per_year(&r, &w.t, w.start));
                             cell.on_time = cell.on_time.max(r.on_time);
                         }
                         Err(e) => {
@@ -882,6 +968,23 @@ impl Cell {
         } else {
             &self.turn_chain
         })
+    }
+    /// Mean turnover per year of each source ([`PARTS`]) over the paths of `set` (`None` for a
+    /// row without an allocator).
+    pub fn parts(&self, set: &str) -> Option<[f64; NPARTS]> {
+        let v = if set == "screen" {
+            &self.parts_screen
+        } else {
+            &self.parts_chain
+        };
+        if v.is_empty() {
+            return None;
+        }
+        let mut out = [0.0; NPARTS];
+        for (j, o) in out.iter_mut().enumerate() {
+            *o = mean(&v.iter().map(|p| p[j]).collect::<Vec<_>>());
+        }
+        Some(out)
     }
     pub fn paths(&self, set: &str) -> (usize, usize) {
         if set == "screen" {
@@ -1357,10 +1460,46 @@ pub fn markdown(st: &CostStudy, command: &str, repro: &[String]) -> String {
         s.push_str(&table(st, set, &order));
         s.push('\n');
     }
+    s.push_str(&parts_section(st));
     let _ = writeln!(s, "## Findings (SYNTHETIC)\n");
     for l in findings(st) {
         let _ = writeln!(s, "- {l}");
     }
+    s
+}
+
+/// Where the allocator rows' turnover comes from, on the screening paths (+0 bps, on time).
+pub fn parts_section(st: &CostStudy) -> String {
+    let mut rows: Vec<usize> = st.ranked("blend", "screen");
+    rows.extend(st.ranked("template", "screen"));
+    rows.retain(|r| st.cells[*r][0][0].parts("screen").is_some());
+    if rows.is_empty() {
+        return String::new();
+    }
+    let mut s = String::from("## Turnover by source (screening paths, +0 bps, on time)\n\n");
+    s.push_str("Turnover per year of each row with an allocator, split by where it comes from: `own` = its strategies' own trading, weighted by the capital each holds; the allocator's moves between strategies when the split is set: `trend` = a regime switch on SPY crossing its SMA, `vix` = on the VIX level, `signals` = on the credit, VIX term-structure or breadth filters or the three-state risk score, `rebalance` = a scheduled trade back to target, `guard` = the drawdown guard tripping or releasing. Parts add up to the total. Mean over paths.\n\n");
+    s.push_str("| row | total |");
+    for p in PARTS {
+        let _ = write!(s, " {p} |");
+    }
+    s.push_str(" own share |\n|---|---:|");
+    for _ in 0..=NPARTS {
+        s.push_str("---:|");
+    }
+    s.push('\n');
+    for r in rows {
+        let Some(p) = st.cells[r][0][0].parts("screen") else {
+            continue;
+        };
+        let total: f64 = p.iter().sum();
+        let _ = write!(s, "| {} | {} |", st.rows[r].id, pc(total));
+        for x in p {
+            let _ = write!(s, " {} |", pc(x));
+        }
+        let share = if total > 0.0 { p[0] / total } else { f64::NAN };
+        let _ = writeln!(s, " {} |", pc(share));
+    }
+    s.push('\n');
     s
 }
 
@@ -1654,6 +1793,64 @@ mod tests {
             score(&p, &got.eq, &rf, got.exposure).0.oos.sharpe,
             own.oos.sharpe
         );
+    }
+
+    #[test]
+    fn turnover_parts_add_up_and_the_slow_templates_trade_less() {
+        // Every bar of a blend on time: own trading plus each kind of allocator move is the
+        // total; rules and later delays carry no parts. The three round-17 slow templates
+        // turn over less than the templates they slow down on a choppy path.
+        let specs = bm_blend::templates::allocator_specs();
+        let row = |name: &str| {
+            let spec = specs.iter().find(|s| s.name == name).unwrap();
+            blend_row(
+                &crate::generated_robust::slug(name),
+                "template",
+                spec,
+                String::new(),
+            )
+            .unwrap()
+        };
+        let pairs = [
+            ("Levered trend rider", "Slow levered trend rider"),
+            (
+                "Family-balanced aggressive",
+                "Slow family-balanced aggressive",
+            ),
+            (
+                "Generated survivors core and satellite (60/40)",
+                "Slow generated survivors core and satellite",
+            ),
+        ];
+        let mut rows = vec![rule("gen_0346")];
+        for (a, b) in pairs {
+            rows.push(row(a));
+            rows.push(row(b));
+        }
+        let w = world(&rows, "sideways_chop", 3);
+        let res = world_rows(&rows, &w, &[0.0], &[0, 1], 2);
+        assert!(res[0][0][0].as_ref().unwrap().parts.is_empty());
+        let mut total = Vec::new();
+        for (d, r) in rows.iter().zip(&res).skip(1) {
+            let got = r[0][0].as_ref().unwrap();
+            assert_eq!(got.parts.len(), got.turnover.len(), "{}", d.id);
+            for (p, t) in got.parts.iter().zip(&got.turnover) {
+                assert!((p.iter().sum::<f64>() - t).abs() < 1e-9, "{}", d.id);
+            }
+            assert!(r[0][1].as_ref().unwrap().parts.is_empty(), "{}", d.id);
+            let per = parts_per_year(got, &w.t, w.start).unwrap();
+            let all = turnover_per_year(got, &w.t, w.start);
+            assert!((per.iter().sum::<f64>() - all).abs() < 1e-6, "{}", d.id);
+            total.push(all);
+        }
+        for (k, (a, b)) in pairs.iter().enumerate() {
+            assert!(
+                total[2 * k + 1] < total[2 * k],
+                "{b} {} vs {a} {}",
+                total[2 * k + 1],
+                total[2 * k]
+            );
+        }
     }
 
     #[test]

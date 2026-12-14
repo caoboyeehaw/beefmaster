@@ -126,10 +126,10 @@
 <rect x="874.0" y="233.0" width="26.0" height="103.3" fill="#e76624"/>
 <text x="887.0" y="230.0" text-anchor="middle" font-size="9">0.02</text>
 <text x="874.0" y="434.0" text-anchor="middle" font-size="10">blends</text>
-<rect x="926.0" y="285.3" width="26.0" height="51.0" fill="#338ced"/>
-<text x="939.0" y="282.3" text-anchor="middle" font-size="9">0.01</text>
-<rect x="954.0" y="274.4" width="26.0" height="61.9" fill="#e76624"/>
-<text x="967.0" y="271.4" text-anchor="middle" font-size="9">0.01</text>
+<rect x="926.0" y="292.4" width="26.0" height="43.9" fill="#338ced"/>
+<text x="939.0" y="289.4" text-anchor="middle" font-size="9">0.01</text>
+<rect x="954.0" y="298.7" width="26.0" height="37.7" fill="#e76624"/>
+<text x="967.0" y="295.7" text-anchor="middle" font-size="9">0.01</text>
 <text x="954.0" y="434.0" text-anchor="middle" font-size="10">templates</text>
 <text x="74.0" y="482.0" text-anchor="start" font-size="10">1 gen_0346 (survivor): 0.61 at +0, 0.34 at +50</text>
 <text x="74.0" y="496.0" text-anchor="start" font-size="10">2 gen_2371 (survivor): 0.6 at +0, 0.3 at +50</text>

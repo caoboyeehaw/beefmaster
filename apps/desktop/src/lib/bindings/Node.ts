@@ -24,4 +24,9 @@ guard?: Guard | null,
  * Concentration caps per underlying symbol and per sector, applied after the
  * weighting each time the split is set (absent = no caps).
  */
-caps?: Caps | null, };
+caps?: Caps | null, 
+/**
+ * Leave this node only after the tree has picked a different split at this many
+ * closes in a row (0 or 1 = at the first close; absent = 0). Damps regime whipsaws.
+ */
+confirm_days?: number | null, };

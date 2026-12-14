@@ -43,4 +43,21 @@ caps?: Caps | null,
  * How the risk-off strategies are weighted (every risk-off ALLOCATE; absent = their fixed
  * shares), e.g. inverse volatility across a diversified risk-off side.
  */
-risk_off_weighting?: Weighting | null, };
+risk_off_weighting?: Weighting | null, 
+/**
+ * Switch confirmation on every ALLOCATE: the split held is left only after the tree has
+ * picked a different one at this many closes in a row (0 or 1 = at the first close, the
+ * old behavior). Damps whipsaws of the SMA, VIX and signal switches, exits included.
+ */
+confirm_days: number, 
+/**
+ * Re-entry confirmation: the risk-off (and neutral) splits are left only after the tree has
+ * picked another at this many closes in a row, while risk-on is still left at the first
+ * close (0 or 1 = off). Exits stay fast; whipsaw re-entries wait.
+ */
+reentry_days: number, 
+/**
+ * No-trade band on the scheduled rebalances of `weighting` and `risk_off_weighting`
+ * (0..0.5 of the blend; 0 = always trade back to target). See [`Weighting::band`].
+ */
+rebalance_band: number, };

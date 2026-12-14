@@ -1234,7 +1234,10 @@ mod tests {
                 "Crash-aware leverage",
                 "Crash-aware core and satellite (60/40)",
                 "Crash-aware capped",
-                "Generated survivors core and satellite (60/40)"
+                "Generated survivors core and satellite (60/40)",
+                "Slow levered trend rider",
+                "Slow family-balanced aggressive",
+                "Slow generated survivors core and satellite"
             ]
         );
         // The market-signal templates declare their signal data (optional) and say what it means.
@@ -1566,7 +1569,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&app_home);
         let app = AppService::open(&app_home).unwrap();
         let v = app.dispatch("blend_templates", json!({})).unwrap();
-        assert_eq!(v["templates"].as_array().map(Vec::len), Some(16));
+        assert_eq!(v["templates"].as_array().map(Vec::len), Some(19));
         assert!(v["puts"]
             .as_array()
             .unwrap()
@@ -1581,7 +1584,9 @@ mod tests {
     /// Round 12 appended three templates: the first twelve still hash to the round-11
     /// constant (unchanged), and all fifteen have a constant of their own. Round 13 appended
     /// one (generated survivors core and satellite): the first fifteen still hash to the
-    /// round-12 constant.
+    /// round-12 constant. Round 17 appended three slow templates and two optional engine fields
+    /// that are left out of the JSON when unset: the first sixteen still hash to the round-13
+    /// constant.
     #[test]
     fn allocator_templates_json_is_pinned() {
         let t = allocator_templates();
@@ -1595,8 +1600,10 @@ mod tests {
         assert_eq!(fnv(&json), 0x25d28057600cc9d3, "{} bytes", json.len());
         let json = serde_json::to_string(&t[..15]).unwrap();
         assert_eq!(fnv(&json), 0x7494037d4fdb6d9e, "{} bytes", json.len());
-        let json = serde_json::to_string(&t).unwrap();
+        let json = serde_json::to_string(&t[..16]).unwrap();
         assert_eq!(fnv(&json), 0x8a7ab12afd258859, "{} bytes", json.len());
+        let json = serde_json::to_string(&t).unwrap();
+        assert_eq!(fnv(&json), 0xc25d879d001d0aea, "{} bytes", json.len());
     }
 
     /// `bm-lab stress` crash-tests exactly the templates the app serves, same order and trees,

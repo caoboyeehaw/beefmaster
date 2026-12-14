@@ -1150,3 +1150,92 @@ financing. It tests reactions to crash shapes, not returns; it has no gaps or fa
   -54% to -73%; twice the seeds, so partly more draws). These are new paths from the same model
   (normal days, no gaps, a modelled VIX), so they rule out tuning to seeds and shapes, not to
   the model.
+
+## Round 17: low-turnover templates
+
+**SYNTHETIC.** Every number below comes from the generated paths of `bm-lab generate --costs`
+(`docs/lab/generated/costs.md`, section "Turnover by source") and the generated crash worlds of
+`bm-lab stress` (`docs/lab/stress/stress.md`). None of it is market data.
+
+**Where turnover comes from.** The rows are yearly turnover on the 120 screening paths at +0 bps.
+"own" is each sleeve's own trading, weighted by the capital it holds. The other columns are moves
+by the allocator: trend switches (SPY vs its SMA), VIX switches, other signal switches (credit
+spreads, the three-state regime), cadence rebalances, and guard trips or releases.
+
+| template | total | own | trend | VIX | signals | rebalance | guard |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `levered-trend-rider` | 8323% | 6435% | 1454% | 434% | 0 | 0 | 0 |
+| `family-balanced-aggressive` | 3240% | 1295% | 1919% | 0 | 0 | 25% | 0 |
+| `core-and-satellite-60-40` | 4464% | 3664% | 758% | 0 | 0 | 43% | 0 |
+| `credit-confirmed-trend` | 4233% | 1311% | 969% | 0 | 1944% | 0 | 10% |
+| `aggressive-with-diversified-risk-off` | 8410% | 6432% | 1459% | 442% | 0 | 77% | 0 |
+| `three-state-market-regime` | 8601% | 3018% | 0 | 0 | 5583% | 0 | 0 |
+| `generated-survivors-core-and-satellite-60-40` | 1749% | 963% | 768% | 0 | 0 | 19% | 0 |
+| `guarded-core-and-satellite-60-40` | 3583% | 2776% | 765% | 0 | 0 | 41% | 0 |
+| `crash-aware-core-and-satellite-60-40` | 1871% | 1077% | 766% | 0 | 0 | 27% | 0 |
+| `call-overwriter` | 1108% | 148% | 960% | 0 | 0 | 0 | 0 |
+| `crash-aware-leverage` | 2815% | 818% | 1459% | 442% | 0 | 95% | 0 |
+| `momentum-basket` | 3082% | 1193% | 1454% | 434% | 0 | 0 | 0 |
+| `guarded-aggressive` | 6550% | 4572% | 1459% | 442% | 0 | 77% | 0 |
+| `capped-family-balanced` | 2864% | 926% | 1919% | 0 | 0 | 19% | 0 |
+| `crash-aware-capped` | 2894% | 900% | 1459% | 442% | 0 | 93% | 0 |
+| `risk-balanced-momentum` | 3219% | 1237% | 1913% | 0 | 0 | 55% | 14% |
+
+In 9 of the 16 templates, regime switches are the larger share. Trend switches run about 750%
+to 1,900% a year, VIX switches about 440%, and credit and three-state signals 1,900% to 5,600%.
+Sleeve trading dominates the leveraged templates and the 60/40 cores: in a separate one-seed
+scratch run, `daily_momentum` alone turned over about 30,000% a year at its template settings. Rebalances are small (95% or less)
+and guard trips are negligible. No hysteresis band around the SMA was added; confirmation
+attacks the same whipsaw.
+
+**Engine options** (`crates/bm-blend`; all default to off, and the 16 templates and every
+earlier result reproduce exactly):
+- `confirm_days` on an ALLOCATE node: the node is left only after the tree has picked a
+  different split at that many closes in a row. It is causal (tested for no lookahead).
+- `band` on a weighting: a cadence rebalance trades only when a share is more than this far
+  off its target. A regime switch always trades.
+- On `RegimeSpec`: `confirm_days` applies to every node, `reentry_days` to every node but the
+  risk-on one (exits stay at the first close; only the way back in waits), and
+  `rebalance_band`.
+- The Blend tab edits `confirm_days` and `band`.
+- On the exploration paths, symmetric confirmation cost Sharpe at +0 bps because exits came
+  late; re-entry confirmation did not.
+
+**Three new templates** (appended to `allocator_specs`; no puts):
+- **Slow levered trend rider**: re-entry after 5 closes; slower sleeves (`levered_trend`
+  SMA 50 / lookback 21, `daily_momentum` lookback 20 / hold 20, `trend_ensemble` on TQQQ
+  63/126).
+- **Slow family-balanced aggressive**: re-entry after 10 closes; 5-point band; slower
+  `levered_trend` and default `vrp_timing`.
+- **Slow generated survivors core and satellite**: re-entry after 5 closes; 5-point band.
+
+| template | turnover | Sharpe +0 / +10 / +25 bps | break-even vs SPY (chained) | 2008 window | V crash window / max DD | chop max DD (worst) | blow-ups |
+|---|---:|---|---:|---:|---:|---:|---:|
+| `levered-trend-rider` | 8323% | 0.36 / 0.14 / -0.18 | 4 bps | -24% | -39% / -47% | -65% (-77%) | 2 of 60 |
+| slow levered trend rider | 2027% | 0.34 / 0.29 / 0.20 | 17 bps | -23% | -41% / -52% | -65% (-67%) | 0 |
+| `family-balanced-aggressive` | 3240% | 0.35 / 0.18 / -0.08 | 0 bps | -9% | -33% / -36% | -33% (-41%) | 0 |
+| slow family-balanced | 1666% | 0.33 / 0.25 / 0.12 | below | -5% | -36% / -40% | -31% (-37%) | 0 |
+| `generated-survivors-core-and-satellite-60-40` | 1749% | 0.24 / 0.04 / -0.26 | 3 bps | +4% | -13% / -16% | -17% (-22%) | 0 |
+| slow generated core and satellite | 1301% | 0.23 / 0.07 / -0.15 | 3 bps | +5% | -14% / -16% | -17% (-22%) | 0 |
+
+How to read the table:
+- Turnover and the Sharpe columns are from the screening paths; SPY scores 0.41 there. On those
+  paths all six rows are below SPY at every cost level.
+- On the chained 20-year paths (SPY 0.02), the slow templates score at +0 / +10 / +25 bps:
+  - slow levered trend rider: 0.11 / 0.06 / -0.02 (original 0.11 / -0.12 / -0.47)
+  - slow family-balanced: 0.01 / -0.06 / -0.18 (original 0.02 / -0.14 / -0.39)
+  - slow generated core and satellite: 0.06 / -0.08 / -0.29 (original 0.07 / -0.13 / -0.45)
+- Slow levered trend rider is the only one of the 19 templates above SPY at +10 bps on the
+  chained paths. Before this round, none of the 16 was.
+- Even after the cut, own trading remains 56% to 73% of the slow templates' turnover.
+- In stress, the slow levered trend rider made +49% in the steady bull (SPY +44%) and had no
+  blow-ups, where the original blew up in 2 of 10 chop seeds. Its V crash is worse (-41% vs
+  -39% window, -52% vs -47% max drawdown), because waiting to re-enter after the crash costs
+  some of the rebound.
+
+**Caveats:**
+- The settings (5 and 10 closes, the 5-point band, the slower sleeves) were picked on
+  screening seeds 1-3 and chained seeds 9001-9004 and 9101-9108. Seeds 1-3 and 9001-9004 are
+  among the evaluation paths, so both tables flatter the slow templates a little.
+- The chained paths are drawn from the same model.
+- The cost model charges each dollar moved; it has no market impact and no tax.
