@@ -163,7 +163,7 @@ pub fn evaluate(
         .symbols
         .iter()
         .map(String::as_str)
-        .chain(["^VIX", "^VIX3M", "^IRX"])
+        .chain(["^VIX", "^VIX3M", "^IRX", "^TNX"])
     {
         if let Some(b) = all.get(s) {
             data.insert(s.to_string(), b.clone());

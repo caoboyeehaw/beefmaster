@@ -134,12 +134,18 @@ Allocate options (`bm-blend/src/alloc.rs`, `simulate`): an ALLOCATE may carry `w
 (`fixed` | `equal` | `inverse_vol` | `momentum` tilt | `family`, equal money per strategy family from
 `bm_blend::family()`, split evenly or by trailing return inside a family, over a trailing `lookback` of each strategy's
 own equity, recomputed on a `rebalance` cadence `never` | `weekly` | `monthly` | `quarterly`, cost on
-every dollar moved) and a drawdown `guard` (below `max_drawdown` from the peak, hold cash or another
-ALLOCATE until the left split, followed on paper, is up `recover` or `cooldown_days` pass). Both are
-optional (`null` = the old behavior, so saved blends load unchanged). Live, `blend_eval` runs such a
+every dollar moved), a drawdown `guard` (below `max_drawdown` from the peak, hold cash or another
+ALLOCATE until the left split, followed on paper, is up `recover` or `cooldown_days` pass) and
+`caps` (`bm-blend/src/caps.rs`: `max_per_symbol` per underlying, leveraged index ETFs counting as
+their index, and `max_per_sector` over an explicit map of semis, tech, broad, bonds and commodities;
+a sleeve counts an equal part on each of its own or catalog-default symbols, unknown = `broad`;
+after the weighting at each set, shares over a cap are trimmed and the excess goes pro rata to
+sleeves with room, iterated until stable, else cash). All are optional (`null` = the old
+behavior, so saved blends load unchanged). Live, `blend_eval` runs such a
 blend over the last two years and its trace carries the split that run ends on, so the pool's
 rebalance and the agents' brief use the backtest's own weights. `blend_search` takes
-`weightings` (default `["equal"]`), `lookback` and `rebalance` as one more dimension; above
+`weightings` (default `["equal"]`), `lookback` and `rebalance` as one more dimension, and
+`caps` (default `null`) to try each blend capped too; above
 `MAX_SETS` (4,096) sleeve sets it keeps every one- and two-strategy set and samples larger ones at
 an even stride.
 

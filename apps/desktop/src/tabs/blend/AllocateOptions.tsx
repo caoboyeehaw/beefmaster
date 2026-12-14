@@ -3,10 +3,13 @@
 // volatility, a momentum tilt, read from each strategy's own trailing equity, or equal per
 // strategy family (bm-blend `family`), optionally tilted inside each family; how often that
 // split is recomputed and traded back to target; and a drawdown guard that holds cash or another
-// ALLOCATE once the blend falls too far below its peak. The backtest, the live check and the
+// ALLOCATE once the blend falls too far below its peak; and concentration caps (most of the
+// blend's money in one underlying symbol and in one sector, trimmed after the weighting, the
+// excess moved pro rata to strategies with room, else cash). The backtest, the live check and the
 // pool's rebalance all apply them the same way (bm-blend `alloc::simulate`).
 import { For, Show } from "solid-js";
 import type { Cadence } from "../../lib/bindings/Cadence";
+import type { Caps } from "../../lib/bindings/Caps";
 import type { Guard } from "../../lib/bindings/Guard";
 import type { Node } from "../../lib/bindings/Node";
 import type { WeightMode } from "../../lib/bindings/WeightMode";
@@ -30,6 +33,7 @@ const CADENCES: [Cadence, string][] = [
 ];
 const FIXED: Weighting = { mode: "fixed", lookback: 63, rebalance: "never", tilt: 2 };
 const GUARD: Guard = { max_drawdown: 0.15, recover: 0.05, cooldown_days: 20, fallback: "" };
+const NO_CAPS: Caps = { max_per_symbol: 0, max_per_sector: 0 };
 
 /** Ids (and notes) of every ALLOCATE in the tree, depth first. */
 function allocs(nodes: Node[], out: { id: string; note: string }[] = []): { id: string; note: string }[] {
@@ -53,6 +57,13 @@ export function AllocateOptions(p: { node: AllocNode; nodes: Node[]; tid: string
     n.weighting = next.mode === "fixed" && next.rebalance === "never" ? null : next;
   });
   const setG = (patch: Partial<Guard>) => p.edit((n) => { n.guard = { ...GUARD, ...(n.guard ?? {}), ...patch }; });
+  const c = () => p.node.caps ?? NO_CAPS;
+  /** Both caps at 0 is no caps: store none, so the blend stays as it was. */
+  const setC = (patch: Partial<Caps>) => p.edit((n) => {
+    const next = { ...NO_CAPS, ...(n.caps ?? {}), ...patch };
+    n.caps = next.max_per_symbol > 0 || next.max_per_sector > 0 ? next : null;
+  });
+  const pct = (v: string) => { const x = int(v, 0, 100); return x === null ? null : x / 100; };
   const reads = () => w().mode === "inverse_vol" || w().mode === "momentum" || (w().mode === "family" && w().tilt > 0);
   /** Family starts plain equal inside each family; momentum needs a tilt to do anything. */
   const setMode = (mode: WeightMode) => setW(mode === "family" ? { mode, tilt: 0 } : mode === "momentum" && w().tilt === 0 ? { mode, tilt: 2 } : { mode });
@@ -123,6 +134,21 @@ export function AllocateOptions(p: { node: AllocNode; nodes: Node[]; tid: string
             </>
           )}
         </Show>
+      </div>
+      <div class="bl-row">
+        <span class="al-tag" classList={{ "al-off": !p.node.caps }}>CAPS</span>
+        <label data-tip="Most of the blend's money in strategies trading one underlying (leveraged index ETFs count as their index: TQQQ is QQQ; a strategy on several symbols counts an equal part on each). 0 = no cap">
+          per symbol
+          <input type="number" class="bl-num" min={0} max={100} value={Math.round(c().max_per_symbol * 100)} data-testid={`${p.tid}-cap-symbol`}
+            onChange={(e) => { const v = pct(e.currentTarget.value); if (v !== null) setC({ max_per_symbol: v }); }} />
+          %
+        </label>
+        <label data-tip="Most of the blend's money in one sector: semis, tech, broad index, bonds, commodities (unknown symbols count as broad index; unlisted names have no sector cap). 0 = no cap">
+          per sector
+          <input type="number" class="bl-num" min={0} max={100} value={Math.round(c().max_per_sector * 100)} data-testid={`${p.tid}-cap-sector`}
+            onChange={(e) => { const v = pct(e.currentTarget.value); if (v !== null) setC({ max_per_sector: v }); }} />
+          %
+        </label>
       </div>
     </div>
   );

@@ -43,21 +43,21 @@ pub(crate) fn defs() -> Vec<Def> {
 
 /// Calls are written or bought only at or above this share price (strikes are $0.50 apart
 /// below $25, too coarse for delta selection on a cheap share).
-const MIN_CALL_SPOT: f64 = 15.0;
-const SQRT_252: f64 = 15.874_507_866_387_544;
+pub(super) const MIN_CALL_SPOT: f64 = 15.0;
+pub(super) const SQRT_252: f64 = 15.874_507_866_387_544;
 
 /// Return over the last `n` bars, if there is enough history.
-fn ret(c: &[f64], n: usize) -> Option<f64> {
+pub(super) fn ret(c: &[f64], n: usize) -> Option<f64> {
     (n > 0 && c.len() > n).then(|| c[c.len() - 1] / c[c.len() - 1 - n] - 1.0)
 }
 
 /// Close above the `n`-bar SMA (true when `n` = 0, false without the history).
-fn above_sma(c: &[f64], n: usize) -> bool {
+pub(super) fn above_sma(c: &[f64], n: usize) -> bool {
     n == 0 || sma(c, n).is_some_and(|m| c[c.len() - 1] > m)
 }
 
 /// Annualised sample stdev of the last `n` log returns.
-fn ann_vol(c: &[f64], n: usize) -> Option<f64> {
+pub(super) fn ann_vol(c: &[f64], n: usize) -> Option<f64> {
     (n >= 2 && c.len() > n).then(|| stdev_sample(&log_returns(&c[c.len() - n - 1..])) * SQRT_252)
 }
 
@@ -102,7 +102,7 @@ fn retarget(ctx: &mut BarContext, sym: &str, w: f64, band: f64) {
     }
 }
 
-fn call(strike: f64, qty: f64) -> LegSpec {
+pub(super) fn call(strike: f64, qty: f64) -> LegSpec {
     LegSpec {
         right: Call,
         strike,

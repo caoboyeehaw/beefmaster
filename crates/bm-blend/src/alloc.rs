@@ -11,7 +11,9 @@
 //! An ALLOCATE may also re-weight its strategies ([`crate::Weighting`]: equal, inverse
 //! volatility or a momentum tilt, read from each strategy's own trailing equity) on a cadence,
 //! and carry a drawdown guard ([`crate::Guard`]) that holds cash or another ALLOCATE after the
-//! blend falls too far below its peak. [`simulate`] runs all of it; live, [`live`] runs the same
+//! blend falls too far below its peak, and cap the money per underlying symbol and per sector
+//! ([`crate::Caps`], applied after the weighting whenever the split is set). [`simulate`] runs
+//! all of it; live, [`live`] runs the same
 //! simulation over a recent window and reads the split it ends on.
 
 use std::collections::HashMap;
@@ -24,10 +26,11 @@ use bm_core::Bar;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use crate::caps::{self, Exposure};
 use crate::signals::{self, Aux};
 use crate::{
-    evaluate, Act, Blend, Cadence, Cond, Guard, Inputs, Node, Op, Operand, SleeveSpec, Src, Trace,
-    WeightMode, Weighting, VOL_FLOOR,
+    evaluate, Act, Blend, Cadence, Caps, Cond, Guard, Inputs, Node, Op, Operand, SleeveSpec, Src,
+    Trace, WeightMode, Weighting, VOL_FLOOR,
 };
 
 /// A strategy that never trades: its run gives the calendar, the benchmark and the cash yield.
@@ -447,6 +450,10 @@ pub struct NodePlan {
     /// Strategy family of each sleeve ([`crate::family`]), read by the `family` weighting
     /// (empty = every sleeve its own family).
     pub family: Vec<&'static str>,
+    /// Concentration caps applied after the weighting (`None` = none).
+    pub caps: Option<Caps>,
+    /// Where each sleeve's money sits, read by the caps (empty = every sleeve `broad`).
+    pub exposure: Vec<Exposure>,
 }
 
 /// The nodes and what the tree decided at each close.
@@ -461,12 +468,22 @@ impl Plan {
     pub fn of(b: &Blend, sleeves: &[SleeveSpec], f: &Frame) -> Self {
         let mut nodes: Vec<NodePlan> = Vec::new();
         let mut fallbacks: Vec<String> = Vec::new();
+        let capped = b
+            .all_nodes()
+            .iter()
+            .any(|n| matches!(n, Node::Allocate { caps: Some(c), .. } if c.is_on()));
+        let exposure = if capped {
+            caps::exposures(sleeves)
+        } else {
+            Vec::new()
+        };
         for n in b.all_nodes() {
             if let Node::Allocate {
                 id,
                 sleeves: own,
                 weighting,
                 guard,
+                caps,
                 ..
             } = n
             {
@@ -489,6 +506,8 @@ impl Plan {
                     guard: guard.clone(),
                     fallback: None,
                     family: sleeves.iter().map(|x| crate::family(&x.strategy)).collect(),
+                    caps: caps.filter(|c| c.is_on()),
+                    exposure: exposure.clone(),
                 });
             }
         }
@@ -517,9 +536,18 @@ impl Plan {
 }
 
 /// A node's split at the close of bar k: its total (the sum of its shares) divided by its
-/// weighting, read from each sleeve's growth over the trailing `lookback` bars up to k. Too
-/// little history keeps the shares as written.
+/// weighting, read from each sleeve's growth over the trailing `lookback` bars up to k (too
+/// little history keeps the shares as written), then held to its caps ([`caps::apply`]).
 pub fn node_weights(node: &NodePlan, ratios: &[Vec<f64>], k: usize) -> Vec<f64> {
+    let w = weighted(node, ratios, k);
+    match &node.caps {
+        Some(c) => caps::apply(&w, &node.exposure, c),
+        None => w,
+    }
+}
+
+/// [`node_weights`] before the caps.
+fn weighted(node: &NodePlan, ratios: &[Vec<f64>], k: usize) -> Vec<f64> {
     let base = &node.base;
     let Some(w) = node.weighting.as_ref() else {
         return base.clone();
@@ -910,6 +938,13 @@ pub fn backtest(
         if let Some(g) = &n.guard {
             notes.push(format!("ALLOCATE `{}`: {}.", n.id, g.text()));
         }
+        if let Some(c) = &n.caps {
+            notes.push(format!(
+                "ALLOCATE `{}`: {} (leveraged index ETFs count as their index; a strategy on several symbols counts an equal part on each, one with unknown symbols as broad index), trimmed after the weighting and the excess moved pro rata to strategies with room, else held in cash.",
+                n.id,
+                c.text()
+            ));
+        }
     }
     if sim.rebalances > 0 {
         notes.push(format!(
@@ -995,7 +1030,11 @@ pub fn live(
                 .as_ref()
                 .filter(|w| w.is_dynamic())
                 .map(|w| format!(" ({})", w.text()))
-                .unwrap_or_default();
+                .unwrap_or_default()
+                + &plan.nodes[i]
+                    .caps
+                    .map(|c| format!(" ({})", c.text()))
+                    .unwrap_or_default();
             let since = st
                 .last_set
                 .map(|k| format!(", split set at the close of {}", date(f.t(k))))
@@ -1057,6 +1096,9 @@ pub struct RegimeSpec {
     /// `vix_max` and `filters` do not apply then.
     #[ts(optional = nullable)]
     pub three_state: Option<ThreeState>,
+    /// Concentration caps on the risk-on strategies (absent = none).
+    #[ts(optional = nullable)]
+    pub caps: Option<Caps>,
 }
 
 /// A market-condition filter for a two-state regime switch: risk is on only while it holds.
@@ -1225,6 +1267,7 @@ impl RegimeSpec {
             },
             updated: 0,
         };
+        set_caps(&mut b.nodes, "on", self.caps);
         b.validate()?;
         Ok(b)
     }
@@ -1256,6 +1299,26 @@ fn alloc_node(id: &str, s: &[SleeveSpec], note: &str) -> Node {
         note: note.into(),
         weighting: None,
         guard: None,
+        caps: None,
+    }
+}
+
+/// Set the caps of every ALLOCATE `id` in `nodes` (at any depth).
+pub fn set_caps(nodes: &mut [Node], id: &str, caps: Option<Caps>) {
+    for n in nodes {
+        match n {
+            Node::Allocate {
+                id: own, caps: c, ..
+            } if own == id => *c = caps,
+            Node::If {
+                then, otherwise, ..
+            } => {
+                set_caps(then, id, caps);
+                set_caps(otherwise, id, caps);
+            }
+            Node::Prompt { children, .. } => set_caps(children, id, caps),
+            _ => {}
+        }
     }
 }
 
@@ -1299,6 +1362,7 @@ pub fn regime_nodes_full(
         note: "risk on".into(),
         weighting,
         guard,
+        caps: None,
     };
     for f in fs.iter().rev() {
         inner = Node::If {
@@ -1404,6 +1468,7 @@ pub fn regime_nodes3(
             note: "bull: most risk-on signals agree".into(),
             weighting,
             guard,
+            caps: None,
         },
         at(
             "bear",

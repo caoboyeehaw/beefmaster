@@ -146,6 +146,7 @@ export function BlendTab() {
   const [srRegime, setSrRegime] = createSignal("SPY");
   const [srWf, setSrWf] = createSignal(false);
   const [srSignals, setSrSignals] = createSignal(false);
+  const [srCaps, setSrCaps] = createSignal(false);
   const [srBusy, setSrBusy] = createSignal(false);
   const [srError, setSrError] = createSignal("");
   const [found, setFound] = createSignal<SearchResult | null>(null);
@@ -211,6 +212,7 @@ export function BlendTab() {
   const searchSpec = () => ({
     request: { start: dayTs(btStart()), initial_cash: btCash() }, regime: srRegime().trim().toUpperCase() || "SPY", max_sleeves: srMax(), score: srScore(), allow_puts: srPuts(), weightings: [...(srWeights() ? ["equal", "inverse_vol", "momentum"] : ["equal"]), ...(srFamily() ? ["family"] : [])],
     ...(srSignals() ? { filter_sets: [[], ["credit"], ["vix_term", "credit", "breadth"]], three_state: true } : {}),
+    ...(srCaps() ? { caps: { max_per_symbol: 0.25, max_per_sector: 0.4 } } : {}),
   });
   const search = async () => {
     setSrBusy(true); setSrError("");
@@ -472,6 +474,7 @@ export function BlendTab() {
             <label class="bl-check" title="Also try inverse volatility and momentum weights (three times slower)"><span><input type="checkbox" checked={srWeights()} data-testid="search-weightings" onChange={(e) => setSrWeights(e.currentTarget.checked)} /> try weighting modes</span></label>
             <label class="bl-check" title="Also try family-balanced weights: each strategy family (trend, momentum, mean reversion, seasonal, risk-managed, calls) gets the same money, split evenly inside it. Only for blends that hold two or more families with two strategies in one"><span><input type="checkbox" checked={srFamily()} data-testid="search-family" onChange={(e) => setSrFamily(e.currentTarget.checked)} /> try family weights</span></label>
             <label class="bl-check" title="Also try credit (HYG/IEF), VIX term structure and breadth (RSP/SPY) filters, and three-state bull / neutral / bear rules on the risk-on score (about three times slower)"><span><input type="checkbox" checked={srSignals()} data-testid="search-signals" onChange={(e) => setSrSignals(e.currentTarget.checked)} /> try market signals</span></label>
+            <label class="bl-check" title="Also try every blend with concentration caps on its risk-on strategies: at most 25% in one underlying (QQQ and TQQQ count as one) and 40% in one sector (semis, tech, broad index, bonds, commodities); the excess goes to strategies with room, else cash (twice as slow)"><span><input type="checkbox" checked={srCaps()} data-testid="search-caps" onChange={(e) => setSrCaps(e.currentTarget.checked)} /> try concentration caps</span></label>
             <label class="bl-check" title="Re-pick the blend on rolling training windows and stitch the test windows into one out-of-sample curve"><span><input type="checkbox" checked={srWf()} data-testid="search-wf" onChange={(e) => setSrWf(e.currentTarget.checked)} /> walk-forward</span></label>
             <Show when={!srWf()}>
               <button class="btn primary" data-testid="search-run" disabled={srBusy()} onClick={() => void search()}>{srBusy() ? "Searching… (every strategy runs; can take a minute)" : "Run search"}</button>

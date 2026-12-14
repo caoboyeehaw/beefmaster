@@ -24,6 +24,10 @@
 //! bull / neutral / bear switch on the risk-on score per trend filter (bull holds the risk-on
 //! strategies, bear the risk-off side, neutral half of each). Every signal at a close reads bars
 //! up to that close only. Both are off by default.
+//!
+//! `caps` (off by default) adds one more dimension: every blend is also tried with those
+//! concentration caps on its risk-on strategies ([`crate::Caps`]: money per underlying symbol
+//! and per sector), traded back to the capped split on `rebalance`.
 
 use std::collections::HashMap;
 
@@ -33,10 +37,11 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::alloc::{
-    combine, regime_nodes, regime_nodes3, regime_nodes_full, simulate, Choice, Decision, Frame,
-    NodePlan, Plan, RegimeFilter, ThreeState,
+    combine, regime_nodes, regime_nodes3, regime_nodes_full, set_caps, simulate, Choice, Decision,
+    Frame, NodePlan, Plan, RegimeFilter, ThreeState,
 };
-use crate::{uses_puts, Blend, Cadence, SleeveSpec, Src, WeightMode, Weighting};
+use crate::caps::{exposures, Exposure};
+use crate::{uses_puts, Blend, Cadence, Caps, SleeveSpec, Src, WeightMode, Weighting};
 
 /// How candidates are ranked.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -112,6 +117,10 @@ pub struct SearchSpec {
     /// Three-state thresholds: bull at a score of `bull_at` or more, bear at `bear_at` or less.
     pub bull_at: u32,
     pub bear_at: u32,
+    /// Also try every blend with these concentration caps on its risk-on strategies (`null` =
+    /// off). Doubles the blends tried.
+    #[ts(optional = nullable)]
+    pub caps: Option<Caps>,
 }
 
 impl Default for SearchSpec {
@@ -136,6 +145,7 @@ impl Default for SearchSpec {
             three_state: false,
             bull_at: 4,
             bear_at: 1,
+            caps: None,
         }
     }
 }
@@ -468,16 +478,20 @@ struct Pool {
     modes: Vec<WeightMode>,
     cost: f64,
     skipped: Vec<String>,
+    /// Caps tried as one more dimension (`None` = off), and each sleeve's exposure for them.
+    caps: Option<Caps>,
+    exposure: Vec<Exposure>,
 }
 
 /// One candidate blend: risk-on strategies (indices into [`Pool::all`]), regime rule, risk-off
-/// strategy (`None` = cash) and weighting.
+/// strategy (`None` = cash), weighting and whether the risk-on side is capped.
 #[derive(Debug, Clone, PartialEq)]
 struct Pick {
     set: Vec<usize>,
     rule: usize,
     off: Option<usize>,
     mode: WeightMode,
+    capped: bool,
 }
 
 fn weighting_of(spec: &SearchSpec, mode: WeightMode) -> Option<Weighting> {
@@ -608,6 +622,13 @@ fn prepare(
         ratios.push(x);
     }
     let labels = all.iter().map(|x| x.sleeve.label()).collect();
+    let caps = spec.caps.filter(|c| c.is_on());
+    let exposure = if caps.is_some() {
+        let sleeves: Vec<SleeveSpec> = all.iter().map(|x: &Ran| x.sleeve.clone()).collect();
+        exposures(&sleeves)
+    } else {
+        Vec::new()
+    };
     Ok(Pool {
         f,
         all,
@@ -620,6 +641,8 @@ fn prepare(
         modes,
         cost: spec.request.slippage_bps + spec.request.commission_bps,
         skipped,
+        caps,
+        exposure,
     })
 }
 
@@ -648,12 +671,18 @@ impl Pool {
                         if mode == WeightMode::Family && (fams < 2 || fams == set.len()) {
                             continue;
                         }
-                        out.push(Pick {
-                            set: set.clone(),
-                            rule: ri,
-                            off: o,
-                            mode,
-                        });
+                        for capped in [false, true] {
+                            if capped && self.caps.is_none() {
+                                continue;
+                            }
+                            out.push(Pick {
+                                set: set.clone(),
+                                rule: ri,
+                                off: o,
+                                mode,
+                                capped,
+                            });
+                        }
                     }
                 }
             }
@@ -686,6 +715,43 @@ impl Pool {
         }
     }
 
+    /// The risk-on weighting of a pick: its mode's, or for a capped pick in equal shares the
+    /// fixed shares traded back to on `rebalance` (so the caps hold as the shares drift).
+    fn weighting(&self, spec: &SearchSpec, p: &Pick) -> Option<Weighting> {
+        weighting_of(spec, p.mode).or_else(|| {
+            p.capped.then(|| Weighting {
+                mode: WeightMode::Fixed,
+                lookback: spec.lookback.clamp(2, crate::MAX_LOOKBACK),
+                rebalance: spec.rebalance,
+                tilt: 0.0,
+            })
+        })
+    }
+
+    /// The caps on a pick's risk-on side.
+    fn caps_of(&self, p: &Pick) -> Option<Caps> {
+        self.caps.filter(|_| p.capped)
+    }
+
+    /// The weighting and caps of a pick in words (`None` = plain equal shares).
+    fn how(&self, spec: &SearchSpec, p: &Pick) -> Option<String> {
+        let mut v: Vec<String> = Vec::new();
+        let w = weighting_of(spec, p.mode);
+        if let Some(w) = &w {
+            v.push(w.text());
+        }
+        match self.caps_of(p) {
+            Some(c) if w.is_none() => v.push(format!(
+                "{}, rebalanced {}",
+                c.text(),
+                cadence_text(spec.rebalance)
+            )),
+            Some(c) => v.push(c.text()),
+            None => {}
+        }
+        (!v.is_empty()).then(|| v.join("; "))
+    }
+
     /// Risk-on, neutral (half of each side) and risk-off splits of a pick over every sleeve.
     fn splits(&self, p: &Pick) -> [Vec<f64>; 3] {
         let mut w_on = vec![0.0; self.all.len()];
@@ -713,19 +779,25 @@ impl Pool {
             .iter()
             .map(|x| crate::family(&x.sleeve.strategy))
             .collect();
-        let node = |id: &str, base: Vec<f64>, weighting| NodePlan {
+        let node = |id: &str, base: Vec<f64>, weighting, caps: Option<Caps>| NodePlan {
             id: id.into(),
             base,
             weighting,
             guard: None,
             fallback: None,
             family: family.clone(),
+            exposure: if caps.is_some() {
+                self.exposure.clone()
+            } else {
+                Vec::new()
+            },
+            caps,
         };
         Plan {
             nodes: vec![
-                node("on", w_on, weighting_of(spec, p.mode)),
-                node("off", w_off, None),
-                node("neutral", w_mid, None),
+                node("on", w_on, self.weighting(spec, p), self.caps_of(p)),
+                node("off", w_off, None, None),
+                node("neutral", w_mid, None, None),
             ],
             choices: self.regimes[p.rule]
                 .iter()
@@ -790,7 +862,7 @@ impl Pool {
             .map(|i| self.all[i].sleeve.clone())
             .into_iter()
             .collect();
-        Blend {
+        let mut b = Blend {
             id: String::new(),
             name: name.chars().take(60).collect(),
             description: description.chars().take(500).collect(),
@@ -802,7 +874,7 @@ impl Pool {
                     filters,
                     &on_s,
                     &off_s,
-                    weighting_of(spec, p.mode),
+                    self.weighting(spec, p),
                     None,
                 ),
                 Rule::Three { sma } => {
@@ -820,19 +892,35 @@ impl Pool {
                         neutral,
                         ..self.ts.clone()
                     };
-                    regime_nodes3(*sma, &ts, &on_s, &off_s, weighting_of(spec, p.mode), None)
+                    regime_nodes3(*sma, &ts, &on_s, &off_s, self.weighting(spec, p), None)
                 }
             },
             updated: 0,
-        }
+        };
+        set_caps(&mut b.nodes, "on", self.caps_of(p));
+        b
     }
 
-    /// ` (3-state)` or ` (+credit+breadth)` after a pick's name.
+    /// ` (3-state)` or ` (+credit+breadth)` after a pick's name, then ` (capped)`.
     fn rule_tag(&self, p: &Pick) -> String {
-        match &self.rules[p.rule] {
+        let rule: String = match &self.rules[p.rule] {
             Rule::Three { .. } => " (3-state)".into(),
             Rule::Two { filters, .. } => filters.iter().map(|f| format!(" +{}", f.key())).collect(),
+        };
+        if p.capped {
+            rule + " (capped)"
+        } else {
+            rule
         }
+    }
+}
+
+fn cadence_text(c: Cadence) -> &'static str {
+    match c {
+        Cadence::Never => "only on regime switches",
+        Cadence::Weekly => "weekly",
+        Cadence::Monthly => "monthly",
+        Cadence::Quarterly => "quarterly",
     }
 }
 
@@ -870,7 +958,7 @@ pub fn run(spec: &SearchSpec, data: &HashMap<String, Vec<Bar>>) -> Result<Search
     let mut tried = 0u32;
     for pick in pool.picks(max_sleeves) {
         tried += 1;
-        let c = match weighting_of(spec, pick.mode) {
+        let c = match pool.weighting(spec, &pick) {
             None => {
                 let w = pool.splits(&pick);
                 let decisions: Vec<Decision> = pool.regimes[pick.rule]
@@ -913,7 +1001,7 @@ pub fn run(spec: &SearchSpec, data: &HashMap<String, Vec<Bar>>) -> Result<Search
         .enumerate()
         .map(|(k, r)| {
             let (names, rule, off) = pool.describe(spec, &r.pick);
-            let wt = weighting_of(spec, r.pick.mode);
+            let how = pool.how(spec, &r.pick);
             let description = format!(
                 "Found by the blend search ({:?} score). Risk on{}: {}{}. Risk off: {}.",
                 spec.score,
@@ -923,9 +1011,7 @@ pub fn run(spec: &SearchSpec, data: &HashMap<String, Vec<Bar>>) -> Result<Search
                     format!(" while {}", rule.join(" and "))
                 },
                 names.join(" + "),
-                wt.as_ref()
-                    .map(|w| format!(" ({})", w.text()))
-                    .unwrap_or_default(),
+                how.map(|w| format!(" ({w})")).unwrap_or_default(),
                 off
             );
             let name = format!(
@@ -1025,12 +1111,14 @@ fn pool_notes(spec: &SearchSpec, pool: &Pool) -> Vec<String> {
                 .collect::<Vec<_>>()
                 .join(" and "),
             spec.lookback.clamp(2, crate::MAX_LOOKBACK),
-            match spec.rebalance {
-                Cadence::Never => "only on regime switches",
-                Cadence::Weekly => "weekly",
-                Cadence::Monthly => "monthly",
-                Cadence::Quarterly => "quarterly",
-            }
+            cadence_text(spec.rebalance)
+        ));
+    }
+    if let Some(c) = pool.caps {
+        notes.push(format!(
+            "Every blend was also tried with {} on its risk-on strategies (leveraged index ETFs count as their index, a strategy on several symbols an equal part on each, unknown symbols as broad index; the excess goes pro rata to strategies with room, else cash), rebalanced {}.",
+            c.text(),
+            cadence_text(spec.rebalance)
         ));
     }
     notes

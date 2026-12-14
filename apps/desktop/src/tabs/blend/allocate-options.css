@@ -1,4 +1,4 @@
-/* ALLOCATE options: weighting mode, rebalance cadence and drawdown guard. Flat and square. */
+/* ALLOCATE options: weighting mode, rebalance cadence, drawdown guard and caps. Flat and square. */
 .al-opts { display: flex; flex-direction: column; gap: 4px; padding: 4px 0 2px 8px; }
 .al-opts .bl-row { gap: 6px; }
 .al-opts label { display: inline-flex; align-items: center; gap: 4px; color: var(--dim); font-size: var(--fs-xs); }

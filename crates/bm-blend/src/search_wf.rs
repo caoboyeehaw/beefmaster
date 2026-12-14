@@ -444,8 +444,9 @@ pub fn walk_forward(
                 rule.join(" and ")
             };
             win.risk_off = off;
-            win.weighting =
-                weighting_of(spec, p.mode).map_or_else(|| "equal shares".to_string(), |w| w.text());
+            win.weighting = pool
+                .how(spec, p)
+                .unwrap_or_else(|| "equal shares".to_string());
             win.is_score = spec.score.of(&r);
             win.oos_score = spec.score.of(&oos);
             win.is = r;
@@ -563,7 +564,7 @@ pub fn walk_forward(
     let latest = live.map(|(score, i, _)| {
         let p = &picks[*i];
         let (names, rule, off) = pool.describe(spec, p);
-        let wt = weighting_of(spec, p.mode);
+        let how = pool.how(spec, p);
         let description = format!(
             "Walk-forward pick ({:?} score, trained on the {} trading days{} through {}). Risk on{}: {}{}. Risk off: {}. In-sample score {:.2}. Re-run the walk-forward every {} trading days (next around {}) and save the new pick if it changes.",
             spec.score,
@@ -576,9 +577,7 @@ pub fn walk_forward(
                 format!(" while {}", rule.join(" and "))
             },
             names.join(" + "),
-            wt.as_ref()
-                .map(|w| format!(" ({})", w.text()))
-                .unwrap_or_default(),
+            how.map(|w| format!(" ({w})")).unwrap_or_default(),
             off,
             score,
             test,

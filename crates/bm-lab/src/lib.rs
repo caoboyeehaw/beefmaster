@@ -8,6 +8,7 @@
 //! `bm-lab zoo` ranks and blends every strategy x symbol the lab has tested (see `zoo`,
 //! `zoo_daily`).
 
+pub mod caps;
 pub mod check;
 pub mod ci;
 pub mod cli;

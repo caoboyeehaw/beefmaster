@@ -21,7 +21,7 @@ use std::fmt::Write as _;
 use crate::foldblend::{FoldRec, Rank};
 use crate::proof::{day_of, pct, PeriodStats};
 use crate::study::{
-    self, beat_words, choose, num, picks_in, stats_of, Choice, Config, Holdout, Inputs, Kind, Rows,
+    self, beat_words, choose, num, picks_in, stats_of, Choice, Config, Holdout, Inputs, Rows,
     Scored, SpyYears, DEV_LAST, HOLD_FIRST,
 };
 use crate::zoo::{self, Method, Pool, Rng, ZPick, ZYear};
@@ -173,10 +173,7 @@ pub fn robust_set(h: &Holdout, fam: &[Choice]) -> Vec<(usize, String)> {
 }
 
 fn rank_of(c: &Config) -> Rank {
-    match &c.kind {
-        Kind::Zoo(m) | Kind::Family(m) => m.rank,
-        Kind::Proof(v) => v.rank,
-    }
+    c.kind.rank()
 }
 
 fn cut(cfg: &Config, inp: &Inputs, out: &[&str], label: String, cost: f64) -> Cut {

@@ -339,6 +339,7 @@ fn every_option_strategy_is_classed_as_puts_or_calls_only() {
         "itm_call_replacement",
         "adaptive_overwrite",
         "call_spread_overlay",
+        "nontech_covered_calls",
     ];
     for s in bm_backtest::catalog() {
         if s.category == bm_backtest::StrategyCategory::Options {
