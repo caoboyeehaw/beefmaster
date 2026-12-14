@@ -15,7 +15,9 @@
 //! `robust_charts`) and `--walk-forward` picks rules each year from the trailing two years only
 //! on fresh chained paths (see `generated_wf`, chart in `wf_charts`) and `--costs` reruns the
 //! survivors, blends and templates with added trading costs and late fills (see
-//! `generated_costs`, chart in `cost_charts`).
+//! `generated_costs`, chart in `cost_charts`) and `--holdout` scores the survivors, their blends,
+//! the templates and a random control on new holdout shapes and seeds nothing may select on (see
+//! `generated_holdout`, chart in `holdout_charts`).
 
 pub mod caps;
 pub mod check;
@@ -27,9 +29,11 @@ pub mod foldblend;
 pub mod generated;
 pub mod generated_blends;
 pub mod generated_costs;
+pub mod generated_holdout;
 pub mod generated_robust;
 pub mod generated_wf;
 pub mod grid;
+pub mod holdout_charts;
 pub mod lab;
 pub mod proof;
 pub mod report;

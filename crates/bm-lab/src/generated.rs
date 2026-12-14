@@ -1009,6 +1009,11 @@ struct Opts {
     costs: bool,
     cost_seed: u64,
     cost_seeds: u64,
+    /// Score survivors, blends, templates and a random control on the holdout shapes instead
+    /// (`generated_holdout`).
+    holdout: bool,
+    holdout_seed: u64,
+    holdout_seeds: u64,
 }
 
 const USAGE: &str =
@@ -1022,6 +1027,8 @@ const USAGE: &str =
                         [--chart docs/lab/report/walkforward.svg] [--threads N]
        bm-lab generate --costs [--out docs/lab/generated] [--seeds 10] [--cost-seed 9001] [--cost-seeds 20]
                         [--chart docs/lab/report/costs.svg] [--threads N] [--scenarios a,b]
+       bm-lab generate --holdout [--out docs/lab/generated] [--holdout-seed 13001] [--holdout-seeds 12]
+                        [--chart docs/lab/report/gen_holdout.svg] [--threads N]
 Screens every generated rule on the SYNTHETIC crash scenarios (no download), in-sample first half,
 out-of-sample second half, deflated Sharpe over all rules. --only reruns a few rules (spot checks;
 writes to --out). --real loads daily bars through the lab's Yahoo cache and runs real walk-forward
@@ -1037,7 +1044,10 @@ only (top 1/5/10/20, family-balanced, decorrelated; Sharpe and Sharpe minus draw
 year at 10 bps per unit of turnover against SPY, QQQ, the static survivor blends and all rules, and
 writes walkforward.csv, walkforward.md and the chart. --costs reruns the survivors, their blends, the
 templates, SPY and QQQ on the screening paths and fresh chained paths with 0-50 bps added per side and
-fills 0-2 days late, and writes costs.csv, costs.md and the chart.";
+fills 0-2 days late, and writes costs.csv, costs.md and the chart. --holdout runs SPY, QQQ, the
+survivors, their blends, the templates, the consensus rules, 50 rules drawn at random and every rule on
+seven new SYNTHETIC holdout shapes and fresh seeds that nothing may select on, tests survivors against
+the random draw, and writes holdout.csv, holdout.md and the chart.";
 
 fn parse(args: &[String]) -> Result<Opts, String> {
     let mut o = Opts {
@@ -1061,6 +1071,9 @@ fn parse(args: &[String]) -> Result<Opts, String> {
         costs: false,
         cost_seed: crate::generated_costs::COST_SEED,
         cost_seeds: crate::generated_costs::COST_SEEDS,
+        holdout: false,
+        holdout_seed: crate::generated_holdout::HOLDOUT_SEED,
+        holdout_seeds: crate::generated_holdout::HOLDOUT_SEEDS,
     };
     let list = |v: &str| -> Vec<String> {
         v.split(',')
@@ -1096,6 +1109,9 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "--costs" => o.costs = true,
             "--cost-seed" => o.cost_seed = num(val()?)?,
             "--cost-seeds" => o.cost_seeds = num(val()?)?,
+            "--holdout" => o.holdout = true,
+            "--holdout-seed" => o.holdout_seed = num(val()?)?,
+            "--holdout-seeds" => o.holdout_seeds = num(val()?)?,
             "--from" => {
                 let v = val()?;
                 let p: Vec<i64> = v.split('-').filter_map(|x| x.parse().ok()).collect();
@@ -1108,20 +1124,21 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             x => return Err(format!("unknown option {x}")),
         }
     }
-    if o.real && (o.blend || o.robust || o.walk_forward || o.costs) {
+    if o.real && (o.blend || o.robust || o.walk_forward || o.costs || o.holdout) {
         return Err(
-            "--blend, --robust, --walk-forward and --costs run on the SYNTHETIC scenarios; drop --real"
+            "--blend, --robust, --walk-forward, --costs and --holdout run on the SYNTHETIC scenarios; drop --real"
                 .into(),
         );
     }
-    if [o.blend, o.robust, o.walk_forward, o.costs]
+    if [o.blend, o.robust, o.walk_forward, o.costs, o.holdout]
         .iter()
         .filter(|x| **x)
         .count()
         > 1
     {
         return Err(
-            "--blend, --robust, --walk-forward and --costs are separate runs; pick one".into(),
+            "--blend, --robust, --walk-forward, --costs and --holdout are separate runs; pick one"
+                .into(),
         );
     }
     if o.screen_seeds == 0
@@ -1129,9 +1146,10 @@ fn parse(args: &[String]) -> Result<Opts, String> {
         || o.chain_seeds == 0
         || o.wf_seeds == 0
         || o.cost_seeds == 0
+        || o.holdout_seeds == 0
     {
         return Err(
-            "--screen-seeds, --seeds, --chain-seeds, --wf-seeds and --cost-seeds must be at least 1".into(),
+            "--screen-seeds, --seeds, --chain-seeds, --wf-seeds, --cost-seeds and --holdout-seeds must be at least 1".into(),
         );
     }
     o.out = out.unwrap_or_else(|| {
@@ -1385,6 +1403,20 @@ pub fn main(args: &[String]) -> Result<(), String> {
             o.cost_seed,
             o.cost_seeds,
             &o.scenarios,
+            o.threads,
+            &command,
+        );
+    }
+    if o.holdout {
+        let chart = o
+            .chart
+            .clone()
+            .unwrap_or_else(|| PathBuf::from("docs/lab/report/gen_holdout.svg"));
+        return crate::generated_holdout::main(
+            &o.out,
+            &chart,
+            o.holdout_seed,
+            o.holdout_seeds,
             o.threads,
             &command,
         );

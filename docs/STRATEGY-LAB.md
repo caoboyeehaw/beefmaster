@@ -1311,3 +1311,96 @@ rules. Their top-1 picks reach -36% to -46%.
   more history. It does not beat a simple consensus rule or the hindsight survivors, and the
   margin over all rules (under 1 pt of return a year) is too small to trust before it is seen
   on fresh seeds and real bars.
+
+## Round 19: holdout
+
+**SYNTHETIC.** Every number below comes from `bm-lab generate --holdout`
+(`docs/lab/generated/holdout.md`, `holdout.csv`, chart `docs/lab/report/gen_holdout.svg`):
+generated prices, not market data.
+
+**Question.** The screen keeps improving round over round (best rule Sharpe 0.76, best blend
+0.81), while the chained long-run numbers stay near 0.3 and 0 of 5,243 rules pass the
+deflated Sharpe test. Are the 50 survivors and their blends genuinely good, or the lucky best
+of 5,243 tries?
+
+**The holdout.** Seven new market shapes, fixed from first principles before the first run and
+without looking at any survivor's result on them: a sideways decade with sharp rallies, a
+1970s-style stagflation grind, a melt-up then a 1929/2000-style collapse, a whipsaw high-vol
+bull, a slow-bleed bear, a Japan-style long decline, and a trend that flips every year. Each
+runs on 12 seeds from 13001 (84 paths, 5.9 to 11.3 years each, median 8.7). Each seed jitters
+its shape (phase lengths and moves x0.8 to x1.2). No earlier step used these shapes or seeds.
+**Nothing may select on them**: no rule, blend, template or setting may be picked, tuned or
+dropped by its numbers here, or the test stops being a holdout.
+
+**The control.** 50 rules drawn at random from all 5,243 (fixed seed; 2 happen to be
+survivors), and every rule. The survivors, the random 50 and all rules also run as equal-weight
+portfolios (traded back every 21 bars). Sharpe is over the cash yield, median over paths.
+
+| row | Sharpe median (p10 to p90) | CAGR median | CAGR p10 | worst DD | blow-ups |
+|---|---:|---:|---:|---:|---:|
+| `gen-top-5` (blend) | 0.09 (-0.40 to 0.84) | +3% | -3% | 41% | 0/84 |
+| `gen-family` (blend) | 0.08 (-0.43 to 0.82) | +4% | -3% | 47% | 0/84 |
+| `gen-top-10` (blend) | 0.07 (-0.38 to 0.80) | +3% | -2% | 36% | 0/84 |
+| survivors, equal weight | 0.07 (-0.44 to 0.79) | +4% | -2% | 29% | 0/84 |
+| median survivor | 0.06 (-0.42 to 0.69) | +3% | -2% | 78% | 1 of 50 rules |
+| `gen-top-20` (blend) | 0.06 (-0.39 to 0.81) | +4% | -2% | 32% | 0/84 |
+| `slow-levered-trend-rider` (best template) | 0.00 (-0.64 to 0.61) | -3% | -17% | 95% | 27/84 |
+| `gen-decorrelated` (blend) | -0.01 (-0.49 to 0.72) | +3% | -2% | 37% | 0/84 |
+| `consensus_lev_braked` (best consensus) | -0.03 (-0.59 to 0.45) | +1% | -8% | 83% | 1/84 |
+| median random rule | -0.03 (-0.55 to 0.48) | +2% | -2% | 89% | 5 of 50 rules |
+| median rule (all 5,243) | -0.05 (-0.56 to 0.47) | +2% | -2% | 98% | 258 of 5,243 rules |
+| `consensus_trend` | -0.08 (-0.63 to 0.48) | +3% | -2% | 34% | 0/84 |
+| hold SPY | -0.10 (-0.48 to 0.41) | -3% | -10% | 85% | 20/84 |
+| hold QQQ | -0.11 (-0.48 to 0.40) | -4% | -11% | 89% | 21/84 |
+| random 50, equal weight | -0.16 (-0.86 to 0.47) | +2% | -2% | 27% | 0/84 |
+| all rules, equal weight | -0.17 (-0.84 to 0.44) | +2% | -2% | 24% | 0/84 |
+| `gen-core-satellite` (blend) | -0.20 (-0.73 to 0.22) | +1% | -2% | 32% | 0/84 |
+| `gen-risk-off` (blend) | -0.23 (-0.80 to 0.38) | +1% | -3% | 38% | 0/84 |
+
+The other 16 templates score -0.11 to -0.43, and the other consensus rules -0.03 to -0.17.
+The diversified equal-weight portfolios earn +2% a year but sit mostly near cash. Bills reach
+9.5% in the stagflation shape, so their Sharpe over cash is below that of a single median rule.
+
+**Survivors vs random:**
+
+| test | result |
+|---|---|
+| paired path bootstrap: survivors' mean Sharpe minus the random 50's, per path | **+0.18** (95% +0.16 to +0.20), p < 0.001 |
+| the same for the equal-weight portfolios | +0.30 (95% +0.28 to +0.33), p < 0.001 |
+| survivors' mean holdout Sharpe vs 10,000 random 50-rule subsets | 0.07 vs -0.13 to -0.04 (95% of subsets), p < 0.001 |
+| the drawn random 50 in the same test (sanity check) | -0.08, p 0.48 |
+| per shape (survivors minus random) | +0.06 (Japan) to +0.33 (whipsaw bull); positive in all 7 |
+| Spearman screen vs holdout Sharpe | 0.58 all rules; 0.52 survivors + random; **-0.05 within the survivors** |
+| median holdout Sharpe of the top 50 / 100 / 500 / 1,000 by screen | 0.07 / 0.06 / 0.06 / 0.04; bottom half -0.12 |
+| survivors' percentile among all rules | 99 on the screen, 83 on the holdout; 19 of 50 stay in the top 10% |
+
+**Conclusion (SYNTHETIC).**
+- **The survivors are not just lucky picks.** On paths nothing was chosen on, they beat 50
+  random rules by +0.18 Sharpe per path, far outside the bootstrap noise and in every one of
+  the seven shapes. No random 50-rule subset in 10,000 came close. The screen carries real
+  information: it ranks all rules with a Spearman of 0.58 against the holdout.
+- **The edge is in the kind of rule, not in the pick.** Within the survivors the screen order
+  says nothing (Spearman -0.05). The top 50, top 100 and top 500 by screen score about the same
+  on the holdout. The screen's headline numbers are luck-inflated: best rule 0.76 and best
+  blend 0.81 on the screen, against a median survivor of 0.06 and a best blend of 0.09 here.
+  Picking harder from the top of the screen, or ranking blends by their screen Sharpe, does
+  not pay. Of the 0.18 margin, most is the gap between the top of the screen and the median
+  rule, not between survivors and the next 450 rules.
+- **Absolute numbers are modest.** Equal-weight survivors make +4% a year (p10 -2%) with a
+  worst drawdown of 29%, against SPY's -3% (p10 -10%), 85% and 20 blow-ups. Most of the win is
+  losing less in the six flat or falling shapes, but they also beat SPY in the whipsaw bull
+  (Sharpe 0.82 vs 0.46). All 50 survivors beat SPY's holdout Sharpe; 31 of the random 50 do
+  too, because SPY has a bad time here.
+- **Blends.** The plain top-k and family blends are the best rows (0.06 to 0.09). Their
+  differences are small next to each row's p10-p90 spread, so their order should not be
+  trusted. The core-satellite and risk-off survivor blends do worse than the median rule, and the
+  levered templates blow up on a third of the paths (27 of 84).
+- **Caveats.** The holdout uses the same five-factor generator as the screen, so it tests new
+  shapes, not a new model. Each phase drifts at a constant rate, which favours trend rules
+  everywhere. Six of the seven shapes are flat or falling, so SPY's median CAGR is -3%. Seven
+  shapes is a small sample, and the bootstrap treats the 12 seeds of a shape as independent.
+  None of this is market data.
+- **Answer:** genuinely better than chance on new synthetic shapes, but only as a class.
+  Expect the median survivor (about 0.06 here, about 0.3 on the chained paths), not the
+  screen's 0.76. Use the survivors as a pool (equal weight or top-k) and stop ranking within
+  it.

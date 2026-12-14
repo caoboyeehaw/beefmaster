@@ -99,7 +99,8 @@ const USAGE: &str =
        bm-lab generate --help  (about 5,200 generated rules screened on SYNTHETIC scenarios, no download;
                                --blend blends the survivors, --robust tests their robustness,
                                --walk-forward picks rules from the past only,
-                               --costs adds trading costs and late fills)
+                               --costs adds trading costs and late fills,
+                               --holdout scores them on new holdout shapes against a random draw)
        bm-lab report --help  (draft research-report issue body from the lab CSVs, no network)";
 
 pub(crate) fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {

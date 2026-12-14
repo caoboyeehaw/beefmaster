@@ -159,8 +159,27 @@ pub fn draw(lab: &Path) -> Vec<Chart> {
                 }
             },
         },
+        Chart {
+            file: "gen_holdout.svg",
+            caption: format!(
+                "Holdout on 7 new shapes: survivors vs 50 random rules, all rules, blends, templates and SPY ({SYNTH})"
+            ),
+            svg: {
+                let p = lab.join(GENERATED_HOLDOUT);
+                match std::fs::read_to_string(&p) {
+                    Ok(csv) => crate::holdout_charts::holdout_chart(
+                        &csv,
+                        &format!("docs/lab/{GENERATED_HOLDOUT}"),
+                    ),
+                    Err(_) => Err(format!("`{}`: missing, not read", p.display())),
+                }
+            },
+        },
     ]
 }
+
+/// The holdout file `bm-lab generate --holdout` writes.
+pub const GENERATED_HOLDOUT: &str = "generated/holdout.csv";
 
 /// The cost and delay file `bm-lab generate --costs` writes.
 pub const GENERATED_COSTS: &str = "generated/costs.csv";
