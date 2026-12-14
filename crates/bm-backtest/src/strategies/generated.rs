@@ -54,9 +54,33 @@
 //! of every five earlier rules (dips excepted) a low-turnover twin: the same five blocks with
 //! a weekly, two-weekly or held-weekly cadence, rotated within each (entry, vehicle) cell.
 //! Round 18 puts its entries in round 15's half Latin rectangle, each triple on one rotated
-//! slow cadence and every fourth also daily (see [`generated_specs`]); 5,243 rules in all.
-//! These are backtest rules only: they queue orders on the engine's simulated portfolio and
-//! nothing else.
+//! slow cadence and every fourth also daily (see [`generated_specs`]); 5,243 rules to there.
+//!
+//! Round 20 (`gen_5244` onward) adds multi-asset rotation, a new entry kind whose blocks read:
+//!
+//! * **entry**: a method, a momentum lookback (excess return over cash over 63, 126 or 252
+//!   bars, or the mean of the 1, 3, 6 and 12 month ones, after Keller & Keuning 2017) and the
+//!   number held (top 1, 2 or 3). The methods: global equities momentum (Antonacci 2014: SPY's
+//!   absolute momentum gates the book, the best `k` equity funds by relative momentum are
+//!   held);
+//!   relative strength with an absolute-momentum filter per fund (Faber 2010, Antonacci 2013);
+//!   GTAA (Faber 2007 and its 2013 update: the best `k`, each above its 10-month SMA); the
+//!   VWO/AGG canaries of defensive asset allocation (Keller & Keuning 2018: risky share 1, 1/2
+//!   or 0); asset-class trend over every fund (Moskowitz, Ooi & Pedersen 2012, Faber's 2007
+//!   timing model); and every fund always (risk parity with inverse vol, Maillard, Roncalli &
+//!   Teiletche 2010);
+//! * **filter**: none (each method carries its own);
+//! * **sizing**: equal across the slots, or inverse 63-bar vol across the candidates;
+//! * **exit**: the safe asset a slot falls back to: cash, IEF or TLT;
+//! * **vehicle**: the universe: 4 funds (SPY, EFA, TLT, GLD), 6 (adds IWM and DBC) or 8 (SPY,
+//!   IWM, EFA, EEM, VNQ, TLT, GLD, DBC), every one generated in every synthetic scenario;
+//! * **cadence**: weekly, every 2 weeks or monthly (the last bar of each month, new here).
+//!
+//! Long only, unlevered, no options, at most 100% gross (targets sum to at most 1 and the
+//! engine cuts buys to the cash). One Latin square per (entry, universe) cell: the six (safe
+//! asset, sizing) pairs, each on one rotated cadence (see [`generated_specs`]); 954 rules,
+//! 6,197 in all. These are backtest rules only: they queue orders on the engine's simulated
+//! portfolio and nothing else.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::OnceLock;
@@ -165,6 +189,25 @@ const KAMA_TAIL: usize = 400;
 /// ADX is rebuilt each bar from this many of its windows (140 bars: the seeds' weight in the
 /// ADX is at most (13/14)^112, under 0.1%).
 const ADX_TAIL: usize = 10;
+// Round 20 blocks.
+/// The rotation universes (every symbol is in every synthetic scenario of `bm-lab`, the
+/// stress, unseen and holdout shapes alike; a bm-lab test checks it).
+pub(crate) const ROT4: [&str; 4] = ["SPY", "EFA", "TLT", "GLD"];
+pub(crate) const ROT6: [&str; 6] = ["SPY", "EFA", "IWM", "TLT", "GLD", "DBC"];
+pub(crate) const ROT8: [&str; 8] = ["SPY", "IWM", "EFA", "EEM", "VNQ", "TLT", "GLD", "DBC"];
+/// The canaries of the DAA rules: emerging equities and the aggregate bond index.
+pub(crate) const CANARY: [&str; 2] = ["VWO", "AGG"];
+/// The equity index whose absolute momentum gates global equities momentum.
+const GEM_GATE: &str = "SPY";
+/// The equity funds of the universes: global equities momentum ranks only these (Antonacci
+/// compares US with non-US stocks and keeps bonds for the risk-off side).
+pub(crate) const EQUITIES: [&str; 5] = ["SPY", "IWM", "EFA", "EEM", "VNQ"];
+/// Faber's 10-month SMA in bars.
+const GTAA_SMA: usize = 210;
+/// Window of the inverse-vol weights (bars).
+const ROT_VOL_N: usize = 63;
+/// A rotation target under this weight is not held.
+const ROT_MIN_W: f64 = 0.01;
 const SEP: &str = " | ";
 
 // ------------------------------------------------------------------ blocks
@@ -236,6 +279,89 @@ block!(
         /// moving average (efficiency ratio over 10 bars, constants of the 2- and 30-bar EMAs),
         /// held while the close stays above it.
         Kama => "Kaufman AMA 10/2/30 trend",
+        // Round 20 (gen_5244 onward): multi-asset rotation, appended. Each entry is a method, a
+        // momentum lookback (63, 126 or 252 bars over the cash yield, or the 1-3-6-12 month blend)
+        // and how many assets it holds; the universe is the vehicle, the safe asset the exit.
+        /// Antonacci (2014), *Dual Momentum Investing* (global equities momentum): the whole book is
+        /// risk-on only while SPY's excess return over cash for the lookback is positive (absolute
+        /// momentum); then the `k` best equity funds of the universe (SPY, IWM, EFA, EEM, VNQ) by
+        /// that momentum are held (relative momentum), otherwise everything goes to the safe
+        /// asset. A slot with no equity fund left for it (top 3 of the 4-fund universe's two)
+        /// goes to the safe asset too.
+        GemL63Top1 => "Global equities momentum 63d top 1",
+        GemL63Top2 => "Global equities momentum 63d top 2",
+        GemL63Top3 => "Global equities momentum 63d top 3",
+        GemL126Top1 => "Global equities momentum 126d top 1",
+        GemL126Top2 => "Global equities momentum 126d top 2",
+        GemL126Top3 => "Global equities momentum 126d top 3",
+        GemL252Top1 => "Global equities momentum 252d top 1",
+        GemL252Top2 => "Global equities momentum 252d top 2",
+        GemL252Top3 => "Global equities momentum 252d top 3",
+        GemBlendTop1 => "Global equities momentum 1-3-6-12 blend top 1",
+        GemBlendTop2 => "Global equities momentum 1-3-6-12 blend top 2",
+        GemBlendTop3 => "Global equities momentum 1-3-6-12 blend top 3",
+        /// Faber (2010), "Relative Strength Strategies for Investing" (Cambria working paper): the `k`
+        /// best assets of the universe by momentum; each is held only while its own excess return
+        /// over cash is positive (Antonacci 2013, "Absolute Momentum"), else its slot goes to the
+        /// safe asset.
+        RsL63Top1 => "Relative strength 63d top 1 + absolute momentum",
+        RsL63Top2 => "Relative strength 63d top 2 + absolute momentum",
+        RsL63Top3 => "Relative strength 63d top 3 + absolute momentum",
+        RsL126Top1 => "Relative strength 126d top 1 + absolute momentum",
+        RsL126Top2 => "Relative strength 126d top 2 + absolute momentum",
+        RsL126Top3 => "Relative strength 126d top 3 + absolute momentum",
+        RsL252Top1 => "Relative strength 252d top 1 + absolute momentum",
+        RsL252Top2 => "Relative strength 252d top 2 + absolute momentum",
+        RsL252Top3 => "Relative strength 252d top 3 + absolute momentum",
+        RsBlendTop1 => "Relative strength 1-3-6-12 blend top 1 + absolute momentum",
+        RsBlendTop2 => "Relative strength 1-3-6-12 blend top 2 + absolute momentum",
+        RsBlendTop3 => "Relative strength 1-3-6-12 blend top 3 + absolute momentum",
+        /// Faber (2007), "A Quantitative Approach to Tactical Asset Allocation" (*Journal of Wealth
+        /// Management*, ranked version of the 2013 update and Faber & Richardson 2009, *The Ivy
+        /// Portfolio*): the `k` best assets by momentum, each held only while it closes above its
+        /// 10-month (210-bar) SMA, else its slot goes to the safe asset.
+        GtaaL63Top1 => "GTAA 63d top 1 above 10-month SMA",
+        GtaaL63Top2 => "GTAA 63d top 2 above 10-month SMA",
+        GtaaL63Top3 => "GTAA 63d top 3 above 10-month SMA",
+        GtaaL126Top1 => "GTAA 126d top 1 above 10-month SMA",
+        GtaaL126Top2 => "GTAA 126d top 2 above 10-month SMA",
+        GtaaL126Top3 => "GTAA 126d top 3 above 10-month SMA",
+        GtaaL252Top1 => "GTAA 252d top 1 above 10-month SMA",
+        GtaaL252Top2 => "GTAA 252d top 2 above 10-month SMA",
+        GtaaL252Top3 => "GTAA 252d top 3 above 10-month SMA",
+        GtaaBlendTop1 => "GTAA 1-3-6-12 blend top 1 above 10-month SMA",
+        GtaaBlendTop2 => "GTAA 1-3-6-12 blend top 2 above 10-month SMA",
+        GtaaBlendTop3 => "GTAA 1-3-6-12 blend top 3 above 10-month SMA",
+        /// Keller & Keuning (2018), "Breadth Momentum and the Canary Universe: Defensive Asset
+        /// Allocation" (SSRN): the `k` best assets by momentum, with a risky share of 1, 1/2 or 0
+        /// as both, one or none of the canaries (VWO and AGG, AGG standing in for the paper's BND)
+        /// have positive momentum; the rest goes to the safe asset.
+        CanaryL63Top1 => "VWO/AGG canary 63d top 1",
+        CanaryL63Top2 => "VWO/AGG canary 63d top 2",
+        CanaryL63Top3 => "VWO/AGG canary 63d top 3",
+        CanaryL126Top1 => "VWO/AGG canary 126d top 1",
+        CanaryL126Top2 => "VWO/AGG canary 126d top 2",
+        CanaryL126Top3 => "VWO/AGG canary 126d top 3",
+        CanaryL252Top1 => "VWO/AGG canary 252d top 1",
+        CanaryL252Top2 => "VWO/AGG canary 252d top 2",
+        CanaryL252Top3 => "VWO/AGG canary 252d top 3",
+        CanaryBlendTop1 => "VWO/AGG canary 1-3-6-12 blend top 1",
+        CanaryBlendTop2 => "VWO/AGG canary 1-3-6-12 blend top 2",
+        CanaryBlendTop3 => "VWO/AGG canary 1-3-6-12 blend top 3",
+        /// Moskowitz, Ooi & Pedersen (2012), "Time series momentum" (*Journal of Financial
+        /// Economics*), across asset classes, and Faber's (2007) equal-weight timing model: every asset
+        /// of the universe is held while its own momentum is positive; a failing asset's share goes to
+        /// the safe asset. With inverse-vol sizing it is trend-filtered risk parity.
+        AssetTrendL63 => "Asset-class trend 63d all assets",
+        AssetTrendL126 => "Asset-class trend 126d all assets",
+        AssetTrendL252 => "Asset-class trend 252d all assets",
+        AssetTrendBlend => "Asset-class trend 1-3-6-12 blend all assets",
+        /// Maillard, Roncalli & Teiletche (2010), "The properties of equally weighted risk
+        /// contribution portfolios" (*Journal of Portfolio Management*): every asset of the universe,
+        /// always; with inverse-vol sizing a naive risk parity (the uncorrelated case of equal risk
+        /// contribution), with equal weight the rebalanced equal-weight baseline. No timing, so the
+        /// safe asset never takes a share (folded to cash).
+        HoldAll => "All assets held (no timing)",
     }
 );
 
@@ -258,6 +384,9 @@ block!(
         Vol10 => "vol target 10%",
         Vol20 => "vol target 20%",
         AtrRisk => "ATR risk 2%",
+        /// Round 20, rotation only: weights over the held candidates in proportion to 1 / their
+        /// 63-bar vol (naive risk parity, Maillard, Roncalli & Teiletche 2010).
+        InvVol => "inverse vol 63d",
     }
 );
 
@@ -270,8 +399,25 @@ block!(
         DdFloor => "drawdown floor 25%",
         Chandelier => "chandelier 3x ATR(22)",
         ProfitTrail => "profit-take 15% then trail",
+        /// Round 20, rotation only: where the share of a slot whose asset is not held goes.
+        SafeCash => "safe asset cash",
+        SafeIef => "safe asset IEF",
+        SafeTlt => "safe asset TLT",
     }
 );
+
+impl Exit {
+    /// The safe asset of a round-20 rotation exit: `Some("")` for cash, `None` for the other
+    /// exits.
+    pub fn safe_symbol(self) -> Option<&'static str> {
+        Some(match self {
+            Exit::SafeCash => "",
+            Exit::SafeIef => BOND,
+            Exit::SafeTlt => "TLT",
+            _ => return None,
+        })
+    }
+}
 
 block!(
     /// How often a rule acts on its signal (round 17). `Daily` is every rule before
@@ -281,19 +427,24 @@ block!(
         Weekly => "weekly check",
         Biweekly => "check every 2 weeks",
         HeldWeekly => "weekly check + 21d min hold",
+        /// Round 20, rotation only: the last bar of each calendar month (and the first bar).
+        Monthly => "monthly check",
     }
 );
 
 impl Cadence {
     /// Whether the rule acts on this bar: every bar, or the first bar of a calendar week (of an
     /// even-numbered week for `Biweekly`) and the first traded bar. `prev_week` is the
-    /// calendar week of the bar before (bars up to this one only).
-    fn due(self, first: bool, week: i64, prev_week: Option<i64>) -> bool {
+    /// calendar week of the bar before (bars up to this one only). `Monthly` (round 20) acts on
+    /// the last bar of each calendar month (`month_end`, calendar knowledge only, as the
+    /// monthly rules read it) and the first traded bar.
+    fn due(self, first: bool, month_end: bool, week: i64, prev_week: Option<i64>) -> bool {
         let new_week = prev_week != Some(week);
         match self {
             Cadence::Daily => true,
             Cadence::Weekly | Cadence::HeldWeekly => first || new_week,
             Cadence::Biweekly => first || (new_week && week.rem_euclid(2) == 0),
+            Cadence::Monthly => first || month_end,
         }
     }
 }
@@ -319,6 +470,11 @@ block!(
         QldCc => "2x QQQ (QLD) + covered call",
         SpyItm => "SPY deep ITM call",
         QqqSpread => "QQQ + call spread overlay",
+        /// Round 20: the universes of the rotation rules (symbols in the label, no commas: the
+        /// lab's CSV is comma separated).
+        Rot4 => "4-asset rotation (SPY/EFA/TLT/GLD)",
+        Rot6 => "6-asset rotation (SPY/EFA/IWM/TLT/GLD/DBC)",
+        Rot8 => "8-asset rotation (SPY/IWM/EFA/EEM/VNQ/TLT/GLD/DBC)",
     }
 );
 
@@ -333,10 +489,69 @@ pub enum EntryKind {
     Dual,
     /// The best sectors by momentum, monthly.
     Basket,
+    /// Round 20: weights across a multi-asset universe and a safe asset, set on check bars.
+    Rotation,
 }
+
+/// How a rotation entry picks (round 20).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Method {
+    /// Antonacci's global equities momentum: SPY's absolute momentum gates the whole book.
+    Gem,
+    /// Top `k` by momentum, each with its own absolute-momentum filter.
+    RelStrength,
+    /// Top `k` by momentum, each above its 10-month SMA (Faber's GTAA).
+    Gtaa,
+    /// Top `k` by momentum, the risky share set by the VWO/AGG canaries (Keller's DAA).
+    Canary,
+    /// Every asset while its own momentum is positive.
+    AssetTrend,
+    /// Every asset, always.
+    HoldAll,
+}
+
+/// Momentum of a rotation entry: excess return over cash for one window, or the mean of the
+/// 1, 3, 6 and 12 month (21, 63, 126, 252-bar) excess returns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Look {
+    Bars(usize),
+    Blend,
+}
+
+/// The parts of a rotation entry, decoded from its place in [`Entry::ALL`] (see
+/// [`Entry::rotation`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Rot {
+    pub method: Method,
+    /// `None` for every asset held (no momentum is read).
+    pub look: Option<Look>,
+    /// Assets held: the `k` best by momentum, or `None` for every asset of the universe.
+    pub k: Option<usize>,
+}
+
+/// The lookbacks of round 20, in the entry order.
+const LOOKS: [Look; 4] = [
+    Look::Bars(63),
+    Look::Bars(126),
+    Look::Bars(252),
+    Look::Blend,
+];
+/// The windows of the 1-3-6-12 month blend (bars).
+const BLEND: [usize; 4] = [21, 63, 126, 252];
+/// The ranked methods, in the entry order (each 4 lookbacks x top 1, 2, 3).
+const RANKED: [Method; 4] = [
+    Method::Gem,
+    Method::RelStrength,
+    Method::Gtaa,
+    Method::Canary,
+];
+const TOP_KS: usize = 3;
 
 impl Entry {
     pub fn kind(self) -> EntryKind {
+        if self.is_rotation() {
+            return EntryKind::Rotation;
+        }
         match self {
             Entry::Rsi2Dip | Entry::IbsDip => EntryKind::Event,
             Entry::DualMom126 | Entry::DualMom252 => EntryKind::Dual,
@@ -344,8 +559,49 @@ impl Entry {
             _ => EntryKind::State,
         }
     }
-    /// Momentum lookback of the monthly rules (bars).
+    /// Whether this is a round-20 rotation entry.
+    pub fn is_rotation(self) -> bool {
+        self as usize >= V4_ENTRIES
+    }
+    /// Method, lookback and holdings of a round-20 rotation entry (`None` before round 20).
+    /// The entries come in a fixed order: the four ranked methods, each over the four
+    /// lookbacks, each with top 1, 2 and 3; then the asset-class trend over the four lookbacks;
+    /// then every asset held. A test checks every label against its decoded parts.
+    pub fn rotation(self) -> Option<Rot> {
+        let i = (self as usize).checked_sub(V4_ENTRIES)?;
+        let per = LOOKS.len() * TOP_KS;
+        let ranked = RANKED.len() * per;
+        Some(if i < ranked {
+            Rot {
+                method: RANKED[i / per],
+                look: Some(LOOKS[i % per / TOP_KS]),
+                k: Some(i % TOP_KS + 1),
+            }
+        } else if i < ranked + LOOKS.len() {
+            Rot {
+                method: Method::AssetTrend,
+                look: Some(LOOKS[i - ranked]),
+                k: None,
+            }
+        } else {
+            Rot {
+                method: Method::HoldAll,
+                look: None,
+                k: None,
+            }
+        })
+    }
+    /// Momentum lookback of the monthly rules (bars); a rotation entry's window (252, unread,
+    /// for the blend, which reads its own four windows, and for every asset held).
     fn lookback(self) -> usize {
+        match self.rotation() {
+            Some(Rot {
+                look: Some(Look::Bars(l)),
+                ..
+            }) => return l,
+            Some(_) => return 252,
+            None => {}
+        }
         match self {
             Entry::DualMom126 | Entry::XsMom126 => 126,
             Entry::XsMom63 => 63,
@@ -362,7 +618,22 @@ impl Entry {
             Entry::HeikinAshi => "Valcu (2004) Heikin-Ashi",
             Entry::Osc310 => "Raschke & Connors (1995) 3/10 oscillator",
             Entry::Kama => "Kaufman (1995) adaptive moving average",
-            _ => return None,
+            e => match e.rotation()?.method {
+                Method::Gem => "Antonacci (2014) global equities momentum",
+                Method::RelStrength => {
+                    "Faber (2010) relative strength across asset classes; Antonacci (2013) absolute momentum"
+                }
+                Method::Gtaa => {
+                    "Faber (2007, 2013) tactical asset allocation, top k above the 10-month SMA"
+                }
+                Method::Canary => "Keller & Keuning (2018) defensive asset allocation canaries",
+                Method::AssetTrend => {
+                    "Moskowitz, Ooi & Pedersen (2012) time-series momentum across asset classes; Faber (2007) timing model"
+                }
+                Method::HoldAll => {
+                    "Maillard, Roncalli & Teiletche (2010) risk parity (inverse vol, no timing)"
+                }
+            },
         })
     }
     fn top_k(self) -> usize {
@@ -385,6 +656,8 @@ pub enum Tier {
     Basket,
     /// Shares plus a bull call debit spread.
     CallSpread,
+    /// A round-20 rotation universe (shares of several funds, at most 100% in all).
+    Rotation,
 }
 
 impl Vehicle {
@@ -397,6 +670,7 @@ impl Vehicle {
             Vehicle::QqqItm | Vehicle::SpyItm => Tier::ItmCall,
             Vehicle::Sectors => Tier::Basket,
             Vehicle::QqqSpread => Tier::CallSpread,
+            Vehicle::Rot4 | Vehicle::Rot6 | Vehicle::Rot8 => Tier::Rotation,
         }
     }
     /// Daily multiple of the fund traded (the ITM call counts as 1, as in the catalog).
@@ -407,7 +681,16 @@ impl Vehicle {
             _ => 1,
         }
     }
-    /// The unlevered index the signal is read on ("" for the basket).
+    /// The funds a rotation universe ranks and holds (empty for every other vehicle).
+    pub fn universe(self) -> &'static [&'static str] {
+        match self {
+            Vehicle::Rot4 => &ROT4,
+            Vehicle::Rot6 => &ROT6,
+            Vehicle::Rot8 => &ROT8,
+            _ => &[],
+        }
+    }
+    /// The unlevered index the signal is read on ("" for the basket and the rotations).
     pub fn base(self) -> &'static str {
         match self {
             Vehicle::Spy | Vehicle::Sso | Vehicle::Upro | Vehicle::SpyCc | Vehicle::SpyItm => "SPY",
@@ -418,7 +701,7 @@ impl Vehicle {
             | Vehicle::QqqCc
             | Vehicle::QldCc
             | Vehicle::QqqSpread => "QQQ",
-            Vehicle::Sectors => "",
+            Vehicle::Sectors | Vehicle::Rot4 | Vehicle::Rot6 | Vehicle::Rot8 => "",
         }
     }
     /// The fund bought (the option underlying for the option vehicles).
@@ -516,7 +799,17 @@ impl GenSpec {
     ///   3x funds) the SPY trend filter adds nothing: it is the same rule with no filter.
     /// * ATR risk sizing does not apply to a call whose loss is its premium: on the ITM call
     ///   vehicle it is the same rule as equal weight.
+    /// * A rotation holding one asset weights it the same whether equal or by inverse vol, and
+    ///   one holding every asset always never uses its safe asset (cash).
     fn canonical(mut self) -> Self {
+        if let Some(r) = self.entry.rotation() {
+            if r.k == Some(1) && self.sizing == Sizing::InvVol {
+                self.sizing = Sizing::Equal;
+            }
+            if r.method == Method::HoldAll {
+                self.exit = Exit::SafeCash;
+            }
+        }
         if self.entry.kind() == EntryKind::Event
             && self.vehicle.base() == MARKET
             && self.filter == Filter::Trend200
@@ -534,7 +827,27 @@ impl GenSpec {
     fn allowed(&self) -> bool {
         let tier = self.vehicle.tier();
         let kind = self.entry.kind();
+        // Round 20: rotation entries only on the universes, with no filter, equal or inverse-vol
+        // weights, a safe asset and a slow cadence; those blocks on nothing else.
+        let rotation = kind == EntryKind::Rotation;
+        let rotation_blocks = [
+            tier == Tier::Rotation,
+            self.exit.safe_symbol().is_some(),
+            self.sizing == Sizing::InvVol,
+            self.cadence == Cadence::Monthly,
+        ];
+        if rotation {
+            return rotation_blocks[0]
+                && rotation_blocks[1]
+                && matches!(self.sizing, Sizing::Equal | Sizing::InvVol)
+                && self.filter == Filter::None
+                && ROT_CADENCES.contains(&self.cadence);
+        }
+        if rotation_blocks.iter().any(|x| *x) {
+            return false;
+        }
         let vehicle_ok = match kind {
+            EntryKind::Rotation => false,
             EntryKind::Basket => tier == Tier::Basket,
             EntryKind::State => tier != Tier::Basket,
             EntryKind::Event | EntryKind::Dual => {
@@ -558,7 +871,14 @@ impl GenSpec {
     /// Symbols the rule reads or trades (its universe).
     pub fn symbols(&self) -> Vec<String> {
         let mut v: Vec<&str> = Vec::new();
-        if self.entry.kind() == EntryKind::Basket {
+        if let Some(r) = self.entry.rotation() {
+            // The universe, the canaries, then the safe asset (when not cash).
+            v.extend(self.vehicle.universe());
+            if r.method == Method::Canary {
+                v.extend(CANARY);
+            }
+            v.extend(self.exit.safe_symbol().filter(|s| !s.is_empty()));
+        } else if self.entry.kind() == EntryKind::Basket {
             v.extend(SECTORS);
         } else {
             v.push(self.vehicle.base());
@@ -613,9 +933,20 @@ impl GenSpec {
                     c.push_str("; ");
                     c.push_str(x);
                 }
+                if let Some(r) = self.entry.rotation() {
+                    if r.look == Some(Look::Blend) {
+                        c.push_str("; 1-3-6-12 month momentum blend after Keller & Keuning (2017) vigilant asset allocation (equal weights here)");
+                    }
+                    if self.sizing == Sizing::InvVol && r.method != Method::HoldAll {
+                        c.push_str("; inverse-vol weights as naive risk parity (Maillard, Roncalli & Teiletche 2010)");
+                    }
+                }
                 c
             },
-            description: format!(
+            description: if self.entry.is_rotation() {
+                self.rotation_description()
+            } else {
+                format!(
                 "Generated rule: entry {}, filter {}, sizing {}, exit {} (always also on the entry signal turning off), traded as {}.{} Signals use bars up to the close and fill at the next open. Long only, no margin, no puts. Screened on SYNTHETIC scenarios only (bm-lab generate), not market data.",
                 self.entry.label(),
                 self.filter.label(),
@@ -626,7 +957,8 @@ impl GenSpec {
                     Cadence::Daily => String::new(),
                     c => format!(" Cadence {}: entries, signal and filter exits and resizes (10% band) only on check bars; stops on any bar.", c.label()),
                 }
-            ),
+            )
+            },
             params: Vec::new(),
             required_symbols: symbols,
             optional_symbols: optional,
@@ -634,6 +966,21 @@ impl GenSpec {
             max_symbols: n,
             synthetic_options: options,
         }
+    }
+
+    /// The description of a round-20 rotation rule.
+    fn rotation_description(&self) -> String {
+        let safe = match self.exit.safe_symbol() {
+            Some("") | None => "cash".to_string(),
+            Some(s) => s.to_string(),
+        };
+        format!(
+            "Generated rotation rule: {} over the {}; a share not held goes to the safe asset ({safe}); {} across the holdings; {}: the ranking, the filters and the weights are recomputed only on check bars and a resize smaller than 10% waits (no stops in between). Signals use bars up to the close and fill at the next open. Long only, at most 100% gross, no leverage, no options. Screened on SYNTHETIC scenarios only (bm-lab generate), not market data.",
+            self.entry.label(),
+            self.vehicle.label(),
+            self.sizing.label(),
+            self.cadence.label(),
+        )
     }
 
     pub fn build(&self) -> GenStrategy {
@@ -654,6 +1001,14 @@ impl GenSpec {
             max: 1_000.0,
         };
         let mut v = Vec::new();
+        if let Some(r) = self.entry.rotation() {
+            // Only a single momentum window is a number of the rule; the blend, the 10-month SMA,
+            // the vol window and the canaries are fixed by their sources.
+            if let Some(Look::Bars(_)) = r.look {
+                v.push(win("lookback", "momentum lookback (bars)", k.lookback));
+            }
+            return v;
+        }
         match self.entry {
             Entry::Sma20x100 | Entry::Sma50x200 => {
                 v.push(win("sma_fast", "fast SMA (bars)", k.fast));
@@ -787,7 +1142,7 @@ impl GenSpec {
                 0.5,
                 10.0,
             )),
-            Exit::Flip => {}
+            Exit::Flip | Exit::SafeCash | Exit::SafeIef | Exit::SafeTlt => {}
         }
         v
     }
@@ -932,6 +1287,18 @@ const DAILY_CYCLE: usize = 4;
 const SLOW: [Cadence; 3] = [Cadence::Weekly, Cadence::Biweekly, Cadence::HeldWeekly];
 /// A cell's `j`-th earlier rule gets the twin `SLOW[(j + cell) % 5]` when that is below 3.
 const SLOW_CYCLE: usize = 5;
+/// The rules of rounds 12 to 18 (`gen_0001`..`gen_5243`); round 20 appends after them.
+pub(crate) const V4_RULES: usize = 5_243;
+/// Entries, sizings and exits before round 20 (round 20 appends its own after them).
+const V4_ENTRIES: usize = 28;
+const V3_SIZINGS: usize = 4;
+const V3_EXITS: usize = 6;
+/// Round 20's blocks: the universes, the safe assets, the weightings and the cadences, each in
+/// the order a cell rotates through them.
+const UNIVERSES: [Vehicle; 3] = [Vehicle::Rot4, Vehicle::Rot6, Vehicle::Rot8];
+const SAFE: [Exit; 3] = [Exit::SafeCash, Exit::SafeIef, Exit::SafeTlt];
+const ROT_SIZINGS: [Sizing; 2] = [Sizing::Equal, Sizing::InvVol];
+const ROT_CADENCES: [Cadence; 3] = [Cadence::Weekly, Cadence::Biweekly, Cadence::Monthly];
 
 /// Single-index vehicles of the first generator, and the call-only vehicles of round 15.
 const SINGLE: [Vehicle; 6] = [
@@ -956,6 +1323,7 @@ fn v1_vehicles(e: Entry) -> Vec<Vehicle> {
         EntryKind::State => SINGLE.iter().chain(&V1_OPTION).copied().collect(),
         EntryKind::Event | EntryKind::Dual => SINGLE.to_vec(),
         EntryKind::Basket => vec![Vehicle::Sectors],
+        EntryKind::Rotation => UNIVERSES.to_vec(),
     }
 }
 
@@ -1001,9 +1369,25 @@ fn cells_v2() -> Vec<(Entry, Vehicle, bool)> {
 /// cells move by one from entry to entry.
 fn cells_v3() -> Vec<(usize, Entry, Vehicle)> {
     let mut v = Vec::new();
-    for (ei, &e) in Entry::ALL[V3_ENTRIES..].iter().enumerate() {
+    for (ei, &e) in Entry::ALL[V3_ENTRIES..V4_ENTRIES].iter().enumerate() {
         let vehicles = v1_vehicles(e).into_iter().chain(NEW_VEHICLES);
         v.extend(vehicles.map(|x| (e, x)).map(|(e, x)| (ei, e, x)));
+    }
+    v.into_iter()
+        .enumerate()
+        .map(|(k, (ei, e, x))| (k + ei, e, x))
+        .collect()
+}
+
+/// The cells of round 20, in id order (`gen_5244` onward): every rotation entry on the three
+/// universes, each with its cell number for the rotation of the cadences: the position plus
+/// the entry's index in round 20. Three universes are a multiple of the cadences' period (3),
+/// so without the shift a universe would get the same (safe asset, sizing, cadence) triples
+/// under every entry; with it, they move by one from entry to entry.
+fn cells_v4() -> Vec<(usize, Entry, Vehicle)> {
+    let mut v = Vec::new();
+    for (ei, &e) in Entry::ALL[V4_ENTRIES..].iter().enumerate() {
+        v.extend(UNIVERSES.iter().map(|x| (ei, e, *x)));
     }
     v.into_iter()
         .enumerate()
@@ -1058,12 +1442,20 @@ fn push(out: &mut Vec<GenSpec>, seen: &mut BTreeSet<Blocks>, s: GenSpec) {
 /// weekly, every two weeks or weekly with a 21-bar hold, the three in near-equal shares, every
 /// fourth triple keeps a daily baseline, and as the cell number moves each cadence meets every
 /// entry, filter, sizing, exit and vehicle. No dips in this block.
+///
+/// Round 20 appends the rotation entries (`gen_5244` onward, after the `V4_RULES` earlier
+/// rules) on the three universes ([`cells_v4`], which also numbers the cells), with no filter:
+/// per cell each of the six (safe asset, sizing) pairs once, on the cadence
+/// `ROT_CADENCES[(safe + sizing + cell) % 3]`. Within a cell each cadence takes two pairs, every
+/// safe asset meets all three cadences and every sizing two; the three cells of an entry cover
+/// all 18 triples. Holding one fund folds inverse vol into equal weight, and holding every fund
+/// always folds the safe asset into cash.
 pub fn generated_specs() -> Vec<GenSpec> {
     let mut seen: BTreeSet<Blocks> = BTreeSet::new();
     let mut out = Vec::new();
     for (ci, (entry, vehicle)) in cells().into_iter().enumerate() {
         for (fi, &filter) in Filter::ALL[..V1_FILTERS].iter().enumerate() {
-            for (zi, &sizing) in Sizing::ALL.iter().enumerate() {
+            for (zi, &sizing) in Sizing::ALL[..V3_SIZINGS].iter().enumerate() {
                 let xi = (ci + 8 - fi - zi) % 4;
                 let s = GenSpec {
                     index: 0,
@@ -1078,10 +1470,10 @@ pub fn generated_specs() -> Vec<GenSpec> {
             }
         }
     }
-    let nx = Exit::ALL.len();
+    let nx = V3_EXITS;
     for (ci, (entry, vehicle, only_new)) in cells_v2().into_iter().enumerate() {
         for (fi, &filter) in Filter::ALL.iter().enumerate() {
-            for (zi, &sizing) in Sizing::ALL.iter().enumerate() {
+            for (zi, &sizing) in Sizing::ALL[..V3_SIZINGS].iter().enumerate() {
                 if (fi + zi + ci) % 2 != 0 {
                     continue;
                 }
@@ -1126,7 +1518,7 @@ pub fn generated_specs() -> Vec<GenSpec> {
     for (ci, entry, vehicle) in cells_v3() {
         let mut j = 0;
         for (fi, &filter) in Filter::ALL.iter().enumerate() {
-            for (zi, &sizing) in Sizing::ALL.iter().enumerate() {
+            for (zi, &sizing) in Sizing::ALL[..V3_SIZINGS].iter().enumerate() {
                 if (fi + zi + ci) % 2 != 0 {
                     continue;
                 }
@@ -1145,6 +1537,23 @@ pub fn generated_specs() -> Vec<GenSpec> {
                 let cadence = SLOW[(j + ci) % SLOW.len()];
                 push(&mut out, &mut seen, GenSpec { cadence, ..s });
                 j += 1;
+            }
+        }
+    }
+    debug_assert_eq!(out.len(), V4_RULES, "the rules of rounds 12 to 18 moved");
+    for (ci, entry, vehicle) in cells_v4() {
+        for (si, &exit) in SAFE.iter().enumerate() {
+            for (zi, &sizing) in ROT_SIZINGS.iter().enumerate() {
+                let s = GenSpec {
+                    index: 0,
+                    entry,
+                    filter: Filter::None,
+                    sizing,
+                    exit,
+                    vehicle,
+                    cadence: ROT_CADENCES[(si + zi + ci) % ROT_CADENCES.len()],
+                };
+                push(&mut out, &mut seen, s);
             }
         }
     }
@@ -1496,9 +1905,9 @@ pub(crate) struct EntryVoter {
 
 impl EntryVoter {
     /// A voter for a single-index entry (a trend state, a dip or dual momentum); `None` for the
-    /// sector baskets, which hold sectors rather than the index.
+    /// sector baskets and the rotations, which hold other funds rather than the index.
     pub(crate) fn new(entry: Entry) -> Option<Self> {
-        if entry.kind() == EntryKind::Basket {
+        if matches!(entry.kind(), EntryKind::Basket | EntryKind::Rotation) {
             return None;
         }
         let s = GenSpec {
@@ -1564,7 +1973,8 @@ impl GenStrategy {
         let b = ctx.bars(sym);
         let vol = |t: f64| ann_vol(b.close, VOL_N).map_or(0.0, |v| (t / v.max(1e-9)).min(1.0));
         match self.spec.sizing {
-            Sizing::Equal => 1.0,
+            // Inverse vol is a rotation's weighting across funds (`rotation_weights`).
+            Sizing::Equal | Sizing::InvVol => 1.0,
             Sizing::Vol10 | Sizing::Vol20 => vol(self.k.vol_target),
             Sizing::AtrRisk if self.spec.vehicle.tier() == Tier::ItmCall => 1.0,
             Sizing::AtrRisk => recent_atr(&b, ATR_N).map_or(0.0, |a| {
@@ -1801,6 +2211,159 @@ impl GenStrategy {
     }
 }
 
+/// Excess momentum of a close series after its last bar: the return over `look` (with the
+/// window `lookback`) less the cash yield over it, or the mean of that over the blend's four
+/// windows. `None` without the history.
+fn excess_mom(c: &[f64], look: Look, lookback: usize, rate: f64) -> Option<f64> {
+    let ex = |l: usize| ret(c, l).map(|r| r - rate * l as f64 / 252.0);
+    match look {
+        Look::Bars(_) => ex(lookback),
+        Look::Blend => {
+            let mut sum = 0.0;
+            for l in BLEND {
+                sum += ex(l)?;
+            }
+            Some(sum / BLEND.len() as f64)
+        }
+    }
+}
+
+/// Target weights of a rotation rule after this close: one entry for each of the universe's
+/// funds and the safe asset (when not cash; its weight adds to its own pick when it is one),
+/// in that order, each in [0, 1] and summing to at most 1 (the rest is cash). `close` gives a
+/// symbol's closes up to this bar only.
+///
+/// The candidates are the `k` best funds by excess momentum (ties by symbol; a fund without
+/// the history is not ranked; global equities momentum ranks only the [`EQUITIES`]) or, with
+/// `k` = `None`, every fund. Each candidate has a base
+/// weight: 1 / slots with equal sizing (slots = `k`, or the universe's size), or with inverse
+/// vol `(count / slots) x (1 / vol) / sum(1 / vol)` over the candidates with a 63-bar vol. A
+/// candidate keeps its base weight times the risky share while its own filter holds, and the
+/// rest goes to the safe asset:
+///
+/// * global equities momentum: risky share 1 while SPY's excess momentum is positive, else 0
+///   (the safe asset then takes everything, even with another equity fund rising);
+/// * relative strength and asset-class trend: a candidate held while its excess momentum is
+///   positive;
+/// * GTAA: a candidate held while it closes above its 210-bar SMA;
+/// * canary: risky share 1, 1/2 or 0 as two, one or none of VWO and AGG have positive excess
+///   momentum (a canary without the history counts as failing);
+/// * every asset held: no filter, risky share 1.
+#[allow(clippy::too_many_arguments)]
+fn rotation_weights<'a>(
+    rot: Rot,
+    lookback: usize,
+    universe: &[&'static str],
+    safe: &'static str,
+    inv_vol: bool,
+    rate: f64,
+    close: &dyn Fn(&str) -> &'a [f64],
+) -> Vec<(&'static str, f64)> {
+    let mom = |s: &str| {
+        rot.look
+            .and_then(|look| excess_mom(close(s), look, lookback, rate))
+    };
+    let (cands, slots): (Vec<&'static str>, usize) = match rot.k {
+        Some(k) => {
+            let mut scored: Vec<(&'static str, f64)> = universe
+                .iter()
+                .filter(|s| rot.method != Method::Gem || EQUITIES.contains(s))
+                .filter_map(|s| mom(s).map(|m| (*s, m)))
+                .collect();
+            scored.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(b.0)));
+            (scored.iter().take(k).map(|x| x.0).collect(), k)
+        }
+        None => (universe.to_vec(), universe.len()),
+    };
+    let base: Vec<f64> = if inv_vol {
+        let inv: Vec<f64> = cands
+            .iter()
+            .map(|s| ann_vol(close(s), ROT_VOL_N).map_or(0.0, |v| 1.0 / v.max(1e-9)))
+            .collect();
+        let with = inv.iter().filter(|x| **x > 0.0).count();
+        let total: f64 = inv.iter().sum();
+        if total > 0.0 {
+            let budget = with as f64 / slots as f64;
+            inv.iter().map(|x| budget * x / total).collect()
+        } else {
+            vec![0.0; cands.len()]
+        }
+    } else {
+        vec![1.0 / slots as f64; cands.len()]
+    };
+    let positive = |s: &str| mom(s).is_some_and(|m| m > 0.0);
+    let risky = match rot.method {
+        Method::Gem => f64::from(u8::from(positive(GEM_GATE))),
+        Method::Canary => CANARY.iter().filter(|s| positive(s)).count() as f64 / 2.0,
+        _ => 1.0,
+    };
+    let held = |s: &str| match rot.method {
+        Method::RelStrength | Method::AssetTrend => positive(s),
+        Method::Gtaa => {
+            let c = close(s);
+            c.len() > GTAA_SMA && above_sma(c, GTAA_SMA)
+        }
+        Method::Gem | Method::Canary | Method::HoldAll => true,
+    };
+    let mut out: Vec<(&'static str, f64)> = universe.iter().map(|s| (*s, 0.0)).collect();
+    for (s, b) in cands.iter().zip(&base) {
+        if held(s) {
+            let w = b * risky;
+            if let Some(x) = out.iter_mut().find(|x| x.0 == *s) {
+                x.1 += w;
+            }
+        }
+    }
+    let risk: f64 = out.iter().map(|x| x.1).sum();
+    if !safe.is_empty() {
+        let rest = (1.0 - risk).max(0.0);
+        match out.iter_mut().find(|x| x.0 == safe) {
+            Some(x) => x.1 += rest,
+            None => out.push((safe, rest)),
+        }
+    }
+    // Never more than full weight (floating error aside), and no dust positions.
+    let total: f64 = out.iter().map(|x| x.1).sum();
+    let scale = if total > 1.0 { 1.0 / total } else { 1.0 };
+    for x in &mut out {
+        x.1 = (x.1 * scale).clamp(0.0, 1.0);
+        if x.1 < ROT_MIN_W {
+            x.1 = 0.0;
+        }
+    }
+    out
+}
+
+impl GenStrategy {
+    /// A rotation rule's check bar: every fund of the universe and the safe asset to its
+    /// target weight ([`rotation_weights`]), each inside the slow cadences' 10% band (a move to
+    /// or from zero always trades). Sells fill before buys and buys are cut to the cash, so the
+    /// book never holds more than 100% gross.
+    fn rotate(&mut self, ctx: &mut BarContext) {
+        let Some(rot) = self.spec.entry.rotation() else {
+            return;
+        };
+        let safe = self.spec.exit.safe_symbol().unwrap_or("");
+        let inv_vol = self.spec.sizing == Sizing::InvVol;
+        let rate = ctx.rate();
+        let view: &BarContext = ctx;
+        let close = |s: &str| view.bars(s).close;
+        let targets = rotation_weights(
+            rot,
+            self.k.lookback,
+            self.spec.vehicle.universe(),
+            safe,
+            inv_vol,
+            rate,
+            &close,
+        );
+        let band = self.band(BAND);
+        for (s, w) in targets {
+            retarget(ctx, s, w, band);
+        }
+    }
+}
+
 /// Move `sym` to `w` when it is far enough from the current weight (always on a move to or
 /// from zero).
 fn retarget(ctx: &mut BarContext, sym: &str, w: f64, band: f64) {
@@ -1827,10 +2390,18 @@ impl Strategy for GenStrategy {
         let rate = ctx.rate();
         let monthly = ctx.first || ctx.is_month_end();
         let week = week_of(ctx.t);
-        let check = self.spec.cadence.due(ctx.first, week, self.last_week);
+        let check = self
+            .spec
+            .cadence
+            .due(ctx.first, ctx.is_month_end(), week, self.last_week);
         self.last_week = Some(week);
         let e = self.spec.entry;
         match e.kind() {
+            EntryKind::Rotation => {
+                if check {
+                    self.rotate(ctx);
+                }
+            }
             EntryKind::State | EntryKind::Event => {
                 self.on = if e == Entry::Breadth {
                     breadth(ctx, self.k.uptrend, self.on)
@@ -1906,16 +2477,24 @@ mod tests {
     use std::collections::{HashMap, HashSet};
 
     /// Bars for every symbol any spec reads: a random walk per symbol (deterministic), with
-    /// a 30% crash in the middle, plus ^VIX, ^VIX3M and ^IRX.
+    /// a 30% crash in the middle, plus ^VIX, ^VIX3M and ^IRX. The symbols of the rules before
+    /// round 20 come first, sorted, so their walks (and the pinned equity curves) stay as they
+    /// were; round 20's new funds follow, sorted.
     fn data(n: usize) -> HashMap<String, Vec<Bar>> {
-        let mut syms: Vec<String> = generated_specs().iter().flat_map(|s| s.symbols()).collect();
-        syms.sort();
-        syms.dedup();
+        let specs = generated_specs();
+        let old: BTreeSet<String> = specs[..V4_RULES].iter().flat_map(|s| s.symbols()).collect();
+        let new: BTreeSet<String> = specs[V4_RULES..]
+            .iter()
+            .flat_map(|s| s.symbols())
+            .filter(|s| !old.contains(s))
+            .collect();
+        let syms: Vec<String> = old.into_iter().chain(new).collect();
         let mut out = HashMap::new();
         for (k, s) in syms.iter().enumerate() {
             let mut x = 0x9E37_79B9_7F4A_7C15u64.wrapping_mul(k as u64 + 1);
             let mut px = 100.0;
-            let lev = if s.starts_with('T') || s.starts_with('U') {
+            // The 3x funds (TLT, new in round 20, is not one).
+            let lev = if matches!(s.as_str(), "TQQQ" | "UPRO") {
                 3.0
             } else {
                 1.0
@@ -2095,15 +2674,65 @@ mod tests {
         assert_eq!(e, 0x6a19_50cb_8aba_aac7, "an old rule trades differently");
     }
 
+    /// Round 20 appends: the first 5,243 rules (rounds 12 to 18) keep their ids, labels,
+    /// descriptions, parameters and behaviour. FNV-1a of "id label\n" per rule, of the equity
+    /// curves of every 23rd of them on the test series, and of each rule's `info()` and
+    /// `param_specs()` (all three pinned before the rotation block existed).
+    #[test]
+    fn the_first_5243_rules_keep_their_ids_labels_and_behaviour() {
+        let v = generated_specs();
+        let mut h = 0xcbf2_9ce4_8422_2325u64;
+        for s in &v[..V4_RULES] {
+            fnv(&mut h, s.id().as_bytes());
+            fnv(&mut h, b" ");
+            fnv(&mut h, s.label().as_bytes());
+            fnv(&mut h, b"\n");
+        }
+        assert_eq!(v[V4_RULES - 1].id(), "gen_5243");
+        assert!(v[..V4_RULES].iter().all(|s| !s.entry.is_rotation()));
+        let mut f = 0xcbf2_9ce4_8422_2325u64;
+        for s in &v[..V4_RULES] {
+            fnv(
+                &mut f,
+                format!("{:?} {:?}", s.info(), s.param_specs()).as_bytes(),
+            );
+        }
+        let d = data(420);
+        let req = BacktestRequest {
+            start: Some(d["SPY"][260].t),
+            ..BacktestRequest::default()
+        };
+        let mut e = 0xcbf2_9ce4_8422_2325u64;
+        for s in v[..V4_RULES].iter().step_by(23) {
+            let r = crate::run(
+                &BacktestRequest {
+                    strategy: s.id(),
+                    ..req.clone()
+                },
+                &d,
+            )
+            .unwrap();
+            for x in &r.equity {
+                fnv(&mut e, &x.to_bits().to_le_bytes());
+            }
+        }
+        assert_eq!(h, 0x63e0_69b5_a31f_1b36, "the first 5,243 labels changed");
+        assert_eq!(
+            f, 0x5c0f_9220_dbdd_96a1,
+            "an old rule's info or parameters changed"
+        );
+        assert_eq!(e, 0x9781_26ef_6710_ca1a, "an old rule trades differently");
+    }
+
     /// The round-18 entries in test order.
     fn round18() -> &'static [Entry] {
-        &Entry::ALL[V3_ENTRIES..]
+        &Entry::ALL[V3_ENTRIES..V4_ENTRIES]
     }
 
     #[test]
     fn round_18_adds_seven_entries_mostly_on_slow_cadences() {
         let v = generated_specs();
-        let new = &v[V3_RULES..];
+        let new = &v[V3_RULES..V4_RULES];
         assert!(
             (1000..=1500).contains(&new.len()),
             "{} new rules",
@@ -2119,6 +2748,7 @@ mod tests {
         assert!(Entry::ALL[..V3_ENTRIES]
             .iter()
             .all(|e| e.citation().is_none()));
+        assert!(v[V4_RULES..].iter().all(|s| !round18().contains(&s.entry)));
         // Each entry gets about the same number of rules (the vehicle rules drop a few more
         // or fewer as the cells shift), on all twelve single-index vehicles.
         let per_entry: Vec<usize> = round18()
@@ -2149,14 +2779,19 @@ mod tests {
         for c in SLOW {
             assert!((0.24..0.29).contains(&share(c)), "{c:?} {per:?}");
         }
-        // Every cadence (the daily baseline too) meets every value of every other block.
-        for c in Cadence::ALL {
+        // Every cadence (the daily baseline too) meets every value of every other block (of
+        // the blocks before round 20).
+        for c in [Cadence::Daily].iter().chain(&SLOW) {
             let of = |f: &dyn Fn(&GenSpec) -> bool| new.iter().any(|s| s.cadence == *c && f(s));
             assert!(round18().iter().all(|b| of(&|s| s.entry == *b)), "{c:?}");
             assert!(Filter::ALL.iter().all(|b| of(&|s| s.filter == *b)), "{c:?}");
-            assert!(Sizing::ALL.iter().all(|b| of(&|s| s.sizing == *b)), "{c:?}");
-            assert!(Exit::ALL.iter().all(|b| of(&|s| s.exit == *b)), "{c:?}");
-            let vehicles = Vehicle::ALL.iter().filter(|x| **x != Vehicle::Sectors);
+            let sizings = &Sizing::ALL[..V3_SIZINGS];
+            assert!(sizings.iter().all(|b| of(&|s| s.sizing == *b)), "{c:?}");
+            let exits = &Exit::ALL[..V3_EXITS];
+            assert!(exits.iter().all(|b| of(&|s| s.exit == *b)), "{c:?}");
+            let vehicles = Vehicle::ALL
+                .iter()
+                .filter(|x| !matches!(x.tier(), Tier::Basket | Tier::Rotation));
             assert!(vehicles.clone().all(|b| of(&|s| s.vehicle == *b)), "{c:?}");
         }
         // A daily rule always comes just before its slow twin with the same five blocks.
@@ -2378,7 +3013,7 @@ mod tests {
         };
         for e in round18() {
             let mut active = 0;
-            for s in generated_specs()[V3_RULES..]
+            for s in generated_specs()[V3_RULES..V4_RULES]
                 .iter()
                 .filter(|s| s.entry == *e)
                 .step_by(7)
@@ -2391,6 +3026,589 @@ mod tests {
             }
             assert!(active >= 10, "{e:?}: {active} rules held a position");
         }
+    }
+
+    /// The round-20 rotation entries in test order.
+    fn round20() -> &'static [Entry] {
+        &Entry::ALL[V4_ENTRIES..]
+    }
+
+    #[test]
+    fn round_20_adds_a_rotation_block_on_slow_cadences() {
+        let v = generated_specs();
+        let new = &v[V4_RULES..];
+        assert_eq!(new.len(), 954, "the rotation block's size moved");
+        assert!((800..=1200).contains(&new.len()));
+        assert_eq!(new[0].id(), "gen_5244");
+        assert_eq!(round20().len(), 53);
+        assert!(round20()
+            .iter()
+            .all(|e| e.kind() == EntryKind::Rotation && e.citation().is_some()));
+        assert!(Entry::ALL[..V4_ENTRIES].iter().all(|e| !e.is_rotation()));
+        // The new blocks only here, and only these blocks here: no filter, equal or inverse-vol
+        // weights, a safe asset, a universe, a slow cadence; long only, unlevered, no options.
+        for s in &v[..V4_RULES] {
+            assert!(s.vehicle.tier() != Tier::Rotation && s.exit.safe_symbol().is_none());
+            assert!(s.sizing != Sizing::InvVol && s.cadence != Cadence::Monthly);
+        }
+        let funds: BTreeSet<&str> = ROT8
+            .iter()
+            .chain(&ROT6)
+            .chain(&ROT4)
+            .chain(&CANARY)
+            .copied()
+            .chain(["IEF", "TLT"])
+            .collect();
+        for s in new {
+            assert!(s.entry.is_rotation(), "{}", s.label());
+            assert_eq!(s.vehicle.tier(), Tier::Rotation);
+            assert_eq!(s.filter, Filter::None);
+            assert!(ROT_SIZINGS.contains(&s.sizing) && SAFE.contains(&s.exit));
+            assert!(ROT_CADENCES.contains(&s.cadence));
+            assert_eq!(s.vehicle.leverage(), 1);
+            assert!(!s.uses_options());
+            assert!(s.symbols().iter().all(|x| funds.contains(x.as_str())));
+            let info = s.info();
+            assert_eq!(info.category, StrategyCategory::Equity);
+            assert!(info.citation.contains(s.entry.citation().unwrap()));
+            assert!(info.description.contains("at most 100% gross"));
+            // Labels keep the six-segment style, carry no comma (the lab's CSV) and parse back.
+            let l = s.label();
+            assert_eq!(l.split(SEP).count(), 6, "{l}");
+            assert!(!l.contains(','), "{l}");
+            assert!(s.vehicle.label().contains("-asset rotation ("), "{l}");
+        }
+        // Every entry on all three universes, 6 rules a cell: each (safe asset, sizing) pair
+        // once with the cadence rotated, so three cells cover all 18 triples. One holding
+        // weights the same either way (equal only), and every asset held never uses its safe
+        // asset (cash only).
+        for e in round20() {
+            let r = e.rotation().unwrap();
+            let of: Vec<&GenSpec> = new.iter().filter(|s| s.entry == *e).collect();
+            assert_eq!(of.len(), 18, "{e:?}");
+            for u in UNIVERSES {
+                assert_eq!(of.iter().filter(|s| s.vehicle == u).count(), 6, "{e:?}");
+            }
+            let triples: BTreeSet<(Exit, Sizing, Cadence)> =
+                of.iter().map(|s| (s.exit, s.sizing, s.cadence)).collect();
+            match (r.method, r.k) {
+                (Method::HoldAll, _) => {
+                    assert!(of.iter().all(|s| s.exit == Exit::SafeCash));
+                    assert_eq!(triples.len(), 6, "{e:?}");
+                }
+                (_, Some(1)) => {
+                    assert!(of.iter().all(|s| s.sizing == Sizing::Equal));
+                    assert_eq!(triples.len(), 9, "{e:?}");
+                }
+                _ => assert_eq!(triples.len(), 18, "{e:?}"),
+            }
+        }
+        // The three cadences in equal shares; each meets every entry, universe, safe asset and
+        // sizing.
+        for c in ROT_CADENCES {
+            let n = new.iter().filter(|s| s.cadence == c).count();
+            assert_eq!(n * 3, new.len(), "{c:?}");
+            let of = |f: &dyn Fn(&GenSpec) -> bool| new.iter().any(|s| s.cadence == c && f(s));
+            assert!(round20().iter().all(|b| of(&|s| s.entry == *b)), "{c:?}");
+            assert!(UNIVERSES.iter().all(|b| of(&|s| s.vehicle == *b)), "{c:?}");
+            assert!(SAFE.iter().all(|b| of(&|s| s.exit == *b)), "{c:?}");
+            assert!(ROT_SIZINGS.iter().all(|b| of(&|s| s.sizing == *b)), "{c:?}");
+        }
+        // Not consensus voters, and never on the QQQ vehicle the consensus panel reads.
+        assert!(round20().iter().all(|e| EntryVoter::new(*e).is_none()));
+        assert!(new.iter().all(|s| s.vehicle != Vehicle::Qqq));
+    }
+
+    #[test]
+    fn rotation_entries_decode_to_their_labels_and_parameters() {
+        let mut parts = BTreeSet::new();
+        for e in round20() {
+            let r = e.rotation().unwrap();
+            let l = e.label();
+            let prefix = match r.method {
+                Method::Gem => "Global equities momentum ",
+                Method::RelStrength => "Relative strength ",
+                Method::Gtaa => "GTAA ",
+                Method::Canary => "VWO/AGG canary ",
+                Method::AssetTrend => "Asset-class trend ",
+                Method::HoldAll => "All assets held",
+            };
+            assert!(l.starts_with(prefix), "{l}");
+            match r.look {
+                Some(Look::Bars(n)) => assert!(l.contains(&format!(" {n}d ")), "{l}"),
+                Some(Look::Blend) => assert!(l.contains(" 1-3-6-12 blend "), "{l}"),
+                None => assert!(!l.contains('d') || l.contains("held"), "{l}"),
+            }
+            match r.k {
+                Some(k) => assert!(l.contains(&format!(" top {k}")), "{l}"),
+                None => assert!(!l.contains(" top "), "{l}"),
+            }
+            assert!(parts.insert((r.method, r.look, r.k)), "{l}");
+            let s = GenSpec {
+                index: 0,
+                entry: *e,
+                filter: Filter::None,
+                sizing: Sizing::Equal,
+                exit: Exit::SafeIef,
+                vehicle: Vehicle::Rot6,
+                cadence: Cadence::Monthly,
+            };
+            assert!(s.allowed(), "{l}");
+            let keys: Vec<(String, f64)> = s
+                .param_specs()
+                .into_iter()
+                .map(|p| (p.key, p.default))
+                .collect();
+            match r.look {
+                Some(Look::Bars(n)) => assert_eq!(keys, [("lookback".to_string(), n as f64)]),
+                _ => assert!(keys.is_empty(), "{l}"),
+            }
+            // A rotation entry takes none of the other blocks, and no other entry these.
+            for bad in [
+                GenSpec {
+                    filter: Filter::Trend200,
+                    ..s
+                },
+                GenSpec {
+                    sizing: Sizing::Vol10,
+                    ..s
+                },
+                GenSpec {
+                    exit: Exit::Flip,
+                    ..s
+                },
+                GenSpec {
+                    vehicle: Vehicle::Spy,
+                    ..s
+                },
+                GenSpec {
+                    cadence: Cadence::Daily,
+                    ..s
+                },
+            ] {
+                assert!(!bad.allowed(), "{}", bad.label());
+            }
+        }
+        let tsmom = GenSpec {
+            index: 0,
+            entry: Entry::Tsmom126,
+            filter: Filter::None,
+            sizing: Sizing::Equal,
+            exit: Exit::Flip,
+            vehicle: Vehicle::Spy,
+            cadence: Cadence::Weekly,
+        };
+        assert!(tsmom.allowed());
+        for bad in [
+            GenSpec {
+                sizing: Sizing::InvVol,
+                ..tsmom
+            },
+            GenSpec {
+                exit: Exit::SafeTlt,
+                ..tsmom
+            },
+            GenSpec {
+                vehicle: Vehicle::Rot4,
+                ..tsmom
+            },
+            GenSpec {
+                cadence: Cadence::Monthly,
+                ..tsmom
+            },
+        ] {
+            assert!(!bad.allowed(), "{}", bad.label());
+        }
+        // Symbols: the universe, the canaries, then the safe asset unless it is cash.
+        let canary = GenSpec {
+            entry: Entry::CanaryL126Top2,
+            exit: Exit::SafeTlt,
+            vehicle: Vehicle::Rot4,
+            ..tsmom
+        };
+        assert_eq!(canary.symbols(), ["SPY", "EFA", "TLT", "GLD", "VWO", "AGG"]);
+        let rs = GenSpec {
+            entry: Entry::RsL252Top3,
+            exit: Exit::SafeIef,
+            vehicle: Vehicle::Rot8,
+            ..canary
+        };
+        assert_eq!(rs.symbols().len(), 9);
+        assert_eq!(
+            GenSpec {
+                exit: Exit::SafeCash,
+                ..rs
+            }
+            .symbols()
+            .len(),
+            8
+        );
+    }
+
+    #[test]
+    fn rotation_weights_on_simple_series() {
+        // Geometric trends (daily rates), 300 bars, and swings of a fixed log size.
+        let trend = |r: f64| -> Vec<f64> { (0..300).map(|i| 100.0 * (1.0 + r).powi(i)).collect() };
+        let swing = |a: f64| -> Vec<f64> {
+            (0..300)
+                .map(|i| 100.0 * (if i % 2 == 0 { 0.0 } else { a }).exp())
+                .collect()
+        };
+        let mut m: HashMap<&str, Vec<f64>> = HashMap::new();
+        for (s, r) in [
+            ("SPY", 0.002),
+            ("EFA", 0.001),
+            ("IWM", 0.0015),
+            ("TLT", -0.001),
+            ("GLD", -0.0005),
+            ("DBC", -0.002),
+            ("EEM", 0.0005),
+            ("VNQ", 0.0001),
+            ("VWO", 0.001),
+            ("AGG", -0.0002),
+            ("IEF", 0.0),
+        ] {
+            m.insert(s, trend(r));
+        }
+        let rot = |e: Entry| e.rotation().unwrap();
+        let w = |m: &HashMap<&str, Vec<f64>>, e: Entry, u: &[&'static str], safe, inv| {
+            let close = |s: &str| m[s].as_slice();
+            let k = Knobs::of(&GenSpec {
+                index: 0,
+                entry: e,
+                filter: Filter::None,
+                sizing: Sizing::Equal,
+                exit: Exit::SafeCash,
+                vehicle: Vehicle::Rot4,
+                cadence: Cadence::Weekly,
+            });
+            let v = rotation_weights(rot(e), k.lookback, u, safe, inv, 0.0, &close);
+            let total: f64 = v.iter().map(|x| x.1).sum();
+            assert!(
+                total <= 1.0 + 1e-12 && v.iter().all(|x| x.1 >= 0.0),
+                "{v:?}"
+            );
+            v
+        };
+        let near = |v: &[(&str, f64)], want: &[(&str, f64)]| {
+            assert_eq!(v.len(), want.len(), "{v:?}");
+            for ((a, x), (b, y)) in v.iter().zip(want) {
+                assert_eq!(a, b);
+                assert!((x - y).abs() < 1e-9, "{v:?} vs {want:?}");
+            }
+        };
+        let third = 1.0 / 3.0;
+        // Relative strength: the two best, both above cash.
+        near(
+            &w(&m, Entry::RsL126Top2, &ROT4, "IEF", false),
+            &[
+                ("SPY", 0.5),
+                ("EFA", 0.5),
+                ("TLT", 0.0),
+                ("GLD", 0.0),
+                ("IEF", 0.0),
+            ],
+        );
+        // The third best (GLD) is falling: its slot goes to IEF, or stays cash.
+        near(
+            &w(&m, Entry::RsL126Top3, &ROT4, "IEF", false),
+            &[
+                ("SPY", third),
+                ("EFA", third),
+                ("TLT", 0.0),
+                ("GLD", 0.0),
+                ("IEF", third),
+            ],
+        );
+        let cash = w(&m, Entry::RsL126Top3, &ROT4, "", false);
+        near(
+            &cash,
+            &[("SPY", third), ("EFA", third), ("TLT", 0.0), ("GLD", 0.0)],
+        );
+        // Asset-class trend with TLT as the safe asset: the falling half goes to TLT, which
+        // is in the universe itself (one entry, the weights added).
+        near(
+            &w(&m, Entry::AssetTrendL252, &ROT4, "TLT", false),
+            &[("SPY", 0.25), ("EFA", 0.25), ("TLT", 0.5), ("GLD", 0.0)],
+        );
+        // GTAA: the rising funds are above their 10-month SMA, the falling ones below.
+        near(
+            &w(&m, Entry::GtaaL63Top2, &ROT6, "", false),
+            &[
+                ("SPY", 0.5),
+                ("EFA", 0.0),
+                ("IWM", 0.5),
+                ("TLT", 0.0),
+                ("GLD", 0.0),
+                ("DBC", 0.0),
+            ],
+        );
+        // Canary: VWO up, AGG down, half risky; both up, all risky.
+        near(
+            &w(&m, Entry::CanaryBlendTop2, &ROT4, "IEF", false),
+            &[
+                ("SPY", 0.25),
+                ("EFA", 0.25),
+                ("TLT", 0.0),
+                ("GLD", 0.0),
+                ("IEF", 0.5),
+            ],
+        );
+        let mut both = m.clone();
+        both.insert("AGG", trend(0.0003));
+        near(
+            &w(&both, Entry::CanaryBlendTop2, &ROT4, "IEF", false),
+            &[
+                ("SPY", 0.5),
+                ("EFA", 0.5),
+                ("TLT", 0.0),
+                ("GLD", 0.0),
+                ("IEF", 0.0),
+            ],
+        );
+        // Global equities momentum: SPY above cash, the best two; SPY falling, all in bonds
+        // (even though EFA still rises).
+        near(
+            &w(&m, Entry::GemL252Top2, &ROT4, "IEF", false),
+            &[
+                ("SPY", 0.5),
+                ("EFA", 0.5),
+                ("TLT", 0.0),
+                ("GLD", 0.0),
+                ("IEF", 0.0),
+            ],
+        );
+        let mut bear = m.clone();
+        bear.insert("SPY", trend(-0.001));
+        near(
+            &w(&bear, Entry::GemL252Top2, &ROT4, "IEF", false),
+            &[
+                ("SPY", 0.0),
+                ("EFA", 0.0),
+                ("TLT", 0.0),
+                ("GLD", 0.0),
+                ("IEF", 1.0),
+            ],
+        );
+        // It ranks only the equity funds: with gold the best asset it still holds SPY, and its
+        // top 3 of the 4-fund universe (two equity funds) leaves a third in the safe asset.
+        let mut gold = m.clone();
+        gold.insert("GLD", trend(0.004));
+        near(
+            &w(&gold, Entry::GemL126Top1, &ROT4, "", false),
+            &[("SPY", 1.0), ("EFA", 0.0), ("TLT", 0.0), ("GLD", 0.0)],
+        );
+        near(
+            &w(&gold, Entry::GemL126Top3, &ROT4, "TLT", false),
+            &[("SPY", third), ("EFA", third), ("TLT", third), ("GLD", 0.0)],
+        );
+        // Relative strength there holds gold first.
+        near(
+            &w(&gold, Entry::RsL126Top1, &ROT4, "", false),
+            &[("SPY", 0.0), ("EFA", 0.0), ("TLT", 0.0), ("GLD", 1.0)],
+        );
+        // Relative strength with SPY falling holds the best rising fund instead.
+        near(
+            &w(&bear, Entry::RsL252Top1, &ROT4, "", false),
+            &[("SPY", 0.0), ("EFA", 1.0), ("TLT", 0.0), ("GLD", 0.0)],
+        );
+        // Inverse vol: weights in proportion to 1 / vol (swings of 1%, 2%, 0.5%, 1%).
+        let mut vol = m.clone();
+        for (s, a) in [("SPY", 0.01), ("EFA", 0.02), ("TLT", 0.005), ("GLD", 0.01)] {
+            vol.insert(s, swing(a));
+        }
+        let rp = w(&vol, Entry::HoldAll, &ROT4, "", true);
+        let want = [100.0, 50.0, 200.0, 100.0].map(|x| x / 450.0);
+        near(
+            &rp,
+            &[
+                ("SPY", want[0]),
+                ("EFA", want[1]),
+                ("TLT", want[2]),
+                ("GLD", want[3]),
+            ],
+        );
+        near(
+            &w(&vol, Entry::HoldAll, &ROT4, "", false),
+            &[("SPY", 0.25), ("EFA", 0.25), ("TLT", 0.25), ("GLD", 0.25)],
+        );
+        // Inverse vol over the top two keeps the slots' total and splits it by vol.
+        let mut two = m.clone();
+        two.insert(
+            "SPY",
+            trend(0.002)
+                .iter()
+                .zip(swing(0.01))
+                .map(|(a, b)| a * b / 100.0)
+                .collect(),
+        );
+        two.insert(
+            "EFA",
+            trend(0.001)
+                .iter()
+                .zip(swing(0.03))
+                .map(|(a, b)| a * b / 100.0)
+                .collect(),
+        );
+        let iv = w(&two, Entry::RsL126Top2, &ROT4, "IEF", true);
+        assert!((iv[0].1 + iv[1].1 - 1.0).abs() < 1e-9, "{iv:?}");
+        assert!(iv[0].1 > 2.5 * iv[1].1, "{iv:?}");
+        // Without the history nothing is ranked or held: all to the safe asset.
+        let short: HashMap<&str, Vec<f64>> =
+            m.iter().map(|(k, v)| (*k, v[..60].to_vec())).collect();
+        for e in [
+            Entry::RsL126Top2,
+            Entry::GtaaL63Top1,
+            Entry::AssetTrendBlend,
+        ] {
+            let v = w(&short, e, &ROT4, "IEF", false);
+            assert_eq!(v.last(), Some(&("IEF", 1.0)), "{e:?}");
+        }
+        // The blend is the mean of four excess returns and needs a year of bars.
+        let c = trend(0.001);
+        let blend = excess_mom(&c, Look::Blend, 252, 0.0).unwrap();
+        let want: f64 = BLEND
+            .iter()
+            .map(|l| 1.001f64.powi(*l as i32) - 1.0)
+            .sum::<f64>()
+            / 4.0;
+        assert!((blend - want).abs() < 1e-12);
+        assert!(excess_mom(&c[..252], Look::Blend, 252, 0.0).is_none());
+        assert!(
+            excess_mom(&c, Look::Bars(63), 63, 0.5).unwrap() < 0.0,
+            "under a 50% cash yield"
+        );
+    }
+
+    /// Records the largest gross weight a rule ever held at a close, the largest target set
+    /// it computed, and the bars it queued orders on.
+    struct Gross {
+        inner: GenStrategy,
+        syms: Vec<String>,
+        held: f64,
+        target: f64,
+        at: Vec<(i64, bool, bool)>,
+    }
+    impl Strategy for Gross {
+        fn info(&self) -> StrategyInfo {
+            self.inner.info()
+        }
+        fn on_bar(&mut self, ctx: &mut BarContext) {
+            let g: f64 = self.syms.iter().map(|s| ctx.weight(s)).sum();
+            self.held = self.held.max(g);
+            let spec = self.inner.spec;
+            let view: &BarContext = ctx;
+            let close = |s: &str| view.bars(s).close;
+            let t: f64 = rotation_weights(
+                spec.entry.rotation().unwrap(),
+                self.inner.k.lookback,
+                spec.vehicle.universe(),
+                spec.exit.safe_symbol().unwrap(),
+                spec.sizing == Sizing::InvVol,
+                view.rate(),
+                &close,
+            )
+            .iter()
+            .map(|x| x.1)
+            .sum();
+            self.target = self.target.max(t);
+            self.inner.on_bar(ctx);
+            if !ctx.queued().is_empty() {
+                self.at.push((ctx.t, ctx.first, ctx.is_month_end()));
+            }
+        }
+    }
+
+    #[test]
+    fn rotation_rules_hold_at_most_full_weight_trade_on_check_bars_and_do_not_look_ahead() {
+        let d = data(520);
+        let req = BacktestRequest {
+            start: Some(d["SPY"][300].t),
+            ..BacktestRequest::default()
+        };
+        let new = &generated_specs()[V4_RULES..];
+        let mut active = 0;
+        let mut active_methods = BTreeSet::new();
+        let mut orders = 0;
+        for s in new {
+            let mut g = Gross {
+                inner: s.build(),
+                syms: s.symbols(),
+                held: 0.0,
+                target: 0.0,
+                at: Vec::new(),
+            };
+            let r = crate::run_strategy(&req, &mut g, &s.symbols(), &d).unwrap();
+            assert!(r.equity.iter().all(|x| x.is_finite() && *x > 0.0));
+            assert!(
+                g.target <= 1.0 + 1e-12,
+                "{} targets {}",
+                s.label(),
+                g.target
+            );
+            assert!(g.held <= 1.0 + 1e-9, "{} held {}", s.label(), g.held);
+            if r.metrics.exposure > 0.0 {
+                active += 1;
+                active_methods.insert(s.entry.rotation().unwrap().method);
+            }
+            // Orders only on the cadence's check bars (the series has a bar every day).
+            for (bt, first, month_end) in &g.at {
+                let wk = week_of(*bt);
+                let monday = week_of(bt - 86_400) != wk;
+                let ok = *first
+                    || match s.cadence {
+                        Cadence::Weekly => monday,
+                        Cadence::Biweekly => monday && wk % 2 == 0,
+                        Cadence::Monthly => *month_end,
+                        c => panic!("{c:?}"),
+                    };
+                assert!(ok, "{} traded off its check bars", s.label());
+                orders += 1;
+            }
+        }
+        // Some cash-safe rules sit out the short test window (their gate or canaries off).
+        assert!(
+            active * 5 >= new.len() * 4,
+            "{active} of {} held a position",
+            new.len()
+        );
+        assert_eq!(active_methods.len(), 6, "{active_methods:?}");
+        assert!(orders > 2 * new.len(), "{orders} order bars");
+        // Prices after a bar change nothing up to it; the same run twice is the same.
+        let cut = 450;
+        let mut poisoned = d.clone();
+        for bars in poisoned.values_mut() {
+            for (k, b) in bars[cut..].iter_mut().enumerate() {
+                let f = if k % 3 == 0 { 0.5 } else { 1.8 };
+                b.open *= f;
+                b.high *= f * 1.1;
+                b.low *= f * 0.9;
+                b.close *= f;
+                b.adj_close *= f;
+            }
+        }
+        let run = |id: &str, d: &HashMap<String, Vec<Bar>>| {
+            crate::run(
+                &BacktestRequest {
+                    strategy: id.into(),
+                    ..req.clone()
+                },
+                d,
+            )
+            .unwrap()
+        };
+        let mut methods = BTreeSet::new();
+        for s in new.iter().step_by(5) {
+            let a = run(&s.id(), &d);
+            let b = run(&s.id(), &poisoned);
+            let n = cut - 300;
+            assert_eq!(a.equity[..n], b.equity[..n], "{}", s.label());
+            assert_ne!(a.equity, b.equity, "{} ignores its prices", s.label());
+            assert_eq!(run(&s.id(), &d).equity, a.equity, "{}", s.label());
+            methods.insert((s.entry.rotation().unwrap().method, s.sizing, s.cadence));
+        }
+        // The sample covers every method with both weightings and every cadence.
+        assert!(methods.len() >= 30, "{methods:?}");
     }
 
     #[test]
@@ -2421,12 +3639,12 @@ mod tests {
             assert!((0.3..0.37).contains(&n), "{c:?} {n}");
             let of = |f: &dyn Fn(&GenSpec) -> bool| slow.iter().any(|s| s.cadence == c && f(s));
             assert!(Filter::ALL.iter().all(|b| of(&|s| s.filter == *b)), "{c:?}");
-            assert!(Sizing::ALL.iter().all(|b| of(&|s| s.sizing == *b)), "{c:?}");
-            assert!(Exit::ALL.iter().all(|b| of(&|s| s.exit == *b)), "{c:?}");
-            assert!(
-                Vehicle::ALL.iter().all(|b| of(&|s| s.vehicle == *b)),
-                "{c:?}"
-            );
+            let sizings = &Sizing::ALL[..V3_SIZINGS];
+            assert!(sizings.iter().all(|b| of(&|s| s.sizing == *b)), "{c:?}");
+            let exits = &Exit::ALL[..V3_EXITS];
+            assert!(exits.iter().all(|b| of(&|s| s.exit == *b)), "{c:?}");
+            let mut vehicles = Vehicle::ALL.iter().filter(|x| x.tier() != Tier::Rotation);
+            assert!(vehicles.all(|b| of(&|s| s.vehicle == *b)), "{c:?}");
         }
         // Dips stay daily.
         let dip = GenSpec {
@@ -2461,13 +3679,16 @@ mod tests {
         assert_eq!(week_of(t(monday)), week_of(t(monday + 6)));
         assert_ne!(week_of(t(monday - 1)), week_of(t(monday)));
         let w = week_of(t(monday));
-        assert!(Cadence::Daily.due(false, w, Some(w)));
-        assert!(!Cadence::Weekly.due(false, w, Some(w)));
-        assert!(Cadence::Weekly.due(false, w, Some(w - 1)));
-        assert!(Cadence::Weekly.due(true, w, Some(w)));
-        assert_eq!(Cadence::Biweekly.due(false, w, Some(w - 1)), w % 2 == 0);
+        assert!(Cadence::Daily.due(false, false, w, Some(w)));
+        assert!(!Cadence::Weekly.due(false, false, w, Some(w)));
+        assert!(Cadence::Weekly.due(false, false, w, Some(w - 1)));
+        assert!(Cadence::Weekly.due(true, false, w, Some(w)));
         assert_eq!(
-            Cadence::Biweekly.due(false, w + 1, Some(w)),
+            Cadence::Biweekly.due(false, false, w, Some(w - 1)),
+            w % 2 == 0
+        );
+        assert_eq!(
+            Cadence::Biweekly.due(false, false, w + 1, Some(w)),
             (w + 1) % 2 == 0
         );
 
@@ -2583,7 +3804,7 @@ mod tests {
     #[test]
     fn several_thousand_distinct_specs_with_unique_ids_and_labels() {
         let v = generated_specs();
-        assert!((5000..=5800).contains(&v.len()), "{} specs", v.len());
+        assert!((6000..=6600).contains(&v.len()), "{} specs", v.len());
         let ids: HashSet<String> = v.iter().map(GenSpec::id).collect();
         let labels: HashSet<String> = v.iter().map(GenSpec::label).collect();
         assert_eq!(ids.len(), v.len());

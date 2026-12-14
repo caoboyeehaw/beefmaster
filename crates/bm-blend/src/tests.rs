@@ -511,7 +511,16 @@ fn every_generated_rule_has_the_family_of_its_entry() {
             "breakout"
         } else if entry.contains("dip") {
             "mean reversion"
-        } else if entry.starts_with("Dual momentum") || entry.starts_with("Sector momentum") {
+        } else if entry.starts_with("Dual momentum")
+            || entry.starts_with("Sector momentum")
+            || entry.starts_with("Global equities momentum")
+            || entry.starts_with("Relative strength")
+            || entry.starts_with("GTAA")
+            || entry.starts_with("VWO/AGG canary")
+            || entry.starts_with("Asset-class trend")
+            || entry.starts_with("All assets held")
+        {
+            assert_eq!(s.entry.is_rotation(), s.index >= 5_243, "{id}");
             "rotation"
         } else {
             panic!("unmapped entry {entry}")
