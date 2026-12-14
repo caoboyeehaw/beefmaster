@@ -130,6 +130,28 @@ stock strategies a percent share. `rebalance_pool` trades each share to its targ
 that sleeve. Agent orders in the pool are held when they would put more than the agents' share
 (100% minus the sleeves) at risk or sell shares a sleeve owns.
 
+Allocate options (`bm-blend/src/alloc.rs`, `simulate`): an ALLOCATE may carry `weighting`
+(`fixed` | `equal` | `inverse_vol` | `momentum` tilt, over a trailing `lookback` of each strategy's
+own equity, recomputed on a `rebalance` cadence `never` | `weekly` | `monthly` | `quarterly`, cost on
+every dollar moved) and a drawdown `guard` (below `max_drawdown` from the peak, hold cash or another
+ALLOCATE until the left split, followed on paper, is up `recover` or `cooldown_days` pass). Both are
+optional (`null` = the old behavior, so saved blends load unchanged). Live, `blend_eval` runs such a
+blend over the last two years and its trace carries the split that run ends on, so the pool's
+rebalance and the agents' brief use the backtest's own weights. `blend_search` takes
+`weightings` (default `["equal"]`), `lookback` and `rebalance` as one more dimension.
+
+Backtest history (`bm-app/src/blend_history.rs`, `<home>/blends/history/<blend id>/`): one
+`bm_blend::history::BlendRun` JSON per run plus an `index.json` of summaries, newest 200 per blend.
+Recorded on every `backtest_blend` (and `backtest` of `blend:<id>`), on `blend_search` (the top 10
+candidates, backtested again in a background thread for their curves, with the search's split and
+IS/OOS metrics; keyed by content until saved), by research through `blend_history::record(home, &run)`,
+and by `import_lab_blends {dir?, overwrite?}` (lab blends from `docs/lab/zoo/blends`, validated, a
+clashing id gets `-lab`; runs from `docs/lab/zoo/history`). Saving an unsaved draft or a search
+candidate moves its runs to the new id; deleting a blend keeps its history. Commands:
+`blend_history {blend_id?}`, `blend_run {id}`, `delete_blend_run {id}`, `delete_blend_history {blend_id}`.
+The Blend tab's History view lists them (equity vs benchmark with the IS/OOS split, drawdown,
+metrics, per-strategy contribution, compare up to 4 runs).
+
 ### bm-agents
 ```rust
 pub struct Crew { /* 5 agents, blackboard, token accounting */ }
@@ -166,7 +188,14 @@ pub trait ResearchTools: Sync { fn backtest(&self, req: &Value) -> Value; fn cat
 ```
 Defaults: lead Opus/medium, two researchers Sonnet/high, two more disabled. Round: lead plans ->
 researchers request backtests (structured json, bounded) -> app runs them -> researchers write
-findings -> lead reviews and publishes. On demand only; backtest-only (no broker, no credentials);
+findings -> lead reviews and publishes. Requests are catalog ids, `{"strategy":"blend","blend":RegimeSpec}`
+allocating blends, or `{"strategy":"blend_search","search":SearchSpec}` (two per round), each reported
+in-sample (first 70%) vs out-of-sample (last 30%); the lead ranks findings by out-of-sample score and
+every round sees the Library's best out-of-sample results so far. Put strategies
+(`bm_blend::uses_puts`) are dropped unless the goal asks for puts. Runs on demand, or from the
+scheduler's `research` feed ("Auto research": off by default, every 3 h, 30 min to 1 day, at most
+`AUTO_ROUNDS_PER_DAY` = 6 rounds a New York day, rotating `bm_agents::AUTO_GOALS`, in its own thread);
+backtest-only (no broker, no credentials);
 per-turn `--model`/`--effort` via `TurnRequest`. Documents carry numbers from the backtest result and
 are rendered to PDF by `sheet.rs`/`pdf.rs`. App commands: `research_agents`, `set_research_agent`,
 `run_research`, `research_status`, `research_docs`, `research_doc`, `research_pdf`, `research_open_pdf`.

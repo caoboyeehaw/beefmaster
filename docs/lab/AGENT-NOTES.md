@@ -7,3 +7,4 @@ Strategy lab findings (walk-forward, out-of-sample only, after costs; see docs/S
 - Tuned parameters rarely beat defaults; in-sample Sharpe falls 0.2-0.7 out of sample. Do not chase a best backtest.
 - The option model matches the Cboe PUT index at the money, but a smoother skew (fixed in this round) cut put-writing Sharpe by 0.1-0.7. Check real IV and spreads first.
 - Today's tickers are survivors, so every backtest is biased upward. High-beta names have few folds and huge drawdowns: size at the minimum.
+- Strategy zoo (`bm-lab zoo`, docs/lab/zoo/zoo.md): 1,564 strategy x symbol rows ranked; seven walk-forward blend constructions span 8.2% to 20.6% CAGR, annual Sharpe 0.52 to 0.99 vs SPY 11.0% and 0.73 (2008-2026, yearly, survivor-biased). Ranking by trailing CAGR gives the most return but over half of it from synthetic-priced option rows; Sharpe-ranked blends hold year-end drawdowns near 10%. Eight of the top 10 single rows trade puts.

@@ -39,4 +39,9 @@ review: string | null, synthetic_options: boolean,
  * Where the paper's evidence comes from: the price data and the backtest (derived from the
  * fields above, so older papers get them too) plus works the author cited.
  */
-sources: Array<DocSource>, };
+sources: Array<DocSource>, 
+/**
+ * The allocating blend's RegimeSpec as json when the sheet is a blend (empty otherwise),
+ * so later rounds can rerun or vary it.
+ */
+blend: string, };

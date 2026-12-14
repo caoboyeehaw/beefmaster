@@ -1,0 +1,125 @@
+// Options of one ALLOCATE node (allocating blends). How the node's total (the sum of its
+// shares; the rest is cash) is split among its strategies: the fixed shares, equal, inverse
+// volatility or a momentum tilt, read from each strategy's own trailing equity; how often that
+// split is recomputed and traded back to target; and a drawdown guard that holds cash or another
+// ALLOCATE once the blend falls too far below its peak. The backtest, the live check and the
+// pool's rebalance all apply them the same way (bm-blend `alloc::simulate`).
+import { For, Show } from "solid-js";
+import type { Cadence } from "../../lib/bindings/Cadence";
+import type { Guard } from "../../lib/bindings/Guard";
+import type { Node } from "../../lib/bindings/Node";
+import type { WeightMode } from "../../lib/bindings/WeightMode";
+import type { Weighting } from "../../lib/bindings/Weighting";
+import "./allocate-options.css";
+
+type AllocNode = Extract<Node, { kind: "allocate" }>;
+
+const MODES: [WeightMode, string, string][] = [
+  ["fixed", "Fixed shares", "Each strategy keeps the share written on its row"],
+  ["equal", "Equal", "The node's total split evenly across its strategies"],
+  ["inverse_vol", "Inverse volatility", "More to the calmer strategies: shares in proportion to 1 / volatility of each strategy's own equity over the lookback"],
+  ["momentum", "Momentum tilt", "Each share times (1 + tilt x the strategy's return over the lookback), floored at 0; all cash if every strategy is floored"],
+];
+const CADENCES: [Cadence, string][] = [
+  ["never", "only when the tree switches"],
+  ["weekly", "weekly"],
+  ["monthly", "monthly"],
+  ["quarterly", "quarterly"],
+];
+const FIXED: Weighting = { mode: "fixed", lookback: 63, rebalance: "never", tilt: 2 };
+const GUARD: Guard = { max_drawdown: 0.15, recover: 0.05, cooldown_days: 20, fallback: "" };
+
+/** Ids (and notes) of every ALLOCATE in the tree, depth first. */
+function allocs(nodes: Node[], out: { id: string; note: string }[] = []): { id: string; note: string }[] {
+  for (const n of nodes) {
+    if (n.kind === "allocate") out.push({ id: n.id, note: n.note });
+    else if (n.kind === "if") { allocs(n.then, out); allocs(n.otherwise, out); }
+    else if (n.kind === "prompt") allocs(n.children, out);
+  }
+  return out;
+}
+
+const int = (v: string, lo: number, hi: number) => { const x = Math.round(Number(v)); return Number.isFinite(x) && x >= lo && x <= hi ? x : null; };
+
+export function AllocateOptions(p: { node: AllocNode; nodes: Node[]; tid: string; edit: (f: (n: AllocNode) => void) => void }) {
+  const w = () => p.node.weighting ?? FIXED;
+  const g = () => p.node.guard ?? null;
+  const others = () => allocs(p.nodes).filter((a) => a.id !== p.node.id);
+  /** Fixed shares moved only on switches is the same as no weighting: store none. */
+  const setW = (patch: Partial<Weighting>) => p.edit((n) => {
+    const next = { ...FIXED, ...(n.weighting ?? {}), ...patch };
+    n.weighting = next.mode === "fixed" && next.rebalance === "never" ? null : next;
+  });
+  const setG = (patch: Partial<Guard>) => p.edit((n) => { n.guard = { ...GUARD, ...(n.guard ?? {}), ...patch }; });
+  const reads = () => w().mode === "inverse_vol" || w().mode === "momentum";
+
+  return (
+    <div class="al-opts" data-testid={`${p.tid}-opts`}>
+      <div class="bl-row">
+        <span class="al-tag">SPLIT</span>
+        <label data-tip={MODES.find((m) => m[0] === w().mode)?.[2] ?? ""}>
+          <select value={w().mode} data-testid={`${p.tid}-mode`} onChange={(e) => setW({ mode: e.currentTarget.value as WeightMode })}>
+            <For each={MODES}>{([m, label]) => <option value={m} selected={m === w().mode}>{label}</option>}</For>
+          </select>
+        </label>
+        <Show when={reads()}>
+          <label data-tip="Trailing trading days of each strategy's own equity the weights read">
+            over
+            <input type="number" class="bl-num" min={2} max={252} value={w().lookback} data-testid={`${p.tid}-lookback`}
+              onChange={(e) => { const v = int(e.currentTarget.value, 2, 252); if (v !== null) setW({ lookback: v }); }} />
+            days
+          </label>
+        </Show>
+        <Show when={w().mode === "momentum"}>
+          <label data-tip="How hard to lean on the trailing return: 0 keeps the fixed shares, 2 doubles a 10% return's pull">
+            tilt
+            <input type="number" class="bl-num" min={0} max={10} step={0.5} value={w().tilt} data-testid={`${p.tid}-tilt`}
+              onChange={(e) => { const v = Number(e.currentTarget.value); if (Number.isFinite(v) && v >= 0 && v <= 10) setW({ tilt: v }); }} />
+          </label>
+        </Show>
+        <label data-tip="When the split is recomputed and traded back to target, besides when the tree switches to this node; every dollar moved pays the backtest's costs">
+          rebalance
+          <select value={w().rebalance} data-testid={`${p.tid}-cadence`} onChange={(e) => setW({ rebalance: e.currentTarget.value as Cadence })}>
+            <For each={CADENCES}>{([c, label]) => <option value={c} selected={c === w().rebalance}>{label}</option>}</For>
+          </select>
+        </label>
+      </div>
+      <div class="bl-row">
+        <span class="al-tag" classList={{ "al-off": !g() }}>GUARD</span>
+        <label data-tip="Hold cash or another ALLOCATE after the blend falls this far below its peak while this node is held">
+          <input type="checkbox" checked={!!g()} data-testid={`${p.tid}-guard`}
+            onChange={(e) => { const on = e.currentTarget.checked; p.edit((n) => { n.guard = on ? { ...GUARD } : null; }); }} />
+          drawdown guard
+        </label>
+        <Show when={g()}>
+          {(gd) => (
+            <>
+              <label>
+                at
+                <input type="number" class="bl-num" min={1} max={95} value={Math.round(gd().max_drawdown * 100)} data-testid={`${p.tid}-guard-dd`}
+                  onChange={(e) => { const v = int(e.currentTarget.value, 1, 95); if (v !== null) setG({ max_drawdown: v / 100 }); }} />
+                % below the peak, hold
+              </label>
+              <select value={gd().fallback} data-testid={`${p.tid}-guard-to`} onChange={(e) => setG({ fallback: e.currentTarget.value })}>
+                <option value="" selected={gd().fallback === ""}>cash</option>
+                <For each={others()}>{(a) => <option value={a.id} selected={a.id === gd().fallback}>ALLOCATE {a.note ? `"${a.note}"` : a.id}</option>}</For>
+              </select>
+              <label data-tip="Back in once this node's strategies, followed on paper, are up this much from their low (0 = no recovery rule)">
+                until up
+                <input type="number" class="bl-num" min={0} max={500} value={Math.round(gd().recover * 100)} data-testid={`${p.tid}-guard-up`}
+                  onChange={(e) => { const v = int(e.currentTarget.value, 0, 500); if (v !== null) setG({ recover: v / 100 }); }} />
+                %
+              </label>
+              <label data-tip="Or back in after this many trading days (0 = no cooldown); at least one way back is needed">
+                or
+                <input type="number" class="bl-num" min={0} max={2520} value={gd().cooldown_days} data-testid={`${p.tid}-guard-days`}
+                  onChange={(e) => { const v = int(e.currentTarget.value, 0, 2520); if (v !== null) setG({ cooldown_days: v }); }} />
+                days
+              </label>
+            </>
+          )}
+        </Show>
+      </div>
+    </div>
+  );
+}

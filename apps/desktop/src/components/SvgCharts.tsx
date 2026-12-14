@@ -37,6 +37,9 @@ function Axes(p: { x: (v: number) => number; y: (v: number) => number; yt: numbe
 
 export interface Band { xs: number[]; lo: number[]; hi: number[]; color: string; opacity?: number }
 
+/** A vertical marker at x, with optional labels just left and right of it (e.g. in-sample / out-of-sample). */
+export interface Mark { x: number; left?: string; right?: string }
+
 /** A stretch of the first series to trace (e.g. a trade from entry to exit). */
 export interface Span { from: number; to: number; label?: string }
 
@@ -51,7 +54,7 @@ function nearest(xs: number[], v: number) {
  *  Hovering shows a dot on every line at the cursor with their values; `span` traces a stretch of
  *  the first series with a dot running from its start to its end. Dots are HTML over the SVG so
  *  they stay round although the SVG stretches. */
-export function LineChart(props: { series: Series[]; bands?: Band[]; testid?: string; yfmt?: (v: number) => string; xfmt?: (v: number) => string; span?: Span | null }) {
+export function LineChart(props: { series: Series[]; bands?: Band[]; testid?: string; yfmt?: (v: number) => string; xfmt?: (v: number) => string; span?: Span | null; marks?: Mark[] }) {
   const g = createMemo(() => {
     const bands = props.bands ?? [];
     const xs = [...props.series.flatMap((s) => s.xs), ...bands.flatMap((b) => b.xs)];
@@ -122,6 +125,15 @@ export function LineChart(props: { series: Series[]; bands?: Band[]; testid?: st
               <Axes x={c().x} y={c().y} yt={c().yt} xt={c().xt} yfmt={props.yfmt ?? ((v) => num(v, 0))} />
               <For each={props.bands ?? []}>
                 {(b) => <polygon fill={b.color} fill-opacity={b.opacity ?? 0.18} stroke="none" points={[...b.xs.map((v, i) => [v, b.hi[i]]), ...b.xs.map((_, i) => [b.xs[b.xs.length - 1 - i], b.lo[b.xs.length - 1 - i]])].map(([px, py]) => `${c().x(px).toFixed(1)},${c().y(py).toFixed(1)}`).join(" ")} />}
+              </For>
+              <For each={props.marks ?? []}>
+                {(m) => (
+                  <g class="lc-mark">
+                    <line x1={c().x(m.x)} x2={c().x(m.x)} y1={M.t} y2={H - M.b} />
+                    <Show when={m.left}><text x={c().x(m.x) - 6} y={M.t + 12} text-anchor="end" class="axis">{m.left}</text></Show>
+                    <Show when={m.right}><text x={c().x(m.x) + 6} y={M.t + 12} text-anchor="start" class="axis">{m.right}</text></Show>
+                  </g>
+                )}
               </For>
               <For each={props.series}>
                 {(s) => <polyline fill="none" stroke={s.color} stroke-width="1.5" stroke-dasharray={s.dash} points={s.xs.map((v, i) => `${c().x(v).toFixed(1)},${c().y(s.ys[i]).toFixed(1)}`).join(" ")} />}

@@ -69,6 +69,9 @@ pub struct ResearchDoc {
     /// Where the paper's evidence comes from: the price data and the backtest (derived from the
     /// fields above, so older papers get them too) plus works the author cited.
     pub sources: Vec<DocSource>,
+    /// The allocating blend's RegimeSpec as json when the sheet is a blend (empty otherwise),
+    /// so later rounds can rerun or vary it.
+    pub blend: String,
 }
 
 /// One source behind a paper.
@@ -297,16 +300,21 @@ impl Library {
         self.dir.join(format!("{id}.pdf"))
     }
 
-    /// All documents, newest first, each rated against the whole Library.
-    pub fn list(&self) -> Vec<DocSummary> {
-        let docs: Vec<ResearchDoc> = std::fs::read_dir(&self.dir)
+    /// Every stored document (unordered).
+    pub fn docs(&self) -> Vec<ResearchDoc> {
+        std::fs::read_dir(&self.dir)
             .into_iter()
             .flatten()
             .flatten()
             .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
             .filter_map(|e| std::fs::read_to_string(e.path()).ok())
             .filter_map(|s| serde_json::from_str::<ResearchDoc>(&s).ok())
-            .collect();
+            .collect()
+    }
+
+    /// All documents, newest first, each rated against the whole Library.
+    pub fn list(&self) -> Vec<DocSummary> {
+        let docs = self.docs();
         let raw: Vec<f64> = docs.iter().map(viability).collect();
         let mut v: Vec<DocSummary> = docs
             .iter()

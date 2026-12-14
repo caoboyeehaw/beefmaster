@@ -2,16 +2,27 @@
 // carry instructions the agent applies with judgment, ACTION nodes decide (buy to a weight,
 // sell, hold). The first action reached wins; a branch without one falls through. A blend can
 // be checked on today's bars, backtested, followed by agents and given a share of a pool.
+// ALLOCATE nodes make an "allocating blend": read once on one regime symbol, the first ALLOCATE
+// reached splits the capital across whole catalog strategies (the rest is cash). The Search
+// view builds and ranks such blends, in-sample vs out-of-sample.
 import { For, Show, createEffect, createMemo, createSignal, on, onMount } from "solid-js";
 import { createStore, produce, reconcile } from "solid-js/store";
 import { AgentSprite } from "../components/AgentSprite";
 import { ask } from "../components/Confirm";
 import { LineChart } from "../components/SvgCharts";
+import { BlendHistory } from "./BlendHistory";
+import { AllocateOptions } from "./blend/AllocateOptions";
 import { call } from "../lib/backend";
 import { dateStr, dayTs, num, pct, pnlClass, usd } from "../lib/fmt";
-import { agents, blendTarget, blends, loadBlends, poolLabel, poolMixes, refresh, setBlendTarget, setTab } from "../lib/store";
+import { agents, blendTarget, blends, catalog, loadBlends, loadCatalog, poolLabel, poolMixes, refresh, setBlendTarget, setTab } from "../lib/store";
 import type { Act } from "../lib/bindings/Act";
 import type { Blend } from "../lib/bindings/Blend";
+import type { BlendHistory as History } from "../lib/bindings/BlendHistory";
+import type { Candidate } from "../lib/bindings/Candidate";
+import type { Metrics as SMetrics } from "../lib/bindings/Metrics";
+import type { Score } from "../lib/bindings/Score";
+import type { SearchResult } from "../lib/bindings/SearchResult";
+import type { SleeveSpec } from "../lib/bindings/SleeveSpec";
 import type { Node } from "../lib/bindings/Node";
 import type { Op } from "../lib/bindings/Op";
 import type { Operand } from "../lib/bindings/Operand";
@@ -22,6 +33,7 @@ import type { BacktestResult, Metrics } from "../lib/types";
 type IfNode = Extract<Node, { kind: "if" }>;
 type PromptNode = Extract<Node, { kind: "prompt" }>;
 type ActionNode = Extract<Node, { kind: "action" }>;
+type AllocNode = Extract<Node, { kind: "allocate" }>;
 type Kind = Node["kind"];
 type At = (b: Blend) => Node[];
 
@@ -42,10 +54,41 @@ const newId = () => `n${Date.now().toString(36)}${(seq++).toString(36)}`;
 function fresh(kind: Kind): Node {
   if (kind === "if") return { kind, id: newId(), cond: { left: { src: "price", period: 20, value: 0 }, op: "gt", right: { src: "sma", period: 50, value: 0 } }, then: [], otherwise: [] };
   if (kind === "prompt") return { kind, id: newId(), text: "Check today's news before acting.", children: [] };
+  if (kind === "allocate") return { kind, id: newId(), sleeves: [{ strategy: "buy_hold", symbols: ["QQQ"], params: {}, weight: 0.5 }], note: "" };
   return { kind, id: newId(), act: "hold", weight: 0.5, note: "" };
 }
 const blank = (): Blend => ({ id: "", name: "New blend", description: "", symbols: ["SPY"], nodes: [fresh("if")], updated: 0 });
 const plain = <T,>(x: T): T => JSON.parse(JSON.stringify(x));
+const fmtNum = (v: number) => (Math.abs(v) >= 100 ? v.toFixed(1) : v.toFixed(2));
+/** `covered_call on QQQ (delta=0.30)`, as the backend labels a sleeve. */
+function sleeveLabel(s: SleeveSpec): string {
+  let out = s.strategy;
+  if (s.symbols.length) out += ` on ${s.symbols.slice(0, 4).join(",")}${s.symbols.length > 4 ? ` +${s.symbols.length - 4}` : ""}`;
+  const p = Object.entries(s.params);
+  if (p.length) out += ` (${p.map(([k, v]) => `${k}=${fmtNum(v)}`).join(", ")})`;
+  return out;
+}
+/** `ALLOCATE 60% x; 40% cash`. */
+function allocText(list: SleeveSpec[]): string {
+  const parts = list.map((s) => `${(s.weight * 100).toFixed(0)}% ${sleeveLabel(s)}`);
+  const cash = 1 - list.reduce((a, s) => a + s.weight, 0);
+  if (cash > 0.005) parts.push(`${(cash * 100).toFixed(0)}% cash`);
+  return parts.length ? `ALLOCATE ${parts.join("; ")}` : "ALLOCATE all cash";
+}
+const paramText = (p: Record<string, number>) => Object.entries(p).map(([k, v]) => `${k}=${v}`).join(", ");
+function parseParams(t: string): Record<string, number> | null {
+  const out: Record<string, number> = {};
+  for (const part of t.split(/[,;\s]+/).filter(Boolean)) {
+    const [k, v] = part.split("=");
+    const n = Number(v);
+    if (!k || v == null || v === "" || !Number.isFinite(n)) return null;
+    out[k.trim()] = n;
+  }
+  return out;
+}
+const isAllocator = (list: Node[]): boolean =>
+  list.some((n) => n.kind === "allocate" || (n.kind === "if" ? isAllocator(n.then) || isAllocator(n.otherwise) : n.kind === "prompt" ? isAllocator(n.children) : false));
+const SCORES: [Score, string][] = [["aggressive", "Aggressive (Sharpe + CAGR)"], ["sharpe", "Sharpe"], ["cagr", "CAGR"]];
 
 function find(list: Node[], id: string): Node | undefined {
   for (const n of list) {
@@ -70,22 +113,47 @@ export function BlendTab() {
   const [btStart, setBtStart] = createSignal(dateStr(Date.now() / 1000 - 5 * 365 * 86400));
   const [btCash, setBtCash] = createSignal(100000);
   const [symText, setSymText] = createSignal("SPY");
+  // Allocating blends: templates, put-strategy tags and the blend search.
+  const [templates, setTemplates] = createSignal<Blend[]>([]);
+  const [puts, setPuts] = createSignal<string[]>([]);
+  const [view, setView] = createSignal<"tree" | "search" | "history">("tree");
+  // Backtest history: runs per blend id, and the blend the History view opens on.
+  const [runCount, setRunCount] = createSignal<Record<string, number>>({});
+  const [histFocus, setHistFocus] = createSignal<string | null>(null);
+  const loadRunCounts = () =>
+    call<History>("blend_history").then((h) => setRunCount(Object.fromEntries(h.blends.map((b) => [b.blend_id, b.runs])))).catch(() => {});
+  const openHistory = (id: string | null) => { setHistFocus(id); setView("history"); };
+  const [srScore, setSrScore] = createSignal<Score>("aggressive");
+  const [srMax, setSrMax] = createSignal(3);
+  const [srPuts, setSrPuts] = createSignal(false);
+  const [srWeights, setSrWeights] = createSignal(false);
+  const [srRegime, setSrRegime] = createSignal("SPY");
+  const [srBusy, setSrBusy] = createSignal(false);
+  const [srError, setSrError] = createSignal("");
+  const [found, setFound] = createSignal<SearchResult | null>(null);
+  const isPut = (id: string) => puts().includes(id);
+  const allocator = () => isAllocator(draft.nodes);
 
   const dirty = () => JSON.stringify(plain(draft)) !== savedJson();
   const edit = (f: (b: Blend) => void) => setDraft(produce(f));
   const editNode = (id: string, f: (n: Node) => void) => edit((b) => { const n = find(b.nodes, id); if (n) f(n); });
   const editList = (at: At, f: (l: Node[]) => void) => edit((b) => f(at(b)));
 
-  const open = (b: Blend | null) => {
+  /** Open a saved blend, or (`saved` false) an unsaved draft such as a template or a search result. */
+  const open = (b: Blend | null, saved = true) => {
     const next = b ? plain(b) : blank();
+    if (!saved) next.id = "";
     setDraft(reconcile(next));
     setSymText(next.symbols.join(", "));
-    setSavedJson(b ? JSON.stringify(plain(draft)) : "");
-    setError(""); setResult(null); setTraces([]);
+    setSavedJson(b && saved ? JSON.stringify(plain(draft)) : "");
+    setError(""); setResult(null); setTraces([]); setView("tree");
     if (b) void check();
   };
   onMount(async () => {
+    void loadCatalog();
+    void call<{ templates: Blend[]; puts: string[] }>("blend_templates").then((k) => { setTemplates(k.templates); setPuts(k.puts); }).catch(() => {});
     await loadBlends();
+    void loadRunCounts();
     const want = blendTarget();
     setBlendTarget(null);
     open(blends().find((b) => b.id === want) ?? blends()[0] ?? null);
@@ -99,12 +167,13 @@ export function BlendTab() {
     try {
       const b = await call<Blend>("save_blend", { blend: plain(draft) });
       await loadBlends();
+      void loadRunCounts();
       open(b);
     } catch (e) { setError(String(e)); }
   };
   const remove = async () => {
     if (!draft.id) { open(blends()[0] ?? null); return; }
-    if (!(await ask(`Delete ${draft.name}?`, "The blend is removed for good. Agents must stop following it and pools must drop it first."))) return;
+    if (!(await ask(`Delete ${draft.name}?`, "The blend is removed for good. Agents must stop following it and pools must drop it first. Its backtest history is kept (delete it in History)."))) return;
     try {
       await call("delete_blend", { id: draft.id });
       await loadBlends();
@@ -120,10 +189,29 @@ export function BlendTab() {
     } catch (e) { setError(String(e)); setTraces([]); }
     setChecking(false);
   };
+  const search = async () => {
+    setSrBusy(true); setSrError("");
+    try {
+      setFound(await call<SearchResult>("blend_search", {
+        spec: { request: { start: dayTs(btStart()), initial_cash: btCash() }, regime: srRegime().trim().toUpperCase() || "SPY", max_sleeves: srMax(), score: srScore(), allow_puts: srPuts(), weightings: srWeights() ? ["equal", "inverse_vol", "momentum"] : ["equal"] },
+      }));
+    } catch (e) { setSrError(String(e)); setFound(null); }
+    setSrBusy(false);
+  };
+  const saveCandidate = async (c: Candidate) => {
+    setSrError("");
+    try {
+      const b = await call<Blend>("save_blend", { blend: plain(c.blend) });
+      await loadBlends();
+      void loadRunCounts();
+      open(b);
+    } catch (e) { setSrError(String(e)); }
+  };
   const backtest = async () => {
     setBtBusy(true); setError("");
     try {
       setResult(await call<BacktestResult>("backtest_blend", { blend: plain(draft), request: { start: dayTs(btStart()), initial_cash: btCash() } }));
+      void loadRunCounts();
     } catch (e) { setError(String(e)); setResult(null); }
     setBtBusy(false);
   };
@@ -184,6 +272,7 @@ export function BlendTab() {
       <button class="btn" data-tip="Branch on a condition" onClick={() => editList(p.at, (l) => { l.push(fresh("if")); })}>+ If</button>
       <button class="btn" data-tip="An instruction the agent applies with judgment" onClick={() => editList(p.at, (l) => { l.push(fresh("prompt")); })}>+ Prompt</button>
       <button class="btn" data-tip="The decision: buy to a weight, sell or hold" onClick={() => editList(p.at, (l) => { l.push(fresh("action")); })}>+ Action</button>
+      <button class="btn" data-tip="Split the capital across whole catalog strategies (the rest is cash); the blend then reads its conditions on one regime symbol" data-testid={`${p.tid}-alloc`} onClick={() => editList(p.at, (l) => { l.push(fresh("allocate")); })}>+ Allocate</button>
     </div>
   );
 
@@ -193,6 +282,31 @@ export function BlendTab() {
       <AddBar at={p.at} tid={p.tid} />
     </div>
   );
+
+  /** One strategy of an ALLOCATE node: catalog id, symbols, parameter overrides, share. */
+  const SleeveRow = (p: { s: SleeveSpec; k: number; nid: string }) => {
+    const set = (f: (s: SleeveSpec) => void) => editNode(p.nid, (x) => { const s = (x as AllocNode).sleeves[p.k]; if (s) f(s); });
+    const [bad, setBad] = createSignal(false);
+    const info = () => catalog().find((c) => c.id === p.s.strategy);
+    const tid = `bl-${p.nid}-s${p.k}`;
+    return (
+      <div class="bl-row bl-sleeve" data-testid={tid}>
+        <select value={p.s.strategy} data-testid={`${tid}-strategy`} onChange={(e) => set((s) => { s.strategy = e.currentTarget.value; s.symbols = []; s.params = {}; })}>
+          <Show when={!info()}><option value={p.s.strategy} selected>{p.s.strategy}</option></Show>
+          <For each={catalog()}>{(c) => <option value={c.id} selected={c.id === p.s.strategy}>{c.name}{isPut(c.id) ? " [puts]" : ""}</option>}</For>
+        </select>
+        <Show when={isPut(p.s.strategy)}><span class="bl-puts" data-tip="This strategy buys or sells puts">puts</span></Show>
+        <input class="bl-ssyms" placeholder={info()?.required_symbols.join(", ") ?? "symbols"} value={p.s.symbols.join(", ")} data-tip="Symbols it trades (empty = the strategy's defaults)" data-testid={`${tid}-symbols`}
+          onChange={(e) => { const v = e.currentTarget.value.split(/[\s,]+/).map((x) => x.trim().toUpperCase()).filter(Boolean); set((s) => { s.symbols = v; }); }} />
+        <input class="bl-sparams" placeholder="params key=value" value={paramText(p.s.params)} classList={{ bad: bad() }} data-tip={`Parameter overrides, key=value${info()?.params.length ? ` (${info()!.params.map((x) => x.key).join(", ")})` : ""}`} data-testid={`${tid}-params`}
+          onChange={(e) => { const v = parseParams(e.currentTarget.value); setBad(!v); if (v) set((s) => { s.params = v; }); }} />
+        <input type="number" min={1} max={100} step={5} class="bl-num" value={Math.round(p.s.weight * 100)} data-tip="Share of the blend's capital" data-testid={`${tid}-weight`}
+          onInput={(e) => { const v = Number(e.currentTarget.value); if (v > 0 && v <= 100) set((s) => { s.weight = v / 100; }); }} />
+        <span class="dim">%</span>
+        <button class="icon-btn" data-tip="Remove this strategy" onClick={() => editNode(p.nid, (x) => { (x as AllocNode).sleeves.splice(p.k, 1); })}>✕</button>
+      </div>
+    );
+  };
 
   const NodeView = (p: { n: Node; at: At; i: number; len: number }) => {
     const id = p.n.id;
@@ -252,6 +366,27 @@ export function BlendTab() {
             </div>
           )}
         </Show>
+        <Show when={p.n.kind === "allocate" ? (p.n as AllocNode) : null}>
+          {(n) => {
+            const total = () => n().sleeves.reduce((a, s) => a + s.weight, 0);
+            return (
+              <>
+                <div class="bl-row">
+                  <span class="bl-kind bl-alloc-kind">ALLOCATE</span>
+                  <span class="dim small" classList={{ down: total() > 1.0000001 }} data-testid={`bl-${id}-total`}>{pct(total(), 0)} to strategies · {pct(Math.max(0, 1 - total()), 0)} cash</span>
+                  <input class="bl-note grow" placeholder="note (why)" maxLength={300} value={n().note} onInput={(e) => editNode(id, (x) => { (x as AllocNode).note = e.currentTarget.value; })} />
+                  <Show when={trace()?.action === id}><span class="bl-here">today</span></Show>
+                  <Tools at={p.at} i={p.i} len={p.len} id={id} />
+                </div>
+                <For each={n().sleeves}>{(s, k) => <SleeveRow s={s} k={k()} nid={id} />}</For>
+                <div class="bl-add">
+                  <button class="btn" data-testid={`bl-${id}-add-sleeve`} disabled={n().sleeves.length >= 12} onClick={() => editNode(id, (x) => { (x as AllocNode).sleeves.push({ strategy: "buy_hold", symbols: [], params: {}, weight: Math.max(0.05, Math.min(0.5, 1 - total())) }); })}>+ Strategy</button>
+                </div>
+                <AllocateOptions node={n()} nodes={draft.nodes} tid={`bl-${id}`} edit={(f) => editNode(id, (x) => f(x as AllocNode))} />
+              </>
+            );
+          }}
+        </Show>
       </div>
     );
   };
@@ -260,6 +395,14 @@ export function BlendTab() {
     <div class="tab blend" data-testid="view-blend">
       <section class="pane bl-side">
         <h3>Blends <div class="grow" /><button class="btn" data-testid="blend-new" onClick={() => open(null)}>+ New</button></h3>
+        <div class="bl-side-tools">
+          <select data-testid="blend-template" onChange={(e) => { const k = Number(e.currentTarget.value); e.currentTarget.value = ""; const t = templates()[k]; if (t) open(t, false); }}>
+            <option value="">+ From an allocator template…</option>
+            <For each={templates()}>{(t, k) => <option value={k()}>{t.name}</option>}</For>
+          </select>
+          <button class="btn" classList={{ sel: view() === "search" }} data-testid="blend-search-open" data-tip="Build and rank allocating blends out of catalog strategies" onClick={() => setView(view() === "search" ? "tree" : "search")}>Search</button>
+          <button class="btn" classList={{ sel: view() === "history" }} data-testid="blend-history-open" data-tip="Every backtest of every blend, deleted ones included" onClick={() => (view() === "history" ? setView("tree") : openHistory(draft.id || null))}>History</button>
+        </div>
         <div class="bl-items" data-testid="blend-list">
           <For each={blends()}>
             {(b) => {
@@ -277,34 +420,119 @@ export function BlendTab() {
         <p class="dim small bl-help">
           Walk top to bottom for each symbol. <b>IF</b> branches on daily bars, <b>PROMPT</b> tells the agent what to weigh,
           <b> ACTION</b> decides. The first action reached wins; a branch without one falls through to the next node.
+          <b> ALLOCATE</b> splits the capital across whole strategies instead: such a blend reads its conditions once, on one regime symbol.
         </p>
       </section>
 
-      <section class="pane bl-main">
+      <Show when={view() === "search"}>
+        <section class="pane bl-main bl-search" data-testid="blend-search">
+          <h3>Search allocating blends <div class="grow" /><button class="btn" onClick={() => setView("tree")}>Back to the tree</button></h3>
+          <p class="dim small">
+            Runs each catalog strategy once, then tries regime switches on the regime symbol (trend filter, VIX ceiling) holding up to N strategies in equal shares while risk is on,
+            cash or dual momentum while it is off. Ranked on the first 70% of the window (in-sample); the out-of-sample columns are the last 30%, which the ranking never saw.
+            Uses the backtest's From date and cash.
+          </p>
+          <div class="bl-bt">
+            <label>Score <select value={srScore()} data-testid="search-score" onChange={(e) => setSrScore(e.currentTarget.value as Score)}>
+              <For each={SCORES}>{([v, l]) => <option value={v} selected={v === srScore()}>{l}</option>}</For>
+            </select></label>
+            <label>Max strategies <input type="number" min={1} max={4} value={srMax()} data-testid="search-max" onInput={(e) => { const v = Math.round(Number(e.currentTarget.value)); if (v >= 1 && v <= 4) setSrMax(v); }} /></label>
+            <label>Regime <input class="bl-regime" value={srRegime()} data-testid="search-regime" onInput={(e) => setSrRegime(e.currentTarget.value)} /></label>
+            <label>From <input type="date" value={btStart()} onInput={(e) => setBtStart(e.currentTarget.value)} /></label>
+            <label class="bl-check"><span><input type="checkbox" checked={srPuts()} data-testid="search-puts" onChange={(e) => setSrPuts(e.currentTarget.checked)} /> allow put strategies</span></label>
+            <label class="bl-check" title="Also try inverse volatility and momentum weights (three times slower)"><span><input type="checkbox" checked={srWeights()} data-testid="search-weightings" onChange={(e) => setSrWeights(e.currentTarget.checked)} /> try weighting modes</span></label>
+            <button class="btn primary" data-testid="search-run" disabled={srBusy()} onClick={() => void search()}>{srBusy() ? "Searching… (every strategy runs; can take a minute)" : "Run search"}</button>
+          </div>
+          <Show when={srError()}><div class="err" data-testid="search-error">{srError()}</div></Show>
+          <Show when={found()}>
+            {(r) => {
+              const cells = (m: SMetrics) => [num(m.sharpe), pct(m.cagr, 1), pct(m.max_drawdown, 1)];
+              return (
+                <div data-testid="search-result">
+                  <div class="dim small">{r().tried} blends tried · split at {dateStr(Number(r().split_date))} · {r().candidates.length} shown{r().skipped.length ? ` · ${r().skipped.length} strategies skipped` : ""}</div>
+                  <table class="grid bl-cands">
+                    <thead>
+                      <tr><th>#</th><th>Blend</th><th class="r">IS Sharpe</th><th class="r">OOS Sharpe</th><th class="r">IS CAGR</th><th class="r">OOS CAGR</th><th class="r">IS max DD</th><th class="r">OOS max DD</th><th class="c">Held up</th><th></th></tr>
+                    </thead>
+                    <tbody>
+                      <tr class="dim">
+                        <td></td><td>Buy &amp; hold {srRegime().toUpperCase() || "SPY"}</td>
+                        <td class="r">{num(r().benchmark_is.sharpe)}</td><td class="r">{num(r().benchmark_oos.sharpe)}</td>
+                        <td class="r">{pct(r().benchmark_is.cagr, 1)}</td><td class="r">{pct(r().benchmark_oos.cagr, 1)}</td>
+                        <td class="r">{pct(r().benchmark_is.max_drawdown, 1)}</td><td class="r">{pct(r().benchmark_oos.max_drawdown, 1)}</td><td></td><td></td>
+                      </tr>
+                      <For each={r().candidates}>
+                        {(c) => {
+                          const [is, oos] = [cells(c.is), cells(c.oos)];
+                          return (
+                            <tr data-testid={`cand-${c.rank}`}>
+                              <td>{c.rank}</td>
+                              <td class="bl-cand" data-tip={c.blend.description}>{c.blend.name.replace(/^Search #\d+: /, "")}<span class="dim small"> · {c.switches} switches</span></td>
+                              <td class="r">{is[0]}</td><td class={`r ${pnlClass(c.oos.sharpe)}`}>{oos[0]}</td>
+                              <td class="r">{is[1]}</td><td class={`r ${pnlClass(c.oos.cagr)}`}>{oos[1]}</td>
+                              <td class="r">{is[2]}</td><td class="r">{oos[2]}</td>
+                              <td class="c">{c.held_up ? <span class="up" data-tip="Kept at least half its in-sample score and beat buy-and-hold's Sharpe out of sample">✓</span> : <span class="dim">✗</span>}</td>
+                              <td class="bl-cand-act">
+                                <button class="btn" data-tip="Open it in the editor, unsaved" onClick={() => open(c.blend, false)}>Open</button>
+                                <button class="btn primary" data-testid={`cand-save-${c.rank}`} onClick={() => void saveCandidate(c)}>Save</button>
+                              </td>
+                            </tr>
+                          );
+                        }}
+                      </For>
+                    </tbody>
+                  </table>
+                  <Show when={r().notes.length}><div class="note">{r().notes.join(" · ")}</div></Show>
+                  <Show when={r().skipped.length}><div class="dim small">Skipped: {r().skipped.join("; ")}</div></Show>
+                </div>
+              );
+            }}
+          </Show>
+        </section>
+      </Show>
+      <Show when={view() === "history"}>
+        <BlendHistory focus={histFocus()} onBack={() => { setView("tree"); void loadRunCounts(); }}
+          onOpenBlend={(id) => { const b = blends().find((x) => x.id === id); if (b) open(b); }} />
+      </Show>
+      <section class="pane bl-main" classList={{ hidden: view() !== "tree" }}>
         <div class="bl-head">
           <input class="bl-name" value={draft.name} maxLength={60} data-testid="blend-name" onInput={(e) => edit((b) => { b.name = e.currentTarget.value; })} />
-          <label class="bl-syms">Symbols <input value={symText()} data-testid="blend-symbols" onInput={(e) => setSymbols(e.currentTarget.value)} /></label>
+          <label class="bl-syms">{allocator() ? "Regime symbol" : "Symbols"} <input value={symText()} data-testid="blend-symbols" onInput={(e) => setSymbols(e.currentTarget.value)} /></label>
           <div class="grow" />
           <Show when={dirty()}><span class="dim small" data-testid="blend-dirty">unsaved changes</span></Show>
           <button class="btn primary" data-testid="blend-save" disabled={!dirty() && !!draft.id} onClick={() => void save()}>Save</button>
           <button class="btn" data-testid="blend-delete" onClick={() => void remove()}>{draft.id ? "Delete" : "Discard"}</button>
+          <Show when={draft.id}><button class="btn" data-testid="blend-history" data-tip="Every backtest of this blend" onClick={() => openHistory(draft.id)}>History ({runCount()[draft.id] ?? 0} runs)</button></Show>
         </div>
         <textarea class="bl-desc" rows={2} maxLength={500} placeholder="What is this blend for? (agents read this)" value={draft.description} onInput={(e) => edit((b) => { b.description = e.currentTarget.value; })} />
         <Show when={error()}><div class="err" data-testid="blend-error">{error()}</div></Show>
+        <Show when={allocator()}>
+          <div class="dim small" data-testid="blend-alloc-hint">
+            Allocating blend: conditions read on {draft.symbols[0] ?? "the regime symbol"}; each strategy runs as its own sub-account. In a pool mix, stock strategies are traded by the rebalance and option strategies are left to the pool's agents within their share.
+          </div>
+        </Show>
         <div class="bl-tree" data-testid="blend-tree">
           <List list={draft.nodes} at={(b) => b.nodes} tid="bl-add-root" />
         </div>
       </section>
 
-      <section class="pane bl-right">
+      <section class="pane bl-right" classList={{ hidden: view() === "history" }}>
         <h3>Today <div class="grow" /><button class="btn" data-testid="blend-check" disabled={checking()} onClick={() => void check()}>{checking() ? "Checking…" : "Check now"}</button></h3>
         <div class="bl-traces" data-testid="blend-traces">
           <For each={traces()} fallback={<div class="empty">walk the tree on the latest daily bars</div>}>
             {(t) => (
               <button class="bl-trace" classList={{ sel: t.symbol === traceSym() }} data-testid={`trace-${t.symbol}`} onClick={() => setTraceSym(t.symbol)}>
                 <b>{t.symbol}</b>
-                <span class={`bl-dec ${t.act ?? "none"}`}>{t.act === "buy" ? `BUY ${pct(t.target ?? 0, 1)}` : t.act === "sell" ? "SELL" : t.act === "hold" ? "HOLD" : "no action"}</span>
+                <span class={`bl-dec ${t.alloc ? "alloc" : t.act ?? "none"}`}>{t.alloc ? "ALLOCATE" : t.act === "buy" ? `BUY ${pct(t.target ?? 0, 1)}` : t.act === "sell" ? "SELL" : t.act === "hold" ? "HOLD" : "no action"}</span>
                 <span class="dim small">{t.prompts.length ? `${t.prompts.length} prompt${t.prompts.length > 1 ? "s" : ""} on the path` : `${t.path.length} nodes walked`}</span>
+                <Show when={t.alloc}>
+                  {(a) => (
+                    <span class="bl-split" data-tip={allocText(a())} data-testid={`trace-alloc-${t.symbol}`}>
+                      <For each={a()}>{(s) => <span>{pct(s.weight, 0)} {sleeveLabel(s)}{isPut(s.strategy) ? " [puts]" : ""}</span>}</For>
+                      <Show when={1 - a().reduce((x, s) => x + s.weight, 0) > 0.005}><span class="dim">{pct(1 - a().reduce((x, s) => x + s.weight, 0), 0)} cash</span></Show>
+                    </span>
+                  )}
+                </Show>
               </button>
             )}
           </For>

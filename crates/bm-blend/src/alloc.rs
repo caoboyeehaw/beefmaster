@@ -1,0 +1,1040 @@
+//! Allocating blends: buckets of whole catalog strategies.
+//!
+//! Each strategy (a "sleeve") runs as its own sub-account through the normal engine, on the
+//! blend's dates and costs, so its fills, option pricing and commissions are its own. At each
+//! close the tree is read once on the blend's regime symbol (with `^VIX` when it asks); the
+//! first `allocate` reached sets each sleeve's share of the blend's capital and the rest sits
+//! in cash. Capital moves when that split changes (a regime switch), at that close, and pays
+//! `slippage + commission` basis points on every dollar moved. Between switches each sleeve
+//! compounds on its own.
+//!
+//! An ALLOCATE may also re-weight its strategies ([`crate::Weighting`]: equal, inverse
+//! volatility or a momentum tilt, read from each strategy's own trailing equity) on a cadence,
+//! and carry a drawdown guard ([`crate::Guard`]) that holds cash or another ALLOCATE after the
+//! blend falls too far below its peak. [`simulate`] runs all of it; live, [`live`] runs the same
+//! simulation over a recent window and reads the split it ends on.
+
+use std::collections::HashMap;
+
+use bm_backtest::{
+    BacktestRequest, BacktestResult, BarContext, Strategy, StrategyCategory, StrategyInfo,
+    TradeRecord,
+};
+use bm_core::Bar;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use crate::{
+    evaluate, Act, Blend, Cadence, Cond, Guard, Inputs, Node, Op, Operand, SleeveSpec, Src, Trace,
+    WeightMode, Weighting, VOL_FLOOR,
+};
+
+/// A strategy that never trades: its run gives the calendar, the benchmark and the cash yield.
+struct Idle(StrategyInfo);
+
+impl Strategy for Idle {
+    fn info(&self) -> StrategyInfo {
+        self.0.clone()
+    }
+    fn on_bar(&mut self, _: &mut BarContext) {}
+}
+
+fn idle_info(b: &Blend) -> StrategyInfo {
+    StrategyInfo {
+        id: format!("blend:{}", b.id),
+        name: b.name.clone(),
+        category: StrategyCategory::Equity,
+        citation: "Beefmaster allocating blend (strategies in buckets)".into(),
+        description: b.description.clone(),
+        params: vec![],
+        required_symbols: b.symbols.clone(),
+        optional_symbols: vec!["^IRX".into(), "^VIX".into()],
+        min_symbols: 1,
+        max_symbols: 1,
+        synthetic_options: false,
+    }
+}
+
+fn day(t: i64) -> i64 {
+    t.div_euclid(86_400)
+}
+
+/// Dividend/split-adjusted (high, low, close) of `bars`, sorted, with their days.
+fn adjusted(bars: &[Bar]) -> (Vec<i64>, Vec<f64>, Vec<f64>, Vec<f64>) {
+    let mut v: Vec<&Bar> = bars
+        .iter()
+        .filter(|b| {
+            [b.high, b.low, b.close, b.adj_close]
+                .iter()
+                .all(|x| x.is_finite() && *x > 0.0)
+        })
+        .collect();
+    v.sort_by_key(|b| b.t);
+    v.dedup_by_key(|b| b.t);
+    let f = |b: &Bar| b.adj_close / b.close;
+    (
+        v.iter().map(|b| day(b.t)).collect(),
+        v.iter().map(|b| b.high * f(b)).collect(),
+        v.iter().map(|b| b.low * f(b)).collect(),
+        v.iter().map(|b| b.adj_close).collect(),
+    )
+}
+
+/// The shared timeline of a blend backtest: dates, cash returns and the regime series.
+pub struct Frame {
+    pub base: BacktestResult,
+    days: Vec<i64>,
+    /// Growth of cash from bar k-1 to k (1.0 at k = 0).
+    cash: Vec<f64>,
+    /// Annual cash yield per bar (for metrics).
+    rf: Vec<f64>,
+    r_days: Vec<i64>,
+    high: Vec<f64>,
+    low: Vec<f64>,
+    close: Vec<f64>,
+    vix_days: Vec<i64>,
+    vix: Vec<f64>,
+}
+
+impl Frame {
+    /// Run the idle strategy on the blend's regime symbol for the request's dates.
+    pub fn new(
+        b: &Blend,
+        req: &BacktestRequest,
+        data: &HashMap<String, Vec<Bar>>,
+    ) -> Result<Self, String> {
+        let regime = b
+            .symbols
+            .first()
+            .ok_or("an allocating blend needs a regime symbol")?;
+        let mut req = req.clone();
+        req.strategy = format!("blend:{}", b.id);
+        req.symbols = vec![regime.clone()];
+        req.params.clear();
+        let mut idle = Idle(idle_info(b));
+        let base = bm_backtest::run_strategy(&req, &mut idle, std::slice::from_ref(regime), data)
+            .map_err(|e| e.to_string())?;
+        let n = base.t.len();
+        let mut cash = vec![1.0; n];
+        for (k, c) in cash.iter_mut().enumerate().skip(1) {
+            *c = base.equity[k] / base.equity[k - 1];
+        }
+        // metrics: excess return k -> k+1 uses rf[k]; cash grew by rf[k] / 252 over it.
+        let mut rf: Vec<f64> = (0..n)
+            .map(|k| cash.get(k + 1).map_or(0.0, |g| (g - 1.0) * 252.0))
+            .collect();
+        if n > 1 {
+            rf[n - 1] = rf[n - 2];
+        }
+        let (r_days, high, low, close) = adjusted(data.get(regime).map_or(&[][..], |v| v));
+        let (vix_days, _, _, vix) = data.get("^VIX").map(|v| adjusted(v)).unwrap_or_default();
+        Ok(Self {
+            days: base.t.iter().map(|t| day(*t)).collect(),
+            base,
+            cash,
+            rf,
+            r_days,
+            high,
+            low,
+            close,
+            vix_days,
+            vix,
+        })
+    }
+
+    pub fn len(&self) -> usize {
+        self.days.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.days.is_empty()
+    }
+
+    /// Unix time of bar `k`.
+    pub fn t(&self, k: usize) -> i64 {
+        self.base.t[k]
+    }
+
+    /// Walk `nodes` on the regime series as of the close of bar `k`.
+    pub fn trace(&self, nodes: &[Node], k: usize) -> Trace {
+        let d = self.days[k];
+        let n = self.r_days.partition_point(|x| *x <= d);
+        let v = self.vix_days.partition_point(|x| *x <= d);
+        evaluate(
+            nodes,
+            &Inputs {
+                high: &self.high[..n],
+                low: &self.low[..n],
+                close: &self.close[..n],
+                vix: &self.vix[..v],
+            },
+            1,
+        )
+    }
+
+    /// Growth factor of a sleeve's run from bar k-1 to k on this timeline (cash where the
+    /// run has no bar).
+    pub fn ratios(&self, run: &BacktestResult) -> Vec<f64> {
+        let eq: HashMap<i64, f64> = run
+            .t
+            .iter()
+            .zip(&run.equity)
+            .map(|(t, e)| (day(*t), *e))
+            .collect();
+        (0..self.len())
+            .map(|k| {
+                if k == 0 {
+                    return 1.0;
+                }
+                match (eq.get(&self.days[k - 1]), eq.get(&self.days[k])) {
+                    (Some(a), Some(b)) if *a > 0.0 && b.is_finite() => b / a,
+                    _ => self.cash[k],
+                }
+            })
+            .collect()
+    }
+
+    pub fn rf(&self) -> &[f64] {
+        &self.rf
+    }
+}
+
+/// What the tree decided at one close: a new split (one weight per sleeve), or keep.
+pub type Decision = Option<Vec<f64>>;
+
+/// Equity of the blend, the trades (one per stretch a sleeve was held) and its exposure.
+pub struct Combined {
+    pub equity: Vec<f64>,
+    pub trades: Vec<TradeRecord>,
+    pub exposure: f64,
+    pub switches: u32,
+}
+
+/// Capital in each sleeve and in cash, with one open trade per sleeve held.
+struct Book {
+    v: Vec<f64>,
+    cash: f64,
+    /// Per sleeve: (entry time, capital put in, pnl).
+    open: Vec<Option<(i64, f64, f64)>>,
+    trades: Vec<TradeRecord>,
+}
+
+impl Book {
+    fn new(m: usize, initial: f64) -> Self {
+        Self {
+            v: vec![0.0; m],
+            cash: initial,
+            open: vec![None; m],
+            trades: Vec::new(),
+        }
+    }
+
+    fn total(&self) -> f64 {
+        self.cash + self.v.iter().sum::<f64>()
+    }
+
+    /// Bar k-1 -> k: cash earns its yield, each sleeve its own return.
+    fn grow(&mut self, f: &Frame, ratios: &[Vec<f64>], k: usize) {
+        self.cash *= f.cash[k];
+        for (s, r) in ratios.iter().enumerate() {
+            let g = self.v[s] * (r[k] - 1.0);
+            self.v[s] += g;
+            if let Some(o) = self.open[s].as_mut() {
+                o.2 += g;
+            }
+        }
+    }
+
+    /// Dollars a move to the split `w` of `total` would trade.
+    fn moved(&self, w: &[f64], total: f64) -> f64 {
+        self.v
+            .iter()
+            .zip(w)
+            .map(|(v, w)| (w * total - v).abs())
+            .sum()
+    }
+
+    /// Move to the split `w` of `total` at the close of bar k, paying `cost_bps` on every
+    /// dollar moved.
+    fn set(
+        &mut self,
+        f: &Frame,
+        w: &[f64],
+        total: f64,
+        k: usize,
+        cost_bps: f64,
+        labels: &[String],
+    ) {
+        let m = self.v.len();
+        let moved = self.moved(w, total);
+        let after = total - moved * cost_bps / 10_000.0;
+        for s in 0..m {
+            let new = w[s] * after;
+            match (self.open[s].take(), new > 0.0) {
+                (Some((t0, cap, pnl)), false) => self.trades.push(TradeRecord {
+                    symbol: labels[s].clone(),
+                    label: "sleeve".into(),
+                    entry_t: t0,
+                    exit_t: f.t(k),
+                    pnl,
+                    ret: if cap > 0.0 { pnl / cap } else { 0.0 },
+                    open: false,
+                }),
+                (Some((t0, cap, pnl)), true) => {
+                    self.open[s] = Some((t0, cap.max(new), pnl));
+                }
+                (None, true) => self.open[s] = Some((f.t(k), new, 0.0)),
+                (None, false) => {}
+            }
+            self.v[s] = new;
+        }
+        self.cash = after - self.v.iter().sum::<f64>();
+    }
+
+    /// The trades, sleeves still held closing as open trades at the last bar.
+    fn finish(mut self, f: &Frame, labels: &[String]) -> Vec<TradeRecord> {
+        let last = f.t(f.len().saturating_sub(1));
+        for (s, o) in std::mem::take(&mut self.open).into_iter().enumerate() {
+            if let Some((t0, cap, pnl)) = o {
+                self.trades.push(TradeRecord {
+                    symbol: labels[s].clone(),
+                    label: "sleeve".into(),
+                    entry_t: t0,
+                    exit_t: last,
+                    pnl,
+                    ret: if cap > 0.0 { pnl / cap } else { 0.0 },
+                    open: true,
+                });
+            }
+        }
+        self.trades.sort_by_key(|t| t.entry_t);
+        self.trades
+    }
+}
+
+fn differs(a: &[f64], b: &[f64]) -> bool {
+    a.len() != b.len() || a.iter().zip(b).any(|(x, y)| (x - y).abs() > 1e-9)
+}
+
+/// Compound the sleeves' growth with the split each close decided (applied from the next
+/// bar), paying `cost_bps` on every dollar moved when the split changes.
+pub fn combine(
+    f: &Frame,
+    ratios: &[Vec<f64>],
+    decisions: &[Decision],
+    labels: &[String],
+    initial: f64,
+    cost_bps: f64,
+) -> Combined {
+    let n = f.len();
+    let m = ratios.len();
+    let mut book = Book::new(m, initial);
+    let mut target: Vec<f64> = vec![0.0; m];
+    let mut equity = Vec::with_capacity(n);
+    let (mut invested, mut switches) = (0usize, 0u32);
+    for k in 0..n {
+        if k > 0 {
+            book.grow(f, ratios, k);
+        }
+        let total = book.total();
+        if let Some(Some(w)) = decisions.get(k) {
+            if w.len() == m && differs(w, &target) {
+                switches += 1;
+                book.set(f, w, total, k, cost_bps, labels);
+                target = w.clone();
+            }
+        }
+        if target.iter().any(|w| *w > 0.0) {
+            invested += 1;
+        }
+        equity.push(book.total());
+    }
+    Combined {
+        equity,
+        trades: book.finish(f, labels),
+        exposure: invested as f64 / n.max(1) as f64,
+        switches,
+    }
+}
+
+/// What the tree decided at one close, for [`simulate`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Choice {
+    /// HOLD, or no action reached: keep what is held.
+    Keep,
+    /// SELL: all cash.
+    Cash,
+    /// This ALLOCATE (index into [`Plan::nodes`]).
+    Node(usize),
+}
+
+/// One ALLOCATE node over the blend's sleeves (by index).
+#[derive(Debug, Clone, PartialEq)]
+pub struct NodePlan {
+    pub id: String,
+    /// Each sleeve's share as written (0 for sleeves the node does not hold).
+    pub base: Vec<f64>,
+    pub weighting: Option<Weighting>,
+    pub guard: Option<Guard>,
+    /// Node held while the guard is tripped (`None` = cash).
+    pub fallback: Option<usize>,
+}
+
+/// The nodes and what the tree decided at each close.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Plan {
+    pub nodes: Vec<NodePlan>,
+    pub choices: Vec<Choice>,
+}
+
+impl Plan {
+    /// Every ALLOCATE of `b` over `sleeves` (by key), and the tree's walk at each close.
+    pub fn of(b: &Blend, sleeves: &[SleeveSpec], f: &Frame) -> Self {
+        let mut nodes: Vec<NodePlan> = Vec::new();
+        let mut fallbacks: Vec<String> = Vec::new();
+        for n in b.all_nodes() {
+            if let Node::Allocate {
+                id,
+                sleeves: own,
+                weighting,
+                guard,
+                ..
+            } = n
+            {
+                let mut base = vec![0.0; sleeves.len()];
+                for s in own {
+                    if let Some(i) = sleeves.iter().position(|x| x.key() == s.key()) {
+                        base[i] += s.weight;
+                    }
+                }
+                fallbacks.push(
+                    guard
+                        .as_ref()
+                        .map(|g| g.fallback.trim().to_string())
+                        .unwrap_or_default(),
+                );
+                nodes.push(NodePlan {
+                    id: id.clone(),
+                    base,
+                    weighting: weighting.clone(),
+                    guard: guard.clone(),
+                    fallback: None,
+                });
+            }
+        }
+        let ids: Vec<String> = nodes.iter().map(|n| n.id.clone()).collect();
+        for (n, fb) in nodes.iter_mut().zip(&fallbacks) {
+            n.fallback = ids.iter().position(|i| i == fb);
+        }
+        let choices = (0..f.len())
+            .map(|k| {
+                let t = f.trace(&b.nodes, k);
+                if t.alloc.is_some() {
+                    let id = t.action.unwrap_or_default();
+                    return ids
+                        .iter()
+                        .position(|i| *i == id)
+                        .map_or(Choice::Keep, Choice::Node);
+                }
+                match t.act {
+                    Some(Act::Sell) => Choice::Cash,
+                    _ => Choice::Keep,
+                }
+            })
+            .collect();
+        Plan { nodes, choices }
+    }
+}
+
+/// A node's split at the close of bar k: its total (the sum of its shares) divided by its
+/// weighting, read from each sleeve's growth over the trailing `lookback` bars up to k. Too
+/// little history keeps the shares as written.
+pub fn node_weights(node: &NodePlan, ratios: &[Vec<f64>], k: usize) -> Vec<f64> {
+    let base = &node.base;
+    let Some(w) = node.weighting.as_ref() else {
+        return base.clone();
+    };
+    let held: Vec<usize> = (0..base.len()).filter(|&i| base[i] > 0.0).collect();
+    let total: f64 = held.iter().map(|&i| base[i]).sum();
+    if held.is_empty() {
+        return base.clone();
+    }
+    let l = w.lookback.max(2) as usize;
+    let window = |i: usize| &ratios[i][k + 1 - l..=k];
+    let scale = |raw: Vec<(usize, f64)>| {
+        let sum: f64 = raw.iter().map(|x| x.1).sum();
+        let mut out = vec![0.0; base.len()];
+        if sum > 1e-12 {
+            for (i, x) in raw {
+                out[i] = total * x / sum;
+            }
+        }
+        out
+    };
+    match w.mode {
+        WeightMode::Fixed => base.clone(),
+        WeightMode::Equal => scale(held.iter().map(|&i| (i, 1.0)).collect()),
+        WeightMode::InverseVol if k >= l => scale(
+            held.iter()
+                .map(|&i| {
+                    let r: Vec<f64> = window(i).iter().map(|g| g - 1.0).collect();
+                    let mean = r.iter().sum::<f64>() / r.len() as f64;
+                    let var =
+                        r.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / (r.len() - 1) as f64;
+                    (i, 1.0 / var.sqrt().max(VOL_FLOOR))
+                })
+                .collect(),
+        ),
+        WeightMode::Momentum if k >= l => scale(
+            held.iter()
+                .map(|&i| {
+                    let ret = window(i).iter().product::<f64>() - 1.0;
+                    (i, base[i] * (1.0 + w.tilt * ret).max(0.0))
+                })
+                .collect(),
+        ),
+        WeightMode::InverseVol | WeightMode::Momentum => base.clone(),
+    }
+}
+
+/// Where a simulation ended.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct State {
+    /// The node the tree last decided (`None` = cash, or nothing decided yet).
+    pub decided: Option<usize>,
+    /// What the target split belongs to: `Some(Some(node))`, `Some(None)` = cash, `None` =
+    /// nothing decided yet.
+    pub held: Option<Option<usize>>,
+    /// Target share of each sleeve, as last set.
+    pub target: Vec<f64>,
+    /// Bar the target was last set (a switch or a rebalance).
+    pub last_set: Option<usize>,
+    pub tripped: bool,
+    /// Below the guard's peak (0..1) while the decided node has a guard.
+    pub drawdown: f64,
+}
+
+pub struct Simulated {
+    pub combined: Combined,
+    pub state: State,
+    /// Moves back to a node's weighting on its cadence (switches not counted).
+    pub rebalances: u32,
+    pub guard_trips: u32,
+}
+
+/// A tripped drawdown guard: when, and the split it left, valued on paper from then on.
+#[derive(Debug, Clone)]
+struct Tripped {
+    at: usize,
+    split: Vec<f64>,
+    value: f64,
+    low: f64,
+}
+
+/// Run a plan: each close, the tree's choice (or the guard's fallback while tripped) sets the
+/// split, recomputed by the node's weighting when it is entered and on its cadence; capital
+/// moves only when the split changes and pays `cost_bps` on every dollar moved. With fixed
+/// shares and no cadence or guard this is exactly [`combine`].
+pub fn simulate(
+    f: &Frame,
+    ratios: &[Vec<f64>],
+    plan: &Plan,
+    labels: &[String],
+    initial: f64,
+    cost_bps: f64,
+) -> Simulated {
+    let n = f.len();
+    let m = ratios.len();
+    let nodes = &plan.nodes;
+    let mut book = Book::new(m, initial);
+    let mut target: Vec<f64> = vec![0.0; m];
+    let mut equity = Vec::with_capacity(n);
+    let (mut invested, mut switches, mut rebalances, mut trips) = (0usize, 0u32, 0u32, 0u32);
+    let mut decided: Option<Option<usize>> = None;
+    let mut held: Option<Option<usize>> = None;
+    let mut last_set: Option<usize> = None;
+    // Guard: the guarded node in force and its peak; while tripped, the bar it tripped and the
+    // value (and low) of the split it left, kept on paper to see when that split recovers.
+    let mut guarded: Option<usize> = None;
+    let mut peak = initial;
+    let mut tripped: Option<Tripped> = None;
+    for k in 0..n {
+        if k > 0 {
+            book.grow(f, ratios, k);
+        }
+        let total = book.total();
+        match plan.choices.get(k) {
+            Some(Choice::Cash) => decided = Some(None),
+            Some(Choice::Node(i)) if *i < nodes.len() => decided = Some(Some(*i)),
+            _ => {}
+        }
+        let g_node = decided.flatten().filter(|i| nodes[*i].guard.is_some());
+        if g_node != guarded {
+            guarded = g_node;
+            peak = total;
+            tripped = None;
+        }
+        if let Some(g) = g_node.and_then(|i| nodes[i].guard.as_ref()) {
+            match tripped.as_mut() {
+                Some(tr) => {
+                    let invested: f64 = tr.split.iter().sum();
+                    tr.value *= (1.0 - invested).max(0.0) * f.cash[k]
+                        + tr.split
+                            .iter()
+                            .zip(ratios)
+                            .map(|(w, r)| w * r[k])
+                            .sum::<f64>();
+                    tr.low = tr.low.min(tr.value);
+                    let up = g.recover > 0.0 && tr.value >= tr.low * (1.0 + g.recover);
+                    let waited = g.cooldown_days > 0 && k - tr.at >= g.cooldown_days as usize;
+                    if up || waited {
+                        tripped = None;
+                        peak = total;
+                    }
+                }
+                None => {
+                    peak = peak.max(total);
+                    if total < peak * (1.0 - g.max_drawdown) {
+                        let i = g_node.unwrap_or_default();
+                        tripped = Some(Tripped {
+                            at: k,
+                            split: node_weights(&nodes[i], ratios, k),
+                            value: 1.0,
+                            low: 1.0,
+                        });
+                        trips += 1;
+                    }
+                }
+            }
+        }
+        let want = match (&tripped, g_node) {
+            (Some(_), Some(i)) => Some(nodes[i].fallback),
+            _ => decided,
+        };
+        if let Some(sel) = want {
+            let cadence = sel
+                .and_then(|i| nodes[i].weighting.as_ref())
+                .map_or(Cadence::Never, |w| w.rebalance);
+            let due = cadence != Cadence::Never
+                && last_set.is_some_and(|j| cadence.period(f.days[j]) != cadence.period(f.days[k]));
+            let entered = held != Some(sel);
+            if entered || due {
+                let w = sel.map_or_else(|| vec![0.0; m], |i| node_weights(&nodes[i], ratios, k));
+                // On its cadence the split is traded back to target even when the target is
+                // unchanged: the shares have drifted with each strategy's returns.
+                let drifted = due && book.moved(&w, total) > 1e-9 * total.abs().max(1.0);
+                if differs(&w, &target) || drifted {
+                    if entered {
+                        switches += 1;
+                    } else {
+                        rebalances += 1;
+                    }
+                    book.set(f, &w, total, k, cost_bps, labels);
+                    target = w;
+                }
+                held = Some(sel);
+                last_set = Some(k);
+            }
+        }
+        if target.iter().any(|w| *w > 0.0) {
+            invested += 1;
+        }
+        equity.push(book.total());
+    }
+    let last = equity.last().copied().unwrap_or(initial);
+    let state = State {
+        decided: decided.flatten(),
+        held,
+        target,
+        last_set,
+        tripped: tripped.is_some(),
+        drawdown: if guarded.is_some() && peak > 0.0 {
+            (1.0 - last / peak).max(0.0)
+        } else {
+            0.0
+        },
+    };
+    Simulated {
+        combined: Combined {
+            equity,
+            trades: book.finish(f, labels),
+            exposure: invested as f64 / n.max(1) as f64,
+            switches,
+        },
+        state,
+        rebalances,
+        guard_trips: trips,
+    }
+}
+
+/// The split a trace decides over `sleeves` (by key): `Some` for ALLOCATE or SELL, `None` to
+/// keep the current one (HOLD, or no action reached).
+pub fn decision(t: &Trace, sleeves: &[SleeveSpec]) -> Decision {
+    if let Some(a) = &t.alloc {
+        let mut w = vec![0.0; sleeves.len()];
+        for s in a {
+            if let Some(i) = sleeves.iter().position(|x| x.key() == s.key()) {
+                w[i] += s.weight;
+            }
+        }
+        return Some(w);
+    }
+    match t.act {
+        Some(Act::Sell) => Some(vec![0.0; sleeves.len()]),
+        _ => None,
+    }
+}
+
+/// An allocating blend run on one window: the timeline, its strategies' own runs and the
+/// combined simulation.
+pub struct Run {
+    pub frame: Frame,
+    pub sleeves: Vec<SleeveSpec>,
+    pub runs: Vec<BacktestResult>,
+    pub plan: Plan,
+    pub sim: Simulated,
+}
+
+/// Run every strategy of `b` on `req`'s dates and combine them as the tree (and each node's
+/// weighting and guard) says.
+pub fn run(
+    b: &Blend,
+    req: &BacktestRequest,
+    data: &HashMap<String, Vec<Bar>>,
+) -> Result<Run, String> {
+    let frame = Frame::new(b, req, data)?;
+    if frame.is_empty() {
+        return Err("no bars in the requested window".into());
+    }
+    let sleeves = b.sleeves();
+    let mut runs = Vec::new();
+    let mut ratios = Vec::new();
+    for s in &sleeves {
+        let r =
+            bm_backtest::run(&s.request(req), data).map_err(|e| format!("{}: {e}", s.label()))?;
+        ratios.push(frame.ratios(&r));
+        runs.push(r);
+    }
+    let plan = Plan::of(b, &sleeves, &frame);
+    let labels: Vec<String> = sleeves.iter().map(SleeveSpec::label).collect();
+    let cost = req.slippage_bps + req.commission_bps;
+    let sim = simulate(&frame, &ratios, &plan, &labels, req.initial_cash, cost);
+    Ok(Run {
+        frame,
+        sleeves,
+        runs,
+        plan,
+        sim,
+    })
+}
+
+fn date(t: i64) -> String {
+    let (y, m, d) = bm_backtest::indicators::civil_from_days(day(t));
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+/// Backtest an allocating blend over daily bars keyed by symbol.
+pub fn backtest(
+    b: &Blend,
+    req: &BacktestRequest,
+    data: &HashMap<String, Vec<Bar>>,
+) -> Result<BacktestResult, String> {
+    let Run {
+        frame: f,
+        sleeves,
+        runs,
+        plan,
+        sim,
+    } = run(b, req, data)?;
+    let cost = req.slippage_bps + req.commission_bps;
+    let c = sim.combined;
+    let mut r = bm_backtest::with_equity(&f.base, c.equity, f.rf(), c.trades, c.exposure)
+        .map_err(|e| e.to_string())?;
+    r.strategy = format!("blend:{}", b.id);
+    r.name = b.name.clone();
+    let mut syms = b.symbols.clone();
+    for run in &runs {
+        for s in &run.symbols {
+            if !syms.contains(s) {
+                syms.push(s.clone());
+            }
+        }
+    }
+    r.symbols = syms;
+    r.hold = Vec::new();
+    r.synthetic_option_prices = runs.iter().any(|x| x.synthetic_option_prices);
+    let mut notes = vec![format!(
+        "Allocating blend: each of {} strategies ran as its own sub-account on these dates; the tree, read on {} at each close, moved capital between them at that close ({} switches, {cost:.1} bps on every dollar moved).",
+        sleeves.len(),
+        b.symbols[0],
+        c.switches
+    )];
+    for n in &plan.nodes {
+        if let Some(w) = n.weighting.as_ref().filter(|w| w.is_dynamic()) {
+            notes.push(format!(
+                "ALLOCATE `{}`: {}, from each strategy's own trailing equity (no look-ahead: read at the close it trades).",
+                n.id,
+                w.text()
+            ));
+        }
+        if let Some(g) = &n.guard {
+            notes.push(format!("ALLOCATE `{}`: {}.", n.id, g.text()));
+        }
+    }
+    if sim.rebalances > 0 {
+        notes.push(format!(
+            "{} scheduled rebalances back to target, at the same cost per dollar moved.",
+            sim.rebalances
+        ));
+    }
+    if plan.nodes.iter().any(|n| n.guard.is_some()) {
+        notes.push(format!(
+            "The drawdown guard tripped {} time{}.",
+            sim.guard_trips,
+            if sim.guard_trips == 1 { "" } else { "s" }
+        ));
+    }
+    for (s, run) in sleeves.iter().zip(&runs) {
+        notes.push(format!(
+            "{}: alone {:.1}% CAGR, Sharpe {:.2}, max drawdown {:.1}%",
+            s.label(),
+            run.metrics.cagr * 100.0,
+            run.metrics.sharpe,
+            run.metrics.max_drawdown * 100.0
+        ));
+        for note in &run.notes {
+            if !notes.contains(note) {
+                notes.push(note.clone());
+            }
+        }
+    }
+    if b.uses_puts() {
+        notes.push("This blend holds a strategy that trades puts.".into());
+    }
+    r.notes = notes;
+    Ok(r)
+}
+
+/// The split an allocating blend holds at the last close of a window, as its backtest over
+/// that window ends: the live counterpart of [`backtest`] for weighting modes and the guard.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LiveSplit {
+    /// The ALLOCATE whose split is held (`None` = cash, or nothing decided yet).
+    pub node: Option<String>,
+    /// Each sleeve at its target share of the blend (shares above 0 only). `None` = nothing
+    /// decided in the window yet (keep what is held); `Some(empty)` = all cash.
+    pub sleeves: Option<Vec<SleeveSpec>>,
+    pub tripped: bool,
+    pub drawdown: f64,
+    /// One line each on the held split, the last rebalance and the guard, for the trace.
+    pub facts: Vec<String>,
+}
+
+/// Simulate `b` over `req`'s window and read the split it ends on.
+pub fn live(
+    b: &Blend,
+    req: &BacktestRequest,
+    data: &HashMap<String, Vec<Bar>>,
+) -> Result<LiveSplit, String> {
+    let Run {
+        frame: f,
+        sleeves,
+        plan,
+        sim,
+        ..
+    } = run(b, req, data)?;
+    let st = &sim.state;
+    let node = st.held.flatten().map(|i| plan.nodes[i].id.clone());
+    let split: Vec<SleeveSpec> = sleeves
+        .iter()
+        .zip(&st.target)
+        .filter(|(_, w)| **w > 1e-9)
+        .map(|(s, w)| SleeveSpec {
+            weight: *w,
+            ..s.clone()
+        })
+        .collect();
+    let mut facts = Vec::new();
+    match (st.held, &node) {
+        (None, _) => facts.push("no split decided in the live window yet".into()),
+        (Some(None), _) => facts.push("holding cash".into()),
+        (Some(Some(i)), Some(id)) => {
+            let rule = plan.nodes[i]
+                .weighting
+                .as_ref()
+                .filter(|w| w.is_dynamic())
+                .map(|w| format!(" ({})", w.text()))
+                .unwrap_or_default();
+            let since = st
+                .last_set
+                .map(|k| format!(", split set at the close of {}", date(f.t(k))))
+                .unwrap_or_default();
+            facts.push(format!("holding ALLOCATE `{id}`{rule}{since}"));
+        }
+        _ => {}
+    }
+    if let Some(g) = st.decided.and_then(|i| plan.nodes[i].guard.as_ref()) {
+        facts.push(if st.tripped {
+            format!(
+                "drawdown guard tripped: {:.1}% below the peak (limit {:.0}%)",
+                st.drawdown * 100.0,
+                g.max_drawdown * 100.0
+            )
+        } else {
+            format!(
+                "drawdown guard: {:.1}% below the peak (trips at {:.0}%)",
+                st.drawdown * 100.0,
+                g.max_drawdown * 100.0
+            )
+        });
+    }
+    Ok(LiveSplit {
+        node,
+        sleeves: st.held.map(|_| split),
+        tripped: st.tripped,
+        drawdown: st.drawdown,
+        facts,
+    })
+}
+
+/// A regime switch in plain fields, for researchers and the search: own `risk_on` while the
+/// regime symbol is above its `sma`-day average and the VIX is below `vix_max` (0 turns a
+/// filter off), else `risk_off` (empty = cash).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(default)]
+pub struct RegimeSpec {
+    pub name: String,
+    pub description: String,
+    /// Default SPY.
+    pub regime: String,
+    pub sma: u32,
+    pub vix_max: f64,
+    pub risk_on: Vec<SleeveSpec>,
+    pub risk_off: Vec<SleeveSpec>,
+    /// How the risk-on strategies are weighted (absent = their fixed shares).
+    #[ts(optional = nullable)]
+    pub weighting: Option<Weighting>,
+    /// Drawdown guard while risk is on; its `fallback` may be `off` (the risk-off strategies)
+    /// or empty (cash).
+    #[ts(optional = nullable)]
+    pub guard: Option<Guard>,
+}
+
+impl RegimeSpec {
+    /// The blend this spec describes (validated).
+    pub fn blend(&self) -> Result<Blend, String> {
+        let regime = if self.regime.trim().is_empty() {
+            "SPY".to_string()
+        } else {
+            self.regime.trim().to_uppercase()
+        };
+        let mut b = Blend {
+            id: String::new(),
+            name: if self.name.trim().is_empty() {
+                "Regime blend".into()
+            } else {
+                self.name.chars().take(60).collect()
+            },
+            description: self.description.chars().take(500).collect(),
+            symbols: vec![regime],
+            nodes: regime_nodes_with(
+                self.sma,
+                self.vix_max,
+                &self.risk_on,
+                &self.risk_off,
+                self.weighting.clone(),
+                self.guard.clone(),
+            ),
+            updated: 0,
+        };
+        b.validate()?;
+        Ok(b)
+    }
+}
+
+/// `IF price > SMA(sma) -> IF VIX < vix_max -> on, else off; else off` (filters at 0 dropped).
+pub fn regime_nodes(sma: u32, vix_max: f64, on: &[SleeveSpec], off: &[SleeveSpec]) -> Vec<Node> {
+    regime_nodes_with(sma, vix_max, on, off, None, None)
+}
+
+/// [`regime_nodes`] with a weighting and a drawdown guard on the risk-on ALLOCATE. A guard
+/// falling back to `off` uses the risk-off ALLOCATE the filters make (`off`, or `off-vix` when
+/// only the VIX filter is on); with no filter there is none, so it falls back to cash.
+pub fn regime_nodes_with(
+    sma: u32,
+    vix_max: f64,
+    on: &[SleeveSpec],
+    off: &[SleeveSpec],
+    weighting: Option<Weighting>,
+    guard: Option<Guard>,
+) -> Vec<Node> {
+    let alloc = |id: &str, s: &[SleeveSpec], note: &str| Node::Allocate {
+        id: id.into(),
+        sleeves: s.to_vec(),
+        note: note.into(),
+        weighting: None,
+        guard: None,
+    };
+    let guard = guard.map(|mut g| {
+        let f = g.fallback.trim();
+        if f == "off" || f == "off-vix" {
+            g.fallback = if sma > 0 {
+                "off".into()
+            } else if vix_max > 0.0 {
+                "off-vix".into()
+            } else {
+                String::new()
+            };
+        }
+        g
+    });
+    let mut inner = Node::Allocate {
+        id: "on".into(),
+        sleeves: on.to_vec(),
+        note: "risk on".into(),
+        weighting,
+        guard,
+    };
+    if vix_max > 0.0 {
+        inner = Node::If {
+            id: "vix".into(),
+            cond: Cond {
+                left: Operand {
+                    src: Src::Vix,
+                    period: 1,
+                    value: 0.0,
+                },
+                op: Op::Lt,
+                right: Operand {
+                    src: Src::Value,
+                    period: 1,
+                    value: vix_max,
+                },
+            },
+            then: vec![inner],
+            otherwise: vec![alloc("off-vix", off, "fear: VIX high")],
+        };
+    }
+    if sma > 0 {
+        inner = Node::If {
+            id: "trend".into(),
+            cond: Cond {
+                left: Operand::default(),
+                op: Op::Gt,
+                right: Operand {
+                    src: Src::Sma,
+                    period: sma,
+                    value: 0.0,
+                },
+            },
+            then: vec![inner],
+            otherwise: vec![alloc("off", off, "downtrend")],
+        };
+    }
+    vec![inner]
+}
+
+#[cfg(test)]
+#[path = "alloc_tests.rs"]
+mod tests;

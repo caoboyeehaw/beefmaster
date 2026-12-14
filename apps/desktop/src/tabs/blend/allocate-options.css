@@ -1,0 +1,7 @@
+/* ALLOCATE options: weighting mode, rebalance cadence and drawdown guard. Flat and square. */
+.al-opts { display: flex; flex-direction: column; gap: 4px; padding: 4px 0 2px 8px; }
+.al-opts .bl-row { gap: 6px; }
+.al-opts label { display: inline-flex; align-items: center; gap: 4px; color: var(--dim); font-size: var(--fs-xs); }
+.al-opts select, .al-opts input[type="number"] { font-size: var(--fs-xs); }
+.al-opts .al-tag { font-weight: 700; font-size: var(--fs-xs); letter-spacing: 0.06em; padding: 1px 6px; border: 1px solid var(--line); color: var(--gold); }
+.al-opts .al-off { color: var(--dim); }

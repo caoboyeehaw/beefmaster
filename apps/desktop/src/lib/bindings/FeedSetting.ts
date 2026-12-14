@@ -2,11 +2,11 @@
 
 export type FeedSetting = { 
 /**
- * "news:<source>", "quotes" or "crew".
+ * "news:<source>", "quotes", "crew" or "research".
  */
 id: string, name: string, 
 /**
- * "news", "quotes" or "crew".
+ * "news", "quotes", "crew" or "research".
  */
 kind: string, 
 /**
@@ -14,6 +14,6 @@ kind: string,
  */
 detail: string, enabled: boolean, interval_secs: bigint, min_secs: bigint, max_secs: bigint, last_run: bigint | null, last_error: string | null, 
 /**
- * Items held from this feed (news only).
+ * Items held from this feed (news), or rounds started today (research).
  */
 items: number, };

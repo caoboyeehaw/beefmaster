@@ -9,3 +9,7 @@ license.workspace = true
 bm-core.workspace = true
 bm-data.workspace = true
 bm-backtest.workspace = true
+bm-blend.workspace = true
+bm-broker.workspace = true
+bm-risk.workspace = true
+serde_json.workspace = true

@@ -1,0 +1,1593 @@
+{
+  "id": "zoo-momentum-tilt-1796688000000",
+  "blend_id": "zoo-momentum-tilt",
+  "blend_name": "Zoo: Top 10 by Sharpe, tilted to last year's winners",
+  "at": 1796688000,
+  "source": "lab_folds",
+  "t": [
+    1199404800,
+    1231113600,
+    1262563200,
+    1294099200,
+    1325635200,
+    1357171200,
+    1388707200,
+    1420416000,
+    1451865600,
+    1483401600,
+    1514937600,
+    1546560000,
+    1578268800,
+    1609718400,
+    1641168000,
+    1672790400,
+    1704326400,
+    1735862400,
+    1767571200,
+    1796688000
+  ],
+  "equity": [
+    1.0,
+    1.0467265889693127,
+    1.5216199576203981,
+    1.5798880131828357,
+    1.6481384039206568,
+    2.4268143713953636,
+    2.628234964962763,
+    2.9278682820923776,
+    3.2500152276335736,
+    3.1974024384584885,
+    3.9431595066899026,
+    4.2073080551100395,
+    4.8779131612205315,
+    6.986123791426864,
+    7.416492968597476,
+    6.838927739398514,
+    7.478134087779149,
+    7.711471322532437,
+    8.117151626835563,
+    8.616592631514388
+  ],
+  "benchmark": [
+    1.0,
+    0.6729,
+    0.84031752,
+    0.9599787348480001,
+    0.9857061649419264,
+    1.1498262414047573,
+    1.4721225368705109,
+    1.6554017927108895,
+    1.6837091633662455,
+    1.9270051374726682,
+    2.35903968929404,
+    2.2432108405497027,
+    2.9309792842622415,
+    3.40228075317161,
+    4.465833716613055,
+    3.6459066462428984,
+    4.506705205420847,
+    5.782102778554946,
+    6.796283605913484,
+    7.214255047677164
+  ],
+  "benchmark_symbol": "SPY",
+  "split_t": null,
+  "metrics": {
+    "total_return": 7.616592631514388,
+    "cagr": 0.12051758592887607,
+    "vol": 0.16102097985895616,
+    "sharpe": 0.827370007034723,
+    "sortino": 0.0,
+    "max_drawdown": 0.07787578733566636,
+    "calmar": 1.5475617011666498,
+    "win_rate": null,
+    "profit_factor": null,
+    "exposure": 0.0,
+    "trades": 0
+  },
+  "benchmark_metrics": {
+    "total_return": 6.214255047677164,
+    "cagr": 0.11005053811672494,
+    "vol": 0.17356619991125574,
+    "sharpe": 0.732925599432113,
+    "sortino": 0.0,
+    "max_drawdown": 0.32709999999999995,
+    "calmar": 0.3364431003262762,
+    "win_rate": null,
+    "profit_factor": null,
+    "exposure": 0.0,
+    "trades": 0
+  },
+  "is_metrics": null,
+  "oos_metrics": null,
+  "sleeves": [
+    {
+      "label": "ibs_reversion on NVDA",
+      "weight": 0.024844699401488316,
+      "contribution": 1.4833694900155732,
+      "alone": {
+        "total_return": 42.26456574466845,
+        "cagr": 0.22024051905204844,
+        "vol": 0.3971182649285591,
+        "sharpe": 0.815654024801358,
+        "sortino": 0.0,
+        "max_drawdown": 0.4234,
+        "calmar": 0.5201712778744649,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "macd on REGN",
+      "weight": 0.0633951902175663,
+      "contribution": 0.8768533308549422,
+      "alone": {
+        "total_return": 12.869459145657887,
+        "cagr": 0.14905544958605632,
+        "vol": 0.3079378958693105,
+        "sharpe": 0.5969457630516407,
+        "sortino": 0.0,
+        "max_drawdown": 0.19235199999999997,
+        "calmar": 0.7749097986298886,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "double_sevens on MSFT",
+      "weight": 0.049327365811207835,
+      "contribution": 0.7893982593010327,
+      "alone": {
+        "total_return": 7.023377141714766,
+        "cagr": 0.11630257932689525,
+        "vol": 0.1623799003144903,
+        "sharpe": 0.7923120737627077,
+        "sortino": 0.0,
+        "max_drawdown": 0.13759999999999994,
+        "calmar": 0.8452222334803438,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "high52_momentum on AAPL,MSFT,AMZN,INTC +46",
+      "weight": 0.04532198977480579,
+      "contribution": 0.5330034297262525,
+      "alone": {
+        "total_return": 7.522608313885565,
+        "cagr": 0.11986847982429305,
+        "vol": 0.12590028370861003,
+        "sharpe": 1.0170306267204048,
+        "sortino": 0.0,
+        "max_drawdown": 0.2529,
+        "calmar": 0.47397580001697526,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "xs_momentum on AAPL,MSFT,AMZN,INTC +46",
+      "weight": 0.04987786104307004,
+      "contribution": 0.4839770302937748,
+      "alone": {
+        "total_return": 8.410863939159226,
+        "cagr": 0.12574997508778218,
+        "vol": 0.13104703453889335,
+        "sharpe": 1.0163865585597343,
+        "sortino": 0.0,
+        "max_drawdown": 0.22160000000000002,
+        "calmar": 0.567463786497212,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "macd on AAPL",
+      "weight": 0.02340626797001965,
+      "contribution": 0.3945784429754064,
+      "alone": {
+        "total_return": 25.880134519922812,
+        "cagr": 0.18993804510951784,
+        "vol": 0.18139510517929236,
+        "sharpe": 1.101585525280389,
+        "sortino": 0.0,
+        "max_drawdown": 0.0,
+        "calmar": 0.0,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "covered_call on VRTX",
+      "weight": 0.024362783597852312,
+      "contribution": 0.34775803609775163,
+      "alone": {
+        "total_return": 9.296002016773697,
+        "cagr": 0.1311093371850458,
+        "vol": 0.1339400632953246,
+        "sharpe": 1.0407225516766667,
+        "sortino": 0.0,
+        "max_drawdown": 0.13370000000000004,
+        "calmar": 0.9806233147722196,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "vrp_timing on DIA",
+      "weight": 0.032504517580177375,
+      "contribution": 0.31206879857755343,
+      "alone": {
+        "total_return": 5.382732133363062,
+        "cagr": 0.10289131367634208,
+        "vol": 0.12585114573317535,
+        "sharpe": 0.8935159020197724,
+        "sortino": 0.0,
+        "max_drawdown": 0.24460000000000004,
+        "calmar": 0.42065132328839766,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "covered_call on QQQ",
+      "weight": 0.010347097866205208,
+      "contribution": 0.2617236080816264,
+      "alone": {
+        "total_return": 3.858873278649898,
+        "cagr": 0.08710944840368762,
+        "vol": 0.16755049107305992,
+        "sharpe": 0.5986255209258949,
+        "sortino": 0.0,
+        "max_drawdown": 0.2869999999999999,
+        "calmar": 0.30351724182469564,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "vrp_timing on QQQ",
+      "weight": 0.046538339535960906,
+      "contribution": 0.24465122407391837,
+      "alone": {
+        "total_return": 11.069460665510649,
+        "cagr": 0.14064692932070244,
+        "vol": 0.1333870187263584,
+        "sharpe": 1.1414154199842996,
+        "sortino": 0.0,
+        "max_drawdown": 0.1452,
+        "calmar": 0.9686427639166835,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "keltner_breakout on REGN",
+      "weight": 0.034422264303944516,
+      "contribution": 0.2031829074973967,
+      "alone": {
+        "total_return": 6.129047374052157,
+        "cagr": 0.10935391999295319,
+        "vol": 0.2081025564161289,
+        "sharpe": 0.6164695479874746,
+        "sortino": 0.0,
+        "max_drawdown": 0.12050000000000005,
+        "calmar": 0.9075014107299015,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "low_vol_stocks on AAPL,MSFT,AMZN,INTC +46",
+      "weight": 0.0192257510453405,
+      "contribution": 0.1895276091551933,
+      "alone": {
+        "total_return": 4.7086493585957125,
+        "cagr": 0.09640654786945069,
+        "vol": 0.0911496349291231,
+        "sharpe": 1.0825910367552045,
+        "sortino": 0.0,
+        "max_drawdown": 0.14149999999999996,
+        "calmar": 0.6813183595014185,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "sell_in_may on MSFT",
+      "weight": 0.022378169792611504,
+      "contribution": 0.18872642977816545,
+      "alone": {
+        "total_return": 4.397893591806955,
+        "cagr": 0.09316884552727167,
+        "vol": 0.24981705541549917,
+        "sharpe": 0.5229159919288224,
+        "sortino": 0.0,
+        "max_drawdown": 0.3675999999999999,
+        "calmar": 0.25345170165199044,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "golden_cross on REGN",
+      "weight": 0.012879637604968101,
+      "contribution": 0.18076986339716652,
+      "alone": {
+        "total_return": 10.174414565605163,
+        "cagr": 0.13601274990448764,
+        "vol": 0.40524339672379023,
+        "sharpe": 0.45972371544151336,
+        "sortino": 0.0,
+        "max_drawdown": 0.4196,
+        "calmar": 0.32414859367132426,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "double_sevens on VRTX",
+      "weight": 0.01833258364518317,
+      "contribution": 0.15709536568161203,
+      "alone": {
+        "total_return": 6.494477787762447,
+        "cagr": 0.1122877873325252,
+        "vol": 0.2006680196684241,
+        "sharpe": 0.5448468246908074,
+        "sortino": 0.0,
+        "max_drawdown": 0.22839999999999994,
+        "calmar": 0.49162779042261484,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "covered_call on REGN",
+      "weight": 0.03137883851960517,
+      "contribution": 0.12543757142392598,
+      "alone": {
+        "total_return": 5.4340236141208536,
+        "cagr": 0.10335780939146577,
+        "vol": 0.20109069207178262,
+        "sharpe": 0.566880760466786,
+        "sortino": 0.0,
+        "max_drawdown": 0.2589,
+        "calmar": 0.3992190397507368,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "double_sevens on QQQ",
+      "weight": 0.01630219096986386,
+      "contribution": 0.11981381040578895,
+      "alone": {
+        "total_return": 2.0689849161785108,
+        "cagr": 0.06103689011271052,
+        "vol": 0.14933794285602903,
+        "sharpe": 0.4955204188887252,
+        "sortino": 0.0,
+        "max_drawdown": 0.33329999999999993,
+        "calmar": 0.18312898323645524,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "rsi2 on NVDA",
+      "weight": 0.00828675992987848,
+      "contribution": 0.11018055134982555,
+      "alone": {
+        "total_return": 1.6443523329224194,
+        "cagr": 0.05272113405631296,
+        "vol": 0.14385395065011966,
+        "sharpe": 0.42323017934636525,
+        "sortino": 0.0,
+        "max_drawdown": 0.350783686870089,
+        "calmar": 0.1502952846146405,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "keltner_breakout on AAPL",
+      "weight": 0.007371861909570413,
+      "contribution": 0.1093858355623056,
+      "alone": {
+        "total_return": 7.335095653298028,
+        "cagr": 0.11855290501453686,
+        "vol": 0.2045488637149051,
+        "sharpe": 0.6774257463478128,
+        "sortino": 0.0,
+        "max_drawdown": 0.12419999999999998,
+        "calmar": 0.9545322464938557,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "ibs_reversion on AAPL",
+      "weight": 0.01530807460587622,
+      "contribution": 0.10128266538927787,
+      "alone": {
+        "total_return": 17.766246764744537,
+        "cagr": 0.1675599765376583,
+        "vol": 0.2486409512014847,
+        "sharpe": 0.7824312266517857,
+        "sortino": 0.0,
+        "max_drawdown": 0.05300000000000005,
+        "calmar": 3.161508991276569,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "golden_cross on AAPL",
+      "weight": 0.017564277849248376,
+      "contribution": 0.09063064003572516,
+      "alone": {
+        "total_return": 26.969261182236135,
+        "cagr": 0.1924377999438147,
+        "vol": 0.2698054589025114,
+        "sharpe": 0.7921551277989667,
+        "sortino": 0.0,
+        "max_drawdown": 0.32800000000000007,
+        "calmar": 0.5867006095848009,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "vol_target on QQQ",
+      "weight": 0.009386188306677078,
+      "contribution": 0.08502215189653538,
+      "alone": {
+        "total_return": 4.675776342279152,
+        "cagr": 0.09607205361452564,
+        "vol": 0.15025268520650376,
+        "sharpe": 0.7334311519860275,
+        "sortino": 0.0,
+        "max_drawdown": 0.26849999999999996,
+        "calmar": 0.3578102555475816,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "rsi2 on SPY",
+      "weight": 0.007059643193851099,
+      "contribution": 0.08176735475513017,
+      "alone": {
+        "total_return": 1.9419294029598397,
+        "cagr": 0.058669243871424914,
+        "vol": 0.059341313904797494,
+        "sharpe": 0.9954653568505918,
+        "sortino": 0.0,
+        "max_drawdown": 0.05010000000000003,
+        "calmar": 1.1710427918448079,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "covered_call on MSFT",
+      "weight": 0.012035317311719062,
+      "contribution": 0.07862929160093954,
+      "alone": {
+        "total_return": 3.1983448735613074,
+        "cagr": 0.07874918411286913,
+        "vol": 0.11619110089892674,
+        "sharpe": 0.782857812753122,
+        "sortino": 0.0,
+        "max_drawdown": 0.1935,
+        "calmar": 0.4069725277150859,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "turn_of_month on INTC",
+      "weight": 0.004123896403123147,
+      "contribution": 0.07475796457216301,
+      "alone": {
+        "total_return": 1.8067105498136358,
+        "cagr": 0.056040631840198696,
+        "vol": 0.18860672192569267,
+        "sharpe": 0.3098746632554825,
+        "sortino": 0.0,
+        "max_drawdown": 0.5159141200000001,
+        "calmar": 0.10862395439031342,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "vix_spike_reversion on QQQ",
+      "weight": 0.006802323968925151,
+      "contribution": 0.06922210499348075,
+      "alone": {
+        "total_return": 1.4211652232190088,
+        "cagr": 0.047828054370023576,
+        "vol": 0.07520897856982461,
+        "sharpe": 0.6742693768142394,
+        "sortino": 0.0,
+        "max_drawdown": 0.10639999999999994,
+        "calmar": 0.44951178919195117,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "double_sevens on SPY",
+      "weight": 0.01303274069596387,
+      "contribution": 0.06865196860820595,
+      "alone": {
+        "total_return": 2.932894284770598,
+        "cagr": 0.07503292220953495,
+        "vol": 0.08559113649823107,
+        "sharpe": 0.8690541611732265,
+        "sortino": 0.0,
+        "max_drawdown": 0.10747542159999968,
+        "calmar": 0.6981402919152184,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "ibs_reversion on BIIB",
+      "weight": 0.001811487912453895,
+      "contribution": 0.06726343957104329,
+      "alone": {
+        "total_return": 8.190983562631363,
+        "cagr": 0.12434465577461928,
+        "vol": 0.23243372806281035,
+        "sharpe": 0.5207936086078211,
+        "sortino": 0.0,
+        "max_drawdown": 0.31309999999999993,
+        "calmar": 0.3971403889320323,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "rsi2 on VRTX",
+      "weight": 0.0015166350913309173,
+      "contribution": 0.06715394835336866,
+      "alone": {
+        "total_return": 2.143675947804978,
+        "cagr": 0.062385765381756775,
+        "vol": 0.10112272812672159,
+        "sharpe": 0.5482886535157994,
+        "sortino": 0.0,
+        "max_drawdown": 0.1516134025000001,
+        "calmar": 0.4114792251414365,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "sell_in_may on DIA",
+      "weight": 0.014705041402016639,
+      "contribution": 0.06599706049117243,
+      "alone": {
+        "total_return": 2.1080976630288504,
+        "cagr": 0.06174707293502335,
+        "vol": 0.1217603190457287,
+        "sharpe": 0.6170592679304331,
+        "sortino": 0.0,
+        "max_drawdown": 0.2267,
+        "calmar": 0.27237350213949424,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "pairs_ratio_reversion on XLP,XLU",
+      "weight": 0.01001159314048371,
+      "contribution": 0.0637387438598852,
+      "alone": {
+        "total_return": 2.2212764609585705,
+        "cagr": 0.06375540609411368,
+        "vol": 0.09833348105671855,
+        "sharpe": 0.6610724532172363,
+        "sortino": 0.0,
+        "max_drawdown": 0.17369999999999997,
+        "calmar": 0.3670432129770506,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "turn_of_month on DIA",
+      "weight": 0.002723180496206905,
+      "contribution": 0.0542450606010686,
+      "alone": {
+        "total_return": 2.1449935643478106,
+        "cagr": 0.06240928720528971,
+        "vol": 0.10778913647105849,
+        "sharpe": 0.5762794721279271,
+        "sortino": 0.0,
+        "max_drawdown": 0.12387199999999998,
+        "calmar": 0.5038207763279007,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "rsi2 on MSFT",
+      "weight": 0.0025684700402623687,
+      "contribution": 0.048845758631934084,
+      "alone": {
+        "total_return": 1.755540658987524,
+        "cagr": 0.055014509001189094,
+        "vol": 0.11364551769784172,
+        "sharpe": 0.538858814051158,
+        "sortino": 0.0,
+        "max_drawdown": 0.19000445290170398,
+        "calmar": 0.28954326154477045,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "bollinger on NVDA",
+      "weight": 0.018805047470242815,
+      "contribution": 0.045023795061147565,
+      "alone": {
+        "total_return": 1.5019592383140283,
+        "cagr": 0.0496469078416264,
+        "vol": 0.09479095145172974,
+        "sharpe": 0.7081665153657747,
+        "sortino": 0.0,
+        "max_drawdown": 0.16999999999999993,
+        "calmar": 0.2920406343625083,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "turn_of_month on AMD",
+      "weight": 0.008015775264331946,
+      "contribution": 0.04426659105497954,
+      "alone": {
+        "total_return": 9.363782048702841,
+        "cagr": 0.1315015403403812,
+        "vol": 0.3112487977770308,
+        "sharpe": 0.5378334027170131,
+        "sortino": 0.0,
+        "max_drawdown": 0.43539339029034774,
+        "calmar": 0.3020292527929459,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "turn_of_month on AAPL",
+      "weight": 0.030252932798869064,
+      "contribution": 0.03703094270828222,
+      "alone": {
+        "total_return": 4.213679397501948,
+        "cagr": 0.09116516005065001,
+        "vol": 0.23210124375569638,
+        "sharpe": 0.46797106688921364,
+        "sortino": 0.0,
+        "max_drawdown": 0.39657871314219517,
+        "calmar": 0.2298791060375505,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "covered_call on BIIB",
+      "weight": 0.0021356738586885637,
+      "contribution": 0.03631750485504431,
+      "alone": {
+        "total_return": 2.8364263995886674,
+        "cagr": 0.0736232680915263,
+        "vol": 0.11178515881827132,
+        "sharpe": 0.6878770425101908,
+        "sortino": 0.0,
+        "max_drawdown": 0.03352014999999997,
+        "calmar": 2.1963883840473977,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "call_debit_spread on MSFT",
+      "weight": 0.0012348528521661979,
+      "contribution": 0.033301075996115745,
+      "alone": {
+        "total_return": 0.0023239256849709733,
+        "cagr": 0.00012265023633961647,
+        "vol": 0.10383143138660302,
+        "sharpe": 0.045693720880906646,
+        "sortino": 0.0,
+        "max_drawdown": 0.4931085878185525,
+        "calmar": 0.000248728656059723,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "sell_in_may on SPY",
+      "weight": 0.00993231972379397,
+      "contribution": 0.0268689136078738,
+      "alone": {
+        "total_return": 1.7850940485521503,
+        "cagr": 0.05560933014046299,
+        "vol": 0.13297643963022932,
+        "sharpe": 0.5383994686842931,
+        "sortino": 0.0,
+        "max_drawdown": 0.2772,
+        "calmar": 0.2006108590925793,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "donchian on AAPL",
+      "weight": 0.018322164642153586,
+      "contribution": 0.02494671855127998,
+      "alone": {
+        "total_return": 3.263056432545672,
+        "cagr": 0.07962134716371616,
+        "vol": 0.07882290753095819,
+        "sharpe": 1.1045153476090348,
+        "sortino": 0.0,
+        "max_drawdown": 0.01585012000000008,
+        "calmar": 5.023390811155736,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "double_sevens on BIIB",
+      "weight": 0.017040148592824232,
+      "contribution": 0.02369998706021233,
+      "alone": {
+        "total_return": 1.5005020653631962,
+        "cagr": 0.04961459928284162,
+        "vol": 0.11841092692137448,
+        "sharpe": 0.3133625968504904,
+        "sortino": 0.0,
+        "max_drawdown": 0.37977470295456073,
+        "calmar": 0.13064219100653976,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "ibs_reversion on AMZN",
+      "weight": 0.01013230380496287,
+      "contribution": 0.023291117311494074,
+      "alone": {
+        "total_return": 3.7666278560542494,
+        "cagr": 0.08600907061691299,
+        "vol": 0.2061510700743764,
+        "sharpe": 0.490228409072287,
+        "sortino": 0.0,
+        "max_drawdown": 0.26450000000000007,
+        "calmar": 0.3251760703853042,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "turn_of_month on AMZN",
+      "weight": 0.017107372197051034,
+      "contribution": 0.0227259952182842,
+      "alone": {
+        "total_return": 5.886190393120712,
+        "cagr": 0.1073242763597897,
+        "vol": 0.2250172075482461,
+        "sharpe": 0.5077883258622,
+        "sortino": 0.0,
+        "max_drawdown": 0.3294,
+        "calmar": 0.32581747528776467,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "momentum_calls on QQQ",
+      "weight": 0.00329389773468224,
+      "contribution": 0.022085204708126475,
+      "alone": {
+        "total_return": -0.08262453829528371,
+        "cagr": -0.004546063980172876,
+        "vol": 0.33441635881899023,
+        "sharpe": 0.11785042828136046,
+        "sortino": 0.0,
+        "max_drawdown": 0.8499938851041531,
+        "calmar": -0.005348349040906135,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "donchian on REGN",
+      "weight": 0.003552335729463524,
+      "contribution": 0.019802175815041897,
+      "alone": {
+        "total_return": 1.5495781782552318,
+        "cagr": 0.05069302960169386,
+        "vol": 0.07184060993125069,
+        "sharpe": 0.6795135329917543,
+        "sortino": 0.0,
+        "max_drawdown": 0.07202132344000012,
+        "calmar": 0.7038614007686969,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "keltner_breakout on MSFT",
+      "weight": 0.0026155310760915796,
+      "contribution": 0.01858627984488452,
+      "alone": {
+        "total_return": 1.12394674047778,
+        "cagr": 0.04060213147450087,
+        "vol": 0.08533356004871843,
+        "sharpe": 0.5437485553574634,
+        "sortino": 0.0,
+        "max_drawdown": 0.11178042932799992,
+        "calmar": 0.3632311283700753,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "rsi2 on AMZN",
+      "weight": 0.005758994022083139,
+      "contribution": 0.018081081355395177,
+      "alone": {
+        "total_return": 7.470306699836483,
+        "cagr": 0.11950431445877197,
+        "vol": 0.11322504861552027,
+        "sharpe": 0.9689650165985667,
+        "sortino": 0.0,
+        "max_drawdown": 0.09960000000000002,
+        "calmar": 1.1998425146463045,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "bollinger on MSFT",
+      "weight": 0.0012030762437375939,
+      "contribution": 0.011034713870502023,
+      "alone": {
+        "total_return": 1.0799777740034338,
+        "cagr": 0.03945264046396657,
+        "vol": 0.07937488716475948,
+        "sharpe": 0.48790970495983227,
+        "sortino": 0.0,
+        "max_drawdown": 0.1863585277786648,
+        "calmar": 0.21170289835528147,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "turn_of_month on VRTX",
+      "weight": 0.008481405209914266,
+      "contribution": 0.010374384902305826,
+      "alone": {
+        "total_return": 2.9338849907877003,
+        "cagr": 0.07504722847091805,
+        "vol": 0.2928667479010613,
+        "sharpe": 0.3624704966212753,
+        "sortino": 0.0,
+        "max_drawdown": 0.32664122981431276,
+        "calmar": 0.22975430417519702,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "golden_cross on SPY",
+      "weight": 0.0025723340605480777,
+      "contribution": 0.0066497071415741685,
+      "alone": {
+        "total_return": 3.636146873728074,
+        "cagr": 0.0844176397371077,
+        "vol": 0.13700680592321335,
+        "sharpe": 0.7164688677300188,
+        "sortino": 0.0,
+        "max_drawdown": 0.1866,
+        "calmar": 0.45239892677978405,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "bollinger on INTC",
+      "weight": 0.009763235534950898,
+      "contribution": 0.0057329670411020665,
+      "alone": {
+        "total_return": 0.6115255811288618,
+        "cagr": 0.025532497385794217,
+        "vol": 0.06141136899491873,
+        "sharpe": 0.4620027640903068,
+        "sortino": 0.0,
+        "max_drawdown": 0.05269999999999997,
+        "calmar": 0.48448761642873306,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "covered_call on XLV",
+      "weight": 0.008559333043360214,
+      "contribution": 0.0039640596889263776,
+      "alone": {
+        "total_return": 2.421457143392563,
+        "cagr": 0.06714926801966126,
+        "vol": 0.06876617670645599,
+        "sharpe": 0.9937055774531371,
+        "sortino": 0.0,
+        "max_drawdown": 0.04269999999999996,
+        "calmar": 1.5725823892192345,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "golden_cross on NVDA",
+      "weight": 0.020109864759900353,
+      "contribution": 0.0038303931412806366,
+      "alone": {
+        "total_return": 217.5454962600241,
+        "cagr": 0.32926096337441546,
+        "vol": 0.7809682898000422,
+        "sharpe": 0.7079103758452315,
+        "sortino": 0.0,
+        "max_drawdown": 0.36640000000000006,
+        "calmar": 0.8986380004760246,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "bollinger on SPY",
+      "weight": 0.0012734728166632979,
+      "contribution": 0.0034510185202891405,
+      "alone": {
+        "total_return": 0.4684486795015246,
+        "cagr": 0.020507082116178355,
+        "vol": 0.07964709333757373,
+        "sharpe": 0.2533397884622973,
+        "sortino": 0.0,
+        "max_drawdown": 0.25095624000000005,
+        "calmar": 0.08171576891723573,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "turn_of_month on QQQ",
+      "weight": 0.0011975968838258523,
+      "contribution": 0.0015309761043463554,
+      "alone": {
+        "total_return": 1.1658944474831556,
+        "cagr": 0.04167796142343039,
+        "vol": 0.1351517328129867,
+        "sharpe": 0.3249434228670631,
+        "sortino": 0.0,
+        "max_drawdown": 0.21043588545868597,
+        "calmar": 0.19805539027996655,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "ibs_reversion on SPY",
+      "weight": 0.004550884697546274,
+      "contribution": 0.0008683595093692062,
+      "alone": {
+        "total_return": 2.6628572139371056,
+        "cagr": 0.07100022802725481,
+        "vol": 0.09396202125278327,
+        "sharpe": 0.8050533974885494,
+        "sortino": 0.0,
+        "max_drawdown": 0.07639999999999991,
+        "calmar": 0.9293223563776818,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "rsi2 on DIA",
+      "weight": 0.0038521235405463575,
+      "contribution": 0.0007582033623168424,
+      "alone": {
+        "total_return": 0.42948308163257654,
+        "cagr": 0.019058041576267337,
+        "vol": 0.0678932054990864,
+        "sharpe": 0.2746961181594374,
+        "sortino": 0.0,
+        "max_drawdown": 0.19781130086999987,
+        "calmar": 0.09634455408992099,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "trend_ensemble on AMZN",
+      "weight": 0.006320045680109405,
+      "contribution": 0.0006711198466284968,
+      "alone": {
+        "total_return": 5.591391402826424,
+        "cagr": 0.1047673990633009,
+        "vol": 0.2276560991432564,
+        "sharpe": 0.6805098690755251,
+        "sortino": 0.0,
+        "max_drawdown": 0.34722255999999996,
+        "calmar": 0.30172981577954183,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "vix_spike_reversion on SPY",
+      "weight": 0.0025723340605480777,
+      "contribution": 0.0006020961012434263,
+      "alone": {
+        "total_return": 1.0889172109636616,
+        "cagr": 0.039688198243203354,
+        "vol": 0.0665892256098557,
+        "sharpe": 0.610542549236948,
+        "sortino": 0.0,
+        "max_drawdown": 0.08441402590000002,
+        "calmar": 0.47016118257669004,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "golden_cross on DIA",
+      "weight": 0.003309026262291643,
+      "contribution": 0.00048671664531317463,
+      "alone": {
+        "total_return": 2.307161489401727,
+        "cagr": 0.06523530007052436,
+        "vol": 0.12569685547826637,
+        "sharpe": 0.5805855484618389,
+        "sortino": 0.0,
+        "max_drawdown": 0.1805,
+        "calmar": 0.36141440482284964,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "vix_spike_reversion on DIA",
+      "weight": 0.0028127075876598915,
+      "contribution": 0.0000783140127853825,
+      "alone": {
+        "total_return": 0.7910585882195582,
+        "cagr": 0.031271738102451874,
+        "vol": 0.05554385654597636,
+        "sharpe": 0.5611181614814321,
+        "sortino": 0.0,
+        "max_drawdown": 0.11649212000000009,
+        "calmar": 0.2684450939896351,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "bollinger on QQQ",
+      "weight": 0.0024903496977363845,
+      "contribution": -0.0016487530602455327,
+      "alone": {
+        "total_return": 1.2722720346390348,
+        "cagr": 0.0443201699240674,
+        "vol": 0.0663273800166212,
+        "sharpe": 0.6292859582035265,
+        "sortino": 0.0,
+        "max_drawdown": 0.0964328146079998,
+        "calmar": 0.459596353214715,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "donchian on AMD",
+      "weight": 0.002027174683369897,
+      "contribution": -0.0019867840684797797,
+      "alone": {
+        "total_return": 1.644510782967652,
+        "cagr": 0.05272446676791431,
+        "vol": 0.11977111736790116,
+        "sharpe": 0.438382447366456,
+        "sortino": 0.0,
+        "max_drawdown": 0.18036076,
+        "calmar": 0.2923278143644677,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "vol_target on NVDA",
+      "weight": 0.0012286027402149482,
+      "contribution": -0.002047220746020168,
+      "alone": {
+        "total_return": 27.468918434591497,
+        "cagr": 0.193553899947432,
+        "vol": 0.40640209040427844,
+        "sharpe": 0.6462947946312788,
+        "sortino": 0.0,
+        "max_drawdown": 0.2076,
+        "calmar": 0.9323405585136416,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "pairs_ratio_reversion on EWA,EWC",
+      "weight": 0.0015550924571886692,
+      "contribution": -0.0022434508393973365,
+      "alone": {
+        "total_return": 0.9501134492665133,
+        "cagr": 0.03591800777685994,
+        "vol": 0.08722660144703565,
+        "sharpe": 0.38252856483153297,
+        "sortino": 0.0,
+        "max_drawdown": 0.23109849960599982,
+        "calmar": 0.1554229380030446,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "covered_call on DIA",
+      "weight": 0.0011491246223738333,
+      "contribution": -0.002496681105175739,
+      "alone": {
+        "total_return": 1.424031056712653,
+        "cagr": 0.04789354767205567,
+        "vol": 0.07235468917597279,
+        "sharpe": 0.6950328922923298,
+        "sortino": 0.0,
+        "max_drawdown": 0.10699999999999998,
+        "calmar": 0.4476032492715484,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "ibs_reversion on QQQ",
+      "weight": 0.0022326450524508988,
+      "contribution": -0.002727683636380532,
+      "alone": {
+        "total_return": 5.793507831805982,
+        "cagr": 0.10653177287020221,
+        "vol": 0.16810070822151574,
+        "sharpe": 0.7067853096403796,
+        "sortino": 0.0,
+        "max_drawdown": 0.07437143000000002,
+        "calmar": 1.4324287279430044,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "rsi2 on INTC",
+      "weight": 0.005225960488951692,
+      "contribution": -0.004553554434362709,
+      "alone": {
+        "total_return": -0.014582272059391332,
+        "cagr": -0.0007758294305909574,
+        "vol": 0.09096256430298764,
+        "sharpe": 0.08807041855621904,
+        "sortino": 0.0,
+        "max_drawdown": 0.35698009466594527,
+        "calmar": -0.0021733128602505493,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "pmcc on SPY",
+      "weight": 0.00235265411341806,
+      "contribution": -0.007287391903238811,
+      "alone": {
+        "total_return": 1.1995450710746396,
+        "cagr": 0.042526824758990056,
+        "vol": 0.08215693733910227,
+        "sharpe": 0.5477321995860527,
+        "sortino": 0.0,
+        "max_drawdown": 0.12739999999999996,
+        "calmar": 0.3338055318602046,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "double_sevens on INTC",
+      "weight": 0.009322858014624022,
+      "contribution": -0.007771803926480304,
+      "alone": {
+        "total_return": 0.5682398813840679,
+        "cagr": 0.024058261663629343,
+        "vol": 0.1638962469711916,
+        "sharpe": 0.28144499114665983,
+        "sortino": 0.0,
+        "max_drawdown": 0.34630000000000005,
+        "calmar": 0.06947231205206278,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "donchian on NVDA",
+      "weight": 0.005661376402747834,
+      "contribution": -0.008651454588397991,
+      "alone": {
+        "total_return": 6.112971623489381,
+        "cagr": 0.10922160843961493,
+        "vol": 0.20927573837691416,
+        "sharpe": 0.6226500814961643,
+        "sortino": 0.0,
+        "max_drawdown": 0.11879759046399996,
+        "calmar": 0.9193924557982772,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "sector_rotation on XLB,XLE,XLF,XLI +5",
+      "weight": 0.0029645081550002013,
+      "contribution": -0.008792434736915097,
+      "alone": {
+        "total_return": 2.407048001145504,
+        "cagr": 0.06691134111867725,
+        "vol": 0.10079070464973865,
+        "sharpe": 0.6533891769525031,
+        "sortino": 0.0,
+        "max_drawdown": 0.15610000000000002,
+        "calmar": 0.42864408147775296,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "covered_call on XLI",
+      "weight": 0.0012465646075843744,
+      "contribution": -0.010374777569815813,
+      "alone": {
+        "total_return": 1.252075092199842,
+        "cagr": 0.043827657155215194,
+        "vol": 0.08339077569244835,
+        "sharpe": 0.5666094314107553,
+        "sortino": 0.0,
+        "max_drawdown": 0.10030000000000006,
+        "calmar": 0.436965674528566,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "trend_ensemble on REGN",
+      "weight": 0.01629132539348742,
+      "contribution": -0.014910010384263667,
+      "alone": {
+        "total_return": 5.278621718210807,
+        "cagr": 0.10193341068190609,
+        "vol": 0.15327006250022712,
+        "sharpe": 0.6682105102326484,
+        "sortino": 0.0,
+        "max_drawdown": 0.16579999999999995,
+        "calmar": 0.6147974106266956,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "double_sevens on NVDA",
+      "weight": 0.009527402907852853,
+      "contribution": -0.01712455398657472,
+      "alone": {
+        "total_return": 13.340164103601468,
+        "cagr": 0.151083456430664,
+        "vol": 0.4139081851711004,
+        "sharpe": 0.509748046663225,
+        "sortino": 0.0,
+        "max_drawdown": 0.3500721920563534,
+        "calmar": 0.43157799979252026,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "vol_target on AAPL",
+      "weight": 0.008643909527791552,
+      "contribution": -0.030822891538496964,
+      "alone": {
+        "total_return": 13.420325738010021,
+        "cagr": 0.15142253148680918,
+        "vol": 0.16117898882270137,
+        "sharpe": 0.9511509947750904,
+        "sortino": 0.0,
+        "max_drawdown": 0.15480000000000005,
+        "calmar": 0.9781817279509634,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "pmcc on QQQ",
+      "weight": 0.0011495778696804665,
+      "contribution": -0.042328218919289104,
+      "alone": {
+        "total_return": 0.6230080927009742,
+        "cagr": 0.02591727658857157,
+        "vol": 0.1078287162996181,
+        "sharpe": 0.31454206106306754,
+        "sortino": 0.0,
+        "max_drawdown": 0.2613,
+        "calmar": 0.09918590351539062,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "trend_ensemble on QQQ",
+      "weight": 0.005636107822808839,
+      "contribution": -0.06250377033319932,
+      "alone": {
+        "total_return": 5.518308118318006,
+        "cagr": 0.1041167805476979,
+        "vol": 0.1136245520278492,
+        "sharpe": 0.9892228219518165,
+        "sortino": 0.0,
+        "max_drawdown": 0.07869999999999999,
+        "calmar": 1.3229578214447004,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "rsi2 on AMD",
+      "weight": 0.013052631308477638,
+      "contribution": -0.11387104102185512,
+      "alone": {
+        "total_return": 5.376793567795165,
+        "cagr": 0.10283707329224168,
+        "vol": 0.25020304434337487,
+        "sharpe": 0.5284152775122377,
+        "sortino": 0.0,
+        "max_drawdown": 0.309045680335,
+        "calmar": 0.332756870054835,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "vrp_timing on SPY",
+      "weight": 0.013632531663588106,
+      "contribution": -0.22972453503207538,
+      "alone": {
+        "total_return": 6.091087204626241,
+        "cagr": 0.10904103264623433,
+        "vol": 0.12343606849918685,
+        "sharpe": 0.9582108310469799,
+        "sortino": 0.0,
+        "max_drawdown": 0.16200000000000003,
+        "calmar": 0.6730927941125574,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "sell_in_may on VRTX",
+      "weight": 0.010679771384187407,
+      "contribution": -0.2564457521877121,
+      "alone": {
+        "total_return": 5.925991177886223,
+        "cagr": 0.10766150555468657,
+        "vol": 0.3081001768693555,
+        "sharpe": 0.4912002661818058,
+        "sortino": 0.0,
+        "max_drawdown": 0.345,
+        "calmar": 0.3120623349411205,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "rebalancing costs",
+      "weight": 0.0,
+      "contribution": -0.12986476511252262,
+      "alone": null
+    }
+  ],
+  "bars": "yearly",
+  "synthetic_option_prices": true,
+  "synthetic_data": false,
+  "notes": [
+    "Backtests and paper results do not guarantee live returns.",
+    "Yearly points: the year-end drawdown understates the drawdown inside each year, which for concentrated high-beta picks can be far deeper.",
+    "Survivorship bias: the universes are today's tickers, and a row is only eligible in a year if that symbol traded through the year. Treat every number as optimistic.",
+    "Selection on selection: each fold is the out-of-sample result of a configuration the lab tuned on the three years before it, and the blend then picks rows by their trailing folds. Both use only past data, but many rows were available and persistent luck looks like skill.",
+    "Sharpe is the mean of full calendar years' returns over their standard deviation, with no cash yield subtracted; it is not comparable with daily Sharpe ratios.",
+    "Option strategies use synthetic Black-Scholes prices (no historical option chains).",
+    "No taxes, borrowing or capacity limits; weights are reset each January and 10 bps is charged per unit of weight moved.",
+    "Method: ranked by mean/stdev of the last 5 folds (stdev floored at 5%); weights max(0.25, 1 + z), z = last fold's return standardised across the picks; top 10, at most 2 per symbol and 3 per strategy; needs 3 prior full folds; no speculative/small-cap names (the lab's 10 bps tier).",
+    "sell_in_may on DIA (2.3%): the lab's chosen config in 2026 was `end_month=3;start_month=11`; the exported sleeve uses catalog defaults.",
+    "ibs_reversion on AAPL (29.1%): the lab's chosen config in 2026 was `ibs_entry=0.1;ibs_exit=0.8;max_days=10;trend=0`; the exported sleeve uses catalog defaults.",
+    "rsi2 on NVDA (7.1%): the lab's chosen config in 2026 was `exit_sma=5;rsi_entry=15;trend=100`; the exported sleeve uses catalog defaults.",
+    "pairs_ratio_reversion on XLP,XLU (2.3%): the lab's chosen config in 2026 was `entry_z=2;exit_z=0;stop_z=0;window=120`; the exported sleeve uses catalog defaults.",
+    "vix_spike_reversion on QQQ (7.7%): the lab's chosen config in 2026 was `max_days=3;n=10;spike=0.1;trend_gap=0`; the exported sleeve uses catalog defaults.",
+    "donchian on AAPL (6.5%): the lab's chosen config in 2026 was `atr_n=20;entry=40;exit=30;stop_atr=3`; the exported sleeve uses catalog defaults.",
+    "rsi2 on SPY (13.4%): the lab's chosen config in 2026 was `exit_sma=5;rsi_entry=15;trend=100`; the exported sleeve uses catalog defaults.",
+    "high52_momentum on AAPL,MSFT,AMZN,INTC +46 (15.1%): the lab's chosen config in 2026 was `top_frac=0.4;window=126`; the exported sleeve uses catalog defaults.",
+    "vrp_timing on DIA (13.7%): the lab's chosen config in 2026 was `rv_window=21;smooth=1;w_low=0.5`; the exported sleeve uses catalog defaults.",
+    "rsi2 on VRTX (2.9%): the lab's chosen config in 2026 was `exit_sma=5;rsi_entry=15;trend=300`; the exported sleeve uses catalog defaults."
+  ],
+  "blend_json": "{\"id\":\"zoo-momentum-tilt\",\"name\":\"Zoo: Top 10 by Sharpe, tilted to last year's winners\",\"description\":\"Strategy zoo, Top 10 by Sharpe, tilted to last year's winners. Picks for 2026 from the lab's yearly walk-forward folds; sleeves run with catalog defaults (yearly configs in the history notes). Backtests do not guarantee live returns.\",\"symbols\":[\"SPY\"],\"nodes\":[{\"kind\":\"allocate\",\"id\":\"on\",\"sleeves\":[{\"strategy\":\"sell_in_may\",\"symbols\":[\"DIA\"],\"params\":{},\"weight\":0.023},{\"strategy\":\"ibs_reversion\",\"symbols\":[\"AAPL\"],\"params\":{},\"weight\":0.2908},{\"strategy\":\"rsi2\",\"symbols\":[\"NVDA\"],\"params\":{},\"weight\":0.071},{\"strategy\":\"pairs_ratio_reversion\",\"symbols\":[\"XLP\",\"XLU\"],\"params\":{},\"weight\":0.023},{\"strategy\":\"vix_spike_reversion\",\"symbols\":[\"QQQ\"],\"params\":{},\"weight\":0.0765},{\"strategy\":\"donchian\",\"symbols\":[\"AAPL\"],\"params\":{},\"weight\":0.0647},{\"strategy\":\"rsi2\",\"symbols\":[\"SPY\"],\"params\":{},\"weight\":0.1341},{\"strategy\":\"high52_momentum\",\"symbols\":[\"AAPL\",\"MSFT\",\"AMZN\",\"INTC\",\"CSCO\",\"ORCL\",\"IBM\",\"QCOM\",\"TXN\",\"ADBE\",\"NVDA\",\"JPM\",\"BAC\",\"WFC\",\"C\",\"GS\",\"AXP\",\"JNJ\",\"PFE\",\"MRK\",\"ABT\",\"AMGN\",\"UNH\",\"LLY\",\"XOM\",\"CVX\",\"COP\",\"PG\",\"KO\",\"PEP\",\"WMT\",\"COST\",\"MCD\",\"NKE\",\"HD\",\"LOW\",\"CAT\",\"BA\",\"GE\",\"HON\",\"MMM\",\"UPS\",\"T\",\"VZ\",\"DIS\",\"CMCSA\",\"NEE\",\"DUK\",\"SO\",\"TGT\"],\"params\":{},\"weight\":0.1509},{\"strategy\":\"vrp_timing\",\"symbols\":[\"DIA\"],\"params\":{},\"weight\":0.1367},{\"strategy\":\"rsi2\",\"symbols\":[\"VRTX\"],\"params\":{},\"weight\":0.0288}],\"note\":\"risk on\",\"weighting\":null,\"guard\":null}],\"updated\":1796688000}"
+}

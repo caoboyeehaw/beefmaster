@@ -241,3 +241,171 @@ fn backtest_follows_the_tree_and_notes_prompt_nodes() {
         r.notes
     );
 }
+
+fn wave(n: usize) -> Vec<f64> {
+    // Rise, crash, recover: enough for SMA200 and both regimes.
+    let mut c = ramp(100.0, 220.0, n / 2);
+    c.extend(ramp(220.0, 120.0, n / 4));
+    c.extend(ramp(120.0, 260.0, n - n / 2 - n / 4));
+    c.iter()
+        .enumerate()
+        .map(|(k, p)| p * (1.0 + 0.01 * ((k as f64) * 0.7).sin()))
+        .collect()
+}
+
+fn alloc_blend() -> Blend {
+    let on = vec![
+        SleeveSpec::new("buy_hold", &["QQQ"], &[], 0.6),
+        SleeveSpec::new("golden_cross", &["QQQ"], &[], 0.4),
+    ];
+    let off = vec![SleeveSpec::new("buy_hold", &["TLT"], &[], 1.0)];
+    Blend {
+        id: "alloc".into(),
+        name: "Alloc".into(),
+        symbols: vec!["SPY".into()],
+        nodes: alloc::regime_nodes(100, 0.0, &on, &off),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn allocating_blend_validates_and_backtests_its_sleeves() {
+    let mut b = alloc_blend();
+    b.validate().unwrap();
+    assert!(b.is_allocator());
+    assert_eq!(b.sleeves().len(), 3);
+    let (req_syms, _) = b.data_symbols();
+    for s in ["SPY", "QQQ", "TLT"] {
+        assert!(req_syms.iter().any(|x| x == s), "{req_syms:?}");
+    }
+    let n = 700;
+    let data = HashMap::from([
+        ("SPY".to_string(), bars(&wave(n))),
+        (
+            "QQQ".to_string(),
+            bars(&wave(n).iter().map(|p| p * 1.3).collect::<Vec<_>>()),
+        ),
+        ("TLT".to_string(), bars(&ramp(100.0, 110.0, n))),
+    ]);
+    let req = BacktestRequest {
+        initial_cash: 100_000.0,
+        ..Default::default()
+    };
+    let r = backtest(&b, &req, &data).unwrap();
+    assert_eq!(r.strategy, "blend:alloc");
+    assert_eq!(r.equity.len(), r.t.len());
+    assert!(r.equity.iter().all(|e| e.is_finite() && *e > 0.0));
+    assert!(!r.trades.is_empty());
+
+    // Weights over 100% and a Buy action next to the allocation are rejected.
+    let mut bad = alloc_blend();
+    bad.nodes = alloc::regime_nodes(
+        100,
+        0.0,
+        &[
+            SleeveSpec::new("buy_hold", &["QQQ"], &[], 0.6),
+            SleeveSpec::new("golden_cross", &["QQQ"], &[], 0.6),
+        ],
+        &[],
+    );
+    assert!(bad.validate().is_err(), "weights over 100%");
+    let mut bad = alloc_blend();
+    bad.nodes.push(Node::Action {
+        id: "x".into(),
+        act: Act::Buy,
+        weight: 1.0,
+        note: String::new(),
+    });
+    assert!(bad.validate().is_err(), "buy inside an allocator");
+    assert!(uses_puts("cash_secured_put") && !uses_puts("covered_call"));
+}
+
+#[test]
+fn every_option_strategy_is_classed_as_puts_or_calls_only() {
+    const CALL_ONLY: &[&str] = &[
+        "covered_call",
+        "call_debit_spread",
+        "call_butterfly",
+        "pmcc",
+        "calendar_spread",
+        "leaps_trend_call",
+        "momentum_calls",
+    ];
+    for s in bm_backtest::catalog() {
+        if s.category == bm_backtest::StrategyCategory::Options {
+            assert!(
+                uses_puts(&s.id) || CALL_ONLY.contains(&s.id.as_str()),
+                "classify {}",
+                s.id
+            );
+        }
+    }
+}
+
+#[test]
+fn search_ranks_regime_blends_on_in_sample_and_reports_out_of_sample() {
+    let n = 800;
+    let mut data = HashMap::new();
+    for (s, m) in [("SPY", 1.0), ("QQQ", 1.3), ("TQQQ", 2.0)] {
+        data.insert(
+            s.to_string(),
+            bars(&wave(n).iter().map(|p| p * m).collect::<Vec<_>>()),
+        );
+    }
+    data.insert("AGG".into(), bars(&ramp(100.0, 104.0, n)));
+    let spec = search::SearchSpec {
+        candidates: vec![
+            SleeveSpec::new("buy_hold", &["QQQ"], &[], 1.0),
+            SleeveSpec::new("buy_hold", &["TQQQ"], &[], 1.0),
+            SleeveSpec::new("cash_secured_put", &["QQQ"], &[], 1.0),
+        ],
+        defensive: vec![SleeveSpec::new("buy_hold", &["AGG"], &[], 1.0)],
+        smas: vec![0, 100],
+        vix_max: vec![0.0],
+        max_sleeves: 2,
+        top: 5,
+        max_drawdown: 1.0,
+        ..Default::default()
+    };
+    let r = search::run(&spec, &data).unwrap();
+    assert!(!r.candidates.is_empty());
+    assert!(r.candidates.len() <= 5);
+    assert!(
+        r.sleeves.iter().all(|s| !uses_puts(&s.sleeve.strategy)),
+        "puts left out"
+    );
+    let mut best = r.candidates[0].clone();
+    for w in r.candidates.windows(2) {
+        assert!(w[0].is_score >= w[1].is_score);
+    }
+    best.blend.id = "best".into();
+    best.blend.validate().unwrap();
+}
+
+#[test]
+fn history_run_keeps_a_thinned_normalized_curve_and_sleeve_profits() {
+    assert_eq!(history::thin_index(5, 10), vec![0, 1, 2, 3, 4]);
+    let k = history::thin_index(10_000, 100);
+    assert_eq!((k.len(), k[0], *k.last().unwrap()), (100, 0, 9_999));
+    let n = 700;
+    let data = HashMap::from([
+        ("SPY".to_string(), bars(&wave(n))),
+        (
+            "QQQ".to_string(),
+            bars(&wave(n).iter().map(|p| p * 1.3).collect::<Vec<_>>()),
+        ),
+        ("TLT".to_string(), bars(&ramp(100.0, 110.0, n))),
+    ]);
+    let req = BacktestRequest {
+        initial_cash: 100_000.0,
+        ..Default::default()
+    };
+    let b = alloc_blend();
+    let r = backtest(&b, &req, &data).unwrap();
+    let run = history::BlendRun::from_result(&b, &r, history::RunSource::App, 1_700_000_000);
+    assert_eq!(run.t.len(), run.equity.len());
+    assert!((run.equity[0] - 1.0).abs() < 1e-12);
+    assert!(!run.sleeves.is_empty());
+    let back: Blend = serde_json::from_str(&run.blend_json).unwrap();
+    assert_eq!(back.id, b.id);
+}

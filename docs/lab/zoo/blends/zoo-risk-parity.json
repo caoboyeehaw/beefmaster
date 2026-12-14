@@ -1,0 +1,150 @@
+{
+  "id": "zoo-risk-parity",
+  "name": "Zoo: Top 10 by Sharpe, risk-parity/min-correlation weights",
+  "description": "Strategy zoo, Top 10 by Sharpe, risk-parity/min-correlation weights. Picks for 2026 from the lab's yearly walk-forward folds; sleeves run with catalog defaults (yearly configs in the history notes). Backtests do not guarantee live returns.",
+  "symbols": [
+    "SPY"
+  ],
+  "nodes": [
+    {
+      "kind": "allocate",
+      "id": "on",
+      "sleeves": [
+        {
+          "strategy": "sell_in_may",
+          "symbols": [
+            "DIA"
+          ],
+          "params": {},
+          "weight": 0.1388
+        },
+        {
+          "strategy": "ibs_reversion",
+          "symbols": [
+            "AAPL"
+          ],
+          "params": {},
+          "weight": 0.0484
+        },
+        {
+          "strategy": "rsi2",
+          "symbols": [
+            "NVDA"
+          ],
+          "params": {},
+          "weight": 0.0492
+        },
+        {
+          "strategy": "pairs_ratio_reversion",
+          "symbols": [
+            "XLP",
+            "XLU"
+          ],
+          "params": {},
+          "weight": 0.2256
+        },
+        {
+          "strategy": "vix_spike_reversion",
+          "symbols": [
+            "QQQ"
+          ],
+          "params": {},
+          "weight": 0.0906
+        },
+        {
+          "strategy": "donchian",
+          "symbols": [
+            "AAPL"
+          ],
+          "params": {},
+          "weight": 0.0843
+        },
+        {
+          "strategy": "rsi2",
+          "symbols": [
+            "SPY"
+          ],
+          "params": {},
+          "weight": 0.0618
+        },
+        {
+          "strategy": "high52_momentum",
+          "symbols": [
+            "AAPL",
+            "MSFT",
+            "AMZN",
+            "INTC",
+            "CSCO",
+            "ORCL",
+            "IBM",
+            "QCOM",
+            "TXN",
+            "ADBE",
+            "NVDA",
+            "JPM",
+            "BAC",
+            "WFC",
+            "C",
+            "GS",
+            "AXP",
+            "JNJ",
+            "PFE",
+            "MRK",
+            "ABT",
+            "AMGN",
+            "UNH",
+            "LLY",
+            "XOM",
+            "CVX",
+            "COP",
+            "PG",
+            "KO",
+            "PEP",
+            "WMT",
+            "COST",
+            "MCD",
+            "NKE",
+            "HD",
+            "LOW",
+            "CAT",
+            "BA",
+            "GE",
+            "HON",
+            "MMM",
+            "UPS",
+            "T",
+            "VZ",
+            "DIS",
+            "CMCSA",
+            "NEE",
+            "DUK",
+            "SO",
+            "TGT"
+          ],
+          "params": {},
+          "weight": 0.0525
+        },
+        {
+          "strategy": "vrp_timing",
+          "symbols": [
+            "DIA"
+          ],
+          "params": {},
+          "weight": 0.0541
+        },
+        {
+          "strategy": "rsi2",
+          "symbols": [
+            "VRTX"
+          ],
+          "params": {},
+          "weight": 0.1941
+        }
+      ],
+      "note": "risk on",
+      "weighting": null,
+      "guard": null
+    }
+  ],
+  "updated": 1796688000
+}

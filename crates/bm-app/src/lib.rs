@@ -6,6 +6,7 @@
 //! an Alpaca *paper* account. No code path reaches real money.
 
 pub mod about;
+pub mod blend_history;
 mod blends;
 pub mod chat;
 pub mod clock;
@@ -73,7 +74,8 @@ pub struct AppService {
     yahoo: Yahoo,
     broker: Mutex<PaperBroker>,
     crew: Mutex<Crew>,
-    /// Research crew (Opus lead + Sonnet researchers): on demand only, backtest-only.
+    /// Research crew (Opus lead + Sonnet researchers): on demand, or on the auto-research
+    /// feed (off by default, capped per day); backtest-only.
     research: bm_agents::ResearchCrew,
     board_path: PathBuf,
     mirror: Mirror,
@@ -333,7 +335,13 @@ impl AppService {
             }
             "backtest" => {
                 let req: BacktestRequest = arg(a, "request")?;
-                to_value(self.backtest(&req)?)
+                let res = self.backtest(&req)?;
+                if let Some(id) = req.strategy.strip_prefix("blend:") {
+                    if let Ok(b) = self.blend(id) {
+                        self.record_blend_backtest(&b, &res);
+                    }
+                }
+                to_value(res)
             }
             "sweep" => {
                 let spec: bm_backtest::SweepSpec = arg(a, "spec")?;
@@ -366,7 +374,26 @@ impl AppService {
             "blend_eval" => to_value(self.blend_eval(arg(a, "blend")?)?),
             "backtest_blend" => {
                 let req: BacktestRequest = opt_arg(a, "request")?.unwrap_or_default();
-                to_value(self.backtest_blend(arg(a, "blend")?, req)?)
+                let mut b: bm_blend::Blend = arg(a, "blend")?;
+                b.validate()?;
+                let res = self.backtest_blend(b.clone(), req)?;
+                self.record_blend_backtest(&b, &res);
+                to_value(res)
+            }
+            "blend_search" => to_value(self.blend_search(arg(a, "spec")?)?),
+            "blend_templates" => Ok(blends::blend_kit()),
+            "blend_history" => {
+                let id: Option<String> = opt_arg(a, "blend_id")?;
+                to_value(self.blend_history(id.as_deref().filter(|s| !s.is_empty())))
+            }
+            "blend_run" => to_value(self.blend_run(&arg::<String>(a, "id")?)?),
+            "delete_blend_run" => self.delete_blend_run(&arg::<String>(a, "id")?),
+            "delete_blend_history" => self.delete_blend_history(&arg::<String>(a, "blend_id")?),
+            "import_lab_blends" => {
+                let dir: Option<String> = opt_arg(a, "dir")?;
+                let dir = dir.filter(|d| !d.trim().is_empty()).map(PathBuf::from);
+                let overwrite = a["overwrite"].as_bool().unwrap_or(false);
+                to_value(self.import_lab_blends(dir, overwrite)?)
             }
             "pool_mixes" => to_value(self.pool_mixes()),
             "set_pool_mix" => {
@@ -987,6 +1014,9 @@ impl AppService {
         let app = Arc::clone(self);
         std::thread::spawn(move || loop {
             app.tick();
+            // Auto research (the `research` feed, off by default) starts its round in a
+            // thread of its own, so ticks keep marking while it runs.
+            app.tick_research();
             std::thread::sleep(Duration::from_secs(20));
         });
     }

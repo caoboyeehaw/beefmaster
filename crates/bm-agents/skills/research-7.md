@@ -15,10 +15,10 @@
 - I write the plain verdict first, then the numbers that support it, then what would change my mind.
 
 ## Strategies I reach for
-- `cash_secured_put` at 15 delta and 30 days: the lab's most consistent options result.
-- `wheel` to see whether covered calls after assignment add anything over puts alone.
-- `bull_put_spread` and `iron_condor` to test whether capping loss pays after costs.
-- `vrp_put_write` to time premium selling on the volatility risk premium.
+- Allocating blends and `blend_search`: regime switches over the Library's best out-of-sample survivors.
+- `levered_trend`, `trend_ensemble` on TQQQ and NVDA, `breakout_runner`: the aggressive no-put sleeves.
+- `covered_call` and `leaps_trend_call` for option sleeves without puts.
+- `cash_secured_put`, `wheel`, `bull_put_spread`, `iron_condor`, `vrp_put_write`: only when the goal asks for puts.
 - `vol_target` and `risk_parity` as drawdown-control references for any combination.
 
 ## What the lab already learned

@@ -41,6 +41,41 @@ pub use types::{
 use bm_core::Bar;
 use std::collections::HashMap;
 
+/// Metrics of an equity curve: `rf` is the annual cash yield at each bar (daily excess return
+/// uses the prior bar's yield), `exposure` the fraction of bars holding a position.
+pub fn compute_metrics(
+    equity: &[f64],
+    rf: &[f64],
+    t: &[i64],
+    trades: &[TradeRecord],
+    exposure: f64,
+) -> Metrics {
+    metrics::compute(equity, rf, t, trades, exposure)
+}
+
+/// `base` with its equity curve replaced (same dates, same benchmark): metrics, drawdown and
+/// analytics are recomputed. Used by blends that move capital between whole strategies.
+pub fn with_equity(
+    base: &BacktestResult,
+    equity: Vec<f64>,
+    rf: &[f64],
+    trades: Vec<TradeRecord>,
+    exposure: f64,
+) -> Result<BacktestResult> {
+    if equity.len() != base.t.len() || rf.len() != base.t.len() || equity.is_empty() {
+        return Err(BacktestError::Invalid(
+            "equity, cash yield and dates differ in length".into(),
+        ));
+    }
+    let mut r = base.clone();
+    r.metrics = metrics::compute(&equity, rf, &base.t, &trades, exposure);
+    r.drawdown = metrics::drawdown(&equity);
+    r.analytics = analytics::compute(&equity, &base.benchmark, rf, &base.t, &trades);
+    r.equity = equity;
+    r.trades = trades;
+    Ok(r)
+}
+
 /// Run a catalog strategy over daily bars keyed by symbol.
 pub fn run(req: &BacktestRequest, data: &HashMap<String, Vec<Bar>>) -> Result<BacktestResult> {
     let (info, mut strat) = strategies::resolve(&req.strategy, &req.params)?;

@@ -900,6 +900,8 @@ Do not give the agents: `iron_condor`, `bull_put_spread`, `collar`, `protective_
 | `docs/lab/index_check.md` | Synthetic put-write vs the real Cboe PUT index |
 | `docs/lab/data_summary.csv`, `data_gaps.csv`, `highvol_selection.csv`, `skipped.csv` | Data coverage, failures, high-volume ranking, skipped jobs |
 | `docs/lab/target-5pct.md`, `target_configs.csv`, `target_wf.csv` | Round four: the 5%-a-day scoreboard, every config by period, walk-forward picks |
+| `docs/lab/blend-proof/` | Blend-mode proof of profit: `fold-blend` output, and `daily/` from `bm-lab blend` |
+| `docs/lab/zoo/` | Strategy zoo: `zoo.md`, `leaderboard.csv` (every strategy x symbol row), `blends.csv`, `equity.csv`/`.svg`, `blends/<id>.json` and `history/<id>-folds.json` / `-daily.json` for the app's lab import |
 | `crates/bm-lab/` | The library (grid, walk-forward, stats, reports); `crates/bm-app/src/bin/bm-lab.rs` is the thin binary |
 
 CSV columns: `oos_*` the walk-forward result, `bh_*` the benchmark over the same windows, `default_*` the catalog defaults over the same windows; stats are `total, cagr, vol, sharpe, sortino, maxdd, calmar`.
@@ -929,3 +931,92 @@ condor). A bull put spread at 2%, 10% and 20% risk per trade loses more as size 
 problem is the wing's cost, not small size. Cash-secured puts keep their edge only because nothing
 is bought below them. Write-up: [lab/spreads-etfs.md](lab/spreads-etfs.md). The Research tab now
 shows these conclusions, with each strategy's sources, on its about page.
+
+## Blend mode: proof of profit
+
+Can blending the accumulated strategies make money? Two commands write the evidence to
+`docs/lab/blend-proof/` (`proof.md`, `equity.csv`, `equity.svg`, `picks.csv`). Backtests and
+paper results do not guarantee live returns.
+
+**From the folds already on disk (no download):**
+
+```powershell
+cargo run --release -p bm-app --bin bm-lab -- fold-blend
+```
+
+Reads every `docs/lab/*_folds.csv` (real Yahoo data, one out-of-sample year per row), and each
+January picks strategy x symbol rows using only folds that ended before that year began, equal
+weight, no put strategies, 10 bps per unit of weight moved. Four fixed recipes: aggressive (top
+5 by trailing 5-year CAGR), balanced (top 10 by trailing Sharpe), aggressive without option
+strategies, and every eligible row (the baseline). Over 2008-01-04 to 2026-12-08 the aggressive
+blend compounded 13.0% a year vs SPY's 11.0% at a lower annual Sharpe (0.52 vs 0.73); the
+balanced blend had the better Sharpe (1.00 vs 0.73, year-end drawdown 7% vs 33%) and the lower
+return (8.8%). Survivorship bias flatters the aggressive recipes most; read
+[lab/blend-proof/proof.md](lab/blend-proof/proof.md) for the caveats before the numbers.
+
+**From daily bars (needs Yahoo or a filled cache):**
+
+```powershell
+cargo run --release -p bm-app --bin bm-lab -- blend --from 2012-01-01
+```
+
+Runs the blend search (`bm_blend::search::run`, aggressive pool, no puts, ranked on the first 70%
+of the window), backtests the top 3 candidates as allocating blends and writes
+`docs/lab/blend-proof/daily/`: equity vs buy-and-hold of the regime symbol, in-sample and
+out-of-sample metrics, each strategy's standalone numbers and its contribution. It then replays
+blend #1 through the paper broker: each close, the stock strategies' holdings times their share
+of the blend become target weights, and the differences go through `PaperBroker::submit` and the
+risk engine (default `--limits ceiling`, the loosest limits a user may set; `--limits default`
+for the stock limits; `--no-replay` to skip) against quotes from that day's adjusted close, in a
+throwaway SQLite file. Option strategies are not replayed (no historical option quotes), so
+their share stays in cash. Other flags: `--to`, `--top`, `--score aggressive|sharpe|cagr`,
+`--max-sleeves`, `--is-frac`, `--regime`, `--out`.
+
+## Strategy zoo: every strategy x symbol, blended walk-forward
+
+`bm-lab zoo` treats every strategy x symbol row the lab has ever tested as one strategy: 1,564
+rows (51 strategies on 92 symbols and baskets, 22,234 out-of-sample folds) from
+`docs/lab/*_folds.csv` and `docs/lab/*/*_folds.csv`. No download.
+
+```powershell
+cargo run --release -p bm-app --bin bm-lab -- zoo
+```
+
+It writes `docs/lab/zoo/`: a leaderboard of all rows by their own out-of-sample folds (put
+strategies marked), and seven blend constructions plus an every-row baseline, chosen before the
+first run and all reported: top 10 by trailing Sharpe; top 10 by trailing CAGR; a
+correlation-aware greedy pick (skip a candidate whose trailing yearly-return correlation with a
+pick is above 0.5); inverse-volatility weights; risk-parity/min-correlation weights; a tilt to
+last year's winners; and a concentrated top 4 by CAGR that may hold high-beta names. Each year's
+weights read only folds that ended before the year began; 10 bps per unit of weight moved; no
+puts (`--allow-puts` to include them). Rows whose folds start mid-year (late listings) cannot be
+blended on calendar years without interpolation, so the headline uses the 311 calendar-aligned,
+runnable, put-free rows and a sensitivity table reruns every method on all rows with folds
+interpolated onto calendar years (smoothed, not exported). Over 2008-01-04 to 2026-12-08 the
+constructions span 8.2% to 20.6% CAGR and annual Sharpe 0.52 to 0.99 (SPY 11.0%, 0.73); the
+highest-return one takes over half its profit from synthetic-priced option rows. Read
+[lab/zoo/zoo.md](lab/zoo/zoo.md) for every number and the caveats.
+
+Each construction's last-year picks are exported as an always-on allocating `bm_blend::Blend`
+on SPY (`docs/lab/zoo/blends/<id>.json`, at most 12 sleeves, catalog default parameters,
+validated) with its yearly history as a `BlendRun` (`docs/lab/zoo/history/<id>-folds.json`,
+source `lab_folds`). The fold-blend proof recipes are exported the same way (`proof-*`). The
+app's lab import reads those two folders.
+
+**From daily bars (needs Yahoo or a filled cache):**
+
+```powershell
+cargo run --release -p bm-app --bin bm-lab -- zoo --daily --from 2012-01-01
+```
+
+Crosses each catalog strategy's parameter grid (the defaults plus two evenly spaced grid points
+per strategy x symbol, `--per-cell`) with the lab's groups (index, tech, high-risk and biotech
+symbols; baskets of those and the large caps; the multi-asset strategies on their ETFs): 2,126
+configs with no puts. Each runs once; configs are ranked on the first 70% of the window
+(`--is-frac`) and the rest is reported out of sample, with the rank correlation between the two.
+The best 24 distinct strategy x symbol configs (`--candidates`, at most three per symbol set) go
+to `bm_blend::search::run` (up to 3 strategies, SMA 0/200, VIX 0/30), and the top 3 blends
+(`--export`) are written as `blends/zoo-daily-<n>.json` and `history/zoo-daily-<n>-daily.json`
+(source `lab_daily`, in-sample and out-of-sample metrics, split date), with the report in
+`docs/lab/zoo/daily/`. Other flags: `--to`, `--score`, `--max-sleeves`, `--strategies`,
+`--symbols`, `--threads`, `--allow-puts`. Only tested on synthetic bars here.

@@ -18,7 +18,7 @@
 ## Strategies I reach for
 - `buy_hold` is the benchmark every sheet must be read against.
 - `wheel` is the test case for why one good window is not proof.
-- `cash_secured_put` is the baseline any income idea must beat.
+- `cash_secured_put` is the baseline any income idea must beat, when a goal asks for puts (the user avoids them otherwise).
 - `filtered_iron_condor` is the standing example of a result that failed to replicate.
 - `vol_target` is the reference for an honest drawdown-only gain.
 

@@ -9,12 +9,21 @@
 //! next sibling. Live, the agent reads the tree, the trace of the last close and applies its
 //! judgment at prompt nodes. In a backtest the engine follows prompt nodes' branches as
 //! written (no model in the loop) and notes it in the result.
+//!
+//! **Allocating blends** (`allocate` nodes, see [`alloc`]) put whole catalog strategies in
+//! buckets instead: the tree is read once per close on the blend's one regime symbol, and the
+//! first `allocate` reached splits the capital across strategies (stock, covered calls, long
+//! calls, spreads, ...), the rest in cash. [`search`] builds and ranks such blends.
+
+pub mod alloc;
+pub mod history;
+pub mod search;
 
 use bm_backtest::indicators as ind;
 use bm_backtest::{BacktestRequest, BacktestResult, BarContext, StrategyCategory, StrategyInfo};
 use bm_core::Bar;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use ts_rs::TS;
 
 pub const MAX_NODES: usize = 200;
@@ -22,6 +31,33 @@ pub const MAX_DEPTH: usize = 10;
 pub const MAX_SYMBOLS: usize = 20;
 pub const MAX_PERIOD: u32 = 400;
 pub const MAX_PROMPT: usize = 2_000;
+/// Distinct strategies one allocating blend may hold (each is a full backtest).
+pub const MAX_SLEEVES: usize = 12;
+
+/// Catalog strategies that buy or sell puts. The user's standing preference is to avoid
+/// them, so the blend search leaves them out unless asked (`SearchSpec::allow_puts`).
+pub const PUT_STRATEGIES: &[&str] = &[
+    "cash_secured_put",
+    "bull_put_spread",
+    "iron_condor",
+    "collar",
+    "protective_put",
+    "long_straddle",
+    "wheel",
+    "vrp_put_write",
+    "trend_put_spread",
+    "filtered_iron_condor",
+    "iron_fly",
+    "broken_wing_butterfly",
+    "jade_lizard",
+    "vol_regime_spreads",
+    "breakdown_puts",
+];
+
+/// True when the catalog strategy `id` trades puts.
+pub fn uses_puts(id: &str) -> bool {
+    PUT_STRATEGIES.contains(&id)
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -59,14 +95,342 @@ pub enum Node {
         weight: f64,
         note: String,
     },
+    /// Split the capital across catalog strategies (the rest is cash). Like an action, the
+    /// first one reached decides.
+    Allocate {
+        id: String,
+        sleeves: Vec<SleeveSpec>,
+        note: String,
+        /// How the node's total is split among its strategies and how often it is traded back
+        /// to target (absent = the fixed shares, moved only when the tree switches).
+        #[serde(default)]
+        #[ts(optional = nullable)]
+        weighting: Option<Weighting>,
+        /// Go to cash (or another ALLOCATE) after a drawdown (absent = off).
+        #[serde(default)]
+        #[ts(optional = nullable)]
+        guard: Option<Guard>,
+    },
+}
+
+/// How an ALLOCATE node splits its total (the sum of its shares; the rest stays cash) among
+/// its strategies.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum WeightMode {
+    /// The shares as written.
+    #[default]
+    Fixed,
+    /// The total split evenly.
+    Equal,
+    /// In proportion to 1 / trailing volatility of each strategy's own equity.
+    InverseVol,
+    /// Each share times (1 + tilt x trailing return of the strategy's own equity), floored at 0
+    /// and scaled back to the total; all cash when every strategy is floored.
+    Momentum,
+}
+
+/// How often an ALLOCATE's split is recomputed and traded back to target, besides when the
+/// tree switches to it. A new period starts on the first close of a week, month or quarter.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum Cadence {
+    #[default]
+    Never,
+    Weekly,
+    Monthly,
+    Quarterly,
+}
+
+impl Cadence {
+    /// Period key of a day number (days since 1970-01-01): equal keys share a period.
+    pub fn period(self, day: i64) -> i64 {
+        match self {
+            Cadence::Never => 0,
+            // 1970-01-01 was a Thursday; weeks start on Monday.
+            Cadence::Weekly => (day + 3).div_euclid(7),
+            Cadence::Monthly | Cadence::Quarterly => {
+                let (y, m, _) = ind::civil_from_days(day);
+                if self == Cadence::Monthly {
+                    y * 12 + m as i64 - 1
+                } else {
+                    y * 4 + (m as i64 - 1) / 3
+                }
+            }
+        }
+    }
+}
+
+/// Most trailing days a weighting reads.
+pub const MAX_LOOKBACK: u32 = 252;
+/// Daily volatility floor for inverse-vol weights, so a strategy sitting in cash (near-zero
+/// volatility) does not take the whole split.
+pub const VOL_FLOOR: f64 = 0.001;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(default)]
+pub struct Weighting {
+    pub mode: WeightMode,
+    /// Trailing trading days of each strategy's own equity read by inverse_vol and momentum.
+    pub lookback: u32,
+    pub rebalance: Cadence,
+    /// Momentum only: how hard to lean on the trailing return (0 = the fixed shares).
+    pub tilt: f64,
+}
+
+impl Default for Weighting {
+    fn default() -> Self {
+        Self {
+            mode: WeightMode::Fixed,
+            lookback: 63,
+            rebalance: Cadence::Monthly,
+            tilt: 2.0,
+        }
+    }
+}
+
+impl Weighting {
+    pub fn check(&self) -> Result<(), String> {
+        if !(2..=MAX_LOOKBACK).contains(&self.lookback) {
+            return Err(format!("weighting lookbacks are 2 to {MAX_LOOKBACK} days"));
+        }
+        if !self.tilt.is_finite() || !(0.0..=10.0).contains(&self.tilt) {
+            return Err("momentum tilt is 0 to 10".into());
+        }
+        Ok(())
+    }
+
+    /// `inverse-vol over 63 days, rebalanced monthly`.
+    pub fn text(&self) -> String {
+        let how = match self.mode {
+            WeightMode::Fixed => "fixed shares".to_string(),
+            WeightMode::Equal => "equal shares".to_string(),
+            WeightMode::InverseVol => format!("inverse-vol over {} days", self.lookback),
+            WeightMode::Momentum => format!(
+                "momentum tilt {} over {} days",
+                fmt_num(self.tilt),
+                self.lookback
+            ),
+        };
+        let when = match self.rebalance {
+            Cadence::Never => "only when the tree switches",
+            Cadence::Weekly => "rebalanced weekly",
+            Cadence::Monthly => "rebalanced monthly",
+            Cadence::Quarterly => "rebalanced quarterly",
+        };
+        format!("{how}, {when}")
+    }
+
+    /// True when the weighting does anything beyond the fixed shares moved on switches.
+    pub fn is_dynamic(&self) -> bool {
+        self.mode != WeightMode::Fixed || self.rebalance != Cadence::Never
+    }
+}
+
+/// Drawdown guard of an ALLOCATE: while the tree holds this node, when the blend's equity falls
+/// `max_drawdown` below its peak (since the node was entered or the guard last released), hold
+/// `fallback` (another ALLOCATE's id; empty = cash) until the split it left, followed on paper,
+/// is up `recover` from its low, or `cooldown_days` trading days have passed, whichever comes
+/// first.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(default)]
+pub struct Guard {
+    /// 0..1, for example 0.15 = 15% below the peak.
+    pub max_drawdown: f64,
+    /// Rise of the left split (on paper) from its low since tripping, 0..5 (0 = no recovery
+    /// rule).
+    pub recover: f64,
+    /// Trading days (0 = no cooldown).
+    pub cooldown_days: u32,
+    pub fallback: String,
+}
+
+impl Default for Guard {
+    fn default() -> Self {
+        Self {
+            max_drawdown: 0.15,
+            recover: 0.05,
+            cooldown_days: 20,
+            fallback: String::new(),
+        }
+    }
+}
+
+impl Guard {
+    pub fn check(&self, own: &str, allocs: &[&str]) -> Result<(), String> {
+        if !self.max_drawdown.is_finite() || !(0.01..=0.95).contains(&self.max_drawdown) {
+            return Err("a drawdown guard trips between 1% and 95% below the peak".into());
+        }
+        if !self.recover.is_finite() || !(0.0..=5.0).contains(&self.recover) {
+            return Err("a guard's recovery is 0% to 500%".into());
+        }
+        if self.cooldown_days > 2_520 {
+            return Err("a guard's cooldown is at most 2520 trading days".into());
+        }
+        if self.recover <= 0.0 && self.cooldown_days == 0 {
+            return Err(
+                "a drawdown guard needs a way back: a recovery percent, a cooldown or both".into(),
+            );
+        }
+        let f = self.fallback.trim();
+        if !f.is_empty() && (f == own || !allocs.contains(&f)) {
+            return Err(format!(
+                "a guard's fallback is another ALLOCATE of this blend (`{f}` is not)"
+            ));
+        }
+        Ok(())
+    }
+
+    /// `guard: below 15% drawdown hold cash until up 5% or 20 days`.
+    pub fn text(&self) -> String {
+        let to = if self.fallback.trim().is_empty() {
+            "cash".to_string()
+        } else {
+            format!("ALLOCATE `{}`", self.fallback.trim())
+        };
+        let mut back = Vec::new();
+        if self.recover > 0.0 {
+            back.push(format!(
+                "its strategies are up {:.0}% from their low",
+                self.recover * 100.0
+            ));
+        }
+        if self.cooldown_days > 0 {
+            back.push(format!("{} trading days", self.cooldown_days));
+        }
+        format!(
+            "guard: {:.0}% below the peak, hold {to} until {}",
+            self.max_drawdown * 100.0,
+            back.join(" or ")
+        )
+    }
 }
 
 impl Node {
     pub fn id(&self) -> &str {
         match self {
-            Node::If { id, .. } | Node::Prompt { id, .. } | Node::Action { id, .. } => id,
+            Node::If { id, .. }
+            | Node::Prompt { id, .. }
+            | Node::Action { id, .. }
+            | Node::Allocate { id, .. } => id,
         }
     }
+}
+
+/// One bucket of an allocating blend: a catalog strategy, its symbols and parameters, and
+/// its share of the blend's capital.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(default)]
+pub struct SleeveSpec {
+    /// Catalog id (`covered_call`, `levered_trend`, ...).
+    pub strategy: String,
+    /// Empty = the strategy's default symbols.
+    pub symbols: Vec<String>,
+    /// Overrides of the strategy's parameter defaults.
+    #[ts(type = "Record<string, number>")]
+    pub params: BTreeMap<String, f64>,
+    /// Share of the blend's capital, 0..1.
+    pub weight: f64,
+}
+
+impl SleeveSpec {
+    pub fn new(strategy: &str, symbols: &[&str], params: &[(&str, f64)], weight: f64) -> Self {
+        Self {
+            strategy: strategy.into(),
+            symbols: symbols.iter().map(|s| s.to_string()).collect(),
+            params: params.iter().map(|(k, v)| (k.to_string(), *v)).collect(),
+            weight,
+        }
+    }
+
+    /// Identity of the strategy run (weight excluded): equal keys run the same backtest.
+    pub fn key(&self) -> String {
+        let params: Vec<String> = self
+            .params
+            .iter()
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect();
+        format!(
+            "{}|{}|{}",
+            self.strategy,
+            self.symbols.join(","),
+            params.join(";")
+        )
+    }
+
+    /// `covered_call on QQQ (delta=0.3)`.
+    pub fn label(&self) -> String {
+        let mut s = self.strategy.clone();
+        if !self.symbols.is_empty() {
+            let shown: Vec<&str> = self.symbols.iter().take(4).map(String::as_str).collect();
+            s.push_str(&format!(" on {}", shown.join(",")));
+            if self.symbols.len() > 4 {
+                s.push_str(&format!(" +{}", self.symbols.len() - 4));
+            }
+        }
+        if !self.params.is_empty() {
+            let p: Vec<String> = self
+                .params
+                .iter()
+                .map(|(k, v)| format!("{k}={}", fmt_num(*v)))
+                .collect();
+            s.push_str(&format!(" ({})", p.join(", ")));
+        }
+        s
+    }
+
+    /// The backtest request for this sleeve, on `base`'s dates and costs.
+    pub fn request(&self, base: &BacktestRequest) -> BacktestRequest {
+        BacktestRequest {
+            strategy: self.strategy.clone(),
+            symbols: self.symbols.clone(),
+            params: self.params.iter().map(|(k, v)| (k.clone(), *v)).collect(),
+            ..base.clone()
+        }
+    }
+
+    /// Catalog info, after checking the id, parameters and symbol count.
+    pub fn check(&mut self) -> Result<StrategyInfo, String> {
+        let params: HashMap<String, f64> =
+            self.params.iter().map(|(k, v)| (k.clone(), *v)).collect();
+        let (info, _) = bm_backtest::strategy(&self.strategy, &params)
+            .map_err(|e| format!("{}: {e}", self.strategy))?;
+        let mut syms: Vec<String> = Vec::new();
+        for s in &self.symbols {
+            let s = s.trim().to_uppercase();
+            if !is_symbol(&s) {
+                return Err(format!("`{s}` is not a symbol"));
+            }
+            if !syms.contains(&s) {
+                syms.push(s);
+            }
+        }
+        if !syms.is_empty()
+            && (syms.len() < info.min_symbols as usize || syms.len() > info.max_symbols as usize)
+        {
+            return Err(format!(
+                "{} trades {} to {} symbols",
+                info.name, info.min_symbols, info.max_symbols
+            ));
+        }
+        self.symbols = syms;
+        if !self.weight.is_finite() || self.weight <= 0.0 || self.weight > 1.0 {
+            return Err("each strategy's share is above 0% and at most 100%".into());
+        }
+        Ok(info)
+    }
+}
+
+fn is_symbol(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 12
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "^.-=".contains(c))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -288,6 +652,9 @@ pub struct Trace {
     pub prompts: Vec<String>,
     /// One line per condition tested.
     pub facts: Vec<String>,
+    /// The split an `allocate` node reached sets (allocating blends).
+    #[serde(default)]
+    pub alloc: Option<Vec<SleeveSpec>>,
 }
 
 /// Walk `nodes` for one symbol. `split` is the number of symbols sharing the blend.
@@ -338,6 +705,11 @@ fn walk(nodes: &[Node], x: &Inputs, t: &mut Trace) -> bool {
                 t.act = Some(*act);
                 true
             }
+            Node::Allocate { id, sleeves, .. } => {
+                t.action = Some(id.clone());
+                t.alloc = Some(sleeves.clone());
+                true
+            }
         };
         if done {
             return true;
@@ -356,9 +728,26 @@ fn find<'a>(nodes: &'a [Node], id: &str) -> Option<&'a Node> {
                 then, otherwise, ..
             } => find(then, id).or_else(|| find(otherwise, id)),
             Node::Prompt { children, .. } => find(children, id),
-            Node::Action { .. } => None,
+            Node::Action { .. } | Node::Allocate { .. } => None,
         }
     })
+}
+
+/// Every node, depth first.
+fn each<'a>(nodes: &'a [Node], out: &mut Vec<&'a Node>) {
+    for n in nodes {
+        out.push(n);
+        match n {
+            Node::If {
+                then, otherwise, ..
+            } => {
+                each(then, out);
+                each(otherwise, out);
+            }
+            Node::Prompt { children, .. } => each(children, out),
+            Node::Action { .. } | Node::Allocate { .. } => {}
+        }
+    }
 }
 
 fn uses_vix(nodes: &[Node]) -> bool {
@@ -375,7 +764,7 @@ fn uses_vix(nodes: &[Node]) -> bool {
                 || uses_vix(otherwise)
         }
         Node::Prompt { children, .. } => uses_vix(children),
-        Node::Action { .. } => false,
+        Node::Action { .. } | Node::Allocate { .. } => false,
     })
 }
 
@@ -385,13 +774,83 @@ fn has_prompt(nodes: &[Node]) -> bool {
             then, otherwise, ..
         } => has_prompt(then) || has_prompt(otherwise),
         Node::Prompt { .. } => true,
-        Node::Action { .. } => false,
+        Node::Action { .. } | Node::Allocate { .. } => false,
     })
 }
 
 impl Blend {
     pub fn uses_vix(&self) -> bool {
         uses_vix(&self.nodes)
+    }
+
+    fn all_nodes(&self) -> Vec<&Node> {
+        let mut v = Vec::new();
+        each(&self.nodes, &mut v);
+        v
+    }
+
+    /// True when the blend splits its capital across strategies (`allocate` nodes).
+    pub fn is_allocator(&self) -> bool {
+        self.all_nodes()
+            .iter()
+            .any(|n| matches!(n, Node::Allocate { .. }))
+    }
+
+    /// Distinct strategy runs across every `allocate` node (weight of the first seen).
+    pub fn sleeves(&self) -> Vec<SleeveSpec> {
+        let mut out: Vec<SleeveSpec> = Vec::new();
+        for n in self.all_nodes() {
+            if let Node::Allocate { sleeves, .. } = n {
+                for s in sleeves {
+                    if !out.iter().any(|o| o.key() == s.key()) {
+                        out.push(s.clone());
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Symbols a backtest needs: `(required, optional)`. Required are the blend's symbols and
+    /// each sleeve's traded symbols; optional are index series (`^VIX`, `^IRX`, `^VIX3M`).
+    pub fn data_symbols(&self) -> (Vec<String>, Vec<String>) {
+        let mut req: Vec<String> = self.symbols.clone();
+        let mut opt: Vec<String> = Vec::new();
+        if self.uses_vix() {
+            opt.push("^VIX".into());
+        }
+        for s in self.sleeves() {
+            if let Ok((info, _)) = bm_backtest::strategy(
+                &s.strategy,
+                &s.params.iter().map(|(k, v)| (k.clone(), *v)).collect(),
+            ) {
+                let syms = if s.symbols.is_empty() {
+                    info.required_symbols.clone()
+                } else {
+                    s.symbols.clone()
+                };
+                req.extend(syms);
+                opt.extend(info.optional_symbols);
+            }
+        }
+        let mut seen = HashSet::new();
+        req.retain(|s| seen.insert(s.clone()));
+        opt.retain(|s| seen.insert(s.clone()));
+        (req, opt)
+    }
+
+    /// True when an ALLOCATE re-weights its strategies over time or has a drawdown guard: its
+    /// current split then depends on the strategies' recent equity, not just today's walk.
+    pub fn is_dynamic(&self) -> bool {
+        self.all_nodes().iter().any(|n| {
+            matches!(n, Node::Allocate { weighting, guard, .. }
+                if guard.is_some() || weighting.as_ref().is_some_and(Weighting::is_dynamic))
+        })
+    }
+
+    /// True when any sleeve trades puts.
+    pub fn uses_puts(&self) -> bool {
+        self.sleeves().iter().any(|s| uses_puts(&s.strategy))
     }
 
     /// Check names, symbols, ids, sizes and numbers. Trims the name and symbols.
@@ -406,12 +865,7 @@ impl Blend {
         let mut syms: Vec<String> = Vec::new();
         for s in &self.symbols {
             let s = s.trim().to_uppercase();
-            if s.is_empty()
-                || s.len() > 12
-                || !s
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || "^.-=".contains(c))
-            {
+            if !is_symbol(&s) {
                 return Err(format!("`{s}` is not a symbol"));
             }
             if !syms.contains(&s) {
@@ -425,8 +879,51 @@ impl Blend {
         let mut ids = HashSet::new();
         let mut count = 0;
         check(&self.nodes, 1, &mut ids, &mut count)?;
+        check_sleeves(&mut self.nodes)?;
         if count == 0 {
             return Err("add at least one node".into());
+        }
+        if self.is_allocator() {
+            if self.symbols.len() != 1 {
+                return Err(
+                    "an allocating blend reads its conditions on one regime symbol (for example SPY)"
+                        .into(),
+                );
+            }
+            if self
+                .all_nodes()
+                .iter()
+                .any(|n| matches!(n, Node::Action { act: Act::Buy, .. }))
+            {
+                return Err("an allocating blend uses ALLOCATE, SELL (all cash) and HOLD; BUY belongs to per-symbol blends".into());
+            }
+            if self.sleeves().len() > MAX_SLEEVES {
+                return Err(format!(
+                    "an allocating blend holds at most {MAX_SLEEVES} different strategies"
+                ));
+            }
+            let nodes = self.all_nodes();
+            let allocs: Vec<&str> = nodes
+                .iter()
+                .filter(|n| matches!(n, Node::Allocate { .. }))
+                .map(|n| n.id())
+                .collect();
+            for n in &nodes {
+                if let Node::Allocate {
+                    id,
+                    weighting,
+                    guard,
+                    ..
+                } = n
+                {
+                    if let Some(w) = weighting {
+                        w.check()?;
+                    }
+                    if let Some(g) = guard {
+                        g.check(id, &allocs)?;
+                    }
+                }
+            }
         }
         Ok(())
     }
@@ -482,6 +979,40 @@ fn check(
                     return Err("action notes are at most 300 characters".into());
                 }
             }
+            Node::Allocate { note, .. } => {
+                if note.chars().count() > 300 {
+                    return Err("action notes are at most 300 characters".into());
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Check (and normalise) every `allocate` node's strategies and shares.
+fn check_sleeves(nodes: &mut [Node]) -> Result<(), String> {
+    for n in nodes {
+        match n {
+            Node::If {
+                then, otherwise, ..
+            } => {
+                check_sleeves(then)?;
+                check_sleeves(otherwise)?;
+            }
+            Node::Prompt { children, .. } => check_sleeves(children)?,
+            Node::Action { .. } => {}
+            Node::Allocate { sleeves, .. } => {
+                for s in sleeves.iter_mut() {
+                    s.check()?;
+                }
+                let total: f64 = sleeves.iter().map(|s| s.weight).sum();
+                if total > 1.0 + 1e-9 {
+                    return Err(format!(
+                        "an ALLOCATE splits at most 100% (this one is {:.0}%)",
+                        total * 100.0
+                    ));
+                }
+            }
         }
     }
     Ok(())
@@ -489,13 +1020,32 @@ fn check(
 
 /// The tree as numbered text, for an agent's prompt.
 pub fn render(b: &Blend) -> String {
-    let mut out = format!(
-        "BLEND \"{}\" on {}. Walk the tree top to bottom for each symbol; the first ACTION \
-         reached is the decision; a branch without one falls through to the next line. A BUY \
-         weight is the share of your capital, split evenly across the symbols.\n",
-        b.name,
-        b.symbols.join(", ")
-    );
+    let mut out = if b.is_allocator() {
+        format!(
+            "ALLOCATING BLEND \"{}\", read on {}. Walk the tree once, top to bottom; the first \
+             ALLOCATE reached splits the capital across the listed strategies (the rest stays in \
+             cash), SELL moves everything to cash and HOLD keeps the current split. Stock \
+             strategies are traded by the pool's rebalance; option strategies (covered calls, \
+             long calls, spreads) are yours to place within their share, through the risk engine.\n",
+            b.name,
+            b.symbols.join(", ")
+        )
+    } else {
+        format!(
+            "BLEND \"{}\" on {}. Walk the tree top to bottom for each symbol; the first ACTION \
+             reached is the decision; a branch without one falls through to the next line. A BUY \
+             weight is the share of your capital, split evenly across the symbols.\n",
+            b.name,
+            b.symbols.join(", ")
+        )
+    };
+    if b.is_dynamic() {
+        out.push_str(
+            "Bracketed rules on an ALLOCATE re-weight its strategies from their own recent equity \
+             on a schedule and guard the blend's drawdown; the split shown for TODAY already \
+             applies them.\n",
+        );
+    }
     if !b.description.trim().is_empty() {
         out.push_str(&format!("Purpose: {}\n", b.description.trim()));
     }
@@ -539,8 +1089,58 @@ fn lines(nodes: &[Node], prefix: &str, depth: usize, out: &mut String) {
                 };
                 out.push_str(&format!("{pad}{num}. {what}{note}\n"));
             }
+            Node::Allocate {
+                id,
+                sleeves,
+                note,
+                weighting,
+                guard,
+            } => {
+                out.push_str(&format!(
+                    "{pad}{num}. [{id}] {}",
+                    alloc_rules_text(sleeves, weighting.as_ref(), guard.as_ref())
+                ));
+                if !note.trim().is_empty() {
+                    out.push_str(&format!(" ({})", note.trim()));
+                }
+                out.push('\n');
+            }
         }
     }
+}
+
+/// `ALLOCATE 50% levered_trend on QQQ,TQQQ; 30% covered_call on QQQ (delta=0.3); 20% cash`.
+pub fn alloc_text(sleeves: &[SleeveSpec]) -> String {
+    let mut parts: Vec<String> = sleeves
+        .iter()
+        .map(|s| format!("{:.0}% {}", s.weight * 100.0, s.label()))
+        .collect();
+    let cash = 1.0 - sleeves.iter().map(|s| s.weight).sum::<f64>();
+    if cash > 0.005 {
+        parts.push(format!("{:.0}% cash", cash * 100.0));
+    }
+    if parts.is_empty() {
+        "ALLOCATE all cash".into()
+    } else {
+        format!("ALLOCATE {}", parts.join("; "))
+    }
+}
+
+/// [`alloc_text`] plus the node's weighting and drawdown guard, when set:
+/// `ALLOCATE 50% a; 50% b [inverse-vol over 63 days, rebalanced monthly] [guard: ...]`.
+pub fn alloc_rules_text(
+    sleeves: &[SleeveSpec],
+    weighting: Option<&Weighting>,
+    guard: Option<&Guard>,
+) -> String {
+    let mut s = alloc_text(sleeves);
+    if let Some(w) = weighting.filter(|w| w.is_dynamic()) {
+        s.push_str(&format!(" [{}]", w.text()));
+    }
+    if let Some(g) = guard {
+        s.push_str(&format!(" [{}]", g.text()));
+    }
+    s
 }
 
 /// The blend as a backtest strategy: each bar, walk the tree per symbol and set the weight.
@@ -613,6 +1213,9 @@ pub fn backtest(
     req: &BacktestRequest,
     data: &HashMap<String, Vec<Bar>>,
 ) -> Result<BacktestResult, String> {
+    if blend.is_allocator() {
+        return alloc::backtest(blend, req, data);
+    }
     let mut strat = BlendStrategy::new(blend.clone());
     let mut req = req.clone();
     req.strategy = format!("blend:{}", blend.id);
