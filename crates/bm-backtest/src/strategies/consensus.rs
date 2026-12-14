@@ -5,7 +5,8 @@
 //! flat, and the share of long votes sets the exposure.
 //!
 //! **The panel is chosen by rule, not by results**: every distinct (entry, filter) pair of the
-//! generated rules traded as QQQ shares (`generated.rs`, vehicle "QQQ shares"), 18 entries x 6
+//! generated rules of rounds 12 to 17 (`gen_0001`..`gen_4170`; round 18's entries are not
+//! members) traded as QQQ shares (`generated.rs`, vehicle "QQQ shares"), 18 entries x 6
 //! filters = 108 pairs (`panel` 0), or only the pairs of the first generator's rules
 //! (`gen_0001`..`gen_1064`: 11 entries x 4 filters = 44, `panel` 1). A member is long when its
 //! entry signal is on and its filter passes, both read exactly as the generated rule reads them
@@ -30,6 +31,7 @@
 
 use super::generated::{
     filter_vote, generated_specs, week_of, Entry, EntryVoter, Filter, Vehicle, SECTORS, V1_RULES,
+    V3_RULES,
 };
 use super::riskmanaged::{ann_vol, call, MIN_CALL_SPOT};
 use super::{equity_info, make_info, p, with_aux, Def, Meta};
@@ -85,13 +87,15 @@ fn panel_symbols() -> Vec<&'static str> {
     v
 }
 
-/// The (entry, filter) pairs of panel `id`: every distinct pair of the generated rules traded
-/// as QQQ shares, in id order (0), or only those of the first generator's rules (1). Fixed by
-/// rule: no result is read.
+/// The (entry, filter) pairs of panel `id`: every distinct pair of the generated rules of
+/// rounds 12 to 17 (`gen_0001`..`gen_4170`) traded as QQQ shares, in id order (0), or only
+/// those of the first generator's rules (1). Fixed by rule: no result is read. Round 18's
+/// entries are left out so the panel, and every consensus rule, stays as it was.
 pub(crate) fn panel_pairs(id: usize) -> Vec<(Entry, Filter)> {
     let mut out: Vec<(Entry, Filter)> = Vec::new();
+    let last = if id == 1 { V1_RULES } else { V3_RULES };
     for s in generated_specs() {
-        if s.vehicle != Vehicle::Qqq || (id == 1 && s.index >= V1_RULES) {
+        if s.vehicle != Vehicle::Qqq || s.index >= last {
             continue;
         }
         if !out.contains(&(s.entry, s.filter)) {

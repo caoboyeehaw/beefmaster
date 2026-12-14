@@ -107,7 +107,7 @@ fn lists_every_rule_with_the_labs_synthetic_metrics() {
     let lab = r.lab.as_ref().unwrap();
     assert!((lab.oos_sharpe - 0.3887).abs() < 1e-9 && lab.blowups == 0 && !lab.survivor);
     // Block lists come in the grammar's order.
-    assert_eq!(l.blocks.entry.len(), 21);
+    assert_eq!(l.blocks.entry.len(), 28);
     assert_eq!(
         l.blocks.exit,
         [
