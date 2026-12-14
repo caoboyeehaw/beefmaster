@@ -1541,12 +1541,17 @@ fn blend_schema(lim: &Limits) -> String {
          \"risk_on\":[{{\"strategy\":\"<id>\",\"symbols\":[],\"params\":{{}},\"weight\":0.5}}],\"risk_off\":[]}},\"start\":\"YYYY-MM-DD\",\"end\":\"YYYY-MM-DD\"}}\n\
          Risk on while the regime symbol closes above its sma-day average and the VIX is below vix_max (0 turns either filter off), \
          otherwise risk_off (empty = cash). Weights are shares of capital summing to at most 1 (leave them all 0 for equal shares); \
-         empty symbols or params mean the strategy's defaults; at most 12 sleeves.\n\
+         empty symbols or params mean the strategy's defaults; at most 12 sleeves. Optional on a blend: \
+         \"weighting\":{{\"mode\":\"inverse_vol\",\"lookback\":63,\"rebalance\":\"monthly\"}} re-weights the risk_on sleeves \
+         from their own trailing equity (modes equal, inverse_vol, momentum; rebalance never, weekly, monthly, quarterly), and \
+         \"guard\":{{\"max_drawdown\":0.2,\"recover\":0.08,\"cooldown_days\":30,\"fallback\":\"off\"}} holds risk_off \
+         (fallback \"\" = cash) once the blend is that far below its peak, until it recovers or the cooldown ends.\n\
          Or a BLEND SEARCH (at most {} per round for the whole crew): it tries regime blends of up to max_sleeves candidates, \
          ranks them on the in-sample 70% and reports the out-of-sample 30% of the best ones:\n\
          {{\"strategy\":\"blend_search\",\"search\":{{\"candidates\":[{{\"strategy\":\"<id>\",\"symbols\":[],\"params\":{{}}}}],\
          \"max_sleeves\":3,\"smas\":[0,100,200],\"vix_max\":[0,25,30],\"score\":\"aggressive\"}},\"start\":\"YYYY-MM-DD\",\"end\":\"YYYY-MM-DD\"}}\n\
-         (empty candidates = a built-in aggressive pool with no puts; score is sharpe, cagr, or aggressive = Sharpe + CAGR / 20%).",
+         (empty candidates = a built-in aggressive pool with no puts; score is sharpe, cagr, or aggressive = Sharpe + CAGR / 20%; \
+         \"weightings\":[\"equal\",\"inverse_vol\",\"momentum\"] also tries those weightings, each multiplying the blends tried).",
         lim.max_blend_searches_per_round
     )
 }

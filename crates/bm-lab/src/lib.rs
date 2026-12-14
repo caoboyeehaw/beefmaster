@@ -4,7 +4,9 @@
 //! Run it with `cargo run --release -p bm-app --bin bm-lab -- --universe tech`; results land in
 //! `docs/lab/` and are discussed in `docs/STRATEGY-LAB.md`. `bm-lab target` runs the
 //! 5%-a-day search over the last six months (see `target`). `bm-lab fold-blend` and
-//! `bm-lab blend` write the blend-mode proof-of-profit reports (see `foldblend`, `daily`).
+//! `bm-lab blend` write the blend-mode proof-of-profit reports (see `foldblend`, `daily`);
+//! `bm-lab zoo` ranks and blends every strategy x symbol the lab has tested (see `zoo`,
+//! `zoo_daily`).
 
 pub mod check;
 pub mod cli;
@@ -18,3 +20,5 @@ pub mod stats;
 pub mod target;
 pub mod universe;
 pub mod wf;
+pub mod zoo;
+pub mod zoo_daily;

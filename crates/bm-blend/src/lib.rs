@@ -101,7 +101,213 @@ pub enum Node {
         id: String,
         sleeves: Vec<SleeveSpec>,
         note: String,
+        /// How the node's total is split among its strategies and how often it is traded back
+        /// to target (absent = the fixed shares, moved only when the tree switches).
+        #[serde(default)]
+        #[ts(optional = nullable)]
+        weighting: Option<Weighting>,
+        /// Go to cash (or another ALLOCATE) after a drawdown (absent = off).
+        #[serde(default)]
+        #[ts(optional = nullable)]
+        guard: Option<Guard>,
     },
+}
+
+/// How an ALLOCATE node splits its total (the sum of its shares; the rest stays cash) among
+/// its strategies.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum WeightMode {
+    /// The shares as written.
+    #[default]
+    Fixed,
+    /// The total split evenly.
+    Equal,
+    /// In proportion to 1 / trailing volatility of each strategy's own equity.
+    InverseVol,
+    /// Each share times (1 + tilt x trailing return of the strategy's own equity), floored at 0
+    /// and scaled back to the total; all cash when every strategy is floored.
+    Momentum,
+}
+
+/// How often an ALLOCATE's split is recomputed and traded back to target, besides when the
+/// tree switches to it. A new period starts on the first close of a week, month or quarter.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum Cadence {
+    #[default]
+    Never,
+    Weekly,
+    Monthly,
+    Quarterly,
+}
+
+impl Cadence {
+    /// Period key of a day number (days since 1970-01-01): equal keys share a period.
+    pub fn period(self, day: i64) -> i64 {
+        match self {
+            Cadence::Never => 0,
+            // 1970-01-01 was a Thursday; weeks start on Monday.
+            Cadence::Weekly => (day + 3).div_euclid(7),
+            Cadence::Monthly | Cadence::Quarterly => {
+                let (y, m, _) = ind::civil_from_days(day);
+                if self == Cadence::Monthly {
+                    y * 12 + m as i64 - 1
+                } else {
+                    y * 4 + (m as i64 - 1) / 3
+                }
+            }
+        }
+    }
+}
+
+/// Most trailing days a weighting reads.
+pub const MAX_LOOKBACK: u32 = 252;
+/// Daily volatility floor for inverse-vol weights, so a strategy sitting in cash (near-zero
+/// volatility) does not take the whole split.
+pub const VOL_FLOOR: f64 = 0.001;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(default)]
+pub struct Weighting {
+    pub mode: WeightMode,
+    /// Trailing trading days of each strategy's own equity read by inverse_vol and momentum.
+    pub lookback: u32,
+    pub rebalance: Cadence,
+    /// Momentum only: how hard to lean on the trailing return (0 = the fixed shares).
+    pub tilt: f64,
+}
+
+impl Default for Weighting {
+    fn default() -> Self {
+        Self {
+            mode: WeightMode::Fixed,
+            lookback: 63,
+            rebalance: Cadence::Monthly,
+            tilt: 2.0,
+        }
+    }
+}
+
+impl Weighting {
+    pub fn check(&self) -> Result<(), String> {
+        if !(2..=MAX_LOOKBACK).contains(&self.lookback) {
+            return Err(format!("weighting lookbacks are 2 to {MAX_LOOKBACK} days"));
+        }
+        if !self.tilt.is_finite() || !(0.0..=10.0).contains(&self.tilt) {
+            return Err("momentum tilt is 0 to 10".into());
+        }
+        Ok(())
+    }
+
+    /// `inverse-vol over 63 days, rebalanced monthly`.
+    pub fn text(&self) -> String {
+        let how = match self.mode {
+            WeightMode::Fixed => "fixed shares".to_string(),
+            WeightMode::Equal => "equal shares".to_string(),
+            WeightMode::InverseVol => format!("inverse-vol over {} days", self.lookback),
+            WeightMode::Momentum => format!(
+                "momentum tilt {} over {} days",
+                fmt_num(self.tilt),
+                self.lookback
+            ),
+        };
+        let when = match self.rebalance {
+            Cadence::Never => "only when the tree switches",
+            Cadence::Weekly => "rebalanced weekly",
+            Cadence::Monthly => "rebalanced monthly",
+            Cadence::Quarterly => "rebalanced quarterly",
+        };
+        format!("{how}, {when}")
+    }
+
+    /// True when the weighting does anything beyond the fixed shares moved on switches.
+    pub fn is_dynamic(&self) -> bool {
+        self.mode != WeightMode::Fixed || self.rebalance != Cadence::Never
+    }
+}
+
+/// Drawdown guard of an ALLOCATE: while the tree holds this node, when the blend's equity falls
+/// `max_drawdown` below its peak (since the node was entered or the guard last released), hold
+/// `fallback` (another ALLOCATE's id; empty = cash) until the split it left, followed on paper,
+/// is up `recover` from its low, or `cooldown_days` trading days have passed, whichever comes
+/// first.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(default)]
+pub struct Guard {
+    /// 0..1, for example 0.15 = 15% below the peak.
+    pub max_drawdown: f64,
+    /// Rise of the left split (on paper) from its low since tripping, 0..5 (0 = no recovery
+    /// rule).
+    pub recover: f64,
+    /// Trading days (0 = no cooldown).
+    pub cooldown_days: u32,
+    pub fallback: String,
+}
+
+impl Default for Guard {
+    fn default() -> Self {
+        Self {
+            max_drawdown: 0.15,
+            recover: 0.05,
+            cooldown_days: 20,
+            fallback: String::new(),
+        }
+    }
+}
+
+impl Guard {
+    pub fn check(&self, own: &str, allocs: &[&str]) -> Result<(), String> {
+        if !self.max_drawdown.is_finite() || !(0.01..=0.95).contains(&self.max_drawdown) {
+            return Err("a drawdown guard trips between 1% and 95% below the peak".into());
+        }
+        if !self.recover.is_finite() || !(0.0..=5.0).contains(&self.recover) {
+            return Err("a guard's recovery is 0% to 500%".into());
+        }
+        if self.cooldown_days > 2_520 {
+            return Err("a guard's cooldown is at most 2520 trading days".into());
+        }
+        if self.recover <= 0.0 && self.cooldown_days == 0 {
+            return Err(
+                "a drawdown guard needs a way back: a recovery percent, a cooldown or both".into(),
+            );
+        }
+        let f = self.fallback.trim();
+        if !f.is_empty() && (f == own || !allocs.contains(&f)) {
+            return Err(format!(
+                "a guard's fallback is another ALLOCATE of this blend (`{f}` is not)"
+            ));
+        }
+        Ok(())
+    }
+
+    /// `guard: below 15% drawdown hold cash until up 5% or 20 days`.
+    pub fn text(&self) -> String {
+        let to = if self.fallback.trim().is_empty() {
+            "cash".to_string()
+        } else {
+            format!("ALLOCATE `{}`", self.fallback.trim())
+        };
+        let mut back = Vec::new();
+        if self.recover > 0.0 {
+            back.push(format!(
+                "its strategies are up {:.0}% from their low",
+                self.recover * 100.0
+            ));
+        }
+        if self.cooldown_days > 0 {
+            back.push(format!("{} trading days", self.cooldown_days));
+        }
+        format!(
+            "guard: {:.0}% below the peak, hold {to} until {}",
+            self.max_drawdown * 100.0,
+            back.join(" or ")
+        )
+    }
 }
 
 impl Node {
@@ -633,6 +839,15 @@ impl Blend {
         (req, opt)
     }
 
+    /// True when an ALLOCATE re-weights its strategies over time or has a drawdown guard: its
+    /// current split then depends on the strategies' recent equity, not just today's walk.
+    pub fn is_dynamic(&self) -> bool {
+        self.all_nodes().iter().any(|n| {
+            matches!(n, Node::Allocate { weighting, guard, .. }
+                if guard.is_some() || weighting.as_ref().is_some_and(Weighting::is_dynamic))
+        })
+    }
+
     /// True when any sleeve trades puts.
     pub fn uses_puts(&self) -> bool {
         self.sleeves().iter().any(|s| uses_puts(&s.strategy))
@@ -686,6 +901,28 @@ impl Blend {
                 return Err(format!(
                     "an allocating blend holds at most {MAX_SLEEVES} different strategies"
                 ));
+            }
+            let nodes = self.all_nodes();
+            let allocs: Vec<&str> = nodes
+                .iter()
+                .filter(|n| matches!(n, Node::Allocate { .. }))
+                .map(|n| n.id())
+                .collect();
+            for n in &nodes {
+                if let Node::Allocate {
+                    id,
+                    weighting,
+                    guard,
+                    ..
+                } = n
+                {
+                    if let Some(w) = weighting {
+                        w.check()?;
+                    }
+                    if let Some(g) = guard {
+                        g.check(id, &allocs)?;
+                    }
+                }
             }
         }
         Ok(())
@@ -802,6 +1039,13 @@ pub fn render(b: &Blend) -> String {
             b.symbols.join(", ")
         )
     };
+    if b.is_dynamic() {
+        out.push_str(
+            "Bracketed rules on an ALLOCATE re-weight its strategies from their own recent equity \
+             on a schedule and guard the blend's drawdown; the split shown for TODAY already \
+             applies them.\n",
+        );
+    }
     if !b.description.trim().is_empty() {
         out.push_str(&format!("Purpose: {}\n", b.description.trim()));
     }
@@ -845,8 +1089,17 @@ fn lines(nodes: &[Node], prefix: &str, depth: usize, out: &mut String) {
                 };
                 out.push_str(&format!("{pad}{num}. {what}{note}\n"));
             }
-            Node::Allocate { sleeves, note, .. } => {
-                out.push_str(&format!("{pad}{num}. {}", alloc_text(sleeves)));
+            Node::Allocate {
+                id,
+                sleeves,
+                note,
+                weighting,
+                guard,
+            } => {
+                out.push_str(&format!(
+                    "{pad}{num}. [{id}] {}",
+                    alloc_rules_text(sleeves, weighting.as_ref(), guard.as_ref())
+                ));
                 if !note.trim().is_empty() {
                     out.push_str(&format!(" ({})", note.trim()));
                 }
@@ -871,6 +1124,23 @@ pub fn alloc_text(sleeves: &[SleeveSpec]) -> String {
     } else {
         format!("ALLOCATE {}", parts.join("; "))
     }
+}
+
+/// [`alloc_text`] plus the node's weighting and drawdown guard, when set:
+/// `ALLOCATE 50% a; 50% b [inverse-vol over 63 days, rebalanced monthly] [guard: ...]`.
+pub fn alloc_rules_text(
+    sleeves: &[SleeveSpec],
+    weighting: Option<&Weighting>,
+    guard: Option<&Guard>,
+) -> String {
+    let mut s = alloc_text(sleeves);
+    if let Some(w) = weighting.filter(|w| w.is_dynamic()) {
+        s.push_str(&format!(" [{}]", w.text()));
+    }
+    if let Some(g) = guard {
+        s.push_str(&format!(" [{}]", g.text()));
+    }
+    s
 }
 
 /// The blend as a backtest strategy: each bar, walk the tree per symbol and set the weight.

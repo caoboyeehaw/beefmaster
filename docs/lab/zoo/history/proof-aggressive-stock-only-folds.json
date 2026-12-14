@@ -1,0 +1,725 @@
+{
+  "id": "proof-aggressive-stock-only-1796688000000",
+  "blend_id": "proof-aggressive-stock-only",
+  "blend_name": "Proof: Aggressive, stock strategies only",
+  "at": 1796688000,
+  "source": "lab_folds",
+  "t": [
+    1199404800,
+    1231113600,
+    1262563200,
+    1294099200,
+    1325635200,
+    1357171200,
+    1388707200,
+    1420416000,
+    1451865600,
+    1483401600,
+    1514937600,
+    1546560000,
+    1578268800,
+    1609718400,
+    1641168000,
+    1672790400,
+    1704326400,
+    1735862400,
+    1767571200,
+    1796688000
+  ],
+  "equity": [
+    1.0,
+    0.6842151,
+    1.1538698360718673,
+    1.1950463273392002,
+    1.2261874372799837,
+    1.631484958528841,
+    2.3978988505300376,
+    2.638163941585644,
+    2.759104383631359,
+    2.4811522521700056,
+    3.5688271523736335,
+    3.3702055903909915,
+    3.645463653934007,
+    6.5204510403720795,
+    10.724577053162383,
+    8.455393480113038,
+    9.979796889416042,
+    22.284010627091007,
+    20.264898852926525,
+    23.013337270317233
+  ],
+  "benchmark": [
+    1.0,
+    0.6729,
+    0.84031752,
+    0.9599787348480001,
+    0.9857061649419264,
+    1.1498262414047573,
+    1.4721225368705109,
+    1.6554017927108895,
+    1.6837091633662455,
+    1.9270051374726682,
+    2.35903968929404,
+    2.2432108405497027,
+    2.9309792842622415,
+    3.40228075317161,
+    4.465833716613055,
+    3.6459066462428984,
+    4.506705205420847,
+    5.782102778554946,
+    6.796283605913484,
+    7.214255047677164
+  ],
+  "benchmark_symbol": "SPY",
+  "split_t": null,
+  "metrics": {
+    "total_return": 22.013337270317233,
+    "cagr": 0.1802133323929347,
+    "vol": 0.40215006846452817,
+    "sharpe": 0.592202926242545,
+    "sortino": 0.0,
+    "max_drawdown": 0.31578490000000004,
+    "calmar": 0.5706838179815902,
+    "win_rate": null,
+    "profit_factor": null,
+    "exposure": 0.0,
+    "trades": 0
+  },
+  "benchmark_metrics": {
+    "total_return": 6.214255047677164,
+    "cagr": 0.11005053811672494,
+    "vol": 0.17356619991125574,
+    "sharpe": 0.732925599432113,
+    "sortino": 0.0,
+    "max_drawdown": 0.32709999999999995,
+    "calmar": 0.3364431003262762,
+    "win_rate": null,
+    "profit_factor": null,
+    "exposure": 0.0,
+    "trades": 0
+  },
+  "is_metrics": null,
+  "oos_metrics": null,
+  "sleeves": [
+    {
+      "label": "sell_in_may on MU",
+      "weight": 0.042105263157894736,
+      "contribution": 5.441167191000766,
+      "alone": {
+        "total_return": 138.0928985044113,
+        "cagr": 0.2979023758877146,
+        "vol": 0.4651572593733354,
+        "sharpe": 0.7119694922614856,
+        "sortino": 0.0,
+        "max_drawdown": 0.3218,
+        "calmar": 0.9257376503658006,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "golden_cross on NVDA",
+      "weight": 0.09473684210526315,
+      "contribution": 4.670136755809498,
+      "alone": {
+        "total_return": 217.5454962600241,
+        "cagr": 0.32926096337441546,
+        "vol": 0.7809682898000422,
+        "sharpe": 0.7079103758452315,
+        "sortino": 0.0,
+        "max_drawdown": 0.36640000000000006,
+        "calmar": 0.8986380004760246,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "sell_in_may on MSTR",
+      "weight": 0.03157894736842106,
+      "contribution": 3.6012932961580946,
+      "alone": {
+        "total_return": 4.196950376814492,
+        "cagr": 0.09097989172691356,
+        "vol": 1.1559727562686302,
+        "sharpe": 0.3492729372820744,
+        "sortino": 0.0,
+        "max_drawdown": 0.80288828,
+        "calmar": 0.11331575512213675,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "macd on MSTR",
+      "weight": 0.05263157894736842,
+      "contribution": 2.3364433556873854,
+      "alone": {
+        "total_return": 72.24371923706988,
+        "cagr": 0.25465865617678074,
+        "vol": 1.3244092682044633,
+        "sharpe": 0.3628913495284214,
+        "sortino": 0.0,
+        "max_drawdown": 0.45337503978262006,
+        "calmar": 0.5616953599802981,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "trend_ensemble on NVDA",
+      "weight": 0.05263157894736842,
+      "contribution": 2.066179387131612,
+      "alone": {
+        "total_return": 59.83784832162006,
+        "cagr": 0.24241661231833933,
+        "vol": 0.5008991207648568,
+        "sharpe": 0.6691411670086884,
+        "sortino": 0.0,
+        "max_drawdown": 0.15949999999999998,
+        "calmar": 1.519853368767018,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "ibs_reversion on NVDA",
+      "weight": 0.03157894736842106,
+      "contribution": 1.6665990303865545,
+      "alone": {
+        "total_return": 42.26456574466845,
+        "cagr": 0.22024051905204844,
+        "vol": 0.3971182649285591,
+        "sharpe": 0.815654024801358,
+        "sortino": 0.0,
+        "max_drawdown": 0.4234,
+        "calmar": 0.5201712778744649,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "sector_rotation on AAPL,MSFT,AMZN,INTC +46",
+      "weight": 0.05263157894736842,
+      "contribution": 1.2533977762064574,
+      "alone": {
+        "total_return": 76.00924987989303,
+        "cagr": 0.2579863903415027,
+        "vol": 0.36895658741739906,
+        "sharpe": 0.7987690724646304,
+        "sortino": 0.0,
+        "max_drawdown": 0.377,
+        "calmar": 0.6843140327360815,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "golden_cross on AMD",
+      "weight": 0.05263157894736842,
+      "contribution": 1.1630985647769152,
+      "alone": {
+        "total_return": 74.07063951023736,
+        "cagr": 0.25629291299684454,
+        "vol": 0.7519128421061732,
+        "sharpe": 0.5044098211700279,
+        "sortino": 0.0,
+        "max_drawdown": 0.5564792093787635,
+        "calmar": 0.46056152445113296,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "macd on REGN",
+      "weight": 0.05263157894736842,
+      "contribution": 0.5509932193734437,
+      "alone": {
+        "total_return": 12.869459145657887,
+        "cagr": 0.14905544958605632,
+        "vol": 0.3079378958693105,
+        "sharpe": 0.5969457630516407,
+        "sortino": 0.0,
+        "max_drawdown": 0.19235199999999997,
+        "calmar": 0.7749097986298886,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "trend_ensemble on AMD",
+      "weight": 0.021052631578947368,
+      "contribution": 0.5150577254002762,
+      "alone": {
+        "total_return": 40.4274484664066,
+        "cagr": 0.21744627758781854,
+        "vol": 0.6058258197068935,
+        "sharpe": 0.5012716913918579,
+        "sortino": 0.0,
+        "max_drawdown": 0.48614311191686577,
+        "calmar": 0.447288611640359,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "golden_cross on AAPL",
+      "weight": 0.06315789473684211,
+      "contribution": 0.4695811511477528,
+      "alone": {
+        "total_return": 26.969261182236135,
+        "cagr": 0.1924377999438147,
+        "vol": 0.2698054589025114,
+        "sharpe": 0.7921551277989667,
+        "sortino": 0.0,
+        "max_drawdown": 0.32800000000000007,
+        "calmar": 0.5867006095848009,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "macd on SRPT",
+      "weight": 0.021052631578947368,
+      "contribution": 0.4241828994287389,
+      "alone": {
+        "total_return": 0.8168775114487645,
+        "cagr": 0.032051887362084974,
+        "vol": 0.5100741540348609,
+        "sharpe": 0.29180942274183863,
+        "sortino": 0.0,
+        "max_drawdown": 0.884197735184,
+        "calmar": 0.036249682719912225,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "turn_of_month on MU",
+      "weight": 0.042105263157894736,
+      "contribution": 0.24836677020774112,
+      "alone": {
+        "total_return": 18.441478814562576,
+        "cagr": 0.16974263391184197,
+        "vol": 0.39188529067285954,
+        "sharpe": 0.5651880643659697,
+        "sortino": 0.0,
+        "max_drawdown": 0.39849679000000005,
+        "calmar": 0.4259573431239984,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "golden_cross on REGN",
+      "weight": 0.042105263157894736,
+      "contribution": 0.22452224319802488,
+      "alone": {
+        "total_return": 10.174414565605163,
+        "cagr": 0.13601274990448764,
+        "vol": 0.40524339672379023,
+        "sharpe": 0.45972371544151336,
+        "sortino": 0.0,
+        "max_drawdown": 0.4196,
+        "calmar": 0.32414859367132426,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "sell_in_may on REGN",
+      "weight": 0.042105263157894736,
+      "contribution": 0.1842255649303674,
+      "alone": {
+        "total_return": 7.792195705792121,
+        "cagr": 0.12171262506030334,
+        "vol": 0.5039014145202964,
+        "sharpe": 0.37180994170042997,
+        "sortino": 0.0,
+        "max_drawdown": 0.34202794604815,
+        "calmar": 0.355855790342842,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "trend_ensemble on NVAX",
+      "weight": 0.042105263157894736,
+      "contribution": 0.11644364924912477,
+      "alone": {
+        "total_return": 5.45368540662067,
+        "cagr": 0.10353569989628597,
+        "vol": 3.689399286863445,
+        "sharpe": 0.2265560029058717,
+        "sortino": 0.0,
+        "max_drawdown": 0.7004725341770113,
+        "calmar": 0.14780836484606866,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "ibs_reversion on AAPL",
+      "weight": 0.03157894736842106,
+      "contribution": 0.10854045920532074,
+      "alone": {
+        "total_return": 17.766246764744537,
+        "cagr": 0.1675599765376583,
+        "vol": 0.2486409512014847,
+        "sharpe": 0.7824312266517857,
+        "sortino": 0.0,
+        "max_drawdown": 0.05300000000000005,
+        "calmar": 3.161508991276569,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "turn_of_month on AMD",
+      "weight": 0.010526315789473684,
+      "contribution": 0.07187084458096082,
+      "alone": {
+        "total_return": 9.363782048702841,
+        "cagr": 0.1315015403403812,
+        "vol": 0.3112487977770308,
+        "sharpe": 0.5378334027170131,
+        "sortino": 0.0,
+        "max_drawdown": 0.43539339029034774,
+        "calmar": 0.3020292527929459,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "kama_trend on AAPL",
+      "weight": 0.010526315789473684,
+      "contribution": 0.045877864682217454,
+      "alone": {
+        "total_return": 16.58286748198947,
+        "cagr": 0.1635488217892489,
+        "vol": 0.302857070195365,
+        "sharpe": 0.6400892521033256,
+        "sortino": 0.0,
+        "max_drawdown": 0.21120000000000005,
+        "calmar": 0.7743788910475798,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "golden_cross on BIIB",
+      "weight": 0.021052631578947368,
+      "contribution": 0.03666049279469293,
+      "alone": {
+        "total_return": 2.1327027755295767,
+        "cagr": 0.06218951103328041,
+        "vol": 0.3210104528666834,
+        "sharpe": 0.2306951530525739,
+        "sortino": 0.0,
+        "max_drawdown": 0.6691641334895766,
+        "calmar": 0.09293610927557151,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "trend_ensemble on AMZN",
+      "weight": 0.010526315789473684,
+      "contribution": 0.03107158966067479,
+      "alone": {
+        "total_return": 5.591391402826424,
+        "cagr": 0.1047673990633009,
+        "vol": 0.2276560991432564,
+        "sharpe": 0.6805098690755251,
+        "sortino": 0.0,
+        "max_drawdown": 0.34722255999999996,
+        "calmar": 0.30172981577954183,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "kama_trend on BIIB",
+      "weight": 0.010526315789473684,
+      "contribution": 0.03049717516473005,
+      "alone": {
+        "total_return": -0.3268862034599128,
+        "cagr": -0.020697158632400514,
+        "vol": 0.2891409713960809,
+        "sharpe": 0.04371185732642318,
+        "sortino": 0.0,
+        "max_drawdown": 0.8053085419705592,
+        "calmar": -0.02570090537194025,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "vrp_timing on QQQ",
+      "weight": 0.010526315789473684,
+      "contribution": 0.02388613127821408,
+      "alone": {
+        "total_return": 11.069460665510649,
+        "cagr": 0.14064692932070244,
+        "vol": 0.1333870187263584,
+        "sharpe": 1.1414154199842996,
+        "sortino": 0.0,
+        "max_drawdown": 0.1452,
+        "calmar": 0.9686427639166835,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "golden_cross on MU",
+      "weight": 0.010526315789473684,
+      "contribution": 0.007494537019984631,
+      "alone": {
+        "total_return": 94.30008742748424,
+        "cagr": 0.2722306828234258,
+        "vol": 0.7086053699764608,
+        "sharpe": 0.5219720847366836,
+        "sortino": 0.0,
+        "max_drawdown": 0.5235802156,
+        "calmar": 0.5199407363233948,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "kama_trend on AMZN",
+      "weight": 0.010526315789473684,
+      "contribution": 0.0012428481804327683,
+      "alone": {
+        "total_return": 3.6517616156774517,
+        "cagr": 0.08461030619225984,
+        "vol": 0.2594574387377241,
+        "sharpe": 0.5169976607395902,
+        "sortino": 0.0,
+        "max_drawdown": 0.28545955999999995,
+        "calmar": 0.29640032441814124,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "trend_ensemble on MU",
+      "weight": 0.010526315789473684,
+      "contribution": 0.0010706481457120902,
+      "alone": {
+        "total_return": 10.10692786555594,
+        "cagr": 0.13564921548331532,
+        "vol": 0.3288499274307991,
+        "sharpe": 0.5127634466567002,
+        "sortino": 0.0,
+        "max_drawdown": 0.3027162567249999,
+        "calmar": 0.448106807843309,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "sell_in_may on AMD",
+      "weight": 0.010526315789473684,
+      "contribution": -0.054337234322523124,
+      "alone": {
+        "total_return": 24.016950266401466,
+        "cagr": 0.1854303590832318,
+        "vol": 0.8384696326458585,
+        "sharpe": 0.405931351427808,
+        "sortino": 0.0,
+        "max_drawdown": 0.5369,
+        "calmar": 0.34537224638337083,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "macd on VRTX",
+      "weight": 0.021052631578947368,
+      "contribution": -0.08136036304731291,
+      "alone": {
+        "total_return": 2.452512757761213,
+        "cagr": 0.06765885457341447,
+        "vol": 0.2810646879697437,
+        "sharpe": 0.3828300195846125,
+        "sortino": 0.0,
+        "max_drawdown": 0.36762612383500004,
+        "calmar": 0.18404256440649874,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "sell_in_may on AAPL",
+      "weight": 0.010526315789473684,
+      "contribution": -0.11030000000000001,
+      "alone": {
+        "total_return": 2.8605383946876035,
+        "cagr": 0.07397872955964613,
+        "vol": 0.33042309874312137,
+        "sharpe": 0.357487786633383,
+        "sortino": 0.0,
+        "max_drawdown": 0.5515,
+        "calmar": 0.13414094208458047,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "kama_trend on SRPT",
+      "weight": 0.021052631578947368,
+      "contribution": -0.32581698912220997,
+      "alone": {
+        "total_return": -0.7814247920870341,
+        "cagr": -0.07719985006268848,
+        "vol": 0.927707031947146,
+        "sharpe": 0.17880405350557738,
+        "sortino": 0.0,
+        "max_drawdown": 0.9447869720133854,
+        "calmar": -0.08171138293553305,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "golden_cross on SRPT",
+      "weight": 0.010526315789473684,
+      "contribution": -0.3286624491749295,
+      "alone": {
+        "total_return": -0.073295258093096,
+        "cagr": -0.004013756021600368,
+        "vol": 0.4555669512363946,
+        "sharpe": 0.23465266677022267,
+        "sortino": 0.0,
+        "max_drawdown": 0.8772344798619166,
+        "calmar": -0.004575465412887286,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "kama_trend on NVDA",
+      "weight": 0.03157894736842106,
+      "contribution": -1.0636457801912764,
+      "alone": {
+        "total_return": 36.32025473488268,
+        "cagr": 0.21074885488363537,
+        "vol": 0.6057816031802501,
+        "sharpe": 0.5798477690095741,
+        "sortino": 0.0,
+        "max_drawdown": 0.3874438726908688,
+        "calmar": 0.5439468003970379,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "kama_trend on NVAX",
+      "weight": 0.021052631578947368,
+      "contribution": -1.2210605495188536,
+      "alone": {
+        "total_return": -0.6923037124986382,
+        "cagr": -0.06037444969001671,
+        "vol": 3.3689467391372916,
+        "sharpe": 0.1945992309193724,
+        "sortino": 0.0,
+        "max_drawdown": 0.9215273492883127,
+        "calmar": -0.06551563525124171,
+        "win_rate": null,
+        "profit_factor": null,
+        "exposure": 0.0,
+        "trades": 0
+      }
+    },
+    {
+      "label": "rebalancing costs",
+      "weight": 0.0,
+      "contribution": -0.09138053511136099,
+      "alone": null
+    }
+  ],
+  "bars": "yearly",
+  "synthetic_option_prices": false,
+  "synthetic_data": false,
+  "notes": [
+    "Backtests and paper results do not guarantee live returns.",
+    "Yearly points: the year-end drawdown understates the drawdown inside each year, which for concentrated high-beta picks can be far deeper.",
+    "Survivorship bias: the universes are today's tickers, and a row is only eligible in a year if that symbol traded through the year. Treat every number as optimistic.",
+    "Selection on selection: each fold is the out-of-sample result of a configuration the lab tuned on the three years before it, and the blend then picks rows by their trailing folds. Both use only past data, but many rows were available and persistent luck looks like skill.",
+    "Sharpe is the mean of full calendar years' returns over their standard deviation, with no cash yield subtracted; it is not comparable with daily Sharpe ratios.",
+    "Option strategies use synthetic Black-Scholes prices (no historical option chains).",
+    "No taxes, borrowing or capacity limits; weights are reset each January and 10 bps is charged per unit of weight moved.",
+    "Method: trailing-CAGR rank, top 5, at most 2 per symbol and 2 per strategy, equal weights, stock strategies only.",
+    "macd on MSTR (20.0%): the lab's chosen config in 2026 was `fast=8;signal=12;slow=21;trend_filter=0`; the exported sleeve uses catalog defaults.",
+    "golden_cross on NVDA (20.0%): the lab's chosen config in 2026 was `fast=50;slow=100`; the exported sleeve uses catalog defaults.",
+    "kama_trend on NVDA (20.0%): the lab's chosen config in 2026 was `band=0.01;er_n=10;fast=4;slow=30`; the exported sleeve uses catalog defaults.",
+    "sell_in_may on MSTR (20.0%): the lab's chosen config in 2026 was `end_month=5;start_month=9`; the exported sleeve uses catalog defaults.",
+    "sell_in_may on MU (20.0%): the lab's chosen config in 2026 was `end_month=5;start_month=9`; the exported sleeve uses catalog defaults.",
+    "Converted from the fold-blend proof (docs/lab/blend-proof/proof.md); same picks and numbers."
+  ],
+  "blend_json": "{\"id\":\"proof-aggressive-stock-only\",\"name\":\"Proof: Aggressive, stock strategies only\",\"description\":\"Strategy zoo, Aggressive, stock strategies only (trailing-CAGR rank, top 5, at most 2 per symbol and 2 per strategy, equal weights, stock strategies only). Picks for 2026 from the lab's yearly walk-forward folds; sleeves run with catalog defaults (the configs the lab chose each year are in the history notes). Backtests do not guarantee live returns.\",\"symbols\":[\"SPY\"],\"nodes\":[{\"kind\":\"allocate\",\"id\":\"on\",\"sleeves\":[{\"strategy\":\"macd\",\"symbols\":[\"MSTR\"],\"params\":{},\"weight\":0.2},{\"strategy\":\"golden_cross\",\"symbols\":[\"NVDA\"],\"params\":{},\"weight\":0.2},{\"strategy\":\"kama_trend\",\"symbols\":[\"NVDA\"],\"params\":{},\"weight\":0.2},{\"strategy\":\"sell_in_may\",\"symbols\":[\"MSTR\"],\"params\":{},\"weight\":0.2},{\"strategy\":\"sell_in_may\",\"symbols\":[\"MU\"],\"params\":{},\"weight\":0.2}],\"note\":\"risk on\",\"weighting\":null,\"guard\":null}],\"updated\":1796688000}"
+}

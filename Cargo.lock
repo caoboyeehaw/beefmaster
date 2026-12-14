@@ -300,6 +300,7 @@ dependencies = [
  "bm-core",
  "bm-data",
  "bm-risk",
+ "serde_json",
 ]
 
 [[package]]

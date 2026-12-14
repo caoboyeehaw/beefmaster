@@ -8,7 +8,7 @@ use bm_backtest::{
 };
 use bm_blend::alloc::RegimeSpec;
 use bm_blend::search::{SearchResult, SearchSpec};
-use bm_blend::{Blend, Inputs, SleeveSpec, Trace};
+use bm_blend::{Blend, Cadence, Guard, Inputs, SleeveSpec, Trace, WeightMode, Weighting};
 use bm_core::{Bar, Instrument, OrderLeg, OrderRequest, OrderStatus, Side};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -20,11 +20,13 @@ use ts_rs::TS;
 const BLENDS: &str = "blends.json";
 const MIX: &str = "pool_mix.json";
 /// Serializes read-modify-write of both files.
-static LOCK: Mutex<()> = Mutex::new(());
+pub(crate) static LOCK: Mutex<()> = Mutex::new(());
 /// Daily history for live checks: enough for a 200-day average plus a year.
 const LIVE_DAYS: i64 = 600;
 /// Warm-up history loaded before a backtest's first day (200-day SMA, 12-month momentum).
 const WARMUP_DAYS: i64 = 400;
+/// Window a re-weighting or guarded allocating blend is simulated over to find today's split.
+const LIVE_SIM_DAYS: i64 = 2 * 365;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -78,8 +80,13 @@ fn write<T: Serialize>(path: &Path, v: &T) -> Result<(), String> {
     std::fs::rename(&tmp, path).map_err(|e| e.to_string())
 }
 
-fn load_blends(home: &Path) -> Vec<Blend> {
+pub(crate) fn load_blends(home: &Path) -> Vec<Blend> {
     read(&home.join(BLENDS)).unwrap_or_else(bm_blend::templates)
+}
+
+/// Save the whole blend list (caller holds [`LOCK`]).
+pub(crate) fn write_blends(home: &Path, all: &[Blend]) -> Result<(), String> {
+    write(&home.join(BLENDS), &all)
 }
 
 fn load_mixes(home: &Path) -> Mixes {
@@ -105,12 +112,14 @@ fn dedup(v: &mut Vec<String>) {
 }
 
 /// Symbols a blend backtest loads: `(all, required)`. An allocating blend needs its regime
-/// symbol, every sleeve's traded symbols and their index series (`^VIX`, `^IRX`, ...).
+/// symbol, every sleeve's traded symbols and their index series (`^VIX`, `^IRX`, ...). Every
+/// blend loads `^IRX` so its cash earns the T-bill yield, as catalog strategies' cash does.
 fn backtest_symbols(b: &Blend, bench: &str) -> (Vec<String>, Vec<String>) {
     let (required, mut optional) = b.data_symbols();
     if b.is_allocator() {
-        optional.extend(["^VIX".to_string(), "^IRX".to_string()]);
+        optional.push("^VIX".to_string());
     }
+    optional.push("^IRX".to_string());
     let mut all = required.clone();
     all.extend(optional);
     all.push(bench.to_string());
@@ -210,6 +219,7 @@ pub fn allocator_templates() -> Vec<Blend> {
                 s("trend_ensemble", &["TQQQ"], &[("target_vol", 0.0)], 0.3),
             ],
             risk_off: vec![s("dual_momentum", &[], &[], 1.0)],
+            ..Default::default()
         },
         RegimeSpec {
             name: "Call overwriter".into(),
@@ -223,6 +233,7 @@ pub fn allocator_templates() -> Vec<Blend> {
                 s("xs_momentum", &[], &[], 0.3),
             ],
             risk_off: vec![],
+            ..Default::default()
         },
         RegimeSpec {
             name: "Momentum basket".into(),
@@ -236,12 +247,38 @@ pub fn allocator_templates() -> Vec<Blend> {
                 s("breakout_runner", &[], &[], 0.33),
             ],
             risk_off: vec![s("dual_momentum", &[], &[], 1.0)],
+            ..Default::default()
+        },
+        RegimeSpec {
+            name: "Risk-balanced momentum".into(),
+            description: "While SPY is above its 200-day average, hold three momentum strategies weighted by inverse volatility of their own last 63 days, rebalanced monthly; otherwise dual momentum. If the blend falls 20% below its peak it moves to dual momentum until those three are back up 8% from their low or 30 trading days pass.".into(),
+            regime: "SPY".into(),
+            sma: 200,
+            vix_max: 0.0,
+            risk_on: vec![
+                s("xs_momentum", &[], &[], 0.34),
+                s("high52_momentum", &[], &[], 0.33),
+                s("levered_trend", &[], &[], 0.33),
+            ],
+            risk_off: vec![s("dual_momentum", &[], &[], 1.0)],
+            weighting: Some(Weighting {
+                mode: WeightMode::InverseVol,
+                lookback: 63,
+                rebalance: Cadence::Monthly,
+                ..Default::default()
+            }),
+            guard: Some(Guard {
+                max_drawdown: 0.20,
+                recover: 0.08,
+                cooldown_days: 30,
+                fallback: "off".into(),
+            }),
         },
     ];
     specs.iter().filter_map(|r| r.blend().ok()).collect()
 }
 
-fn slug(name: &str, taken: &[Blend]) -> String {
+pub(crate) fn slug(name: &str, taken: &[Blend]) -> String {
     let base: String = name
         .to_lowercase()
         .chars()
@@ -334,6 +371,11 @@ impl AppService {
             None => {
                 b.id = slug(&b.name, &all);
                 all.push(b.clone());
+                write(&self.home.join(BLENDS), &all)?;
+                drop(_g);
+                // Runs it had as an unsaved draft or a search candidate follow it.
+                crate::blend_history::adopt(&self.home, &b);
+                return Ok(b);
             }
         }
         write(&self.home.join(BLENDS), &all)?;
@@ -378,10 +420,20 @@ impl AppService {
     }
 
     /// Walk the tree on each symbol's latest daily bars (an allocating blend: once, on its
-    /// regime symbol).
+    /// regime symbol). An allocating blend that re-weights or guards its drawdown also runs
+    /// over the last two years, as its backtest does, and its trace carries the split that run
+    /// ends on.
     pub fn blend_eval(&self, mut b: Blend) -> Result<Vec<Trace>, String> {
         b.validate()?;
         let end = now();
+        if b.is_dynamic() {
+            let start = end - LIVE_SIM_DAYS * 86_400;
+            // Only the regime symbol is required: a strategy without data leaves the fixed
+            // shares standing (with a fact saying why) instead of failing the walk.
+            let (syms, _) = backtest_symbols(&b, "SPY");
+            let data = self.load_history(&syms, &b.symbols, start - WARMUP_DAYS * 86_400, end)?;
+            return Ok(dynamic_traces(&b, &data, start, end));
+        }
         let mut syms = b.symbols.clone();
         if b.uses_vix() {
             syms.push("^VIX".into());
@@ -436,7 +488,9 @@ impl AppService {
         )?;
         spec.request.start = Some(start);
         spec.request.end = Some(end);
-        bm_blend::search::run(&spec, &data)
+        let res = bm_blend::search::run(&spec, &data)?;
+        self.record_search(&spec.request, &res, data);
+        Ok(res)
     }
 
     /// The live decision of every allocating blend in `pool`'s mix, keyed by blend id.
@@ -998,8 +1052,36 @@ fn adjusted(bars: &[Bar]) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
     )
 }
 
-/// Traces of every symbol on the latest bars in `data`; an allocating blend walks once, on its
-/// regime symbol's adjusted closes.
+/// The live trace of an allocating blend that re-weights or guards its drawdown: the tree's walk
+/// on the last close, with the split (and facts) of the same blend simulated from `start` to
+/// `end` as its backtest runs. If the simulation fails, the tree's fixed split stands and a fact
+/// says why.
+fn dynamic_traces(b: &Blend, data: &HashMap<String, Vec<Bar>>, start: i64, end: i64) -> Vec<Trace> {
+    let mut traces = live_traces(b, data);
+    let req = BacktestRequest {
+        start: Some(start),
+        end: Some(end),
+        initial_cash: 100_000.0,
+        ..Default::default()
+    };
+    if let Some(t) = traces.first_mut() {
+        match bm_blend::alloc::live(b, &req, data) {
+            Ok(l) => {
+                if let Some(split) = l.sleeves {
+                    t.alloc = Some(split);
+                }
+                t.facts.extend(l.facts);
+            }
+            Err(e) => t.facts.push(format!(
+                "re-weighting and guard could not run ({e}); showing the fixed shares"
+            )),
+        }
+    }
+    traces
+}
+
+/// Traces of every symbol on the latest adjusted bars in `data` (as the backtest reads them); an
+/// allocating blend walks once, on its regime symbol.
 fn live_traces(b: &Blend, data: &HashMap<String, Vec<Bar>>) -> Vec<Trace> {
     if b.is_allocator() {
         let Some(regime) = b.symbols.first() else {
@@ -1027,12 +1109,8 @@ fn live_traces(b: &Blend, data: &HashMap<String, Vec<Bar>>) -> Vec<Trace> {
     b.symbols
         .iter()
         .map(|sym| {
-            let bars = data.get(sym).map(Vec::as_slice).unwrap_or_default();
-            let (h, l, c): (Vec<f64>, Vec<f64>, Vec<f64>) = (
-                bars.iter().map(|x| x.high).collect(),
-                bars.iter().map(|x| x.low).collect(),
-                bars.iter().map(|x| x.close).collect(),
-            );
+            // Adjusted, as the backtest reads them, so live and backtest decide alike.
+            let (h, l, c) = adjusted(data.get(sym).map(Vec::as_slice).unwrap_or_default());
             let mut t = bm_blend::evaluate(
                 &b.nodes,
                 &Inputs {
@@ -1048,6 +1126,10 @@ fn live_traces(b: &Blend, data: &HashMap<String, Vec<Bar>>) -> Vec<Trace> {
         })
         .collect()
 }
+
+#[cfg(test)]
+#[path = "blends_engine_tests.rs"]
+mod engine_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1199,7 +1281,12 @@ mod tests {
         let names: Vec<&str> = t.iter().map(|b| b.name.as_str()).collect();
         assert_eq!(
             names,
-            ["Levered trend rider", "Call overwriter", "Momentum basket"]
+            [
+                "Levered trend rider",
+                "Call overwriter",
+                "Momentum basket",
+                "Risk-balanced momentum"
+            ]
         );
         for b in &t {
             let mut v = b.clone();
@@ -1243,7 +1330,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&app_home);
         let app = AppService::open(&app_home).unwrap();
         let v = app.dispatch("blend_templates", json!({})).unwrap();
-        assert_eq!(v["templates"].as_array().map(Vec::len), Some(3));
+        assert_eq!(v["templates"].as_array().map(Vec::len), Some(4));
         assert!(v["puts"]
             .as_array()
             .unwrap()

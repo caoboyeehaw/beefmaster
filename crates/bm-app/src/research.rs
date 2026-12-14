@@ -346,6 +346,7 @@ pub(crate) fn parse_search(v: &Value, start: i64, end: i64) -> Result<SearchSpec
     spec.max_sleeves = spec.max_sleeves.clamp(1, 3);
     spec.smas.truncate(MAX_SEARCH_RULES);
     spec.vix_max.truncate(MAX_SEARCH_RULES);
+    spec.weightings.truncate(3);
     spec.top = spec.top.clamp(1, MAX_SEARCH_TOP);
     Ok(spec)
 }
@@ -370,9 +371,17 @@ pub(crate) fn regime_spec_of(b: &Blend) -> RegimeSpec {
                     walk(then, s);
                     walk(otherwise, s);
                 }
-                Node::Allocate { id, sleeves, .. } => {
+                Node::Allocate {
+                    id,
+                    sleeves,
+                    weighting,
+                    guard,
+                    ..
+                } => {
                     if id == "on" {
                         s.risk_on = sleeves.clone();
+                        s.weighting = weighting.clone();
+                        s.guard = guard.clone();
                     } else if s.risk_off.is_empty() {
                         s.risk_off = sleeves.clone();
                     }

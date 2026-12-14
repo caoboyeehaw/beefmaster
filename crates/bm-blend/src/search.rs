@@ -7,6 +7,10 @@
 //! also shows the out-of-sample part they never saw. Ranking on in-sample numbers and
 //! reading the out-of-sample column is the honest way to use the table: a blend that only
 //! shines in-sample was fitted to noise.
+//!
+//! `weightings` adds a dimension: besides equal shares, the risk-on strategies can be weighted
+//! by inverse volatility or tilted to momentum ([`crate::WeightMode`]), recomputed on
+//! `rebalance`. Each extra mode multiplies the blends tried, so the default is equal only.
 
 use std::collections::HashMap;
 
@@ -15,8 +19,10 @@ use bm_core::Bar;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::alloc::{combine, regime_nodes, Decision, Frame};
-use crate::{uses_puts, Blend, SleeveSpec};
+use crate::alloc::{
+    combine, regime_nodes, regime_nodes_with, simulate, Choice, Decision, Frame, NodePlan, Plan,
+};
+use crate::{uses_puts, Blend, Cadence, SleeveSpec, WeightMode, Weighting};
 
 /// How candidates are ranked.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -76,6 +82,13 @@ pub struct SearchSpec {
     pub top: u32,
     /// Leave strategies that trade puts in (off by default).
     pub allow_puts: bool,
+    /// Weightings tried for the risk-on strategies (empty = equal). `fixed` is `equal` here;
+    /// the others only change blends of two or more strategies.
+    pub weightings: Vec<WeightMode>,
+    /// Trailing days read by `inverse_vol` and `momentum`.
+    pub lookback: u32,
+    /// How often those weightings are recomputed and traded back to target.
+    pub rebalance: Cadence,
 }
 
 impl Default for SearchSpec {
@@ -93,6 +106,9 @@ impl Default for SearchSpec {
             max_drawdown: 0.65,
             top: 20,
             allow_puts: false,
+            weightings: vec![WeightMode::Equal],
+            lookback: 63,
+            rebalance: Cadence::Monthly,
         }
     }
 }
@@ -353,10 +369,33 @@ pub fn run(spec: &SearchSpec, data: &HashMap<String, Vec<Bar>>) -> Result<Search
         metrics(&f, &bench_eq, split, n),
     );
 
+    // Weightings tried: equal first (`fixed` is equal here), each mode once.
+    let mut modes: Vec<WeightMode> = Vec::new();
+    for m in spec.weightings.iter().map(|m| match m {
+        WeightMode::Fixed => WeightMode::Equal,
+        m => *m,
+    }) {
+        if !modes.contains(&m) {
+            modes.push(m);
+        }
+    }
+    if modes.is_empty() {
+        modes.push(WeightMode::Equal);
+    }
+    let weighting = |mode: WeightMode| {
+        (mode != WeightMode::Equal).then(|| Weighting {
+            mode,
+            lookback: spec.lookback.clamp(2, crate::MAX_LOOKBACK),
+            rebalance: spec.rebalance,
+            ..Weighting::default()
+        })
+    };
+
     struct Row {
         set: Vec<usize>,
         rule: usize,
         off: Option<usize>,
+        mode: WeightMode,
         is: Metrics,
         oos: Metrics,
         full: Metrics,
@@ -374,7 +413,6 @@ pub fn run(spec: &SearchSpec, data: &HashMap<String, Vec<Bar>>) -> Result<Search
                 if always_on && o.is_some() {
                     continue;
                 }
-                tried += 1;
                 let mut w_on = vec![0.0; all.len()];
                 for &i in &set {
                     w_on[i] = 1.0 / set.len() as f64;
@@ -383,24 +421,53 @@ pub fn run(spec: &SearchSpec, data: &HashMap<String, Vec<Bar>>) -> Result<Search
                 if let Some(i) = o {
                     w_off[i] = 1.0;
                 }
-                let decisions: Vec<Decision> = regimes[ri]
-                    .iter()
-                    .map(|on| Some(if *on { w_on.clone() } else { w_off.clone() }))
-                    .collect();
-                let c = combine(&f, &ratios, &decisions, &labels, 1.0, cost);
-                let is = metrics(&f, &c.equity, 0, split);
-                if is.max_drawdown > spec.max_drawdown {
-                    continue;
+                for &mode in &modes {
+                    // One strategy takes the whole share whatever the weighting.
+                    if mode != WeightMode::Equal && set.len() < 2 {
+                        continue;
+                    }
+                    tried += 1;
+                    let c = match weighting(mode) {
+                        None => {
+                            let decisions: Vec<Decision> = regimes[ri]
+                                .iter()
+                                .map(|on| Some(if *on { w_on.clone() } else { w_off.clone() }))
+                                .collect();
+                            combine(&f, &ratios, &decisions, &labels, 1.0, cost)
+                        }
+                        Some(w) => {
+                            let node = |id: &str, base: &[f64], weighting| NodePlan {
+                                id: id.into(),
+                                base: base.to_vec(),
+                                weighting,
+                                guard: None,
+                                fallback: None,
+                            };
+                            let plan = Plan {
+                                nodes: vec![node("on", &w_on, Some(w)), node("off", &w_off, None)],
+                                choices: regimes[ri]
+                                    .iter()
+                                    .map(|on| Choice::Node(if *on { 0 } else { 1 }))
+                                    .collect(),
+                            };
+                            simulate(&f, &ratios, &plan, &labels, 1.0, cost).combined
+                        }
+                    };
+                    let is = metrics(&f, &c.equity, 0, split);
+                    if is.max_drawdown > spec.max_drawdown {
+                        continue;
+                    }
+                    rows.push(Row {
+                        oos: metrics(&f, &c.equity, split, n),
+                        full: metrics(&f, &c.equity, 0, n),
+                        is,
+                        set: set.clone(),
+                        rule: ri,
+                        off: o,
+                        mode,
+                        switches: c.switches,
+                    });
                 }
-                rows.push(Row {
-                    oos: metrics(&f, &c.equity, split, n),
-                    full: metrics(&f, &c.equity, 0, n),
-                    is,
-                    set: set.clone(),
-                    rule: ri,
-                    off: o,
-                    switches: c.switches,
-                });
             }
         }
     }
@@ -430,8 +497,9 @@ pub fn run(spec: &SearchSpec, data: &HashMap<String, Vec<Bar>>) -> Result<Search
             if vix > 0.0 {
                 rule.push(format!("VIX below {vix:.0}"));
             }
+            let wt = weighting(r.mode);
             let description = format!(
-                "Found by the blend search ({:?} score). Risk on{}: {}. Risk off: {}.",
+                "Found by the blend search ({:?} score). Risk on{}: {}{}. Risk off: {}.",
                 spec.score,
                 if rule.is_empty() {
                     " always".to_string()
@@ -439,19 +507,27 @@ pub fn run(spec: &SearchSpec, data: &HashMap<String, Vec<Bar>>) -> Result<Search
                     format!(" while {}", rule.join(" and "))
                 },
                 names.join(" + "),
+                wt.as_ref()
+                    .map(|w| format!(" ({})", w.text()))
+                    .unwrap_or_default(),
                 r.off
                     .map(|i| all[i].2.name.clone())
                     .unwrap_or_else(|| "cash".into())
             );
+            let tag = match r.mode {
+                WeightMode::InverseVol => " (inverse vol)",
+                WeightMode::Momentum => " (momentum)",
+                WeightMode::Fixed | WeightMode::Equal => "",
+            };
             let blend = Blend {
                 id: String::new(),
-                name: format!("Search #{}: {}", k + 1, names.join(" + "))
+                name: format!("Search #{}{tag}: {}", k + 1, names.join(" + "))
                     .chars()
                     .take(60)
                     .collect(),
                 description: description.chars().take(500).collect(),
                 symbols: vec![regime(spec)],
-                nodes: regime_nodes(sma, vix, &on_s, &off_s),
+                nodes: regime_nodes_with(sma, vix, &on_s, &off_s, wt, None),
                 updated: 0,
             };
             let (is_score, oos_score) = (spec.score.of(&r.is), spec.score.of(&r.oos));
@@ -485,6 +561,27 @@ pub fn run(spec: &SearchSpec, data: &HashMap<String, Vec<Bar>>) -> Result<Search
     }
     if !spec.allow_puts {
         notes.push("Strategies that buy or sell puts were left out.".into());
+    }
+    if modes.iter().any(|m| *m != WeightMode::Equal) {
+        notes.push(format!(
+            "Besides equal shares, blends of two or more strategies were tried with {} weights over {} days, recomputed {} from each strategy's own trailing equity; every extra weighting is one more chance to fit noise.",
+            modes
+                .iter()
+                .filter(|m| **m != WeightMode::Equal)
+                .map(|m| match m {
+                    WeightMode::InverseVol => "inverse-volatility",
+                    _ => "momentum-tilt",
+                })
+                .collect::<Vec<_>>()
+                .join(" and "),
+            spec.lookback.clamp(2, crate::MAX_LOOKBACK),
+            match spec.rebalance {
+                Cadence::Never => "only on regime switches",
+                Cadence::Weekly => "weekly",
+                Cadence::Monthly => "monthly",
+                Cadence::Quarterly => "quarterly",
+            }
+        ));
     }
     Ok(SearchResult {
         candidates,

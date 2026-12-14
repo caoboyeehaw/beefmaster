@@ -1,0 +1,150 @@
+{
+  "id": "proof-balanced",
+  "name": "Proof: Balanced (top 10 by trailing Sharpe)",
+  "description": "Strategy zoo, Balanced (top 10 by trailing Sharpe) (trailing-Sharpe rank, top 10, at most 1 per symbol and 2 per strategy, equal weights, stock and non-put option strategies). Picks for 2026 from the lab's yearly walk-forward folds; sleeves run with catalog defaults (the configs the lab chose each year are in the history notes). Backtests do not guarantee live returns.",
+  "symbols": [
+    "SPY"
+  ],
+  "nodes": [
+    {
+      "kind": "allocate",
+      "id": "on",
+      "sleeves": [
+        {
+          "strategy": "sell_in_may",
+          "symbols": [
+            "DIA"
+          ],
+          "params": {},
+          "weight": 0.1
+        },
+        {
+          "strategy": "ibs_reversion",
+          "symbols": [
+            "AAPL"
+          ],
+          "params": {},
+          "weight": 0.1
+        },
+        {
+          "strategy": "rsi2",
+          "symbols": [
+            "NVDA"
+          ],
+          "params": {},
+          "weight": 0.1
+        },
+        {
+          "strategy": "pairs_ratio_reversion",
+          "symbols": [
+            "XLP",
+            "XLU"
+          ],
+          "params": {},
+          "weight": 0.1
+        },
+        {
+          "strategy": "vix_spike_reversion",
+          "symbols": [
+            "QQQ"
+          ],
+          "params": {},
+          "weight": 0.1
+        },
+        {
+          "strategy": "rsi2",
+          "symbols": [
+            "NVAX"
+          ],
+          "params": {},
+          "weight": 0.1
+        },
+        {
+          "strategy": "high52_momentum",
+          "symbols": [
+            "AAPL",
+            "MSFT",
+            "AMZN",
+            "INTC",
+            "CSCO",
+            "ORCL",
+            "IBM",
+            "QCOM",
+            "TXN",
+            "ADBE",
+            "NVDA",
+            "JPM",
+            "BAC",
+            "WFC",
+            "C",
+            "GS",
+            "AXP",
+            "JNJ",
+            "PFE",
+            "MRK",
+            "ABT",
+            "AMGN",
+            "UNH",
+            "LLY",
+            "XOM",
+            "CVX",
+            "COP",
+            "PG",
+            "KO",
+            "PEP",
+            "WMT",
+            "COST",
+            "MCD",
+            "NKE",
+            "HD",
+            "LOW",
+            "CAT",
+            "BA",
+            "GE",
+            "HON",
+            "MMM",
+            "UPS",
+            "T",
+            "VZ",
+            "DIS",
+            "CMCSA",
+            "NEE",
+            "DUK",
+            "SO",
+            "TGT"
+          ],
+          "params": {},
+          "weight": 0.1
+        },
+        {
+          "strategy": "ibs_reversion",
+          "symbols": [
+            "SPY"
+          ],
+          "params": {},
+          "weight": 0.1
+        },
+        {
+          "strategy": "covered_call",
+          "symbols": [
+            "VRTX"
+          ],
+          "params": {},
+          "weight": 0.1
+        },
+        {
+          "strategy": "keltner_breakout",
+          "symbols": [
+            "MSFT"
+          ],
+          "params": {},
+          "weight": 0.1
+        }
+      ],
+      "note": "risk on",
+      "weighting": null,
+      "guard": null
+    }
+  ],
+  "updated": 1796688000
+}

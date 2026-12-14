@@ -29,7 +29,7 @@ const UNIVERSES: [&str; 8] = [
 const CUSTOM: &str = "custom";
 /// Basket members with bars from before this date form the "core" basket (full history).
 const CORE_CUTOFF: i64 = 1_451_606_400; // 2016-01-01
-const EQUITY_SINGLE: [&str; 16] = [
+pub(crate) const EQUITY_SINGLE: [&str; 16] = [
     "golden_cross",
     "macd",
     "donchian",
@@ -48,13 +48,13 @@ const EQUITY_SINGLE: [&str; 16] = [
     "vrp_timing",
 ];
 /// Strategies whose signal or gate is the S&P 500 volatility index: tested on the index ETFs only.
-const VIX_STRATEGIES: [&str; 4] = [
+pub(crate) const VIX_STRATEGIES: [&str; 4] = [
     "vix_term_structure",
     "vix_spike_reversion",
     "vrp_timing",
     "vrp_put_write",
 ];
-const BASKET: [&str; 9] = [
+pub(crate) const BASKET: [&str; 9] = [
     "equal_weight",
     "tsmom",
     "faber_gtaa",
@@ -65,7 +65,7 @@ const BASKET: [&str; 9] = [
     "low_vol_stocks",
     "st_reversal",
 ];
-const ASSET_STRATEGIES: [&str; 8] = [
+pub(crate) const ASSET_STRATEGIES: [&str; 8] = [
     "equal_weight",
     "faber_gtaa",
     "dual_momentum",
@@ -92,7 +92,8 @@ const USAGE: &str =
 [--score sharpe|calmar|both] [--is-years 3] [--oos-years 1]
        bm-lab target --help  (the 5%-a-day search)
        bm-lab fold-blend --help  (blend proof from docs/lab/*_folds.csv, no download)
-       bm-lab blend --help  (blend search, proof and paper replay on daily bars)";
+       bm-lab blend --help  (blend search, proof and paper replay on daily bars)
+       bm-lab zoo --help  (every lab strategy x symbol ranked and blended walk-forward; --daily for bars)";
 
 fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
@@ -331,6 +332,7 @@ pub fn main(args: Vec<String>) -> i32 {
         Some("target") => crate::target::main(&args[1..]),
         Some("fold-blend") => crate::foldblend::main(&args[1..]),
         Some("blend") => crate::daily::main(&args[1..]),
+        Some("zoo") => crate::zoo::main(&args[1..]),
         _ => real_main(&args),
     };
     match res {

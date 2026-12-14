@@ -12,3 +12,4 @@ bm-backtest.workspace = true
 bm-blend.workspace = true
 bm-broker.workspace = true
 bm-risk.workspace = true
+serde_json.workspace = true

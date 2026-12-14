@@ -52,7 +52,7 @@ pub struct Loaded {
     pub bad: usize,
 }
 
-const HEADER: &str = "group,strategy,symbols,score,fold,oos_start,oos_end,chosen_cfg,is_score,oos_score,oos_return,bh_return,default_return,oos_trades";
+pub const HEADER: &str = "group,strategy,symbols,score,fold,oos_start,oos_end,chosen_cfg,is_score,oos_score,oos_return,bh_return,default_return,oos_trades";
 
 /// The calendar year a fold covers: it starts in the first ten days of January and ends in
 /// the first ten days of the next January (or, for the last fold of the data, from November

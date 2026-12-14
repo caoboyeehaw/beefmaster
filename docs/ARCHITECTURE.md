@@ -130,6 +130,28 @@ stock strategies a percent share. `rebalance_pool` trades each share to its targ
 that sleeve. Agent orders in the pool are held when they would put more than the agents' share
 (100% minus the sleeves) at risk or sell shares a sleeve owns.
 
+Allocate options (`bm-blend/src/alloc.rs`, `simulate`): an ALLOCATE may carry `weighting`
+(`fixed` | `equal` | `inverse_vol` | `momentum` tilt, over a trailing `lookback` of each strategy's
+own equity, recomputed on a `rebalance` cadence `never` | `weekly` | `monthly` | `quarterly`, cost on
+every dollar moved) and a drawdown `guard` (below `max_drawdown` from the peak, hold cash or another
+ALLOCATE until the left split, followed on paper, is up `recover` or `cooldown_days` pass). Both are
+optional (`null` = the old behavior, so saved blends load unchanged). Live, `blend_eval` runs such a
+blend over the last two years and its trace carries the split that run ends on, so the pool's
+rebalance and the agents' brief use the backtest's own weights. `blend_search` takes
+`weightings` (default `["equal"]`), `lookback` and `rebalance` as one more dimension.
+
+Backtest history (`bm-app/src/blend_history.rs`, `<home>/blends/history/<blend id>/`): one
+`bm_blend::history::BlendRun` JSON per run plus an `index.json` of summaries, newest 200 per blend.
+Recorded on every `backtest_blend` (and `backtest` of `blend:<id>`), on `blend_search` (the top 10
+candidates, backtested again in a background thread for their curves, with the search's split and
+IS/OOS metrics; keyed by content until saved), by research through `blend_history::record(home, &run)`,
+and by `import_lab_blends {dir?, overwrite?}` (lab blends from `docs/lab/zoo/blends`, validated, a
+clashing id gets `-lab`; runs from `docs/lab/zoo/history`). Saving an unsaved draft or a search
+candidate moves its runs to the new id; deleting a blend keeps its history. Commands:
+`blend_history {blend_id?}`, `blend_run {id}`, `delete_blend_run {id}`, `delete_blend_history {blend_id}`.
+The Blend tab's History view lists them (equity vs benchmark with the IS/OOS split, drawdown,
+metrics, per-strategy contribution, compare up to 4 runs).
+
 ### bm-agents
 ```rust
 pub struct Crew { /* 5 agents, blackboard, token accounting */ }

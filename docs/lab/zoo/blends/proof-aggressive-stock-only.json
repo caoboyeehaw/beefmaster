@@ -1,0 +1,60 @@
+{
+  "id": "proof-aggressive-stock-only",
+  "name": "Proof: Aggressive, stock strategies only",
+  "description": "Strategy zoo, Aggressive, stock strategies only (trailing-CAGR rank, top 5, at most 2 per symbol and 2 per strategy, equal weights, stock strategies only). Picks for 2026 from the lab's yearly walk-forward folds; sleeves run with catalog defaults (the configs the lab chose each year are in the history notes). Backtests do not guarantee live returns.",
+  "symbols": [
+    "SPY"
+  ],
+  "nodes": [
+    {
+      "kind": "allocate",
+      "id": "on",
+      "sleeves": [
+        {
+          "strategy": "macd",
+          "symbols": [
+            "MSTR"
+          ],
+          "params": {},
+          "weight": 0.2
+        },
+        {
+          "strategy": "golden_cross",
+          "symbols": [
+            "NVDA"
+          ],
+          "params": {},
+          "weight": 0.2
+        },
+        {
+          "strategy": "kama_trend",
+          "symbols": [
+            "NVDA"
+          ],
+          "params": {},
+          "weight": 0.2
+        },
+        {
+          "strategy": "sell_in_may",
+          "symbols": [
+            "MSTR"
+          ],
+          "params": {},
+          "weight": 0.2
+        },
+        {
+          "strategy": "sell_in_may",
+          "symbols": [
+            "MU"
+          ],
+          "params": {},
+          "weight": 0.2
+        }
+      ],
+      "note": "risk on",
+      "weighting": null,
+      "guard": null
+    }
+  ],
+  "updated": 1796688000
+}
