@@ -164,11 +164,13 @@ pub fn generated_family(id: &str) -> Option<&'static str> {
     use bm_backtest::GenEntry as E;
     let spec = bm_backtest::generated_spec(id)?;
     Some(match spec.entry {
-        E::Tsmom63 | E::Tsmom126 | E::Tsmom252 => "momentum",
-        E::Sma20x100 | E::Sma50x200 => "trend",
-        E::Donch55 | E::High252 => "breakout",
+        E::Tsmom63 | E::Tsmom126 | E::Tsmom252 | E::DualSpeed | E::Mom12x1 | E::RocAccel => {
+            "momentum"
+        }
+        E::Sma20x100 | E::Sma50x200 | E::Macd | E::Breadth => "trend",
+        E::Donch55 | E::High252 | E::Keltner | E::Squeeze => "breakout",
         E::Rsi2Dip | E::IbsDip => "mean reversion",
-        E::DualMom126 | E::DualMom252 | E::XsMom63 | E::XsMom126 => "rotation",
+        E::DualMom126 | E::DualMom252 | E::XsMom63 | E::XsMom126 | E::XsMom12x1 => "rotation",
     })
 }
 

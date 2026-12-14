@@ -79,13 +79,15 @@ fn feed(
 #[test]
 fn lists_every_rule_with_the_labs_synthetic_metrics() {
     let l = list(Some(repo_lab()), &all());
-    assert_eq!((l.total, l.matched, l.rows.len()), (1064, 1064, 1064));
-    assert_eq!(l.lab_rows, 1064, "{:?}", l.lab_error);
+    let n = n_rules();
+    assert!(n >= 2000, "{n}");
+    assert_eq!((l.total, l.matched, l.rows.len()), (n, n, n as usize));
+    assert_eq!(l.lab_rows, n, "{:?}", l.lab_error);
     assert!(l.lab_error.is_none(), "{:?}", l.lab_error);
     assert_eq!(l.survivors, 50);
     assert!(l.lab_note.contains("SYNTHETIC"));
     assert_eq!(l.rows[0].id, "gen_0001");
-    assert_eq!(l.rows[1063].id, "gen_1064");
+    assert_eq!(l.rows[n as usize - 1].id, format!("gen_{n:04}"));
     let r = &l.rows[0];
     assert_eq!(
         [&r.entry, &r.filter, &r.sizing, &r.exit, &r.vehicle].map(|s| s.as_str()),
@@ -104,17 +106,19 @@ fn lists_every_rule_with_the_labs_synthetic_metrics() {
     let lab = r.lab.as_ref().unwrap();
     assert!((lab.oos_sharpe - 0.3887).abs() < 1e-9 && lab.blowups == 0 && !lab.survivor);
     // Block lists come in the grammar's order.
-    assert_eq!(l.blocks.entry.len(), 13);
+    assert_eq!(l.blocks.entry.len(), 21);
     assert_eq!(
         l.blocks.exit,
         [
             "signal flip",
             "ATR trail 3x",
             "time stop",
-            "drawdown floor 25%"
+            "drawdown floor 25%",
+            "chandelier 3x ATR(22)",
+            "profit-take 15% then trail"
         ]
     );
-    assert_eq!(l.blocks.vehicle.len(), 9);
+    assert_eq!(l.blocks.vehicle.len(), 13);
     // Leverage and option flags.
     let tqqq = l
         .rows
@@ -138,7 +142,7 @@ fn filters_by_block_text_and_survivors_and_sorts() {
         vehicle: "QQQ shares".into(),
         ..all()
     });
-    assert!(qqq.matched > 0 && qqq.matched < 1064);
+    assert!(qqq.matched > 0 && qqq.matched < n_rules());
     assert!(qqq.rows.iter().all(|r| r.vehicle == "QQQ shares"));
     let two = f(GenFilter {
         vehicle: "QQQ shares".into(),
@@ -188,7 +192,7 @@ fn filters_by_block_text_and_survivors_and_sorts() {
         limit: 5,
         ..all()
     });
-    assert_eq!((rev.matched, rev.rows.len()), (1064, 5));
+    assert_eq!((rev.matched, rev.rows.len()), (n_rules(), 5));
     let lo: Vec<f64> = rev
         .rows
         .iter()
@@ -211,14 +215,17 @@ fn filters_by_block_text_and_survivors_and_sorts() {
         ..all()
     });
     assert_eq!(ex.rows[0].exit, "signal flip");
-    assert_eq!(ex.rows[1063].exit, "drawdown floor 25%");
+    assert_eq!(
+        ex.rows[n_rules() as usize - 1].exit,
+        "profit-take 15% then trail"
+    );
 }
 
 #[test]
 fn without_the_lab_file_the_rules_still_list_with_empty_metrics() {
     let nowhere = std::env::temp_dir().join(format!("bm-gen-none-{}", std::process::id()));
     let l = list(Some(nowhere.clone()), &all());
-    assert_eq!((l.total, l.lab_rows, l.survivors), (1064, 0, 0));
+    assert_eq!((l.total, l.lab_rows, l.survivors), (n_rules(), 0, 0));
     assert!(l.rows.iter().all(|r| r.lab.is_none()));
     assert!(l.lab_error.is_some());
     // Metric sorts and the survivor filter still answer.
@@ -249,7 +256,7 @@ fn without_the_lab_file_the_rules_still_list_with_empty_metrics() {
     std::fs::create_dir_all(&d).unwrap();
     std::fs::write(d.join("generated.csv"), stale).unwrap();
     let l = list(Some(d.clone()), &all());
-    assert_eq!(l.lab_rows, 1063);
+    assert_eq!(l.lab_rows, n_rules() - 1);
     assert!(l.rows[0].lab.is_none() && l.lab_error.unwrap().contains("1 rows"));
     let _ = std::fs::remove_dir_all(&d);
 }
@@ -365,12 +372,12 @@ fn picked_rules_make_an_unsaved_blend_and_the_app_answers_the_commands() {
             json!({ "dir": repo_lab().display().to_string(), "filter": { "entry": "TSMOM 63d", "limit": 3 } }),
         )
         .unwrap();
-    assert_eq!(v["total"], 1064);
+    assert_eq!(v["total"], n_rules());
     assert_eq!(v["rows"].as_array().unwrap().len(), 3);
     assert!(v["matched"].as_u64().unwrap() > 3);
     assert_eq!(v["rows"][0]["entry"], "TSMOM 63d");
     let v = app.dispatch("generated_list", Value::Null).unwrap();
-    assert_eq!(v["total"], 1064);
+    assert_eq!(v["total"], n_rules());
     // An unknown id fails before any data is asked for.
     assert!(app
         .dispatch("generated_run", json!({ "id": "gen_9999" }))
@@ -381,4 +388,9 @@ fn picked_rules_make_an_unsaved_blend_and_the_app_answers_the_commands() {
         .unwrap();
     assert_eq!(v["name"], "Generated: gen_0346");
     let _ = std::fs::remove_dir_all(&h);
+}
+
+/// How many generated rules there are, as the list counts them.
+fn n_rules() -> u32 {
+    bm_backtest::generated_specs().len() as u32
 }

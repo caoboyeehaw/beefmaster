@@ -4,7 +4,7 @@ import type { GenRow } from "./GenRow";
 
 export type GenList = { 
 /**
- * Generated rules (1,064).
+ * Generated rules (all of them).
  */
 total: number, 
 /**

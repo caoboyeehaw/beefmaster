@@ -1,4 +1,4 @@
-// Generated rules (Zoo view, "Generated" section): the 1,064 rules of the strategy grammar
+// Generated rules (Zoo view, "Generated" section): every rule of the strategy grammar
 // (crates/bm-backtest/src/strategies/generated.rs), each five blocks `entry | filter | sizing |
 // exit | vehicle`, with the lab's screen on SYNTHETIC scenarios (docs/lab/generated, written by
 // `bm-lab generate`). Pick a row to see its blocks and screen; "Run backtest" runs it on this
@@ -111,7 +111,7 @@ export function ZooGenerated(props: { onOpen: (b: Blend) => void }) {
             <thead>
               <tr>
                 <th class="c">Pick</th>
-                <Th s="id" label="Id" tip="gen_0001 to gen_1064, in the grammar's order" />
+                <Th s="id" label="Id" tip="gen_0001 onward, in the grammar's order" />
                 <Th s="label" label="Rule" tip="entry | filter | sizing | exit | vehicle" />
                 <Th s="entry" label="Entry" tip="What turns the rule on" />
                 <Th s="filter" label="Filter" tip="Market-wide gate on every entry, and a reason to exit" />

@@ -33,7 +33,7 @@ In the SYNTHETIC crash scenarios, 63 of 78 strategies never blew up (drawdown of
 - **Blend templates with no blow-ups** (SYNTHETIC, `docs/lab/stress/stress_blends.csv`): 13 of 16 templates: `call-overwriter`, `momentum-basket`, `risk-balanced-momentum`, `three-state-market-regime`, `credit-confirmed-trend`, `family-balanced-aggressive`, `capped-family-balanced`, `core-and-satellite-60-40`, `guarded-core-and-satellite-60-40`, `crash-aware-leverage`, `crash-aware-core-and-satellite-60-40`, `crash-aware-capped`, `generated-survivors-core-and-satellite-60-40`. All blends: 25 of 28 with none.
 - **Crash guard** (SYNTHETIC, `docs/lab/stress/stress_guard.csv`): blow-up seeds across the 9 guarded strategies: guard 0 245 of 540, guard 1 27 of 540, guard 2 18 of 540, guard 3 46 of 540, guard 4 45 of 540. Fewest at guard 2 (18 against 245 unguarded).
 - **Unseen data** (SYNTHETIC, `docs/lab/stress/unseen.csv`): 1908 rows; columns: data, set, scenario, paired_with, row, kind, family, leveraged, seeds, ret_median, ret_worst, max_dd_median, max_dd_worst, time_in_market, crash_ret_median, cut_before_trough, exposed_seeds, blowup_seeds, error.
-- **Generated rules** (SYNTHETIC scenarios, `docs/lab/generated/generated.csv`): 1058 of 1064 rules had no blow-up on the screening paths; 50 survivors (no blow-up, out-of-sample Sharpe above SPY's). Best of 7 survivor blends (`docs/lab/generated/blends.csv`): `gen-decorrelated` OOS Sharpe 0.64, CAGR 8.6%, worst DD -26.8%, 0 blow-ups; vs `hold-spy` OOS Sharpe 0.41, CAGR 4.0%, worst DD -68.2%, 0 blow-ups; `hold-qqq` OOS Sharpe 0.43, CAGR 6.0%, worst DD -70.0%, 0 blow-ups; `gen_0346` OOS Sharpe 0.61, CAGR 7.7%, worst DD -20.6%, 0 blow-ups; `crash-aware-core-and-satellite-60-40` OOS Sharpe 0.16, CAGR 5.0%, worst DD -39.3%, 0 blow-ups.
+- **Generated rules** (SYNTHETIC scenarios, `docs/lab/generated/generated.csv`): 2669 of 2682 rules had no blow-up on the screening paths; 50 survivors (no blow-up, out-of-sample Sharpe above SPY's). Best of 7 survivor blends (`docs/lab/generated/blends.csv`): `gen-decorrelated` OOS Sharpe 0.64, CAGR 7.2%, worst DD -19.4%, 0 blow-ups; vs `hold-spy` OOS Sharpe 0.41, CAGR 4.0%, worst DD -68.2%, 0 blow-ups; `hold-qqq` OOS Sharpe 0.43, CAGR 6.0%, worst DD -70.0%, 0 blow-ups; `gen_0346` OOS Sharpe 0.61, CAGR 7.7%, worst DD -20.6%, 0 blow-ups; `crash-aware-core-and-satellite-60-40` OOS Sharpe 0.16, CAGR 5.0%, worst DD -39.3%, 0 blow-ups.
 
 ## What didn't
 - **Deflated Sharpe** (`docs/lab/zoo/leaderboard.csv`): 1561 of 1564 rows do not pass (marked `luck?`: DSR below 0.95 or too few folds).
@@ -78,10 +78,10 @@ In the SYNTHETIC crash scenarios, 63 of 78 strategies never blew up (drawdown of
   - `call_butterfly` 1 of 60 (slow_crash_2008 1)
   - `lev_dip_buyer` 1 of 60 (v_crash_2020 1)
 - **Blends that blew up** (SYNTHETIC, `docs/lab/stress/stress_blends.csv`): `levered-trend-rider` (template, blow-up seeds 2), `aggressive-with-diversified-risk-off` (template, blow-up seeds 2), `guarded-aggressive` (template, blow-up seeds 1).
-- **Generated rules** (SYNTHETIC scenarios, `docs/lab/generated/generated.csv`): 0 of 1064 pass the deflated Sharpe test (N = 1064); the Spearman rank correlation of in-sample and out-of-sample Sharpe is 0.32, so the in-sample ranking says little. Blends below the best single survivor's OOS Sharpe (0.612): `gen-top-5` 0.597, `gen-family` 0.606, `gen-risk-off` 0.256, `gen-core-satellite` 0.242. No blend reaches DSR 0.95 (best `gen-family` 0.85).
+- **Generated rules** (SYNTHETIC scenarios, `docs/lab/generated/generated.csv`): 0 of 2682 pass the deflated Sharpe test (N = 2682); the Spearman rank correlation of in-sample and out-of-sample Sharpe is 0.49, so the in-sample ranking says little. Blends below the best single survivor's OOS Sharpe (0.612): `gen-risk-off` 0.208, `gen-core-satellite` 0.238. No blend reaches DSR 0.95 (best `gen-family` 0.18).
 
 ## Charts
-Drawn by `bm-lab report` from the files under Evidence (9 of 9 charts; SVG in `docs/lab/report`). Each chart's footer names its source file; synthetic ones say so on the chart.
+Drawn by `bm-lab report` from the files under Evidence (10 of 10 charts; SVG in `docs/lab/report`). Each chart's footer names its source file; synthetic ones say so on the chart.
 
 **Research progress per round: catalog size, strategy rows tested, allocator templates (hand-maintained)**
 
@@ -119,6 +119,10 @@ Drawn by `bm-lab report` from the files under Evidence (9 of 9 charts; SVG in `d
 
 ![Survivors with nudged settings, and 20-year chained-regime paths vs SPY, QQQ and templates (SYNTHETIC scenarios, not market data)](report/robust.svg)
 
+**Walk-forward picking from the past only vs holding every rule, SPY and QQQ (SYNTHETIC scenarios, not market data)**
+
+![Walk-forward picking from the past only vs holding every rule, SPY and QQQ (SYNTHETIC scenarios, not market data)](report/walkforward.svg)
+
 ## Evidence
 Every number above comes from these files (rows counted without the header):
 - `docs/lab/zoo/leaderboard.csv`: 1564 rows; real-data walk-forward (yearly out-of-sample folds; option rows use synthetic Black-Scholes prices).
@@ -131,7 +135,7 @@ Every number above comes from these files (rows counted without the header):
 - `docs/lab/stress/stress_blends.csv`: 168 rows; SYNTHETIC crash scenarios, blends.
 - `docs/lab/stress/stress_guard.csv`: 270 rows; SYNTHETIC crash scenarios, crash guard.
 - `docs/lab/stress/unseen.csv`: 1908 rows; unseen data, SYNTHETIC.
-- `docs/lab/generated/generated.csv`: 1064 rows; SYNTHETIC scenarios, generated rules (optional).
+- `docs/lab/generated/generated.csv`: 2682 rows; SYNTHETIC scenarios, generated rules (optional).
 - `docs/lab/generated/blends.csv`: 143 rows; SYNTHETIC scenarios, survivor blends (optional).
 - `bm_backtest::catalog()` at this commit: 94 strategies.
 

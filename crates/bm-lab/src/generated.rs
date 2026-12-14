@@ -986,7 +986,12 @@ struct Opts {
     robust: bool,
     chain_seed: u64,
     chain_seeds: u64,
-    chart: PathBuf,
+    /// Walk-forward selection on fresh chained paths instead (`generated_wf`).
+    walk_forward: bool,
+    wf_seed: u64,
+    wf_seeds: u64,
+    /// The chart (`--robust`: robust.svg, `--walk-forward`: walkforward.svg).
+    chart: Option<PathBuf>,
 }
 
 const USAGE: &str =
@@ -996,6 +1001,8 @@ const USAGE: &str =
        bm-lab generate --blend [--out docs/lab/generated] [--seeds 10] [--threads N] [--scenarios a,b]
        bm-lab generate --robust [--out docs/lab/generated] [--seeds 10] [--chain-seed 5001] [--chain-seeds 50]
                         [--chart docs/lab/report/robust.svg] [--threads N] [--scenarios a,b]
+       bm-lab generate --walk-forward [--out docs/lab/generated] [--wf-seed 7001] [--wf-seeds 50]
+                        [--chart docs/lab/report/walkforward.svg] [--threads N]
 Screens every generated rule on the SYNTHETIC crash scenarios (no download), in-sample first half,
 out-of-sample second half, deflated Sharpe over all rules. --only reruns a few rules (spot checks;
 writes to --out). --real loads daily bars through the lab's Yahoo cache and runs real walk-forward
@@ -1005,7 +1012,11 @@ blends the survivors (top 5/10/20, family-balanced, decorrelated, with a diversi
 and the crash-aware core and satellite template, and writes blends.csv and blends.md. --robust reads
 <out>/survivors.csv and blends.csv, nudges each survivor's parameters one at a time on the same
 SYNTHETIC paths, runs survivors, blends, templates, SPY and QQQ on 20-year chained-regime paths
-(fresh seeds), and writes robust.csv, robust.md and the chart.";
+(fresh seeds), and writes robust.csv, robust.md and the chart. --walk-forward runs every generated
+rule on 20-year chained paths from fresh seeds, picks rules each year from the trailing two years
+only (top 1/5/10/20, family-balanced, decorrelated; Sharpe and Sharpe minus drawdown), holds them a
+year at 10 bps per unit of turnover against SPY, QQQ, the static survivor blends and all rules, and
+writes walkforward.csv, walkforward.md and the chart.";
 
 fn parse(args: &[String]) -> Result<Opts, String> {
     let mut o = Opts {
@@ -1022,7 +1033,10 @@ fn parse(args: &[String]) -> Result<Opts, String> {
         robust: false,
         chain_seed: crate::generated_robust::CHAIN_SEED,
         chain_seeds: crate::generated_robust::CHAIN_SEEDS,
-        chart: PathBuf::from("docs/lab/report/robust.svg"),
+        walk_forward: false,
+        wf_seed: crate::generated_wf::WF_SEED,
+        wf_seeds: crate::generated_wf::WF_SEEDS,
+        chart: None,
     };
     let list = |v: &str| -> Vec<String> {
         v.split(',')
@@ -1051,7 +1065,10 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "--robust" => o.robust = true,
             "--chain-seed" => o.chain_seed = num(val()?)?,
             "--chain-seeds" => o.chain_seeds = num(val()?)?,
-            "--chart" => o.chart = PathBuf::from(val()?),
+            "--walk-forward" => o.walk_forward = true,
+            "--wf-seed" => o.wf_seed = num(val()?)?,
+            "--wf-seeds" => o.wf_seeds = num(val()?)?,
+            "--chart" => o.chart = Some(PathBuf::from(val()?)),
             "--from" => {
                 let v = val()?;
                 let p: Vec<i64> = v.split('-').filter_map(|x| x.parse().ok()).collect();
@@ -1064,14 +1081,24 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             x => return Err(format!("unknown option {x}")),
         }
     }
-    if o.real && (o.blend || o.robust) {
-        return Err("--blend and --robust run on the SYNTHETIC scenarios; drop --real".into());
+    if o.real && (o.blend || o.robust || o.walk_forward) {
+        return Err(
+            "--blend, --robust and --walk-forward run on the SYNTHETIC scenarios; drop --real"
+                .into(),
+        );
     }
-    if o.blend && o.robust {
-        return Err("--blend and --robust are separate runs; pick one".into());
+    if [o.blend, o.robust, o.walk_forward]
+        .iter()
+        .filter(|x| **x)
+        .count()
+        > 1
+    {
+        return Err("--blend, --robust and --walk-forward are separate runs; pick one".into());
     }
-    if o.screen_seeds == 0 || o.seeds == 0 || o.chain_seeds == 0 {
-        return Err("--screen-seeds, --seeds and --chain-seeds must be at least 1".into());
+    if o.screen_seeds == 0 || o.seeds == 0 || o.chain_seeds == 0 || o.wf_seeds == 0 {
+        return Err(
+            "--screen-seeds, --seeds, --chain-seeds and --wf-seeds must be at least 1".into(),
+        );
     }
     o.out = out.unwrap_or_else(|| {
         PathBuf::from(if o.real {
@@ -1288,15 +1315,28 @@ pub fn main(args: &[String]) -> Result<(), String> {
         return crate::generated_blends::main(&o.out, o.seeds, &o.scenarios, o.threads, &command);
     }
     if o.robust {
+        let chart = o
+            .chart
+            .clone()
+            .unwrap_or_else(|| PathBuf::from("docs/lab/report/robust.svg"));
         return crate::generated_robust::main(
             &o.out,
-            &o.chart,
+            &chart,
             o.seeds,
             o.chain_seed,
             o.chain_seeds,
             &o.scenarios,
             o.threads,
             &command,
+        );
+    }
+    if o.walk_forward {
+        let chart = o
+            .chart
+            .clone()
+            .unwrap_or_else(|| PathBuf::from("docs/lab/report/walkforward.svg"));
+        return crate::generated_wf::main(
+            &o.out, &chart, o.wf_seed, o.wf_seeds, o.threads, &command,
         );
     }
     let specs = specs();

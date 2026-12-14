@@ -496,7 +496,10 @@ fn every_generated_rule_has_the_family_of_its_entry() {
         let entry = s.entry.label();
         let want = if entry.starts_with("TSMOM") {
             "momentum"
-        } else if entry.starts_with("SMA") {
+        } else if entry.starts_with("SMA")
+            || entry.starts_with("MACD")
+            || entry.starts_with("Sector breadth")
+        {
             "trend"
         } else if entry.contains("breakout") {
             "breakout"

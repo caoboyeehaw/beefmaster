@@ -97,7 +97,8 @@ const USAGE: &str =
        bm-lab study --help  (holdout, persistence, regime and interval studies on docs/lab folds)
        bm-lab stress --help  (every no-put strategy through synthetic crash scenarios, no download)
        bm-lab generate --help  (about 1,000 generated rules screened on SYNTHETIC scenarios, no download;
-                               --blend blends the survivors, --robust tests their robustness)
+                               --blend blends the survivors, --robust tests their robustness,
+                               --walk-forward picks rules from the past only)
        bm-lab report --help  (draft research-report issue body from the lab CSVs, no network)";
 
 pub(crate) fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {

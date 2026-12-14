@@ -42,7 +42,7 @@ use std::sync::OnceLock;
 
 use super::riskmanaged::{above_sma, ann_vol, call, ret, MIN_CALL_SPOT};
 use crate::engine::{BarContext, Bars, OpenCombo, Sizing as ComboSizing, Strategy};
-use crate::indicators::{atr, highest, lowest, rsi, sma};
+use crate::indicators::{atr, ema_series, highest, lowest, rsi, sma};
 use crate::types::{ParamSpec, StrategyCategory, StrategyInfo};
 use bm_core::OptionRight::Call;
 
@@ -80,6 +80,36 @@ const ITM_NOTIONAL: f64 = 1.5;
 const ITM_MAX_PREMIUM: f64 = 0.40;
 const CC_TAG: &str = "gen_cc";
 const ITM_TAG: &str = "gen_itm";
+// Round 15 blocks.
+/// Keltner channel: EMA and ATR window, band width in ATRs.
+const KELTNER_N: usize = 20;
+const KELTNER_K: f64 = 2.0;
+const MACD_SIGNAL: usize = 9;
+/// The skipped last month of 12-1 momentum and the gap of the acceleration test (bars).
+const SKIP_MONTH: usize = 21;
+const ACCEL_GAP: usize = 21;
+/// Volatility contraction: the breakout window's vol under this share of the 126-bar vol.
+const SQUEEZE_LONG: usize = 126;
+const SQUEEZE_RATIO: f64 = 0.8;
+/// Sector breadth: on at 6 of 9 sectors above their SMA, off below 5.
+const BREADTH_ON: usize = 6;
+const BREADTH_OFF: usize = 5;
+/// Drawdown regime: SPY within this fraction of its high over the filter window.
+const DD_REGIME: f64 = 0.10;
+const CHANDELIER_N: usize = 22;
+/// Profit-take: at this gain over the entry close half the position is sold, then the rest
+/// trails at `atr_trail` x ATR(14) under the highest close since.
+const PROFIT_TAKE: f64 = 0.15;
+const PROFIT_KEEP: f64 = 0.5;
+/// Call spread overlay: shares at 0.9 x the sizing weight, plus a 0.50 / 0.25 delta bull call
+/// spread 45 days out whose debit is at most 3% x the weight of equity, rolled at 10 days.
+const CS_STOCK: f64 = 0.9;
+const CS_LONG_DELTA: f64 = 0.50;
+const CS_SHORT_DELTA: f64 = 0.25;
+const CS_DTE: u32 = 45;
+const CS_ROLL_DTE: f64 = 10.0;
+const CS_RISK: f64 = 0.03;
+const CS_TAG: &str = "gen_cs";
 const SEP: &str = " | ";
 
 // ------------------------------------------------------------------ blocks
@@ -118,6 +148,15 @@ block!(
         DualMom252 => "Dual momentum 252d vs IEF",
         XsMom63 => "Sector momentum 63d top 3",
         XsMom126 => "Sector momentum 126d top 2",
+        // Round 15 (gen_1065 onward): appended, so the first 1,064 ids keep their blocks.
+        DualSpeed => "TSMOM 21/126 agreement",
+        Mom12x1 => "TSMOM 12-1 month",
+        RocAccel => "TSMOM 63d accelerating",
+        Macd => "MACD 12/26/9 trend",
+        Keltner => "Keltner 20/2 ATR breakout",
+        Squeeze => "Volatility-contraction breakout",
+        Breadth => "Sector breadth 6 of 9 above 200d",
+        XsMom12x1 => "Sector momentum 12-1 top 3",
     }
 );
 
@@ -128,6 +167,8 @@ block!(
         Trend200 => "SPY above 200d SMA",
         VixTerm => "VIX below VIX3M",
         Credit => "HYG/IEF above 50d SMA",
+        VolRegime => "SPY 20d vol below 1y median",
+        DdRegime => "SPY within 10% of 1y high",
     }
 );
 
@@ -148,6 +189,8 @@ block!(
         AtrTrail => "ATR trail 3x",
         TimeStop => "time stop",
         DdFloor => "drawdown floor 25%",
+        Chandelier => "chandelier 3x ATR(22)",
+        ProfitTrail => "profit-take 15% then trail",
     }
 );
 
@@ -163,6 +206,10 @@ block!(
         SpyCc => "SPY + covered call",
         QqqItm => "QQQ deep ITM call",
         Sectors => "sector ETFs",
+        QqqCc => "QQQ + covered call",
+        QldCc => "2x QQQ (QLD) + covered call",
+        SpyItm => "SPY deep ITM call",
+        QqqSpread => "QQQ + call spread overlay",
     }
 );
 
@@ -184,7 +231,7 @@ impl Entry {
         match self {
             Entry::Rsi2Dip | Entry::IbsDip => EntryKind::Event,
             Entry::DualMom126 | Entry::DualMom252 => EntryKind::Dual,
-            Entry::XsMom63 | Entry::XsMom126 => EntryKind::Basket,
+            Entry::XsMom63 | Entry::XsMom126 | Entry::XsMom12x1 => EntryKind::Basket,
             _ => EntryKind::State,
         }
     }
@@ -197,7 +244,7 @@ impl Entry {
         }
     }
     fn top_k(self) -> usize {
-        if self == Entry::XsMom63 {
+        if matches!(self, Entry::XsMom63 | Entry::XsMom12x1) {
             3
         } else {
             2
@@ -214,6 +261,8 @@ pub enum Tier {
     CoveredCall,
     ItmCall,
     Basket,
+    /// Shares plus a bull call debit spread.
+    CallSpread,
 }
 
 impl Vehicle {
@@ -222,16 +271,31 @@ impl Vehicle {
             Vehicle::Spy | Vehicle::Qqq => Tier::Shares,
             Vehicle::Sso | Vehicle::Qld => Tier::Lev2,
             Vehicle::Upro | Vehicle::Tqqq => Tier::Lev3,
-            Vehicle::SpyCc => Tier::CoveredCall,
-            Vehicle::QqqItm => Tier::ItmCall,
+            Vehicle::SpyCc | Vehicle::QqqCc | Vehicle::QldCc => Tier::CoveredCall,
+            Vehicle::QqqItm | Vehicle::SpyItm => Tier::ItmCall,
             Vehicle::Sectors => Tier::Basket,
+            Vehicle::QqqSpread => Tier::CallSpread,
+        }
+    }
+    /// Daily multiple of the fund traded (the ITM call counts as 1, as in the catalog).
+    pub fn leverage(self) -> u8 {
+        match self {
+            Vehicle::Sso | Vehicle::Qld | Vehicle::QldCc => 2,
+            Vehicle::Upro | Vehicle::Tqqq => 3,
+            _ => 1,
         }
     }
     /// The unlevered index the signal is read on ("" for the basket).
     pub fn base(self) -> &'static str {
         match self {
-            Vehicle::Spy | Vehicle::Sso | Vehicle::Upro | Vehicle::SpyCc => "SPY",
-            Vehicle::Qqq | Vehicle::Qld | Vehicle::Tqqq | Vehicle::QqqItm => "QQQ",
+            Vehicle::Spy | Vehicle::Sso | Vehicle::Upro | Vehicle::SpyCc | Vehicle::SpyItm => "SPY",
+            Vehicle::Qqq
+            | Vehicle::Qld
+            | Vehicle::Tqqq
+            | Vehicle::QqqItm
+            | Vehicle::QqqCc
+            | Vehicle::QldCc
+            | Vehicle::QqqSpread => "QQQ",
             Vehicle::Sectors => "",
         }
     }
@@ -239,7 +303,7 @@ impl Vehicle {
     pub fn traded(self) -> &'static str {
         match self {
             Vehicle::Sso => "SSO",
-            Vehicle::Qld => "QLD",
+            Vehicle::Qld | Vehicle::QldCc => "QLD",
             Vehicle::Upro => "UPRO",
             Vehicle::Tqqq => "TQQQ",
             v => v.base(),
@@ -309,7 +373,10 @@ impl GenSpec {
     }
 
     pub fn uses_options(&self) -> bool {
-        matches!(self.vehicle.tier(), Tier::CoveredCall | Tier::ItmCall)
+        matches!(
+            self.vehicle.tier(),
+            Tier::CoveredCall | Tier::ItmCall | Tier::CallSpread
+        )
     }
     /// The same rule in its canonical blocks: equivalent combinations map to one spec.
     /// * A dip is held only while the index is above its 200-bar SMA, so on SPY (and its 2x and
@@ -341,10 +408,13 @@ impl GenSpec {
                 matches!(tier, Tier::Shares | Tier::Lev2 | Tier::Lev3)
             }
         };
+        // The profit-take halves a position: not done to the ITM call (one contract).
+        let exit_ok = !(self.exit == Exit::ProfitTrail && tier == Tier::ItmCall);
         vehicle_ok
-            && match tier {
-                Tier::Lev3 => self.filter != Filter::None && self.sizing != Sizing::Equal,
-                Tier::Lev2 => self.sizing != Sizing::Equal,
+            && exit_ok
+            && match self.vehicle.leverage() {
+                3 => self.filter != Filter::None && self.sizing != Sizing::Equal,
+                2 => self.sizing != Sizing::Equal,
                 _ => true,
             }
     }
@@ -358,7 +428,13 @@ impl GenSpec {
             v.push(self.vehicle.base());
             v.push(self.vehicle.traded());
         }
-        if self.filter == Filter::Trend200 {
+        if self.entry == Entry::Breadth {
+            v.extend(SECTORS);
+        }
+        if matches!(
+            self.filter,
+            Filter::Trend200 | Filter::VolRegime | Filter::DdRegime
+        ) {
             v.push(MARKET);
         }
         if self.entry.kind() == EntryKind::Dual || self.filter == Filter::Credit {
@@ -436,6 +512,28 @@ impl GenSpec {
                 v.push(win("sma_fast", "fast SMA (bars)", k.fast));
                 v.push(win("sma_slow", "slow SMA (bars)", k.slow));
             }
+            Entry::DualSpeed => {
+                v.push(win("sma_fast", "fast momentum lookback (bars)", k.fast));
+                v.push(win("sma_slow", "slow momentum lookback (bars)", k.slow));
+            }
+            Entry::Macd => {
+                v.push(win("sma_fast", "fast EMA (bars)", k.fast));
+                v.push(win("sma_slow", "slow EMA (bars)", k.slow));
+            }
+            Entry::Keltner => {
+                v.push(win(
+                    "entry_window",
+                    "Keltner EMA and ATR window (bars)",
+                    k.entry_win,
+                ));
+            }
+            Entry::Squeeze => {
+                v.push(win("entry_window", "breakout window (bars)", k.entry_win));
+                v.push(win("exit_window", "exit low window (bars)", k.exit_win));
+            }
+            Entry::Breadth => {
+                v.push(win("uptrend_sma", "sector SMA (bars)", k.uptrend));
+            }
             Entry::Donch55 | Entry::High252 => {
                 v.push(win("entry_window", "breakout window (bars)", k.entry_win));
                 v.push(win("exit_window", "exit low window (bars)", k.exit_win));
@@ -448,6 +546,9 @@ impl GenSpec {
         match self.filter {
             Filter::Trend200 | Filter::Credit => {
                 v.push(win("filter_sma", "filter SMA (bars)", k.filter_sma))
+            }
+            Filter::VolRegime | Filter::DdRegime => {
+                v.push(win("filter_sma", "filter window (bars)", k.filter_sma))
             }
             Filter::None | Filter::VixTerm => {}
         }
@@ -481,6 +582,20 @@ impl GenSpec {
             )),
             Exit::TimeStop => v.push(win("time_stop", "time stop (bars)", k.hold)),
             Exit::DdFloor => v.push(frac("dd_floor", "drawdown floor", k.dd_budget, 0.05, 0.9)),
+            Exit::Chandelier => v.push(frac(
+                "atr_trail",
+                "chandelier ATR multiple",
+                k.atr_trail,
+                0.5,
+                10.0,
+            )),
+            Exit::ProfitTrail => v.push(frac(
+                "atr_trail",
+                "ATR trail multiple after the profit-take",
+                k.atr_trail,
+                0.5,
+                10.0,
+            )),
             Exit::Flip => {}
         }
         v
@@ -554,14 +669,18 @@ impl Knobs {
     fn of(s: &GenSpec) -> Knobs {
         let (fast, slow) = match s.entry {
             Entry::Sma50x200 => (50, 200),
+            Entry::DualSpeed => (21, 126),
+            Entry::Macd => (12, 26),
             _ => (20, 100),
         };
         let (entry_win, exit_win) = match s.entry {
             Entry::High252 => (252, 63),
+            Entry::Keltner => (KELTNER_N, KELTNER_N),
+            Entry::Squeeze => (20, 10),
             _ => (55, 20),
         };
         let lookback = match s.entry {
-            Entry::Tsmom63 => 63,
+            Entry::Tsmom63 | Entry::RocAccel => 63,
             Entry::Tsmom126 => 126,
             Entry::Tsmom252 => 252,
             e => e.lookback(),
@@ -573,10 +692,10 @@ impl Knobs {
             entry_win,
             exit_win,
             uptrend: 200,
-            filter_sma: if s.filter == Filter::Credit {
-                CREDIT_SMA
-            } else {
-                200
+            filter_sma: match s.filter {
+                Filter::Credit => CREDIT_SMA,
+                Filter::VolRegime | Filter::DdRegime => PEAK_WINDOW,
+                _ => 200,
             },
             vol_target: if s.sizing == Sizing::Vol10 {
                 0.10
@@ -595,42 +714,106 @@ impl Knobs {
     }
 }
 
-/// The (entry, vehicle) cells of the grammar, in id order.
+/// The first generator's blocks (rounds 12 to 14): the 1,064 rules `gen_0001`..`gen_1064` are
+/// built from these alone, so blocks appended later never move an old id.
+const V1_ENTRIES: usize = 13;
+const V1_FILTERS: usize = 4;
+const V1_EXITS: usize = 4;
+/// The 1,064 rules of the first generator.
+#[cfg(test)]
+const V1_RULES: usize = 1_064;
+
+/// Single-index vehicles of the first generator, and the call-only vehicles of round 15.
+const SINGLE: [Vehicle; 6] = [
+    Vehicle::Spy,
+    Vehicle::Qqq,
+    Vehicle::Sso,
+    Vehicle::Qld,
+    Vehicle::Upro,
+    Vehicle::Tqqq,
+];
+const V1_OPTION: [Vehicle; 2] = [Vehicle::SpyCc, Vehicle::QqqItm];
+const NEW_VEHICLES: [Vehicle; 4] = [
+    Vehicle::QqqCc,
+    Vehicle::QldCc,
+    Vehicle::SpyItm,
+    Vehicle::QqqSpread,
+];
+
+/// The vehicles of an entry in the first generator.
+fn v1_vehicles(e: Entry) -> Vec<Vehicle> {
+    match e.kind() {
+        EntryKind::State => SINGLE.iter().chain(&V1_OPTION).copied().collect(),
+        EntryKind::Event | EntryKind::Dual => SINGLE.to_vec(),
+        EntryKind::Basket => vec![Vehicle::Sectors],
+    }
+}
+
+/// The (entry, vehicle) cells of the first generator, in id order.
 fn cells() -> Vec<(Entry, Vehicle)> {
-    let single = [
-        Vehicle::Spy,
-        Vehicle::Qqq,
-        Vehicle::Sso,
-        Vehicle::Qld,
-        Vehicle::Upro,
-        Vehicle::Tqqq,
-    ];
     let mut v = Vec::new();
-    for &e in Entry::ALL {
-        let vehicles: Vec<Vehicle> = match e.kind() {
-            EntryKind::State => single
-                .iter()
-                .copied()
-                .chain([Vehicle::SpyCc, Vehicle::QqqItm])
-                .collect(),
-            EntryKind::Event | EntryKind::Dual => single.to_vec(),
-            EntryKind::Basket => vec![Vehicle::Sectors],
-        };
-        v.extend(vehicles.into_iter().map(|x| (e, x)));
+    for &e in &Entry::ALL[..V1_ENTRIES] {
+        v.extend(v1_vehicles(e).into_iter().map(|x| (e, x)));
     }
     v
 }
 
-/// Every generated rule, ids `gen_0001`... in this order. Per (entry, vehicle) cell, the 16
-/// (filter, sizing, exit) triples with filter + sizing + exit = cell number (mod 4): a Latin
-/// square, so within a cell each pair of those blocks appears once, and four neighbouring
-/// cells cover all 64 triples. Triples a vehicle does not allow are dropped and equivalent
-/// rules folded (see `canonical`). Deterministic.
+/// The cells of round 15, in id order (`gen_1065` onward), and whether a cell takes only the
+/// triples with a round-15 filter or exit:
+/// 1. every new entry on every vehicle (the trend states on the twelve single-index vehicles,
+///    12-1 sector momentum on the sector ETFs), all triples;
+/// 2. the first generator's trend states on the four new vehicles, all triples;
+/// 3. the first generator's cells again, only triples with a new filter or a new exit (the
+///    rest are the first 1,064 rules).
+fn cells_v2() -> Vec<(Entry, Vehicle, bool)> {
+    let mut v = Vec::new();
+    for &e in &Entry::ALL[V1_ENTRIES..] {
+        let vehicles: Vec<Vehicle> = match e.kind() {
+            EntryKind::Basket => vec![Vehicle::Sectors],
+            _ => v1_vehicles(e).into_iter().chain(NEW_VEHICLES).collect(),
+        };
+        v.extend(vehicles.into_iter().map(|x| (e, x, false)));
+    }
+    for &e in &Entry::ALL[..V1_ENTRIES] {
+        if e.kind() == EntryKind::State {
+            v.extend(NEW_VEHICLES.iter().map(|x| (e, *x, false)));
+        }
+    }
+    v.extend(cells().into_iter().map(|(e, x)| (e, x, true)));
+    v
+}
+
+/// Push `s` (canonical) when the vehicle allows it and no equivalent rule came before.
+fn push(out: &mut Vec<GenSpec>, seen: &mut BTreeSet<Blocks>, s: GenSpec) {
+    let s = s.canonical();
+    if s.allowed() && seen.insert(s.blocks()) {
+        out.push(GenSpec {
+            index: out.len(),
+            ..s
+        });
+    }
+}
+
+/// Every generated rule, ids `gen_0001`... in this order. Deterministic.
+///
+/// The first 1,064 (`V1_RULES`): per (entry, vehicle) cell of the first generator, the 16
+/// (filter, sizing, exit) triples of its four filters, four sizings and four exits with
+/// filter + sizing + exit = cell number (mod 4): a Latin square, so within a cell each pair of
+/// those blocks appears once, and four neighbouring cells cover all 64 triples.
+///
+/// Round 15 appends [`cells_v2`] with all six filters, four sizings and six exits in a half
+/// Latin rectangle: per cell the 12 (filter, sizing) pairs with filter + sizing + cell even,
+/// exit = filter + 3 x (sizing / 2) + cell (mod 6). Within a cell every exit appears twice,
+/// every filter with two exits three apart, every sizing with three distinct exits; two
+/// neighbouring cells cover all 24 (filter, sizing) pairs.
+///
+/// Triples a vehicle does not allow are dropped and equivalent rules folded (see
+/// `canonical`), across both parts.
 pub fn generated_specs() -> Vec<GenSpec> {
     let mut seen: BTreeSet<Blocks> = BTreeSet::new();
     let mut out = Vec::new();
     for (ci, (entry, vehicle)) in cells().into_iter().enumerate() {
-        for (fi, &filter) in Filter::ALL.iter().enumerate() {
+        for (fi, &filter) in Filter::ALL[..V1_FILTERS].iter().enumerate() {
             for (zi, &sizing) in Sizing::ALL.iter().enumerate() {
                 let xi = (ci + 8 - fi - zi) % 4;
                 let s = GenSpec {
@@ -638,16 +821,33 @@ pub fn generated_specs() -> Vec<GenSpec> {
                     entry,
                     filter,
                     sizing,
+                    exit: Exit::ALL[..V1_EXITS][xi],
+                    vehicle,
+                };
+                push(&mut out, &mut seen, s);
+            }
+        }
+    }
+    let nx = Exit::ALL.len();
+    for (ci, (entry, vehicle, only_new)) in cells_v2().into_iter().enumerate() {
+        for (fi, &filter) in Filter::ALL.iter().enumerate() {
+            for (zi, &sizing) in Sizing::ALL.iter().enumerate() {
+                if (fi + zi + ci) % 2 != 0 {
+                    continue;
+                }
+                let xi = (fi + 3 * (zi / 2) + ci) % nx;
+                if only_new && fi < V1_FILTERS && xi < V1_EXITS {
+                    continue;
+                }
+                let s = GenSpec {
+                    index: 0,
+                    entry,
+                    filter,
+                    sizing,
                     exit: Exit::ALL[xi],
                     vehicle,
-                }
-                .canonical();
-                if s.allowed() && seen.insert(s.blocks()) {
-                    out.push(GenSpec {
-                        index: out.len(),
-                        ..s
-                    });
-                }
+                };
+                push(&mut out, &mut seen, s);
             }
         }
     }
@@ -711,6 +911,9 @@ struct Leg {
     armed: bool,
     /// Underlying spot when the ITM call was bought (its roll test).
     ref_spot: f64,
+    /// Close of the traded symbol at entry and whether the profit-take has run.
+    entry_px: f64,
+    trimmed: bool,
 }
 
 impl Default for Leg {
@@ -722,6 +925,8 @@ impl Default for Leg {
             cool_until: 0,
             armed: true,
             ref_spot: 0.0,
+            entry_px: 0.0,
+            trimmed: false,
         }
     }
 }
@@ -809,8 +1014,96 @@ fn signal_with(e: Entry, k: &Knobs, b: &Bars, rate: f64, on: bool) -> Option<boo
                 uptrend && ibs < 0.2
             }
         }
+        Entry::DualSpeed => tsmom(k.fast)? && tsmom(k.slow)?,
+        Entry::Mom12x1 => {
+            if n <= k.lookback {
+                return None;
+            }
+            let skip = SKIP_MONTH.min(k.lookback / 2);
+            let r = ret(&c[..n - skip], k.lookback - skip)?;
+            r > rate * (k.lookback - skip) as f64 / 252.0
+        }
+        Entry::RocAccel => {
+            let now = ret(c, k.lookback)?;
+            let before = ret(&c[..n.saturating_sub(ACCEL_GAP)], k.lookback)?;
+            now > rate * k.lookback as f64 / 252.0 && now > before
+        }
+        Entry::Macd => {
+            if n < k.slow + MACD_SIGNAL {
+                return None;
+            }
+            // EMAs over a bounded tail (they forget their seed long before it ends).
+            let tail = &c[n.saturating_sub(8 * k.slow.max(k.fast) + 4 * MACD_SIGNAL)..];
+            let (f, s) = (ema_series(tail, k.fast), ema_series(tail, k.slow));
+            let line: Vec<f64> = f.iter().zip(&s).map(|(a, b)| a - b).collect();
+            let sig = ema_series(&line, MACD_SIGNAL);
+            let (m, g) = (line[line.len() - 1], sig[sig.len() - 1]);
+            m > 0.0 && m > g
+        }
+        Entry::Keltner => {
+            let w = k.entry_win;
+            if n <= w {
+                return None;
+            }
+            let tail = &c[n.saturating_sub(8 * w)..];
+            let mid = *ema_series(tail, w).last()?;
+            if on {
+                last > mid
+            } else {
+                last > mid + KELTNER_K * recent_atr(b, w)?
+            }
+        }
+        Entry::Squeeze if on => last >= lowest(prev, k.exit_win)?,
+        Entry::Squeeze => {
+            let quiet = ann_vol(prev, k.entry_win)? < SQUEEZE_RATIO * ann_vol(prev, SQUEEZE_LONG)?;
+            quiet && last > highest(prev, k.entry_win)?
+        }
         _ => return None,
     })
+}
+
+/// Sector breadth after this close: on at `BREADTH_ON` of the sectors above their `n`-bar SMA,
+/// held down to `BREADTH_OFF`. Off without the history.
+fn breadth(ctx: &BarContext, n: usize, on: bool) -> bool {
+    let up = SECTORS
+        .iter()
+        .filter(|s| {
+            let c = ctx.bars(s).close;
+            c.len() > n && above_sma(c, n)
+        })
+        .count();
+    up >= if on { BREADTH_OFF } else { BREADTH_ON }
+}
+
+/// SPY's `n`-bar vol below its median over the last `window` bars (each the vol of the `n`
+/// returns up to that bar). `None` without the history.
+fn vol_below_median(c: &[f64], n: usize, window: usize) -> Option<bool> {
+    if n < 2 || window == 0 || c.len() < n + window + 1 {
+        return None;
+    }
+    let r: Vec<f64> = c[c.len() - n - window..]
+        .windows(2)
+        .map(|w| (w[1] / w[0]).ln())
+        .collect();
+    // Rolling sums of the returns and their squares: vol (up to a constant) at each end bar.
+    let (mut s1, mut s2) = (0.0, 0.0);
+    let mut vols = Vec::with_capacity(window);
+    for (i, x) in r.iter().enumerate() {
+        s1 += x;
+        s2 += x * x;
+        if i >= n {
+            let y = r[i - n];
+            s1 -= y;
+            s2 -= y * y;
+        }
+        if i + 1 >= n {
+            let m = s1 / n as f64;
+            vols.push((s2 / n as f64 - m * m).max(0.0));
+        }
+    }
+    let now = *vols.last()?;
+    vols.sort_by(f64::total_cmp);
+    Some(now < vols[vols.len() / 2])
 }
 
 impl GenStrategy {
@@ -835,6 +1128,14 @@ impl GenStrategy {
                 }
                 let ratio: Vec<f64> = (n - len..n).map(|k| h[k] / i[k]).collect();
                 sma(&ratio, len).is_some_and(|m| ratio[len - 1] > m)
+            }
+            Filter::VolRegime => {
+                vol_below_median(ctx.bars(MARKET).close, VOL_N, self.k.filter_sma).unwrap_or(false)
+            }
+            Filter::DdRegime => {
+                let c = ctx.bars(MARKET).close;
+                highest(c, self.k.filter_sma)
+                    .is_some_and(|h| c[c.len() - 1] >= (1.0 - DD_REGIME) * h)
             }
         }
     }
@@ -884,8 +1185,28 @@ impl GenStrategy {
         let close = b.last();
         if leg.held {
             leg.peak = leg.peak.max(close);
-            let stop = self.spec.exit == Exit::AtrTrail
-                && recent_atr(&b, ATR_N).is_some_and(|a| close < leg.peak - self.k.atr_trail * a);
+            if self.spec.exit == Exit::ProfitTrail
+                && !leg.trimmed
+                && close >= leg.entry_px * (1.0 + PROFIT_TAKE)
+            {
+                leg.trimmed = true;
+                leg.peak = close;
+            }
+            let stop = match self.spec.exit {
+                Exit::AtrTrail => {
+                    recent_atr(&b, ATR_N).is_some_and(|a| close < leg.peak - self.k.atr_trail * a)
+                }
+                Exit::ProfitTrail if leg.trimmed => {
+                    recent_atr(&b, ATR_N).is_some_and(|a| close < leg.peak - self.k.atr_trail * a)
+                }
+                Exit::Chandelier => {
+                    // Highest high since entry (at most 22 bars back) less 3 ATR(22).
+                    let w = (bar - leg.entry_bar + 1).min(CHANDELIER_N);
+                    let hi = highest(b.high, w).unwrap_or(close);
+                    recent_atr(&b, CHANDELIER_N).is_some_and(|a| close < hi - self.k.atr_trail * a)
+                }
+                _ => false,
+            };
             let timed = self.spec.exit == Exit::TimeStop && bar - leg.entry_bar >= self.hold_bars();
             if !on || !gate || stop || timed {
                 self.close(ctx, sym);
@@ -897,7 +1218,10 @@ impl GenStrategy {
                     leg.armed = false;
                 }
             } else {
-                let w = self.size(ctx, sym) * m / k as f64;
+                let mut w = self.size(ctx, sym) * m / k as f64;
+                if leg.trimmed {
+                    w *= PROFIT_KEEP;
+                }
                 self.hold(ctx, sym, w, close, &mut leg);
             }
         } else if on && gate && leg.armed && bar >= leg.cool_until {
@@ -906,6 +1230,8 @@ impl GenStrategy {
                 leg.held = true;
                 leg.entry_bar = bar;
                 leg.peak = close;
+                leg.entry_px = close;
+                leg.trimmed = false;
             }
         }
         self.legs.insert(sym.to_string(), leg);
@@ -915,10 +1241,33 @@ impl GenStrategy {
     fn open(&self, ctx: &mut BarContext, sym: &str, w: f64, spot: f64, leg: &mut Leg) -> bool {
         match self.spec.vehicle.tier() {
             Tier::ItmCall => self.buy_call(ctx, sym, w, spot, leg),
+            Tier::CallSpread => {
+                ctx.set_weight(sym, CS_STOCK * w);
+                self.buy_spread(ctx, sym, w, spot);
+                true
+            }
             _ => {
                 ctx.set_weight(sym, w);
                 true
             }
+        }
+    }
+
+    /// Buy one bull call debit spread on `sym` (none below the minimum spot).
+    fn buy_spread(&self, ctx: &mut BarContext, sym: &str, w: f64, spot: f64) {
+        if spot < MIN_CALL_SPOT || w <= 0.0 {
+            return;
+        }
+        let lo = ctx.strike_for_delta(sym, Call, CS_LONG_DELTA, CS_DTE);
+        let hi = ctx.strike_for_delta(sym, Call, CS_SHORT_DELTA, CS_DTE);
+        if lo < hi {
+            ctx.open_combo(OpenCombo {
+                tag: CS_TAG.into(),
+                underlying: sym.into(),
+                legs: vec![call(lo, 1.0), call(hi, -1.0)],
+                dte: CS_DTE,
+                sizing: ComboSizing::MaxLossPct((CS_RISK * w).clamp(0.001, CS_RISK)),
+            });
         }
     }
 
@@ -961,6 +1310,20 @@ impl GenStrategy {
                         dte: CC_DTE,
                         sizing: ComboSizing::CoveredShares,
                     });
+                }
+            }
+            Tier::CallSpread => {
+                retarget(ctx, sym, CS_STOCK * w, BAND);
+                let mut open = false;
+                for cb in ctx.combos().into_iter().filter(|c| c.tag == CS_TAG) {
+                    if cb.days_to_expiry <= CS_ROLL_DTE {
+                        ctx.close_combo(cb.id);
+                    } else {
+                        open = true;
+                    }
+                }
+                if !open {
+                    self.buy_spread(ctx, sym, w, spot);
                 }
             }
             _ => retarget(ctx, sym, w, BAND),
@@ -1028,8 +1391,12 @@ impl Strategy for GenStrategy {
         let e = self.spec.entry;
         match e.kind() {
             EntryKind::State | EntryKind::Event => {
-                let b = ctx.bars(self.spec.vehicle.base());
-                self.on = signal_with(e, &self.k, &b, rate, self.on).unwrap_or(false);
+                self.on = if e == Entry::Breadth {
+                    breadth(ctx, self.k.uptrend, self.on)
+                } else {
+                    let b = ctx.bars(self.spec.vehicle.base());
+                    signal_with(e, &self.k, &b, rate, self.on).unwrap_or(false)
+                };
                 let traded = self.spec.vehicle.traded();
                 self.step_leg(ctx, traded, self.on, gate, m, 1, bar);
             }
@@ -1055,11 +1422,22 @@ impl Strategy for GenStrategy {
             EntryKind::Basket => {
                 let (l, k) = (self.k.lookback, e.top_k());
                 if monthly {
-                    let hurdle = rate * l as f64 / 252.0;
+                    // 12-1 momentum skips the last month.
+                    let skip = if e == Entry::XsMom12x1 {
+                        SKIP_MONTH.min(l / 2)
+                    } else {
+                        0
+                    };
+                    let hurdle = rate * (l - skip) as f64 / 252.0;
                     let mut scored: Vec<(&str, f64)> = SECTORS
                         .iter()
                         .filter_map(|s| {
-                            let r = ret(ctx.bars(s).close, l)?;
+                            let c = ctx.bars(s).close;
+                            let r = if skip == 0 {
+                                ret(c, l)?
+                            } else {
+                                ret(&c[..c.len().checked_sub(skip)?], l - skip)?
+                            };
                             (r > hurdle).then_some((*s, r))
                         })
                         .collect();
@@ -1149,10 +1527,55 @@ mod tests {
         out
     }
 
+    fn fnv(h: &mut u64, bytes: &[u8]) {
+        for b in bytes {
+            *h ^= u64::from(*b);
+            *h = h.wrapping_mul(0x100_0000_01b3);
+        }
+    }
+
+    /// The first 1,064 rules are the app's, the blends' and the 60/40 template's: appending
+    /// blocks must not move one id or change one label. FNV-1a of "id label\n" per rule.
     #[test]
-    fn over_a_thousand_distinct_specs_with_unique_ids_and_labels() {
+    fn the_first_1064_rules_keep_their_ids_and_labels() {
         let v = generated_specs();
-        assert!(v.len() >= 1000, "{} specs", v.len());
+        let mut h = 0xcbf2_9ce4_8422_2325u64;
+        for s in &v[..V1_RULES] {
+            fnv(&mut h, s.id().as_bytes());
+            fnv(&mut h, b" ");
+            fnv(&mut h, s.label().as_bytes());
+            fnv(&mut h, b"\n");
+        }
+        assert_eq!(h, 0xd423_b394_39ba_1f38, "the first 1,064 labels changed");
+        assert_eq!(v[V1_RULES - 1].id(), "gen_1064");
+        // The first part uses only the first generator's blocks, the rest at least one new one.
+        let new_block = |s: &GenSpec| {
+            Entry::ALL[V1_ENTRIES..].contains(&s.entry)
+                || Filter::ALL[V1_FILTERS..].contains(&s.filter)
+                || Exit::ALL[V1_EXITS..].contains(&s.exit)
+                || NEW_VEHICLES.contains(&s.vehicle)
+        };
+        assert!(v[..V1_RULES].iter().all(|s| !new_block(s)));
+        assert!(v[V1_RULES..].iter().all(new_block));
+        // A few pinned old rules (the template's satellite and the robustness examples).
+        for (id, label) in [
+            (
+                "gen_0029",
+                "TSMOM 63d | HYG/IEF above 50d SMA | equal weight | time stop | QQQ shares",
+            ),
+            (
+                "gen_0346",
+                "SMA 20/100 cross | VIX below VIX3M | ATR risk 2% | signal flip | QQQ shares",
+            ),
+        ] {
+            assert_eq!(spec_by_id(id).unwrap().label(), label, "{id}");
+        }
+    }
+
+    #[test]
+    fn two_to_three_thousand_distinct_specs_with_unique_ids_and_labels() {
+        let v = generated_specs();
+        assert!((2000..=3000).contains(&v.len()), "{} specs", v.len());
         let ids: HashSet<String> = v.iter().map(GenSpec::id).collect();
         let labels: HashSet<String> = v.iter().map(GenSpec::label).collect();
         assert_eq!(ids.len(), v.len());
@@ -1176,13 +1599,15 @@ mod tests {
     fn deterministic_and_leverage_conventions_hold() {
         assert_eq!(generated_specs(), generated_specs());
         for s in generated_specs() {
-            match s.vehicle.tier() {
-                Tier::Lev3 => {
-                    assert!(s.filter != Filter::None && s.sizing != Sizing::Equal)
-                }
-                Tier::Lev2 => assert!(s.sizing != Sizing::Equal),
+            match s.vehicle.leverage() {
+                3 => assert!(s.filter != Filter::None && s.sizing != Sizing::Equal),
+                2 => assert!(s.sizing != Sizing::Equal, "{}", s.label()),
                 _ => {}
             }
+            if s.vehicle.tier() == Tier::Lev3 {
+                assert_eq!(s.vehicle.leverage(), 3);
+            }
+            assert!(!s.label().to_lowercase().contains("put"), "{}", s.label());
         }
     }
 
@@ -1266,6 +1691,7 @@ mod tests {
             ..BacktestRequest::default()
         };
         let mut traded_options = 0;
+        let mut option_vehicles: BTreeSet<Vehicle> = BTreeSet::new();
         let mut active = 0;
         for s in generated_specs() {
             let mut w = Watch {
@@ -1281,10 +1707,23 @@ mod tests {
                 s.label()
             );
             traded_options += usize::from(!w.rights.is_empty());
+            if !w.rights.is_empty() {
+                option_vehicles.insert(s.vehicle);
+            }
             active += usize::from(r.metrics.exposure > 0.0);
         }
         assert!(traded_options > 0, "no option vehicle traded");
-        assert!(active > 500, "only {active} specs ever held a position");
+        for v in [
+            Vehicle::SpyCc,
+            Vehicle::QqqItm,
+            Vehicle::QqqCc,
+            Vehicle::QldCc,
+            Vehicle::SpyItm,
+            Vehicle::QqqSpread,
+        ] {
+            assert!(option_vehicles.contains(&v), "{v:?} never traded an option");
+        }
+        assert!(active > 1500, "only {active} specs ever held a position");
     }
 
     #[test]
@@ -1294,7 +1733,10 @@ mod tests {
             start: Some(d["SPY"][260].t),
             ..BacktestRequest::default()
         };
-        for id in ["gen_0001", "gen_0500", "gen_1000"] {
+        let last = generated_specs().last().unwrap().id();
+        for id in [
+            "gen_0001", "gen_0500", "gen_1000", "gen_1065", "gen_2000", &last,
+        ] {
             let a = crate::run(
                 &BacktestRequest {
                     strategy: id.into(),
@@ -1341,7 +1783,29 @@ mod tests {
             assert_eq!(s.build_with(&all).unwrap().k, s.build().k, "{}", s.id());
         }
         assert_eq!(keys.len(), 12, "{keys:?}");
-        for id in ["gen_0028", "gen_0346", "gen_0583", "gen_0074", "gen_0027"] {
+        // Old rules, then new ones: MACD, 12-1 sector momentum, breadth, a chandelier exit.
+        let new_ids: Vec<String> = [
+            Entry::Macd,
+            Entry::XsMom12x1,
+            Entry::Breadth,
+            Entry::Squeeze,
+        ]
+        .iter()
+        .filter_map(|e| generated_specs().into_iter().find(|s| s.entry == *e))
+        .chain(
+            generated_specs()
+                .into_iter()
+                .find(|s| s.exit == Exit::Chandelier && s.filter == Filter::VolRegime),
+        )
+        .map(|s| s.id())
+        .collect();
+        assert_eq!(new_ids.len(), 5);
+        let old = ["gen_0028", "gen_0346", "gen_0583", "gen_0074", "gen_0027"];
+        for id in old
+            .iter()
+            .copied()
+            .chain(new_ids.iter().map(String::as_str))
+        {
             let s = spec_by_id(id).unwrap();
             let syms = s.symbols();
             let base = crate::run(
@@ -1411,5 +1875,69 @@ mod tests {
             close: &c[..50],
         };
         assert_eq!(signal(Entry::Tsmom63, &short, 0.0, false), None);
+        // Round 15: a steady climb is in every trend state, but it decelerates in percent.
+        for e in [
+            Entry::DualSpeed,
+            Entry::Mom12x1,
+            Entry::Macd,
+            Entry::Keltner,
+        ] {
+            assert_eq!(signal(e, &b, 0.0, false), Some(true), "{e:?}");
+        }
+        assert_eq!(signal(Entry::RocAccel, &b, 0.0, false), Some(false));
+        assert_eq!(signal(Entry::Macd, &short, 0.0, false), Some(true));
+        assert_eq!(signal(Entry::Mom12x1, &short, 0.0, false), None);
+        // Swings that calm down (vol regime on) and swings that grow (off).
+        let swings = |amp: &dyn Fn(usize) -> f64| {
+            let mut px = 100.0;
+            (0..400)
+                .map(|k| {
+                    px *= 1.0 + if k % 2 == 0 { amp(k) } else { -0.9 * amp(k) };
+                    px
+                })
+                .collect::<Vec<f64>>()
+        };
+        let calming = swings(&|k| 0.03 - 0.00007 * k as f64);
+        let growing = swings(&|k| 0.002 + 0.00007 * k as f64);
+        assert_eq!(vol_below_median(&calming, 21, 252), Some(true));
+        assert_eq!(vol_below_median(&growing, 21, 252), Some(false));
+        assert_eq!(vol_below_median(&calming[..100], 21, 252), None);
+    }
+
+    #[test]
+    fn new_blocks_fold_and_obey_the_vehicle_rules() {
+        let s = GenSpec {
+            index: 0,
+            entry: Entry::Macd,
+            filter: Filter::DdRegime,
+            sizing: Sizing::AtrRisk,
+            exit: Exit::Chandelier,
+            vehicle: Vehicle::SpyItm,
+        };
+        assert_eq!(s.canonical().sizing, Sizing::Equal);
+        assert!(!GenSpec {
+            exit: Exit::ProfitTrail,
+            ..s
+        }
+        .allowed());
+        let qld_cc = GenSpec {
+            sizing: Sizing::Equal,
+            vehicle: Vehicle::QldCc,
+            ..s
+        };
+        assert!(!qld_cc.allowed(), "2x covered calls need vol or ATR sizing");
+        assert_eq!(qld_cc.symbols(), ["QQQ", "QLD", "SPY"]);
+        let breadth = GenSpec {
+            entry: Entry::Breadth,
+            vehicle: Vehicle::Qqq,
+            filter: Filter::None,
+            ..s
+        };
+        assert_eq!(breadth.symbols().len(), 1 + SECTORS.len());
+        assert!(GenSpec {
+            vehicle: Vehicle::QqqSpread,
+            ..s
+        }
+        .uses_options());
     }
 }

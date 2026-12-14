@@ -1,4 +1,4 @@
-//! The 1,064 generated rules in the app (the Blend tab's Zoo view, "Generated" section).
+//! The generated rules in the app (the Blend tab's Zoo view, "Generated" section).
 //! `bm_backtest::generated_specs()` composes each rule from five blocks
 //! (`entry | filter | sizing | exit | vehicle`); `bm-lab generate` screened them on SYNTHETIC
 //! scenarios (generated prices, not market data) and wrote `docs/lab/generated/generated.csv`.
@@ -144,7 +144,7 @@ pub struct GenBlocks {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct GenList {
-    /// Generated rules (1,064).
+    /// Generated rules (all of them).
     pub total: u32,
     /// Rules matching the filter (before the limit).
     pub matched: u32,
@@ -438,7 +438,10 @@ pub fn run_rule(
     load: &Loader,
 ) -> Result<BacktestResult, String> {
     let spec = bm_backtest::generated_spec(id.trim()).ok_or_else(|| {
-        format!("generated_run: no generated rule `{id}` (ids run gen_0001 to gen_1064)")
+        format!(
+            "generated_run: no generated rule `{id}` (ids run gen_0001 to gen_{:04})",
+            bm_backtest::generated_specs().len()
+        )
     })?;
     let info = spec.info();
     let mut req = base.unwrap_or_default();

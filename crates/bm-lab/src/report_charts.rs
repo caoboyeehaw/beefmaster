@@ -127,8 +127,27 @@ pub fn draw(lab: &Path) -> Vec<Chart> {
                 }
             },
         },
+        Chart {
+            file: "walkforward.svg",
+            caption: format!(
+                "Walk-forward picking from the past only vs holding every rule, SPY and QQQ ({SYNTH})"
+            ),
+            svg: {
+                let p = lab.join(GENERATED_WF);
+                match std::fs::read_to_string(&p) {
+                    Ok(csv) => crate::wf_charts::walkforward_chart(
+                        &csv,
+                        &format!("docs/lab/{GENERATED_WF}"),
+                    ),
+                    Err(_) => Err(format!("`{}`: missing, not read", p.display())),
+                }
+            },
+        },
     ]
 }
+
+/// The walk-forward selection file `bm-lab generate --walk-forward` writes.
+pub const GENERATED_WF: &str = "generated/walkforward.csv";
 
 /// The survivor robustness file `bm-lab generate --robust` writes.
 pub const GENERATED_ROBUST: &str = "generated/robust.csv";

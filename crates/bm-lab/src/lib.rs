@@ -12,7 +12,8 @@
 //! `stress_guard`). `bm-lab generate` screens the generated rules on the same synthetic worlds
 //! (see `generated`), `--blend` blends its survivors (see `generated_blends`) and `--robust`
 //! tests them on parameter neighbours and chained-regime paths (see `generated_robust`, chart in
-//! `robust_charts`).
+//! `robust_charts`) and `--walk-forward` picks rules each year from the trailing two years only
+//! on fresh chained paths (see `generated_wf`, chart in `wf_charts`).
 
 pub mod caps;
 pub mod check;
@@ -23,6 +24,7 @@ pub mod foldblend;
 pub mod generated;
 pub mod generated_blends;
 pub mod generated_robust;
+pub mod generated_wf;
 pub mod grid;
 pub mod lab;
 pub mod proof;
@@ -40,5 +42,6 @@ pub mod study;
 pub mod target;
 pub mod universe;
 pub mod wf;
+pub mod wf_charts;
 pub mod zoo;
 pub mod zoo_daily;
