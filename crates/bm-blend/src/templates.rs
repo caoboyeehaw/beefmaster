@@ -136,6 +136,7 @@ pub fn allocator_specs() -> Vec<RegimeSpec> {
         crash_aware_leverage(),
         crash_aware_core_and_satellite(),
         crash_aware_capped(),
+        generated_core_and_satellite(),
     ]
 }
 
@@ -238,6 +239,41 @@ fn crash_aware_core_and_satellite() -> RegimeSpec {
         risk_on,
         ..core_and_satellite()
     }
+}
+
+/// The satellite of [`generated_core_and_satellite`]: four generated rules (`gen_NNNN`, built by
+/// `bm_backtest::generated_specs`) that survived the round-13 SYNTHETIC screen (`bm-lab
+/// generate`: no blow-up, out-of-sample Sharpe above SPY's) and that `bm-lab generate --blend`
+/// picked greedily for low out-of-sample return correlation: SMA 20/100 cross on QQQ with a VIX
+/// term-structure filter and ATR sizing, 63-day time-series momentum on QQQ with a credit filter,
+/// 126-day dual momentum against bonds on 2x QQQ with a VIX filter and 10% vol sizing, and SMA
+/// 20/100 cross on QQQ with an SPY trend filter and 20% vol sizing.
+pub const GENERATED_SATELLITE: [&str; 4] = ["gen_0346", "gen_0029", "gen_0935", "gen_0341"];
+
+/// [`crash_aware_core_and_satellite`] with `satellite` (up to four strategies, 10% each) in
+/// place of its crash-aware satellite: the same 60% core, switch and monthly trading. The
+/// template uses [`GENERATED_SATELLITE`]; `bm-lab generate --blend` builds its candidate here.
+pub fn generated_core_and_satellite_with(satellite: &[&str]) -> RegimeSpec {
+    let pool = crate::search::defensive_pool();
+    let mut risk_on: Vec<SleeveSpec> = satellite
+        .iter()
+        .take(4)
+        .map(|id| SleeveSpec::new(id, &[], &[], 0.1))
+        .collect();
+    risk_on.extend(crate::search::core_sleeves(&pool, 0.6));
+    RegimeSpec {
+        name: "Generated survivors core and satellite (60/40)".into(),
+        description: "60% sits in the same diversifying core as Core and satellite in every state. 40% goes 10% each to four generated rules that survived the synthetic crash screen (bm-lab generate) while SPY is above its 200-day average: QQQ trend, momentum and dual momentum rules, each with its own VIX, credit or trend filter and sizing. Below the average that 40% moves into the core. Traded back monthly. Picked on SYNTHETIC scenarios only; untested on real data. No puts.".into(),
+        risk_on,
+        ..crash_aware_core_and_satellite()
+    }
+}
+
+/// [`generated_core_and_satellite_with`] the [`GENERATED_SATELLITE`]: in the round-13 SYNTHETIC
+/// test it had a shallower worst-scenario median drawdown than
+/// [`crash_aware_core_and_satellite`] with no blow-up (`docs/lab/generated/blends.md`).
+fn generated_core_and_satellite() -> RegimeSpec {
+    generated_core_and_satellite_with(&GENERATED_SATELLITE)
 }
 
 /// [`crash_aware_leverage`] with [`capped_family_balanced`]'s caps: at most 25% in one

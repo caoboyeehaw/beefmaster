@@ -11,3 +11,4 @@ round,strategies_in_catalog,strategy_rows_tested,templates,notes
 10,,,,
 11,,,,S99-S105 crash-aware rules (stress_unseen::ROUND11)
 12,94,1564,15,catalog = bm_backtest::catalog() length; rows = zoo/leaderboard.csv data rows
+13,94,1564,16,plus 1064 generated rules (gen_0001..gen_1064) screened on SYNTHETIC scenarios; real-data rows unchanged

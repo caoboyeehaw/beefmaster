@@ -68,7 +68,8 @@ pub fn uses_puts(id: &str) -> bool {
 /// Strategy family of a catalog id, by what the strategy is designed to do: the groups the
 /// `family` weighting gives equal money. Same names as the lab's study families (`trend`,
 /// `momentum`, `mean reversion`, `seasonal`, `risk-managed`, `allocation`, `calls`), plus the
-/// round-3 no-put strategies; put strategies are `puts`, anything unlisted is `other`.
+/// round-3 no-put strategies; put strategies are `puts`, generated rules (`gen_0001`...) the
+/// family of their entry block ([`generated_family`]), anything unlisted is `other`.
 pub fn family(strategy: &str) -> &'static str {
     if uses_puts(strategy) {
         return "puts";
@@ -151,8 +152,24 @@ pub fn family(strategy: &str) -> &'static str {
         | "itm_leaps_trend"
         | "momentum_overwrite"
         | "trend_call_overlay" => "calls",
-        _ => "other",
+        id => generated_family(id).unwrap_or("other"),
     }
+}
+
+/// Family of a generated rule (`gen_0001`..., see `bm_backtest::generated_specs`), from its
+/// entry block: time-series momentum is `momentum`, the SMA crosses `trend`, Donchian and
+/// 52-week-high breakouts `breakout`, the RSI(2) and IBS dips `mean reversion`, dual momentum
+/// against bonds and sector momentum `rotation`. `None` for anything else.
+pub fn generated_family(id: &str) -> Option<&'static str> {
+    use bm_backtest::GenEntry as E;
+    let spec = bm_backtest::generated_spec(id)?;
+    Some(match spec.entry {
+        E::Tsmom63 | E::Tsmom126 | E::Tsmom252 => "momentum",
+        E::Sma20x100 | E::Sma50x200 => "trend",
+        E::Donch55 | E::High252 => "breakout",
+        E::Rsi2Dip | E::IbsDip => "mean reversion",
+        E::DualMom126 | E::DualMom252 | E::XsMom63 | E::XsMom126 => "rotation",
+    })
 }
 
 /// Family-balanced shares of strategies by catalog id: 1 / (families) per family, split

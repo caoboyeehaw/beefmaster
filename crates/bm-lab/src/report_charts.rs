@@ -12,7 +12,8 @@ use std::path::Path;
 
 use crate::proof::{civil, day_of, days_from_civil, parse_ymd, period_stats};
 use crate::research_report::{
-    Input, Table, HOLDOUT, HOLDOUT_YEARS, LEAVEOUT, STRESS_BLENDS, STRESS_GUARD, UNSEEN,
+    Input, Table, GENERATED, GENERATED_BLENDS, HOLDOUT, HOLDOUT_YEARS, LEAVEOUT, STRESS_BLENDS,
+    STRESS_GUARD, UNSEEN,
 };
 use crate::study::{DEV_LAST, HOLD_FIRST};
 
@@ -103,6 +104,16 @@ pub fn draw(lab: &Path) -> Vec<Chart> {
                 )),
             },
         },
+        Chart {
+            file: "generated.svg",
+            caption: format!(
+                "Generated rules: in-sample vs out-of-sample Sharpe, and survivor blends vs SPY/QQQ ({SYNTH})"
+            ),
+            svg: generated_chart(
+                &Input::load(lab, GENERATED),
+                &Input::load(lab, GENERATED_BLENDS),
+            ),
+        },
     ]
 }
 
@@ -124,6 +135,7 @@ enum Key {
     Box,
     Line,
     Dash,
+    Dot,
 }
 
 struct Svg {
@@ -226,6 +238,19 @@ impl Svg {
         );
     }
 
+    /// A filled circle (a scatter point).
+    fn dot(&mut self, x: f64, y: f64, r: f64, color: &str, opacity: f64) {
+        let op = if opacity < 1.0 {
+            format!(r#" fill-opacity="{opacity}""#)
+        } else {
+            String::new()
+        };
+        let _ = writeln!(
+            self.s,
+            r#"<circle cx="{x:.1}" cy="{y:.1}" r="{r}" fill="{color}"{op}/>"#
+        );
+    }
+
     fn poly(&mut self, pts: &[(f64, f64)], color: &str, width: f64, dash: &str) {
         let p: Vec<String> = pts.iter().map(|(x, y)| format!("{x:.1},{y:.1}")).collect();
         let _ = writeln!(
@@ -243,6 +268,7 @@ impl Svg {
                 Key::Box => self.rect(x, y - 9.0, 12.0, 10.0, color),
                 Key::Line => self.line(x, y - 4.0, x + 16.0, y - 4.0, color, 2.0, ""),
                 Key::Dash => self.line(x, y - 4.0, x + 16.0, y - 4.0, color, 2.0, "5 3"),
+                Key::Dot => self.dot(x + 8.0, y - 4.0, 4.0, color, 1.0),
             }
             self.text(x + 21.0, y, "start", 11.0, false, label);
             x += 21.0 + text_w(label, 11.0) + 18.0;
@@ -1419,6 +1445,288 @@ fn progress(pr: &Input) -> Result<String, String> {
         svg.text(16.0, notes_top + 14.0 * i as f64, "start", 10.0, false, n);
     }
     Ok(svg.finish(&source(&[&pr.path])))
+}
+
+// ---------------------------------------------------------------- (h) generated rules
+
+/// A scatter panel: its frame in pixels and its data range.
+struct Plot {
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    x0: f64,
+    x1: f64,
+    y0: f64,
+    y1: f64,
+}
+
+impl Plot {
+    /// A panel whose range covers `xs` and `ys` with a margin.
+    fn fit(x: f64, y: f64, w: f64, h: f64, xs: &[f64], ys: &[f64]) -> Plot {
+        let span = |v: &[f64]| {
+            let (lo, hi) = v
+                .iter()
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), x| {
+                    (a.min(*x), b.max(*x))
+                });
+            let pad = ((hi - lo) * 0.08).max(0.05);
+            (lo - pad, hi + pad)
+        };
+        let ((x0, x1), (y0, y1)) = (span(xs), span(ys));
+        Plot {
+            x,
+            y,
+            w,
+            h,
+            x0,
+            x1,
+            y0,
+            y1,
+        }
+    }
+    fn sx(&self, v: f64) -> f64 {
+        self.x + (v - self.x0) / (self.x1 - self.x0) * self.w
+    }
+    fn sy(&self, v: f64) -> f64 {
+        self.y + self.h - (v - self.y0) / (self.y1 - self.y0) * self.h
+    }
+    /// Title, grid, tick labels, axis labels and the frame.
+    fn axes(&self, svg: &mut Svg, title: &str, xl: &str, yl: &str, xt: fn(f64) -> String) {
+        svg.text(self.x, self.y - 10.0, "start", 12.0, true, title);
+        let (b, r) = (self.y + self.h, self.x + self.w);
+        for v in ticks(self.x0, self.x1, 5.0) {
+            svg.grid(self.sx(v), self.y, self.sx(v), b);
+            svg.text(self.sx(v), b + 14.0, "middle", 10.0, false, &xt(v));
+        }
+        for v in ticks(self.y0, self.y1, 5.0) {
+            svg.grid(self.x, self.sy(v), r, self.sy(v));
+            svg.text(self.x - 5.0, self.sy(v) + 3.5, "end", 10.0, false, &num1(v));
+        }
+        svg.line(self.x, self.y, self.x, b, TEXT, 1.0, "");
+        svg.line(self.x, b, r, b, TEXT, 1.0, "");
+        svg.text(self.x + self.w / 2.0, b + 30.0, "middle", 11.0, false, xl);
+        svg.text_up(self.x - 38.0, self.y + self.h / 2.0, 11.0, yl);
+    }
+    /// A dashed reference line (vertical at x = `v`, or horizontal at y = `v`) and its label.
+    fn reference(&self, svg: &mut Svg, vertical: bool, v: f64, label: &str) {
+        if vertical {
+            let x = self.sx(v);
+            svg.line(x, self.y, x, self.y + self.h, TEXT, 1.2, "5 3");
+            svg.text(x + 3.0, self.y + 12.0, "start", 10.0, false, label);
+        } else {
+            let y = self.sy(v);
+            svg.line(self.x, y, self.x + self.w, y, TEXT, 1.2, "5 3");
+            let x = self.x + self.w - 3.0;
+            svg.text(x, y - 4.0, "end", 10.0, false, label);
+        }
+    }
+}
+
+/// One point of the blends panel: id, kind, OOS Sharpe, worst drawdown, blow-ups.
+struct BlendPoint {
+    row: String,
+    kind: String,
+    sharpe: f64,
+    dd: f64,
+    blowups: f64,
+}
+
+fn kind_color(kind: &str) -> &'static str {
+    match kind {
+        "survivor" => BLUE,
+        "template" => ORANGE,
+        "blend" => AQUA,
+        _ => TEXT,
+    }
+}
+
+fn generated_chart(gen: &Input, bl: &Input) -> Result<String, String> {
+    let g = gen.need(&["id", "is_sharpe", "oos_sharpe", "survivor"])?;
+    let b = bl.need(&[
+        "row",
+        "kind",
+        "scenario",
+        "is_sharpe",
+        "oos_sharpe",
+        "worst_dd",
+        "blowups",
+    ])?;
+    // (IS Sharpe, OOS Sharpe, survivor) of every rule that ran.
+    let rules: Vec<(f64, f64, bool)> = g
+        .rows
+        .iter()
+        .filter_map(|r| {
+            Some((
+                g.num(r, "is_sharpe")?,
+                g.num(r, "oos_sharpe")?,
+                g.flag(r, "survivor"),
+            ))
+        })
+        .collect();
+    if rules.len() < 2 {
+        return Err(format!("`{}`: no rules", gen.path));
+    }
+    let points: Vec<BlendPoint> = b
+        .rows
+        .iter()
+        .filter(|r| b.get(r, "scenario") == "all")
+        .filter_map(|r| {
+            Some(BlendPoint {
+                row: b.get(r, "row").to_string(),
+                kind: b.get(r, "kind").to_string(),
+                sharpe: b.num(r, "oos_sharpe")?,
+                dd: -b.num(r, "worst_dd")?,
+                blowups: b.num(r, "blowups").unwrap_or(0.0),
+            })
+        })
+        .collect();
+    let spy = b
+        .rows
+        .iter()
+        .find(|r| b.get(r, "scenario") == "all" && b.get(r, "row") == "hold-spy")
+        .and_then(|r| Some((b.num(r, "is_sharpe")?, b.num(r, "oos_sharpe")?)));
+    if points.is_empty() {
+        return Err(format!("`{}`: no `all` rows", bl.path));
+    }
+    let (is_v, oos_v): (Vec<f64>, Vec<f64>) = rules.iter().map(|r| (r.0, r.1)).unzip();
+    let rho = crate::zoo_daily::spearman(&is_v, &oos_v);
+    let n_surv = rules.iter().filter(|r| r.2).count();
+
+    let (pw, ph, top) = (400.0, 300.0, 120.0);
+    let left = 70.0;
+    let mut xs1 = is_v.clone();
+    let mut ys1 = oos_v.clone();
+    if let Some((si, so)) = spy {
+        xs1.push(si);
+        ys1.push(so);
+    }
+    let p1 = Plot::fit(left, top, pw, ph, &xs1, &ys1);
+    let mut xs2: Vec<f64> = points.iter().map(|p| p.dd).collect();
+    xs2.push(0.0);
+    let ys2: Vec<f64> = points.iter().map(|p| p.sharpe).collect();
+    let p2 = Plot::fit(left + pw + 110.0, top, pw, ph, &xs2, &ys2);
+
+    let key_top = top + ph + 62.0;
+    let keys: Vec<String> = points
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            format!(
+                "{} {} ({}): OOS Sharpe {:.2}, worst DD {}, {:.0} blow-ups",
+                i + 1,
+                p.row,
+                p.kind,
+                p.sharpe,
+                pct0(p.dd),
+                p.blowups
+            )
+        })
+        .collect();
+    let w = keys
+        .iter()
+        .map(|k| p2.x + text_w(k, 10.0) + 24.0)
+        .fold(p2.x + pw + 40.0, f64::max);
+    let hgt = key_top + keys.len() as f64 * 14.0 + 30.0;
+    let title = format!(
+        "Generated rules: {} rules, {n_surv} survivors and their blends",
+        rules.len()
+    );
+    let sub2 = format!(
+        "Left: in-sample vs out-of-sample Sharpe (first vs second half of each path), Spearman rank correlation {rho:.2}. Right: survivor blends over every path."
+    );
+    let mut svg = Svg::new(w, hgt, &title, &[SYNTH, &sub2]);
+    svg.legend(
+        16.0,
+        82.0,
+        &[
+            (TEXT, Key::Dot, "other rules / SPY, QQQ"),
+            (BLUE, Key::Dot, "survivors"),
+            (AQUA, Key::Dot, "survivor blends"),
+            (ORANGE, Key::Dot, "crash-aware C&S template"),
+            (TEXT, Key::Dash, "hold SPY"),
+        ],
+    );
+
+    p1.axes(
+        &mut svg,
+        "Every rule: in-sample vs out-of-sample Sharpe",
+        "in-sample Sharpe",
+        "out-of-sample Sharpe",
+        num1,
+    );
+    if let Some((si, so)) = spy {
+        p1.reference(&mut svg, true, si, &format!("SPY IS {si:.2}"));
+        p1.reference(&mut svg, false, so, &format!("SPY OOS {so:.2}"));
+    }
+    for (x, y, _) in rules.iter().filter(|r| !r.2) {
+        svg.dot(p1.sx(*x), p1.sy(*y), 2.0, TEXT, 0.45);
+    }
+    for (x, y, _) in rules.iter().filter(|r| r.2) {
+        svg.dot(p1.sx(*x), p1.sy(*y), 3.5, BLUE, 1.0);
+    }
+
+    p2.axes(
+        &mut svg,
+        "Blends: out-of-sample Sharpe vs worst drawdown",
+        "worst drawdown of any path",
+        "out-of-sample Sharpe",
+        pct0,
+    );
+    if let Some((_, so)) = spy {
+        p2.reference(&mut svg, false, so, &format!("SPY OOS {so:.2}"));
+    }
+    // Numbers beside the points, each placed where it overlaps no earlier number.
+    let mut placed: Vec<BBox> = Vec::new();
+    let mut labels: Vec<(f64, f64, String)> = Vec::new();
+    for (i, p) in points.iter().enumerate() {
+        let (x, y) = (p2.sx(p.dd), p2.sy(p.sharpe));
+        let t = format!("{}", i + 1);
+        let cands = [
+            (x + 6.0, y + 3.5, "start"),
+            (x - 6.0, y + 3.5, "end"),
+            (x, y - 7.0, "middle"),
+            (x, y + 14.0, "middle"),
+            (x + 6.0, y - 6.0, "start"),
+            (x - 6.0, y + 12.0, "end"),
+        ];
+        let pick = cands
+            .iter()
+            .map(|(cx, cy, a)| (*cx, *cy, *a, BBox::text(*cx, *cy, a, 10.0, &t)))
+            .find(|(_, _, _, bx)| !placed.iter().any(|q| overlaps(q, bx)))
+            .unwrap_or_else(|| {
+                let (cx, cy, a) = cands[0];
+                (cx, cy, a, BBox::text(cx, cy, a, 10.0, &t))
+            });
+        placed.push(pick.3);
+        let anchored = match pick.2 {
+            "end" => pick.0 - text_w(&t, 10.0),
+            "middle" => pick.0 - text_w(&t, 10.0) / 2.0,
+            _ => pick.0,
+        };
+        labels.push((anchored, pick.1, t));
+        svg.dot(x, y, 4.0, kind_color(&p.kind), 1.0);
+    }
+    for (x, y, t) in &labels {
+        svg.text(*x, *y, "start", 10.0, false, t);
+    }
+    for (i, k) in keys.iter().enumerate() {
+        svg.text(p2.x, key_top + 14.0 * i as f64, "start", 10.0, false, k);
+    }
+    let notes = [
+        format!("Left: {} rules, {n_surv} survivors in blue.", rules.len()),
+        "SPY lines: hold SPY over every path (blends file).".to_string(),
+        "Right: worst DD = deepest drawdown of any path;".to_string(),
+        "a blow-up is a path with a drawdown of 75% or more.".to_string(),
+    ];
+    for (i, n) in notes.iter().enumerate() {
+        svg.text(left, key_top + 14.0 * i as f64, "start", 10.0, false, n);
+    }
+    Ok(svg.finish(&source(&[&gen.path, &bl.path])))
+}
+
+fn overlaps(a: &BBox, b: &BBox) -> bool {
+    a.x0 < b.x1 + GAP && b.x0 < a.x1 + GAP && a.y0 < b.y1 + GAP && b.y0 < a.y1 + GAP
 }
 
 #[cfg(test)]

@@ -36,6 +36,9 @@ const CAPS: &str = "study/caps_configs.csv";
 const STRESS: &str = "stress/stress.csv";
 pub(crate) const STRESS_BLENDS: &str = "stress/stress_blends.csv";
 pub(crate) const STRESS_GUARD: &str = "stress/stress_guard.csv";
+/// Optional: the generated rules (`bm-lab generate`) and their survivor blends (`--blend`).
+pub(crate) const GENERATED: &str = "generated/generated.csv";
+pub(crate) const GENERATED_BLENDS: &str = "generated/blends.csv";
 /// Optional: the first of these that exists is read.
 pub(crate) const UNSEEN: [&str; 4] = [
     "unseen.csv",
@@ -245,8 +248,11 @@ fn split_line(line: &str) -> Vec<String> {
 }
 
 impl Table {
+    /// Blank lines and `#` comment lines (the caveat line atop `generated.csv`) are skipped.
     pub fn parse(text: &str) -> Table {
-        let mut lines = text.lines().filter(|l| !l.trim().is_empty());
+        let mut lines = text
+            .lines()
+            .filter(|l| !l.trim().is_empty() && !l.starts_with('#'));
         let header = lines.next().map(split_line).unwrap_or_default();
         let rows = lines.map(split_line).collect();
         Table { header, rows }
@@ -1056,6 +1062,130 @@ fn unseen(u: Option<&Input>, d: &mut Draft) {
     d.worked.push(s);
 }
 
+/// The generated rules and their survivor blends (both optional, both SYNTHETIC).
+fn generated(gen: &Input, bl: &Input, d: &mut Draft) {
+    if gen.table.is_none() {
+        return;
+    }
+    let t = match gen.need(&[
+        "id",
+        "is_sharpe",
+        "oos_sharpe",
+        "blowups",
+        "dsr",
+        "dsr_pass",
+        "survivor",
+    ]) {
+        Ok(t) => t,
+        Err(e) => return d.missing.push(e),
+    };
+    let n = t.rows.len();
+    let zero = t
+        .rows
+        .iter()
+        .filter(|r| t.num(r, "blowups") == Some(0.0))
+        .count();
+    let dsr = t.rows.iter().filter(|r| t.flag(r, "dsr_pass")).count();
+    let surv = t.rows.iter().filter(|r| t.flag(r, "survivor")).count();
+    let (is_v, oos_v): (Vec<f64>, Vec<f64>) = t
+        .rows
+        .iter()
+        .filter_map(|r| Some((t.num(r, "is_sharpe")?, t.num(r, "oos_sharpe")?)))
+        .unzip();
+    let rho = crate::zoo_daily::spearman(&is_v, &oos_v);
+    let mut worked = format!(
+        "**Generated rules** (SYNTHETIC scenarios, `{}`): {zero} of {n} rules had no blow-up on the screening paths; {surv} survivors (no blow-up, out-of-sample Sharpe above SPY's).",
+        gen.path
+    );
+    let mut didnt = format!(
+        "**Generated rules** (SYNTHETIC scenarios, `{}`): {dsr} of {n} pass the deflated Sharpe test (N = {n}); the Spearman rank correlation of in-sample and out-of-sample Sharpe is {rho:.2}, so the in-sample ranking says little.",
+        gen.path
+    );
+    let blends = bl.table.is_some().then(|| {
+        bl.need(&[
+            "row",
+            "kind",
+            "scenario",
+            "oos_sharpe",
+            "oos_cagr",
+            "worst_dd",
+            "blowups",
+            "dsr",
+        ])
+        .map(|t| (bl, t))
+    });
+    match blends {
+        Some(Ok((bl, b))) => {
+            let all: Vec<&Vec<String>> = b
+                .rows
+                .iter()
+                .filter(|r| b.get(r, "scenario") == "all" && b.num(r, "oos_sharpe").is_some())
+                .collect();
+            let fmt = |r: &Vec<String>| {
+                format!(
+                    "`{}` OOS Sharpe {:.2}, CAGR {}, worst DD -{}, {} blow-ups",
+                    b.get(r, "row"),
+                    b.num(r, "oos_sharpe").unwrap_or(f64::NAN),
+                    opt_pct(b.num(r, "oos_cagr")),
+                    opt_pct(b.num(r, "worst_dd")),
+                    b.get(r, "blowups")
+                )
+            };
+            let sharpe = |r: &&Vec<String>| b.num(r, "oos_sharpe").unwrap_or(f64::NAN);
+            let best_of = |kind: &str| {
+                all.iter()
+                    .filter(|r| b.get(r, "kind") == kind)
+                    .max_by(|x, y| sharpe(x).total_cmp(&sharpe(y)))
+                    .copied()
+            };
+            let row = |id: &str| all.iter().find(|r| b.get(r, "row") == id).copied();
+            let refs: Vec<String> = ["hold-spy", "hold-qqq"]
+                .iter()
+                .filter_map(|id| row(id))
+                .chain(best_of("survivor"))
+                .chain(best_of("template"))
+                .map(fmt)
+                .collect();
+            let blends: Vec<&&Vec<String>> =
+                all.iter().filter(|r| b.get(r, "kind") == "blend").collect();
+            if let Some(best) = best_of("blend") {
+                let _ = write!(
+                    worked,
+                    " Best of {} survivor blends (`{}`): {}; vs {}.",
+                    blends.len(),
+                    bl.path,
+                    fmt(best),
+                    refs.join("; ")
+                );
+            }
+            let single = best_of("survivor").map(|r| sharpe(&r));
+            let below: Vec<String> = blends
+                .iter()
+                .filter(|r| single.is_some_and(|s| sharpe(r) < s))
+                .map(|r| format!("`{}` {:.3}", b.get(r, "row"), sharpe(r)))
+                .collect();
+            if let Some(s) = single.filter(|_| !below.is_empty()) {
+                let _ = write!(
+                    didnt,
+                    " Blends below the best single survivor's OOS Sharpe ({s:.3}): {}.",
+                    below.join(", ")
+                );
+            }
+            let top_dsr = blends
+                .iter()
+                .filter_map(|r| Some((b.num(r, "dsr")?, b.get(r, "row"))))
+                .max_by(|x, y| x.0.total_cmp(&y.0));
+            if let Some((v, id)) = top_dsr.filter(|x| x.0 < 0.95) {
+                let _ = write!(didnt, " No blend reaches DSR 0.95 (best `{id}` {v:.2}).");
+            }
+        }
+        Some(Err(e)) => d.missing.push(e),
+        None => {}
+    }
+    d.worked.push(worked);
+    d.didnt.push(didnt);
+}
+
 /// Builds the report from the files under `lab`. `catalog` is the strategy catalog's ids.
 pub fn build(
     lab: &Path,
@@ -1089,6 +1219,9 @@ pub fn build(
     stress_blends(&sb, &mut d);
     stress_guard(&sg, &mut d);
     unseen(un.as_ref(), &mut d);
+    let gen = Input::load(lab, GENERATED);
+    let gbl = Input::load(lab, GENERATED_BLENDS);
+    generated(&gen, &gbl, &mut d);
 
     let inputs: Vec<(&Input, &str)> = vec![
         (&lb, "real-data walk-forward (yearly out-of-sample folds; option rows use synthetic Black-Scholes prices)"),
@@ -1198,6 +1331,14 @@ pub fn build(
             );
         }
     }
+    for (i, kind) in [
+        (&gen, "SYNTHETIC scenarios, generated rules (optional)"),
+        (&gbl, "SYNTHETIC scenarios, survivor blends (optional)"),
+    ] {
+        if let Some(t) = &i.table {
+            let _ = writeln!(md, "- `{}`: {} rows; {kind}.", i.path, t.rows.len());
+        }
+    }
     let _ = writeln!(
         md,
         "- `bm_backtest::catalog()` at this commit: {} strategies.",
@@ -1212,6 +1353,8 @@ pub fn build(
          cargo run --release -p bm-app --bin bm-lab -- zoo\n\
          cargo run --release -p bm-app --bin bm-lab -- study\n\
          cargo run --release -p bm-app --bin bm-lab -- stress\n\
+         cargo run --release -p bm-app --bin bm-lab -- generate\n\
+         cargo run --release -p bm-app --bin bm-lab -- generate --blend\n\
          cargo run --release -p bm-app --bin bm-lab -- report\n\
          ```\n",
     );
@@ -1518,8 +1661,27 @@ synthetic,unseen,volatile_chop,itm_leaps_trend,strategy,0.7700,2,\n";
         put(&d, STRESS_GUARD, SG_FULL);
         put(&d, "stress/unseen.csv", UN);
         put(&d, crate::report_charts::PROGRESS_CSV, PROGRESS);
+        put(&d, GENERATED, GEN);
+        put(&d, GENERATED_BLENDS, GEN_BLENDS);
         d
     }
+
+    const GEN: &str = "# SYNTHETIC scenarios: generated rules\n\
+source,id,label,is_sharpe,oos_sharpe,blowups,dsr,dsr_pass,survivor\n\
+SYNTHETIC,gen_0001,a,0.10,0.20,0,0.10,false,false\n\
+SYNTHETIC,gen_0002,b,0.30,0.70,0,0.60,false,true\n\
+SYNTHETIC,gen_0003,c,0.50,0.40,1,0.30,false,false\n\
+SYNTHETIC,gen_0004,d,0.70,0.80,0,0.97,true,true\n";
+
+    const GEN_BLENDS: &str = "# SYNTHETIC scenarios: survivor blends\n\
+data,row,name,kind,scenario,is_sharpe,oos_sharpe,oos_cagr,worst_dd,blowups,dsr\n\
+synthetic,hold-spy,hold SPY,reference,all,-0.04,0.41,0.04,0.68,0,0.0\n\
+synthetic,hold-spy,hold SPY,reference,crash,-0.5,0.1,0.01,0.68,0,\n\
+synthetic,hold-qqq,hold QQQ,reference,all,-0.03,0.43,0.06,0.70,0,0.0\n\
+synthetic,gen_0004,gen_0004,survivor,all,0.7,0.61,0.08,0.21,0,0.81\n\
+synthetic,crash-aware,Crash-aware,template,all,-0.16,0.16,0.05,0.39,0,0.1\n\
+synthetic,gen-top-2,top 2,blend,all,0.5,0.64,0.09,0.27,0,0.85\n\
+synthetic,gen-risk-off,risk-off,blend,all,0.2,0.26,0.04,0.36,0,0.2\n";
 
     const PROGRESS: &str = "round,strategies_in_catalog,strategy_rows_tested,templates,notes\n\
 1,,,,\n\
@@ -1569,8 +1731,14 @@ synthetic,unseen,volatile_chop,itm_leaps_trend,strategy,0.7700,2,\n";
     fn charts_are_drawn_well_formed_and_embedded() {
         let d = full_lab("charts");
         main(&args(&["--lab", d.to_str().unwrap()])).unwrap();
-        let synthetic = ["stress_templates.svg", "guard.svg", "unseen.svg"];
+        let synthetic = [
+            "stress_templates.svg",
+            "guard.svg",
+            "unseen.svg",
+            "generated.svg",
+        ];
         for f in [
+            "generated.svg",
             "equity.svg",
             "holdout.svg",
             "leaveout.svg",
@@ -1630,9 +1798,40 @@ synthetic,unseen,volatile_chop,itm_leaps_trend,strategy,0.7700,2,\n";
         // Empty cells are skipped: 1 catalog bar, 1 rows bar, 2 template bars.
         assert_eq!(pg.matches("<rect ").count(), 4);
 
+        let ge = std::fs::read_to_string(d.join("report/generated.svg")).unwrap();
+        // Spearman of (0.1, 0.3, 0.5, 0.7) vs (0.2, 0.7, 0.4, 0.8) = 0.8; 2 survivors.
+        assert!(
+            ge.contains("Spearman rank correlation 0.80") && ge.contains("4 rules, 2 survivors")
+        );
+        assert_eq!(
+            ge.matches("<circle ").count(),
+            4 + 6 + 4,
+            "rules, blends, legend dots"
+        );
+        assert!(ge.contains(&format!(r#"fill="{}""#, crate::report_charts::BLUE)));
+        assert!(ge.contains("SPY OOS 0.41") && ge.contains("SPY IS -0.04"));
+        assert!(ge.contains("5 gen-top-2 (blend): OOS Sharpe 0.64, worst DD -27%, 0 blow-ups"));
+        assert_eq!(
+            ge.matches(" blow-ups</text>").count(),
+            6,
+            "only the pooled rows"
+        );
+
         let md = std::fs::read_to_string(d.join("REPORT.md")).unwrap();
         let at = |h: &str| md.find(h).unwrap_or_else(|| panic!("no {h}"));
         assert!(at("## What didn't") < at("## Charts") && at("## Charts") < at("## Evidence"));
+        let worked = &md[at("## What worked")..at("## What didn't")];
+        assert!(worked.contains("**Generated rules** (SYNTHETIC scenarios"));
+        assert!(worked.contains("3 of 4 rules had no blow-up on the screening paths; 2 survivors"));
+        assert!(worked.contains("Best of 2 survivor blends"));
+        assert!(worked.contains("`gen-top-2` OOS Sharpe 0.64, CAGR 9.0%, worst DD -27.0%, 0 blow-ups; vs `hold-spy` OOS Sharpe 0.41"));
+        assert!(worked.contains("`crash-aware` OOS Sharpe 0.16"));
+        let didnt = &md[at("## What didn't")..at("## Charts")];
+        assert!(didnt.contains("1 of 4 pass the deflated Sharpe test (N = 4)"));
+        assert!(didnt.contains("in-sample and out-of-sample Sharpe is 0.80"));
+        assert!(didnt.contains("OOS Sharpe (0.610): `gen-risk-off` 0.260."));
+        assert!(didnt.contains("No blend reaches DSR 0.95 (best `gen-top-2` 0.85)."));
+        assert!(md.contains("4 rows; SYNTHETIC scenarios, generated rules (optional)."));
         for f in [
             "progress",
             "equity",
@@ -1641,10 +1840,11 @@ synthetic,unseen,volatile_chop,itm_leaps_trend,strategy,0.7700,2,\n";
             "stress_templates",
             "guard",
             "unseen",
+            "generated",
         ] {
             assert!(md.contains(&format!("](report/{f}.svg)")), "{f}");
         }
-        assert!(md.contains("(7 of 7 charts;"));
+        assert!(md.contains("(8 of 8 charts;"));
         assert!(
             at("](report/progress.svg)") < at("](report/equity.svg)"),
             "progress first"
@@ -1664,7 +1864,12 @@ synthetic,unseen,volatile_chop,itm_leaps_trend,strategy,0.7700,2,\n";
         assert!(!d.join("report/guard.svg").exists(), "stale chart removed");
         assert!(!d.join("report/equity.svg").exists());
         let md = std::fs::read_to_string(d.join("REPORT.md")).unwrap();
-        assert!(md.contains("(1 of 7 charts;"));
+        assert!(md.contains("(1 of 8 charts;"));
+        assert!(md.contains(&format!(
+            "- Not drawn: `generated.svg`: `{}`: missing, not read.",
+            d.join(GENERATED).display()
+        )));
+        assert!(!md.contains("**Generated rules**"), "optional and absent");
         assert!(md.contains("- Not drawn: `progress.svg`:"));
         assert!(!d.join("report/progress.svg").exists());
         assert!(md.contains("](report/stress_templates.svg)"));

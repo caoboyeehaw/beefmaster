@@ -126,11 +126,11 @@ pub(crate) fn backtest_symbols(b: &Blend, bench: &str) -> (Vec<String>, Vec<Stri
     (all, required)
 }
 
-/// True when a catalog strategy trades options (its sleeve is the agents' to place).
+/// True when a sleeve's strategy (catalog or generated, the blend engine's lookup) trades
+/// options (its sleeve is the agents' to place).
 fn is_options(s: &SleeveSpec) -> bool {
-    bm_backtest::catalog()
-        .iter()
-        .any(|c| c.id == s.strategy && c.category == StrategyCategory::Options)
+    bm_backtest::strategy(&s.strategy, &HashMap::new())
+        .is_ok_and(|(c, _)| c.category == StrategyCategory::Options)
 }
 
 /// What an allocating blend's live decision asks of its pool sleeve: `None` keeps the current
@@ -1233,7 +1233,8 @@ mod tests {
                 "Guarded core and satellite (60/40)",
                 "Crash-aware leverage",
                 "Crash-aware core and satellite (60/40)",
-                "Crash-aware capped"
+                "Crash-aware capped",
+                "Generated survivors core and satellite (60/40)"
             ]
         );
         // The market-signal templates declare their signal data (optional) and say what it means.
@@ -1486,6 +1487,36 @@ mod tests {
             assert!(sat.iter().all(|x| crash.contains(&x.strategy.as_str())));
         }
         assert!(t[13].sleeves().len() <= bm_blend::MAX_SLEEVES);
+        // Generated survivors core and satellite: the same core, a satellite of the four
+        // generated rules at 10% each.
+        let gen = allocs(&t[15]);
+        assert_eq!(gen.len(), cs.len());
+        for ((id, sleeves, w), (_, sleeves2, w2)) in gen.iter().zip(&cs) {
+            assert_eq!(w, w2);
+            let core = |v: &[SleeveSpec]| -> Vec<SleeveSpec> {
+                v.iter()
+                    .filter(|x| core_ids.contains(&x.strategy))
+                    .cloned()
+                    .collect()
+            };
+            assert_eq!(core(sleeves), core(sleeves2), "{id}: the same core");
+            let sat: Vec<&str> = sleeves
+                .iter()
+                .filter(|x| !core_ids.contains(&x.strategy))
+                .map(|x| x.strategy.as_str())
+                .collect();
+            if id == "on" {
+                assert_eq!(sat, bm_blend::templates::GENERATED_SATELLITE);
+                assert!(sleeves
+                    .iter()
+                    .filter(|x| x.strategy.starts_with("gen_"))
+                    .all(|x| x.weight == 0.1));
+            } else {
+                assert!(sat.is_empty(), "{id}: {sat:?}");
+            }
+        }
+        assert!(t[15].sleeves().len() <= bm_blend::MAX_SLEEVES);
+        assert!(t[15].sleeves().iter().all(|x| !is_options(x)));
         // The ten older templates have no guard param anywhere.
         for b in &t[..10] {
             assert!(
@@ -1506,10 +1537,9 @@ mod tests {
             assert!(required.iter().all(|s| !s.starts_with('^')), "{required:?}");
             for sl in v.sleeves() {
                 let syms = if sl.symbols.is_empty() {
-                    bm_backtest::catalog()
-                        .into_iter()
-                        .find(|c| c.id == sl.strategy)
+                    bm_backtest::strategy(&sl.strategy, &HashMap::new())
                         .unwrap()
+                        .0
                         .required_symbols
                 } else {
                     sl.symbols.clone()
@@ -1536,7 +1566,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&app_home);
         let app = AppService::open(&app_home).unwrap();
         let v = app.dispatch("blend_templates", json!({})).unwrap();
-        assert_eq!(v["templates"].as_array().map(Vec::len), Some(15));
+        assert_eq!(v["templates"].as_array().map(Vec::len), Some(16));
         assert!(v["puts"]
             .as_array()
             .unwrap()
@@ -1549,7 +1579,9 @@ mod tests {
     /// intended template change updates the constant.
     ///
     /// Round 12 appended three templates: the first twelve still hash to the round-11
-    /// constant (unchanged), and all fifteen have a constant of their own.
+    /// constant (unchanged), and all fifteen have a constant of their own. Round 13 appended
+    /// one (generated survivors core and satellite): the first fifteen still hash to the
+    /// round-12 constant.
     #[test]
     fn allocator_templates_json_is_pinned() {
         let t = allocator_templates();
@@ -1561,8 +1593,10 @@ mod tests {
         };
         let json = serde_json::to_string(&t[..12]).unwrap();
         assert_eq!(fnv(&json), 0x25d28057600cc9d3, "{} bytes", json.len());
-        let json = serde_json::to_string(&t).unwrap();
+        let json = serde_json::to_string(&t[..15]).unwrap();
         assert_eq!(fnv(&json), 0x7494037d4fdb6d9e, "{} bytes", json.len());
+        let json = serde_json::to_string(&t).unwrap();
+        assert_eq!(fnv(&json), 0x8a7ab12afd258859, "{} bytes", json.len());
     }
 
     /// `bm-lab stress` crash-tests exactly the templates the app serves, same order and trees,

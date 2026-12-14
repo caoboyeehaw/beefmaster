@@ -9,7 +9,8 @@
 //! `zoo_daily`). `bm-lab stress` runs every no-put strategy through synthetic crash
 //! scenarios (see `stress`; generated prices, not market data), and the allocating blends
 //! with it (see `stress_blends`) and each crash-guarded strategy at guard 0 to 4 (see
-//! `stress_guard`).
+//! `stress_guard`). `bm-lab generate` screens the generated rules on the same synthetic worlds
+//! (see `generated`) and `--blend` blends its survivors (see `generated_blends`).
 
 pub mod caps;
 pub mod check;
@@ -18,6 +19,7 @@ pub mod cli;
 pub mod daily;
 pub mod foldblend;
 pub mod generated;
+pub mod generated_blends;
 pub mod grid;
 pub mod lab;
 pub mod proof;

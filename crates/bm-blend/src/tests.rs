@@ -430,3 +430,102 @@ fn every_catalog_strategy_has_a_family() {
         .collect();
     assert!(unfiled.is_empty(), "file these in family(): {unfiled:?}");
 }
+
+#[test]
+fn generated_rules_resolve_as_sleeves_after_the_catalog() {
+    // A generated id resolves through the same lookup as catalog ids (`bm_backtest::strategy`,
+    // catalog first), so a sleeve can hold it.
+    let mut s = SleeveSpec::new("gen_0346", &[], &[], 0.5);
+    let info = s.check().unwrap();
+    assert_eq!(info.id, "gen_0346");
+    assert_eq!(
+        info.name,
+        "SMA 20/100 cross | VIX below VIX3M | ATR risk 2% | signal flip | QQQ shares"
+    );
+    assert_eq!(info.required_symbols, ["QQQ"]);
+    assert!(SleeveSpec::new("gen_9999", &[], &[], 0.5).check().is_err());
+    assert!(SleeveSpec::new("gen_0346", &[], &[("x", 1.0)], 0.5)
+        .check()
+        .is_err());
+    // No catalog id is also a generated id or label, so the order only matters in principle.
+    for c in bm_backtest::catalog() {
+        assert!(bm_backtest::generated_spec(&c.id).is_none(), "{}", c.id);
+        let (i, _) = bm_backtest::strategy(&c.id, &HashMap::new()).unwrap();
+        assert_eq!(i.name, c.name);
+    }
+    // In an allocating blend: validates, loads its symbols and signal series, backtests.
+    let mut b = alloc::RegimeSpec {
+        name: "Generated sleeve".into(),
+        regime: "SPY".into(),
+        sma: 200,
+        risk_on: vec![
+            SleeveSpec::new("gen_0346", &[], &[], 0.5),
+            SleeveSpec::new("gen_0028", &[], &[], 0.5),
+        ],
+        ..Default::default()
+    }
+    .blend()
+    .unwrap();
+    b.id = "gen".into();
+    b.validate().unwrap();
+    assert!(!b.uses_puts());
+    let (req, opt) = b.data_symbols();
+    assert!(req.contains(&"QQQ".to_string()), "{req:?}");
+    assert!(opt.contains(&"^VIX3M".to_string()), "{opt:?}");
+    let n = 700;
+    let data = HashMap::from([
+        ("SPY".to_string(), bars(&wave(n))),
+        (
+            "QQQ".to_string(),
+            bars(&wave(n).iter().map(|p| p * 1.3).collect::<Vec<_>>()),
+        ),
+    ]);
+    let r = alloc::run(&b, &BacktestRequest::default(), &data).unwrap();
+    assert_eq!(r.sleeves.len(), 2);
+    assert_eq!(r.runs[0].strategy, "gen_0346");
+}
+
+#[test]
+fn every_generated_rule_has_the_family_of_its_entry() {
+    let specs = bm_backtest::generated_specs();
+    assert!(specs.len() >= 1000, "{}", specs.len());
+    let mut seen = std::collections::BTreeSet::new();
+    for s in &specs {
+        let id = s.id();
+        let fam = family(&id);
+        let entry = s.entry.label();
+        let want = if entry.starts_with("TSMOM") {
+            "momentum"
+        } else if entry.starts_with("SMA") {
+            "trend"
+        } else if entry.contains("breakout") {
+            "breakout"
+        } else if entry.contains("dip") {
+            "mean reversion"
+        } else if entry.starts_with("Dual momentum") || entry.starts_with("Sector momentum") {
+            "rotation"
+        } else {
+            panic!("unmapped entry {entry}")
+        };
+        assert_eq!(fam, want, "{id}: {entry}");
+        assert_eq!(generated_family(&id), Some(want));
+        // The label resolves to the same rule and family.
+        assert_eq!(family(&s.label()), want);
+        seen.insert(fam);
+    }
+    assert_eq!(
+        seen.into_iter().collect::<Vec<_>>(),
+        [
+            "breakout",
+            "mean reversion",
+            "momentum",
+            "rotation",
+            "trend"
+        ]
+    );
+    // Catalog families are unchanged by the generated lookup.
+    assert_eq!(family("tsmom"), "trend");
+    assert_eq!(family("sector_rotation"), "momentum");
+    assert_eq!(family("no_such_strategy"), "other");
+    assert_eq!(generated_family("tsmom"), None);
+}

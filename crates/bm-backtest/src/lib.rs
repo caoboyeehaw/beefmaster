@@ -33,6 +33,10 @@ pub use robust::{
 };
 pub use source::{source_files, strategy_span, SourceFile, StrategySpan};
 pub use strategies::catalog;
+/// The generated rules (`gen_0001`...): not in [`catalog`], resolved by [`strategy`] after it.
+pub use strategies::generated::{
+    generated_specs, spec_by_id as generated_spec, Entry as GenEntry, GenSpec,
+};
 pub use types::{
     BacktestError, BacktestRequest, BacktestResult, Metrics, ParamSpec, Rebalance, Result,
     RiskControls, SizingMode, StrategyCategory, StrategyInfo, TradeRecord,

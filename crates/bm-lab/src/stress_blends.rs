@@ -89,7 +89,7 @@ fn monthly(mode: WeightMode) -> Weighting {
 
 /// Each app template's shape, by name. A template missing here is labelled [`UNMAPPED`] (a test
 /// fails on it) and still runs.
-const TEMPLATE_SHAPES: [(&str, &str); 15] = [
+const TEMPLATE_SHAPES: [(&str, &str); 16] = [
     ("Levered trend rider", LEVERED_SWITCH),
     ("Call overwriter", CALLS_SWITCH),
     ("Momentum basket", LEVERED_SWITCH),
@@ -105,6 +105,10 @@ const TEMPLATE_SHAPES: [(&str, &str); 15] = [
     ("Crash-aware leverage", DIVERSIFIED_OFF),
     ("Crash-aware core and satellite (60/40)", CORE_SATELLITE),
     ("Crash-aware capped", DIVERSIFIED_OFF),
+    (
+        "Generated survivors core and satellite (60/40)",
+        CORE_SATELLITE,
+    ),
 ];
 /// Shape of a template [`TEMPLATE_SHAPES`] does not name.
 pub const UNMAPPED: &str = "unmapped template";

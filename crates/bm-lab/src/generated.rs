@@ -41,10 +41,10 @@ use crate::target::norm_cdf;
 use crate::zoo::expected_max_sharpe;
 
 /// DSR at or above this passes the multiple-testing test (as in the zoo).
-const DSR_PASS: f64 = 0.95;
+pub(crate) const DSR_PASS: f64 = 0.95;
 const MAX_SURVIVORS: usize = 50;
 const TOP: usize = 25;
-const SYN: &str = "SYNTHETIC scenarios";
+pub(crate) const SYN: &str = "SYNTHETIC scenarios";
 const REAL: &str = "REAL market data";
 
 // ------------------------------------------------------------------ specs
@@ -133,7 +133,7 @@ impl Moments {
             *s += p;
         }
     }
-    fn add(&mut self, o: &Moments) {
+    pub(crate) fn add(&mut self, o: &Moments) {
         self.n += o.n;
         for k in 0..4 {
             self.s[k] += o.s[k];
@@ -211,9 +211,15 @@ pub fn run_path(
             eq[i] = *e;
         }
     }
+    Ok(score(p, &eq, rf, res.metrics.exposure))
+}
+
+/// In-sample and out-of-sample stats of an equity curve already on the path's calendar (NaN
+/// where it has no bar), and the moments of its out-of-sample daily excess returns.
+pub fn score(p: &PathData, eq: &[f64], rf: &[f64], exposure: f64) -> (PathStats, Moments) {
     let last = p.t.len() - 1;
-    let (ri, fi) = window(&eq, rf, p.start, p.split);
-    let (ro, fo) = window(&eq, rf, p.split, last);
+    let (ri, fi) = window(eq, rf, p.start, p.split);
+    let (ro, fo) = window(eq, rf, p.split, last);
     let mut peak = f64::MIN;
     let mut dd: f64 = 0.0;
     for x in eq[p.start..].iter().filter(|x| x.is_finite()) {
@@ -224,19 +230,23 @@ pub fn run_path(
     for (r, f) in ro.iter().zip(&fo) {
         mo.push(r - f / 252.0);
     }
-    Ok((
+    (
         PathStats {
             is: stats(&ri, &fi, days(p.t, p.start, p.split)),
             oos: stats(&ro, &fo, days(p.t, p.split, last)),
             dd,
-            exposure: res.metrics.exposure,
+            exposure,
         },
         mo,
-    ))
+    )
 }
 
 /// A synthetic path: the world's trading window cut in half.
-fn synthetic_path<'a>(sc: &Scenario, w: &'a crate::stress::World, seed: u64) -> PathData<'a> {
+pub(crate) fn synthetic_path<'a>(
+    sc: &Scenario,
+    w: &'a crate::stress::World,
+    seed: u64,
+) -> PathData<'a> {
     PathData {
         scenario: format!("{}#{seed}", sc.id),
         t: &w.t,
@@ -275,7 +285,7 @@ fn median(mut v: Vec<f64>) -> f64 {
 }
 
 impl Agg {
-    fn push(&mut self, path: &str, r: Result<(PathStats, Moments), String>) {
+    pub(crate) fn push(&mut self, path: &str, r: Result<(PathStats, Moments), String>) {
         match r {
             Ok((s, m)) => {
                 self.paths.push((path.to_string(), s));
@@ -357,12 +367,12 @@ fn run_all(
     (v, r)
 }
 
-type Run = Result<(PathStats, Moments), String>;
+pub(crate) type Run = Result<(PathStats, Moments), String>;
 type RefRun = (String, Run);
 
 /// The scenario sets: (scenario, first seed). The originals start at seed 1, the unseen
 /// shapes at `UNSEEN_SEED`.
-fn scenario_sets(filter: &Option<Vec<String>>) -> Vec<(Scenario, u64)> {
+pub(crate) fn scenario_sets(filter: &Option<Vec<String>>) -> Vec<(Scenario, u64)> {
     let mut v: Vec<(Scenario, u64)> = crate::stress::scenarios()
         .into_iter()
         .map(|s| (s, 1))
@@ -554,7 +564,7 @@ fn finalists(is_rank: &[Option<usize>], oos_rank: &[Option<usize>], n: usize) ->
 
 // ------------------------------------------------------------------ outputs
 
-fn f4(x: f64) -> String {
+pub(crate) fn f4(x: f64) -> String {
     if x.is_finite() {
         format!("{x:.4}")
     } else {
@@ -671,11 +681,11 @@ pub fn survivors_csv(st: &Study) -> String {
 
 /// A label for a markdown table cell: blocks separated by a middle dot (a pipe would end the
 /// cell).
-fn md_label(s: &str) -> String {
+pub(crate) fn md_label(s: &str) -> String {
     s.replace(" | ", " · ").replace('|', "/")
 }
 
-fn cut(s: &str, n: usize) -> String {
+pub(crate) fn cut(s: &str, n: usize) -> String {
     if s.chars().count() <= n {
         s.to_string()
     } else {
@@ -970,16 +980,22 @@ struct Opts {
     only: Option<Vec<String>>,
     real: bool,
     from: i64,
+    /// Blend the survivors of an earlier run instead of screening (`generated_blends`).
+    blend: bool,
 }
 
 const USAGE: &str =
     "usage: bm-lab generate [--out docs/lab/generated] [--screen-seeds 3] [--seeds 10] \
 [--finalists 100] [--threads N] [--scenarios a,b] [--only gen_0001,gen_0002]
        bm-lab generate --real [--from 2005-01-01] [--out docs/lab/generated/real]
+       bm-lab generate --blend [--out docs/lab/generated] [--seeds 10] [--threads N] [--scenarios a,b]
 Screens every generated rule on the SYNTHETIC crash scenarios (no download), in-sample first half,
 out-of-sample second half, deflated Sharpe over all rules. --only reruns a few rules (spot checks;
 writes to --out). --real loads daily bars through the lab's Yahoo cache and runs real walk-forward
-folds instead; it stops with a message when bars cannot be loaded.";
+folds instead; it stops with a message when bars cannot be loaded. --blend reads <out>/survivors.csv,
+blends the survivors (top 5/10/20, family-balanced, decorrelated, with a diversified risk-off, as a
+60/40 satellite), crash-tests them on the same SYNTHETIC worlds against SPY, QQQ, the best survivor
+and the crash-aware core and satellite template, and writes blends.csv and blends.md.";
 
 fn parse(args: &[String]) -> Result<Opts, String> {
     let mut o = Opts {
@@ -992,6 +1008,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
         only: None,
         real: false,
         from: crate::cli::days_from_civil(2005, 1, 1) * 86_400,
+        blend: false,
     };
     let list = |v: &str| -> Vec<String> {
         v.split(',')
@@ -1016,6 +1033,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "--scenarios" => o.scenarios = Some(list(val()?)),
             "--only" => o.only = Some(list(val()?)),
             "--real" => o.real = true,
+            "--blend" => o.blend = true,
             "--from" => {
                 let v = val()?;
                 let p: Vec<i64> = v.split('-').filter_map(|x| x.parse().ok()).collect();
@@ -1027,6 +1045,9 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "-h" | "--help" => return Err(String::new()),
             x => return Err(format!("unknown option {x}")),
         }
+    }
+    if o.real && o.blend {
+        return Err("--blend runs on the SYNTHETIC scenarios; drop --real".into());
     }
     if o.screen_seeds == 0 || o.seeds == 0 {
         return Err("--screen-seeds and --seeds must be at least 1".into());
@@ -1241,6 +1262,9 @@ pub fn main(args: &[String]) -> Result<(), String> {
     for a in args {
         command.push(' ');
         command.push_str(a);
+    }
+    if o.blend {
+        return crate::generated_blends::main(&o.out, o.seeds, &o.scenarios, o.threads, &command);
     }
     let specs = specs();
     if specs.is_empty() {
