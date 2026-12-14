@@ -381,3 +381,31 @@ fn search_ranks_regime_blends_on_in_sample_and_reports_out_of_sample() {
     best.blend.id = "best".into();
     best.blend.validate().unwrap();
 }
+
+#[test]
+fn history_run_keeps_a_thinned_normalized_curve_and_sleeve_profits() {
+    assert_eq!(history::thin_index(5, 10), vec![0, 1, 2, 3, 4]);
+    let k = history::thin_index(10_000, 100);
+    assert_eq!((k.len(), k[0], *k.last().unwrap()), (100, 0, 9_999));
+    let n = 700;
+    let data = HashMap::from([
+        ("SPY".to_string(), bars(&wave(n))),
+        (
+            "QQQ".to_string(),
+            bars(&wave(n).iter().map(|p| p * 1.3).collect::<Vec<_>>()),
+        ),
+        ("TLT".to_string(), bars(&ramp(100.0, 110.0, n))),
+    ]);
+    let req = BacktestRequest {
+        initial_cash: 100_000.0,
+        ..Default::default()
+    };
+    let b = alloc_blend();
+    let r = backtest(&b, &req, &data).unwrap();
+    let run = history::BlendRun::from_result(&b, &r, history::RunSource::App, 1_700_000_000);
+    assert_eq!(run.t.len(), run.equity.len());
+    assert!((run.equity[0] - 1.0).abs() < 1e-12);
+    assert!(!run.sleeves.is_empty());
+    let back: Blend = serde_json::from_str(&run.blend_json).unwrap();
+    assert_eq!(back.id, b.id);
+}

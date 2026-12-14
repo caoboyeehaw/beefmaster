@@ -16,6 +16,7 @@
 //! calls, spreads, ...), the rest in cash. [`search`] builds and ranks such blends.
 
 pub mod alloc;
+pub mod history;
 pub mod search;
 
 use bm_backtest::indicators as ind;
