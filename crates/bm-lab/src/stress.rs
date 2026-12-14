@@ -131,7 +131,7 @@ pub struct Phase {
 }
 
 #[allow(clippy::too_many_arguments)]
-const fn ph(
+pub(crate) const fn ph(
     name: &'static str,
     days: usize,
     market: f64,
@@ -910,7 +910,7 @@ pub(crate) struct RowDef {
     pub(crate) params: Vec<(String, f64)>,
 }
 
-const BLEND: &str = "zoo_equal_weight";
+pub(crate) const BLEND: &str = "zoo_equal_weight";
 
 pub(crate) fn rows(only: Option<&[String]>) -> Vec<RowDef> {
     let lev = |s: &[String]| s.iter().any(|x| LEVERED.iter().any(|l| l.0 == x.as_str()));
@@ -960,6 +960,7 @@ struct Opts {
 const USAGE: &str = "usage: bm-lab stress [--out docs/lab/stress] [--seeds 10] [--seed 1] \
 [--threads N] [--strategies a,b] [--scenarios steady_bull,slow_crash_2008,...] \
 [--zoo docs/lab/zoo] [--no-blends] [--no-guard]
+       bm-lab stress --unseen [--help]  (out-of-sample check: fresh seeds and perturbed shapes)
 Runs every no-put catalog strategy (default parameters) through six SYNTHETIC crash scenarios
 (generated prices, not market data) and writes stress.md and stress.csv; then each strategy with
 a crash guard at guard 0 to 4 (stress_guard.csv and a Crash guard section near the top of
@@ -1003,6 +1004,10 @@ fn parse(args: &[String]) -> Result<Opts, String> {
 }
 
 pub fn main(args: &[String]) -> Result<(), String> {
+    if args.iter().any(|a| a == "--unseen") {
+        let rest: Vec<String> = args.iter().filter(|a| *a != "--unseen").cloned().collect();
+        return crate::stress_unseen::main(&rest);
+    }
     let o = match parse(args) {
         Err(e) if e.is_empty() => {
             println!("{USAGE}");

@@ -133,6 +133,9 @@ pub fn allocator_specs() -> Vec<RegimeSpec> {
         diversified_risk_off(),
         guarded_aggressive(),
         guarded_core_and_satellite(),
+        crash_aware_leverage(),
+        crash_aware_core_and_satellite(),
+        crash_aware_capped(),
     ]
 }
 
@@ -174,6 +177,80 @@ fn guarded_core_and_satellite() -> RegimeSpec {
         description: "60% sits in the same diversifying core as Core and satellite in every state (eight defensive strategies, equal money per family). 40% rides leveraged rotation, daily leveraged momentum and leveraged dual momentum while SPY is above its 200-day average, each with its crash guard on (scaled down or in cash on its own trend, volatility and VIX signals); below the average that 40% moves into the core. Traded back monthly. The guards are untested on real data. No puts.".into(),
         risk_on,
         ..core_and_satellite()
+    }
+}
+
+/// The round-11 crash-aware strategies (S99 to S105), each on its defaults: leveraged rules
+/// with their own trend gates, vol sizing and exits built in, and the call-only deep ITM LEAPS.
+fn crash_aware_sleeves() -> Vec<SleeveSpec> {
+    let s = SleeveSpec::new;
+    vec![
+        s("lev_trend_atr", &[], &[], 1.0),
+        s("lev_dual_speed", &[], &[], 1.0),
+        s("lev_sector_momentum", &[], &[], 1.0),
+        s("beta_momentum_brake", &[], &[], 1.0),
+        s("lev_dip_contango", &[], &[], 1.0),
+        s("lev_risk_parity", &[], &[], 1.0),
+        s("itm_leaps_trend", &[], &[], 1.0),
+    ]
+}
+
+/// The seven [`crash_aware_sleeves`], equal money per family (five: trend, momentum, mean
+/// reversion, allocation, calls) behind the SPY trend and VIX switch, with
+/// [`diversified_risk_off`]'s risk-off side.
+fn crash_aware_leverage() -> RegimeSpec {
+    let mut risk_on = crash_aware_sleeves();
+    let ids: Vec<&str> = risk_on.iter().map(|x| x.strategy.as_str()).collect();
+    let shares = crate::family_shares(&ids);
+    for (x, w) in risk_on.iter_mut().zip(shares) {
+        x.weight = (w * 10_000.0).round() / 10_000.0;
+    }
+    RegimeSpec {
+        name: "Crash-aware leverage".into(),
+        description: "While SPY is above its 200-day average and the VIX is under 30, give each of five families the same money, split evenly inside it, across the crash-aware leveraged strategies: trend (leveraged trend with an ATR stop, dual-speed leveraged trend), momentum (leveraged sector momentum, high-beta momentum with a drawdown brake), mean reversion (leveraged dip buyer in VIX contango), allocation (leveraged risk parity) and calls (deep in-the-money QQQ LEAPS calls); rebalanced monthly. Each sizes by its own volatility and has its own exits (trend gates, VIX term structure, stops or a drawdown governor). Otherwise managed futures, bond trend rotation and gold/commodity trend by inverse volatility. Untested on real data; synthetic option prices. No puts.".into(),
+        risk_on,
+        weighting: Some(Weighting {
+            mode: WeightMode::Family,
+            lookback: 63,
+            rebalance: Cadence::Monthly,
+            tilt: 0.0,
+        }),
+        ..diversified_risk_off()
+    }
+}
+
+/// [`core_and_satellite`] with a crash-aware satellite: leveraged trend with an ATR stop,
+/// dual-speed leveraged trend, leveraged sector momentum and high-beta momentum with a brake,
+/// 10% each.
+fn crash_aware_core_and_satellite() -> RegimeSpec {
+    let s = SleeveSpec::new;
+    let pool = crate::search::defensive_pool();
+    let mut risk_on = vec![
+        s("lev_trend_atr", &[], &[], 0.1),
+        s("lev_dual_speed", &[], &[], 0.1),
+        s("lev_sector_momentum", &[], &[], 0.1),
+        s("beta_momentum_brake", &[], &[], 0.1),
+    ];
+    risk_on.extend(crate::search::core_sleeves(&pool, 0.6));
+    RegimeSpec {
+        name: "Crash-aware core and satellite (60/40)".into(),
+        description: "60% sits in the same diversifying core as Core and satellite in every state (eight defensive strategies, equal money per family). 40% goes 10% each to leveraged trend with an ATR stop, dual-speed leveraged trend, leveraged sector momentum and high-beta momentum with a drawdown brake while SPY is above its 200-day average; each sizes by its own volatility and has its own exits. Below the average that 40% moves into the core. Traded back monthly. Untested on real data. No puts.".into(),
+        risk_on,
+        ..core_and_satellite()
+    }
+}
+
+/// [`crash_aware_leverage`] with [`capped_family_balanced`]'s caps: at most 25% in one
+/// underlying (leveraged ETFs count as their index) and 40% in one sector.
+fn crash_aware_capped() -> RegimeSpec {
+    RegimeSpec {
+        name: "Crash-aware capped".into(),
+        description: "Crash-aware leverage with concentration caps: the five families of crash-aware leveraged strategies get the same money while SPY is above its 200-day average and the VIX is under 30, but no underlying (QQQ and TQQQ count as one, SPY and UPRO as one) may hold more than 25% of the blend and no sector (semis, tech, broad index, bonds, commodities) more than 40%. Excess goes pro rata to strategies with room, else cash; rebalanced monthly. Otherwise managed futures, bond trend rotation and gold/commodity trend by inverse volatility. Untested on real data; synthetic option prices. No puts.".into(),
+        caps: Some(Caps {
+            max_per_symbol: 0.25,
+            max_per_sector: 0.40,
+        }),
+        ..crash_aware_leverage()
     }
 }
 

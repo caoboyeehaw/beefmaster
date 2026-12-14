@@ -1230,7 +1230,10 @@ mod tests {
                 "Core and satellite (60/40)",
                 "Aggressive with diversified risk-off",
                 "Guarded aggressive",
-                "Guarded core and satellite (60/40)"
+                "Guarded core and satellite (60/40)",
+                "Crash-aware leverage",
+                "Crash-aware core and satellite (60/40)",
+                "Crash-aware capped"
             ]
         );
         // The market-signal templates declare their signal data (optional) and say what it means.
@@ -1417,6 +1420,72 @@ mod tests {
             }
         }
         assert!(t[11].sleeves().len() <= bm_blend::MAX_SLEEVES);
+        // Crash-aware leverage: the seven crash-aware strategies on their defaults, equal money
+        // per family (five), the diversified risk-off side. Capped: the same with caps. Core and
+        // satellite: the same core, a 40% crash-aware satellite.
+        let crash = bm_blend::search::CRASH_AWARE;
+        let ca = allocs(&t[12]);
+        assert_eq!(ca.len(), dv.len());
+        for ((id, sleeves, w), (id2, sleeves2, w2)) in ca.iter().zip(&dv) {
+            assert_eq!(id, id2);
+            if id.starts_with("off") {
+                assert_eq!((sleeves, w), (sleeves2, w2), "the same risk-off side");
+                continue;
+            }
+            assert_eq!(
+                w.as_ref().map(|w| (w.mode, w.rebalance)),
+                Some((WeightMode::Family, Cadence::Monthly))
+            );
+            let ids: Vec<&str> = sleeves.iter().map(|x| x.strategy.as_str()).collect();
+            let mut want = crash.to_vec();
+            let mut got = ids.clone();
+            want.sort_unstable();
+            got.sort_unstable();
+            assert_eq!(got, want);
+            assert!(sleeves.iter().all(|x| x.params.is_empty()));
+            let mut parts: BTreeMap<&str, f64> = BTreeMap::new();
+            for x in sleeves {
+                *parts.entry(bm_blend::family(&x.strategy)).or_default() += x.weight;
+            }
+            assert_eq!(parts.len(), 5, "{parts:?}");
+            assert!(parts.values().all(|w| (w - 0.2).abs() < 1e-3), "{parts:?}");
+        }
+        let cc = &t[14];
+        assert_eq!(cc.sleeves(), t[12].sleeves());
+        match first_alloc(&cc.nodes) {
+            Some(bm_blend::Node::Allocate { caps, .. }) => assert_eq!(
+                *caps,
+                Some(Caps {
+                    max_per_symbol: 0.25,
+                    max_per_sector: 0.40
+                })
+            ),
+            _ => panic!("an ALLOCATE"),
+        }
+        assert!(first_alloc(&t[12].nodes)
+            .is_some_and(|n| matches!(n, bm_blend::Node::Allocate { caps: None, .. })));
+        let cac = allocs(&t[13]);
+        assert_eq!(cac.len(), cs.len());
+        for ((id, sleeves, w), (_, sleeves2, w2)) in cac.iter().zip(&cs) {
+            assert_eq!(w, w2);
+            let core = |v: &[SleeveSpec]| -> Vec<SleeveSpec> {
+                v.iter()
+                    .filter(|x| core_ids.contains(&x.strategy))
+                    .cloned()
+                    .collect()
+            };
+            assert_eq!(core(sleeves), core(sleeves2), "{id}: the same core");
+            let sat: Vec<&SleeveSpec> = sleeves
+                .iter()
+                .filter(|x| !core_ids.contains(&x.strategy))
+                .collect();
+            if id == "on" {
+                assert_eq!(sat.len(), 4);
+                assert!((sat.iter().map(|x| x.weight).sum::<f64>() - 0.4).abs() < 1e-9);
+            }
+            assert!(sat.iter().all(|x| crash.contains(&x.strategy.as_str())));
+        }
+        assert!(t[13].sleeves().len() <= bm_blend::MAX_SLEEVES);
         // The ten older templates have no guard param anywhere.
         for b in &t[..10] {
             assert!(
@@ -1467,7 +1536,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&app_home);
         let app = AppService::open(&app_home).unwrap();
         let v = app.dispatch("blend_templates", json!({})).unwrap();
-        assert_eq!(v["templates"].as_array().map(Vec::len), Some(12));
+        assert_eq!(v["templates"].as_array().map(Vec::len), Some(15));
         assert!(v["puts"]
             .as_array()
             .unwrap()
@@ -1478,15 +1547,22 @@ mod tests {
     /// The templates' JSON (names, order, empty ids, descriptions, trees) pinned by a
     /// fingerprint: moving the specs into `bm_blend::templates` changed none of it. An
     /// intended template change updates the constant.
+    ///
+    /// Round 12 appended three templates: the first twelve still hash to the round-11
+    /// constant (unchanged), and all fifteen have a constant of their own.
     #[test]
     fn allocator_templates_json_is_pinned() {
         let t = allocator_templates();
         assert!(t.iter().all(|b| b.id.is_empty()));
+        let fnv = |json: &str| {
+            json.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+                (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+            })
+        };
+        let json = serde_json::to_string(&t[..12]).unwrap();
+        assert_eq!(fnv(&json), 0x25d28057600cc9d3, "{} bytes", json.len());
         let json = serde_json::to_string(&t).unwrap();
-        let fnv = json.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
-            (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
-        });
-        assert_eq!(fnv, 0x25d28057600cc9d3, "{} bytes", json.len());
+        assert_eq!(fnv(&json), 0x7494037d4fdb6d9e, "{} bytes", json.len());
     }
 
     /// `bm-lab stress` crash-tests exactly the templates the app serves, same order and trees,
@@ -1744,6 +1820,55 @@ mod tests {
                 assert!(rp.blowups > 0, "{rp:?}");
                 assert!(rg.blowups < rp.blowups, "{} vs {}", rg.blowups, rp.blowups);
             }
+        }
+        let _ = std::fs::remove_dir_all(&h);
+    }
+
+    /// The three crash-aware templates (round 12) and the two references they compete with,
+    /// through the app's `blend_stress` (3 seeds, deterministic). Synthetic scenarios, not market
+    /// data.
+    #[test]
+    fn crash_aware_templates_in_the_crash_test() {
+        let h = std::env::temp_dir().join(format!("bm-tpl-crash-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&h);
+        let app = AppService::open(&h).unwrap();
+        let t = allocator_templates();
+        let mut out: Vec<crate::blend_stress::BlendStressReport> = Vec::new();
+        for name in [
+            "Aggressive with diversified risk-off",
+            "Guarded aggressive",
+            "Crash-aware leverage",
+            "Crash-aware core and satellite (60/40)",
+            "Crash-aware capped",
+        ] {
+            let b = t.iter().find(|b| b.name == name).unwrap().clone();
+            let b = app.save_blend(b).unwrap();
+            let r = app.blend_stress(&b.id, Some(3)).unwrap();
+            eprintln!(
+                "STRESS {name}: {} blow-ups, worst {} {:.3}; {}",
+                r.blowups,
+                r.worst_scenario,
+                r.worst_dd,
+                r.scenarios
+                    .iter()
+                    .map(|x| format!("{} {:.3}/{}", x.id, x.median_dd, x.blowups))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+            out.push(r);
+        }
+        let worst_ref = out[0].worst_dd.min(out[1].worst_dd);
+        for r in &out[2..] {
+            assert_eq!(r.seeds, 3);
+            assert_eq!(r.blowups, 0, "{}: {r:?}", r.blend_name);
+            assert!(
+                r.worst_dd < worst_ref,
+                "{}: worst median drawdown {:.3}, references {:.3} / {:.3}",
+                r.blend_name,
+                r.worst_dd,
+                out[0].worst_dd,
+                out[1].worst_dd
+            );
         }
         let _ = std::fs::remove_dir_all(&h);
     }

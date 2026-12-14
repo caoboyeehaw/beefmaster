@@ -204,6 +204,9 @@ Round 9: `aggressive_pool()` appends a `guard` = 1 twin of each of its seven cra
 (`search::GUARDED`, 35 strategies, sampled to `MAX_SETS` three at a time), the templates add "Guarded
 aggressive" and "Guarded core and satellite (60/40)", and the Blend tab has a "Crash-safe 50%" filter
 preset and a guard toggle on every ALLOCATE strategy whose catalog params include `guard`.
+Round 12: `aggressive_pool()` appends the seven crash-aware strategies (`search::CRASH_AWARE`, 42 in all,
+same `MAX_SETS`/`MAX_PAIRS` caps) and the templates add "Crash-aware leverage", "Crash-aware core and
+satellite (60/40)" and "Crash-aware capped" (family-weighted, core-and-satellite and capped blends of them).
 The allocator templates have one source, `bm_blend::templates::allocator_specs()`: the app's
 `blend_templates` and `bm-lab stress` both build from it (the lab adds a shape label per name), and a
 `bm-app` test fails if the lab's stressed set drifts from the app's list.

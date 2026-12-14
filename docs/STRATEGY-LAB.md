@@ -13,7 +13,11 @@ Walk-forward research over the whole `bm-backtest` catalog: every single-symbol 
 
 Research progress and reports are posted as GitHub issues labelled `research report`
 (see the README). Each issue links the files here that hold the evidence; this document and
-`docs/lab/` stay the source of truth for the numbers.
+`docs/lab/` stay the source of truth for the numbers. `bm-lab report` drafts the issue body in the template's shape
+(`docs/lab/REPORT.md`, with `--pr` and `--next` for the Code and Next sections) from the lab's CSVs.
+Charts are required in every report as proof of work: `bm-lab report` writes them to
+`docs/lab/report/*.svg`, and `--image-base <raw.githubusercontent.com URL at a pushed commit>`
+with `--issue-out <file>` gives the issue body with the images embedded.
 
 ## Headline findings
 
@@ -1124,3 +1128,25 @@ financing. It tests reactions to crash shapes, not returns; it has no gaps or fa
   default tilt of 2 inside each family; the app's templates and the study's holdout split each
   family evenly (tilt 0). Rerun at tilt 0 on the same worlds they moved by at most 4.7 points
   (median return or drawdown); the published rows are unchanged.
+- **Out-of-sample check** (round 12; `bm-lab stress --unseen`, `docs/lab/stress/unseen.md` and
+  `unseen.csv`, still synthetic): the same rows on fresh seeds 1001-1020 of the six shapes and
+  on six perturbed shapes fixed before the run (a 2008 fall in half the bars, a slower and
+  deeper V of -45% in 60 bars, a front-loaded 2022 rates shock to a 5% 10-year, chop at 30% vol,
+  a tech crash that spreads to the market, a bull with a correction); SPY's median drawdown is
+  deeper in five of the six. S99-S105 held: 0 blow-ups in 420 in-sample runs, 0 in 840 on fresh
+  seeds, 2 in 840 unseen (`itm_leaps_trend` in the volatile chop, worst -77%), and the median of
+  their 42 rule-by-shape changes in median drawdown was 0 points (largest +8); `lev_trend_atr`
+  still fails to protect in the rates shock. Robust on every count (no blow-up anywhere,
+  protected in all eight crash shapes, no unseen shape more than 10 points deeper): 26 of 78
+  strategies, led by the trend core (`donchian`, `trend_ensemble`, `chandelier_breakout`,
+  `multi_tsmom_vol`, deepest unseen drawdown about -20%), `vol_regime_leverage`, the bond and
+  gold diversifiers and four of S99-S105, but only 2 of 12 templates (`guarded core and
+  satellite`, deepest -37%, and `call overwriter`). What fell apart: 38 rows had a median
+  drawdown over 10 points deeper in some unseen shape (`gap_go` +36 and monthly `golden_cross`
+  and `dual_momentum` +16 to +24 in the faster chop, `lev_dual_momentum` +28 in the bumpy bull,
+  covered-call, low-vol and seasonal rules +17 to +19 when the tech crash spread), the three
+  aggressive templates that blew up in-sample did so again on fresh seeds, and the deepest
+  drawdown grew for 8 of 12 templates, by 11 to 19 points for five (`risk-balanced-momentum`
+  -54% to -73%; twice the seeds, so partly more draws). These are new paths from the same model
+  (normal days, no gaps, a modelled VIX), so they rule out tuning to seeds and shapes, not to
+  the model.
