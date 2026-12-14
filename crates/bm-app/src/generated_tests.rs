@@ -107,7 +107,8 @@ fn lists_every_rule_with_the_labs_synthetic_metrics() {
     let lab = r.lab.as_ref().unwrap();
     assert!((lab.oos_sharpe - 0.3887).abs() < 1e-9 && lab.blowups == 0 && !lab.survivor);
     // Block lists come in the grammar's order.
-    assert_eq!(l.blocks.entry.len(), 28);
+    // 28 single-index, dual and sector entries, then round 20's 53 rotations.
+    assert_eq!(l.blocks.entry.len(), 28 + 53);
     assert_eq!(
         l.blocks.exit,
         [
@@ -116,10 +117,30 @@ fn lists_every_rule_with_the_labs_synthetic_metrics() {
             "time stop",
             "drawdown floor 25%",
             "chandelier 3x ATR(22)",
-            "profit-take 15% then trail"
+            "profit-take 15% then trail",
+            "safe asset cash",
+            "safe asset IEF",
+            "safe asset TLT"
         ]
     );
-    assert_eq!(l.blocks.vehicle.len(), 13);
+    assert_eq!(
+        l.blocks.sizing,
+        [
+            "equal weight",
+            "vol target 10%",
+            "vol target 20%",
+            "ATR risk 2%",
+            "inverse vol 63d"
+        ]
+    );
+    // 13 single-index, option and sector vehicles, then the three rotation universes.
+    assert_eq!(l.blocks.vehicle.len(), 13 + 3);
+    let rot = l
+        .rows
+        .iter()
+        .find(|r| r.vehicle.starts_with("6-asset rotation"))
+        .unwrap();
+    assert!(!rot.levered && !rot.options && rot.symbols.contains(&"DBC".to_string()));
     // Leverage and option flags.
     let tqqq = l
         .rows
@@ -221,10 +242,8 @@ fn filters_by_block_text_and_survivors_and_sorts() {
         ..all()
     });
     assert_eq!(ex.rows[0].exit, "signal flip");
-    assert_eq!(
-        ex.rows[n_rules() as usize - 1].exit,
-        "profit-take 15% then trail"
-    );
+    // Round 20's safe-asset exits come after the six exits of the earlier rounds.
+    assert_eq!(ex.rows[n_rules() as usize - 1].exit, "safe asset TLT");
 }
 
 #[test]

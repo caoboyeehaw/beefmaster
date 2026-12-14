@@ -821,7 +821,7 @@ pub fn markdown(st: &Study, command: &str) -> String {
     let _ = writeln!(md, "## Setup ({src})\n");
     let _ = writeln!(
         md,
-        "- **{n} rules** from the grammar in `crates/bm-backtest/src/strategies/generated.rs` (ids `gen_0001` to `gen_{n:04}`, labels `entry | filter | sizing | exit | vehicle`, plus ` | cadence` for the low-turnover rules from `gen_2683`). Blocks: 21 entries (time-series momentum in six forms, SMA 20/100 and 50/200 crosses, MACD, Donchian, 52-week, Keltner and volatility-contraction breakouts, sector breadth, RSI(2) and IBS dips in an uptrend, dual momentum 126/252d vs IEF, sector momentum 63d, 126d and 12-1), 6 filters (none, SPY above its 200d SMA, VIX below VIX3M, HYG/IEF above its 50d SMA, SPY vol below its 1-year median, SPY within 10% of its 1-year high), 4 sizings (equal, vol target 10% and 20%, ATR risk 2%), 6 exits on top of the signal (none, ATR trail 3x, time stop, 25% drawdown floor, chandelier, profit-take then trail), 13 vehicles (SPY, QQQ, their 2x and 3x funds, covered calls on SPY, QQQ and QLD, deep ITM SPY and QQQ calls, QQQ with a call spread overlay, sector ETFs) and 4 cadences (daily for `gen_0001` to `gen_2682`; weekly, every 2 weeks, or weekly with a 21-day minimum hold for their low-turnover twins, three in five of the non-dip rules). No puts. Latin squares of filter x sizing x exit per (entry, vehicle) cell; 3x funds always carry a filter and vol or ATR sizing, 2x funds vol or ATR sizing; equivalent combinations are folded."
+        "- **{n} rules** from the grammar in `crates/bm-backtest/src/strategies/generated.rs` (ids `gen_0001` to `gen_{n:04}`, labels `entry | filter | sizing | exit | vehicle`, plus ` | cadence` for the low-turnover rules from `gen_2683`). Blocks: 21 entries (time-series momentum in six forms, SMA 20/100 and 50/200 crosses, MACD, Donchian, 52-week, Keltner and volatility-contraction breakouts, sector breadth, RSI(2) and IBS dips in an uptrend, dual momentum 126/252d vs IEF, sector momentum 63d, 126d and 12-1), 6 filters (none, SPY above its 200d SMA, VIX below VIX3M, HYG/IEF above its 50d SMA, SPY vol below its 1-year median, SPY within 10% of its 1-year high), 4 sizings (equal, vol target 10% and 20%, ATR risk 2%), 6 exits on top of the signal (none, ATR trail 3x, time stop, 25% drawdown floor, chandelier, profit-take then trail), 13 vehicles (SPY, QQQ, their 2x and 3x funds, covered calls on SPY, QQQ and QLD, deep ITM SPY and QQQ calls, QQQ with a call spread overlay, sector ETFs) and 4 cadences (daily for `gen_0001` to `gen_2682`; weekly, every 2 weeks, or weekly with a 21-day minimum hold for their low-turnover twins, three in five of the non-dip rules). No puts. Latin squares of filter x sizing x exit per (entry, vehicle) cell; 3x funds always carry a filter and vol or ATR sizing, 2x funds vol or ATR sizing; equivalent combinations are folded. From `gen_5244` (round 20): multi-asset rotation, 53 entries (global equities momentum, relative strength with an absolute-momentum filter, GTAA above the 10-month SMA and the VWO/AGG canary, each over 63, 126 or 252 days or the 1-3-6-12 month blend and holding the top 1, 2 or 3; asset-class trend over the same lookbacks; every fund always), no filter, equal or inverse-vol weights, a safe asset (cash, IEF or TLT) in the exit slot, a 4, 6 or 8-fund universe in the vehicle slot and a weekly, two-weekly or monthly check; long only, unlevered, at most 100% gross."
     );
     if synth {
         let _ = writeln!(
@@ -1488,6 +1488,40 @@ mod tests {
             assert!(!s.label.to_lowercase().contains("put"));
             assert!(!s.label.contains(','), "commas break the CSV");
         }
+    }
+
+    /// Every fund a rotation rule (round 20) reads is generated with its own profile in every
+    /// synthetic scenario the lab runs: the crash scenarios, the unseen shapes and the holdout
+    /// shapes.
+    #[test]
+    fn rotation_symbols_are_in_every_scenario() {
+        let mut need: BTreeSet<String> = BTreeSet::new();
+        for s in bm_backtest::generated_specs()
+            .iter()
+            .filter(|s| s.entry.is_rotation())
+        {
+            need.extend(s.symbols());
+        }
+        assert!(need.len() >= 10, "{need:?}");
+        let need: Vec<String> = need.into_iter().collect();
+        let sets = [
+            crate::stress::scenarios(),
+            crate::stress_unseen::scenarios(),
+            crate::generated_holdout::shapes(),
+        ];
+        assert!(sets.iter().all(|v| !v.is_empty()));
+        let want: usize = sets.iter().map(Vec::len).sum();
+        let mut n = 0;
+        for sc in sets.iter().flatten() {
+            let w = generate(sc, 1, &need);
+            assert!(w.fallback.is_empty(), "{}: {:?}", sc.id, w.fallback);
+            for s in &need {
+                let b = &w.bars[s];
+                assert_eq!(b.len(), w.t.len(), "{} {s}", sc.id);
+            }
+            n += 1;
+        }
+        assert_eq!(n, want);
     }
 
     #[test]

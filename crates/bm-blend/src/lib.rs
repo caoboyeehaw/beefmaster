@@ -164,10 +164,14 @@ pub fn family(strategy: &str) -> &'static str {
 /// Family of a generated rule (`gen_0001`..., see `bm_backtest::generated_specs`), from its
 /// entry block: time-series momentum is `momentum`, the SMA crosses `trend`, Donchian and
 /// 52-week-high breakouts `breakout`, the RSI(2) and IBS dips `mean reversion`, dual momentum
-/// against bonds and sector momentum `rotation`. `None` for anything else.
+/// against bonds, sector momentum and round 20's multi-asset rotations (`gen_5244` onward)
+/// `rotation`. `None` for anything else.
 pub fn generated_family(id: &str) -> Option<&'static str> {
     use bm_backtest::GenEntry as E;
     let spec = bm_backtest::generated_spec(id)?;
+    if spec.entry.is_rotation() {
+        return Some("rotation");
+    }
     Some(match spec.entry {
         E::Tsmom63
         | E::Tsmom126
@@ -188,6 +192,8 @@ pub fn generated_family(id: &str) -> Option<&'static str> {
         E::Donch55 | E::High252 | E::Keltner | E::Squeeze | E::Bollinger => "breakout",
         E::Rsi2Dip | E::IbsDip => "mean reversion",
         E::DualMom126 | E::DualMom252 | E::XsMom63 | E::XsMom126 | E::XsMom12x1 => "rotation",
+        // Every round-20 entry returned above; anything newer is unmapped.
+        _ => return None,
     })
 }
 
