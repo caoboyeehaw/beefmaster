@@ -495,11 +495,16 @@ fn every_generated_rule_has_the_family_of_its_entry() {
         let id = s.id();
         let fam = family(&id);
         let entry = s.entry.label();
-        let want = if entry.starts_with("TSMOM") {
+        let want = if entry.starts_with("TSMOM") || entry.starts_with("3/10 oscillator") {
             "momentum"
         } else if entry.starts_with("SMA")
             || entry.starts_with("MACD")
             || entry.starts_with("Sector breadth")
+            || entry.starts_with("ADX")
+            || entry.starts_with("Aroon")
+            || entry.starts_with("Ichimoku")
+            || entry.starts_with("Heikin-Ashi")
+            || entry.starts_with("Kaufman AMA")
         {
             "trend"
         } else if entry.contains("breakout") {
