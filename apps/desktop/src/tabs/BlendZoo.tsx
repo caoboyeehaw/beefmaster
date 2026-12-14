@@ -92,7 +92,7 @@ export function BlendZoo(props: { onOpen: (b: Blend) => void; onBack: () => void
   return (
     <section class="pane bl-hist bl-zoo" data-testid="blend-zoo">
       <h3>
-        Strategy zoo <span class="dim small">· {section() === "board" ? "the lab's leaderboard of every strategy x symbol it tested" : "the 1,064 rules of the strategy generator"}</span>
+        Strategy zoo <span class="dim small">· {section() === "board" ? "the lab's leaderboard of every strategy x symbol it tested" : "every rule of the strategy generator"}</span>
         <div class="seg bz-seg">
           <button classList={{ on: section() === "board" }} data-testid="zoo-section-board" onClick={() => setSection("board")}>Leaderboard</button>
           <button classList={{ on: section() === "generated" }} data-testid="zoo-section-generated" data-tip="Every generated rule (entry, filter, sizing, exit, vehicle) with the lab's synthetic screen and a backtest on your data" onClick={() => setSection("generated")}>Generated</button>

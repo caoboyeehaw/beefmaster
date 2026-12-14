@@ -97,7 +97,9 @@ pub fn family(strategy: &str) -> &'static str {
         | "lev_trend_atr"
         | "lev_dual_speed"
         | "consensus_trend"
-        | "consensus_lev" => "trend",
+        | "consensus_lev"
+        | "consensus_lev_braked"
+        | "consensus_slow" => "trend",
         "xs_momentum"
         | "high52_momentum"
         | "sector_rotation"

@@ -26,117 +26,115 @@
 <text x="274.0" y="434.0" text-anchor="middle" font-size="10">25</text>
 <line x1="474.0" y1="120.0" x2="474.0" y2="420.0" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
 <text x="474.0" y="434.0" text-anchor="middle" font-size="10">50</text>
-<line x1="74.0" y1="366.9" x2="474.0" y2="366.9" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
-<text x="69.0" y="370.4" text-anchor="end" font-size="10">-0.5</text>
-<line x1="74.0" y1="267.7" x2="474.0" y2="267.7" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
-<text x="69.0" y="271.2" text-anchor="end" font-size="10">0</text>
-<line x1="74.0" y1="168.4" x2="474.0" y2="168.4" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
-<text x="69.0" y="171.9" text-anchor="end" font-size="10">0.5</text>
+<line x1="74.0" y1="368.1" x2="474.0" y2="368.1" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<text x="69.0" y="371.6" text-anchor="end" font-size="10">-0.5</text>
+<line x1="74.0" y1="272.4" x2="474.0" y2="272.4" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<text x="69.0" y="275.9" text-anchor="end" font-size="10">0</text>
+<line x1="74.0" y1="176.7" x2="474.0" y2="176.7" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<text x="69.0" y="180.2" text-anchor="end" font-size="10">0.5</text>
 <line x1="74.0" y1="120.0" x2="74.0" y2="420.0" stroke="#8b949e" stroke-width="1"/>
 <line x1="74.0" y1="420.0" x2="474.0" y2="420.0" stroke="#8b949e" stroke-width="1"/>
 <text x="274.0" y="450.0" text-anchor="middle" font-size="11">added cost, bps per side</text>
 <text x="32.0" y="270.0" text-anchor="middle" font-size="11" transform="rotate(-90 32.0 270.0)">mean OOS Sharpe</text>
-<polyline points="74.0,146.1 114.0,151.5 154.0,156.8 274.0,173.1 474.0,199.8" fill="none" stroke="#338ced" stroke-width="1.5" stroke-opacity="0.8"/>
-<circle cx="74.0" cy="146.1" r="2.5" fill="#338ced"/>
-<circle cx="114.0" cy="151.5" r="2.5" fill="#338ced"/>
-<circle cx="154.0" cy="156.8" r="2.5" fill="#338ced"/>
-<circle cx="274.0" cy="173.1" r="2.5" fill="#338ced"/>
-<circle cx="474.0" cy="199.8" r="2.5" fill="#338ced"/>
-<text x="480.0" y="203.3" text-anchor="start" font-size="10" font-weight="bold">1</text>
-<polyline points="74.0,148.0 114.0,154.0 154.0,159.9 274.0,177.8 474.0,207.4" fill="none" stroke="#338ced" stroke-width="1.5" stroke-opacity="0.8"/>
-<circle cx="74.0" cy="148.0" r="2.5" fill="#338ced"/>
-<circle cx="114.0" cy="154.0" r="2.5" fill="#338ced"/>
-<circle cx="154.0" cy="159.9" r="2.5" fill="#338ced"/>
-<circle cx="274.0" cy="177.8" r="2.5" fill="#338ced"/>
-<circle cx="474.0" cy="207.4" r="2.5" fill="#338ced"/>
-<text x="480.0" y="220.9" text-anchor="start" font-size="10" font-weight="bold">2</text>
-<polyline points="74.0,150.9 114.0,162.3 154.0,173.7 274.0,207.8 474.0,264.1" fill="none" stroke="#338ced" stroke-width="1.5" stroke-opacity="0.8"/>
-<circle cx="74.0" cy="150.9" r="2.5" fill="#338ced"/>
-<circle cx="114.0" cy="162.3" r="2.5" fill="#338ced"/>
-<circle cx="154.0" cy="173.7" r="2.5" fill="#338ced"/>
-<circle cx="274.0" cy="207.8" r="2.5" fill="#338ced"/>
-<circle cx="474.0" cy="264.1" r="2.5" fill="#338ced"/>
-<text x="480.0" y="267.6" text-anchor="start" font-size="10" font-weight="bold">3</text>
-<polyline points="74.0,151.0 114.0,161.5 154.0,172.0 274.0,203.7 474.0,255.5" fill="none" stroke="#338ced" stroke-width="1.5" stroke-opacity="0.8"/>
-<circle cx="74.0" cy="151.0" r="2.5" fill="#338ced"/>
-<circle cx="114.0" cy="161.5" r="2.5" fill="#338ced"/>
-<circle cx="154.0" cy="172.0" r="2.5" fill="#338ced"/>
-<circle cx="274.0" cy="203.7" r="2.5" fill="#338ced"/>
-<circle cx="474.0" cy="255.5" r="2.5" fill="#338ced"/>
-<text x="480.0" y="279.0" text-anchor="start" font-size="10" font-weight="bold">4</text>
-<polyline points="74.0,151.8 114.0,157.2 154.0,162.4 274.0,178.0 474.0,204.4" fill="none" stroke="#338ced" stroke-width="1.5" stroke-opacity="0.8"/>
-<circle cx="74.0" cy="151.8" r="2.5" fill="#338ced"/>
-<circle cx="114.0" cy="157.2" r="2.5" fill="#338ced"/>
-<circle cx="154.0" cy="162.4" r="2.5" fill="#338ced"/>
-<circle cx="274.0" cy="178.0" r="2.5" fill="#338ced"/>
-<circle cx="474.0" cy="204.4" r="2.5" fill="#338ced"/>
-<text x="480.0" y="237.9" text-anchor="start" font-size="10" font-weight="bold">5</text>
-<polyline points="74.0,140.7 114.0,149.3 154.0,158.0 274.0,184.1 474.0,227.5" fill="none" stroke="#00a888" stroke-width="2" stroke-opacity="1"/>
+<polyline points="74.0,148.6 114.0,154.6 154.0,160.7 274.0,179.0 474.0,209.6" fill="none" stroke="#338ced" stroke-width="1.5" stroke-opacity="0.8"/>
+<circle cx="74.0" cy="148.6" r="2.5" fill="#338ced"/>
+<circle cx="114.0" cy="154.6" r="2.5" fill="#338ced"/>
+<circle cx="154.0" cy="160.7" r="2.5" fill="#338ced"/>
+<circle cx="274.0" cy="179.0" r="2.5" fill="#338ced"/>
+<circle cx="474.0" cy="209.6" r="2.5" fill="#338ced"/>
+<text x="480.0" y="213.1" text-anchor="start" font-size="10" font-weight="bold">1</text>
+<polyline points="74.0,158.4 114.0,161.6 154.0,164.7 274.0,174.5 474.0,190.6" fill="none" stroke="#338ced" stroke-width="1.5" stroke-opacity="0.8"/>
+<circle cx="74.0" cy="158.4" r="2.5" fill="#338ced"/>
+<circle cx="114.0" cy="161.6" r="2.5" fill="#338ced"/>
+<circle cx="154.0" cy="164.7" r="2.5" fill="#338ced"/>
+<circle cx="274.0" cy="174.5" r="2.5" fill="#338ced"/>
+<circle cx="474.0" cy="190.6" r="2.5" fill="#338ced"/>
+<text x="480.0" y="194.1" text-anchor="start" font-size="10" font-weight="bold">2</text>
+<polyline points="74.0,159.8 114.0,170.8 154.0,181.8 274.0,214.7 474.0,269.0" fill="none" stroke="#338ced" stroke-width="1.5" stroke-opacity="0.8"/>
+<circle cx="74.0" cy="159.8" r="2.5" fill="#338ced"/>
+<circle cx="114.0" cy="170.8" r="2.5" fill="#338ced"/>
+<circle cx="154.0" cy="181.8" r="2.5" fill="#338ced"/>
+<circle cx="274.0" cy="214.7" r="2.5" fill="#338ced"/>
+<circle cx="474.0" cy="269.0" r="2.5" fill="#338ced"/>
+<text x="480.0" y="272.5" text-anchor="start" font-size="10" font-weight="bold">3</text>
+<polyline points="74.0,159.9 114.0,163.8 154.0,167.7 274.0,179.5 474.0,199.6" fill="none" stroke="#338ced" stroke-width="1.5" stroke-opacity="0.8"/>
+<circle cx="74.0" cy="159.9" r="2.5" fill="#338ced"/>
+<circle cx="114.0" cy="163.8" r="2.5" fill="#338ced"/>
+<circle cx="154.0" cy="167.7" r="2.5" fill="#338ced"/>
+<circle cx="274.0" cy="179.5" r="2.5" fill="#338ced"/>
+<circle cx="474.0" cy="199.6" r="2.5" fill="#338ced"/>
+<text x="480.0" y="223.1" text-anchor="start" font-size="10" font-weight="bold">4</text>
+<polyline points="74.0,159.9 114.0,170.1 154.0,180.2 274.0,210.7 474.0,260.6" fill="none" stroke="#338ced" stroke-width="1.5" stroke-opacity="0.8"/>
+<circle cx="74.0" cy="159.9" r="2.5" fill="#338ced"/>
+<circle cx="114.0" cy="170.1" r="2.5" fill="#338ced"/>
+<circle cx="154.0" cy="180.2" r="2.5" fill="#338ced"/>
+<circle cx="274.0" cy="210.7" r="2.5" fill="#338ced"/>
+<circle cx="474.0" cy="260.6" r="2.5" fill="#338ced"/>
+<text x="480.0" y="284.1" text-anchor="start" font-size="10" font-weight="bold">5</text>
+<polyline points="74.0,140.7 114.0,149.1 154.0,157.5 274.0,182.6 474.0,224.3" fill="none" stroke="#00a888" stroke-width="2" stroke-opacity="1"/>
 <circle cx="74.0" cy="140.7" r="2.5" fill="#00a888"/>
-<circle cx="114.0" cy="149.3" r="2.5" fill="#00a888"/>
-<circle cx="154.0" cy="158.0" r="2.5" fill="#00a888"/>
-<circle cx="274.0" cy="184.1" r="2.5" fill="#00a888"/>
-<circle cx="474.0" cy="227.5" r="2.5" fill="#00a888"/>
-<text x="480.0" y="251.0" text-anchor="start" font-size="10" font-weight="bold">6</text>
-<polyline points="74.0,196.2 114.0,218.6 154.0,240.5 274.0,303.4 474.0,399.3" fill="none" stroke="#e76624" stroke-width="2" stroke-opacity="1"/>
-<circle cx="74.0" cy="196.2" r="2.5" fill="#e76624"/>
-<circle cx="114.0" cy="218.6" r="2.5" fill="#e76624"/>
-<circle cx="154.0" cy="240.5" r="2.5" fill="#e76624"/>
-<circle cx="274.0" cy="303.4" r="2.5" fill="#e76624"/>
+<circle cx="114.0" cy="149.1" r="2.5" fill="#00a888"/>
+<circle cx="154.0" cy="157.5" r="2.5" fill="#00a888"/>
+<circle cx="274.0" cy="182.6" r="2.5" fill="#00a888"/>
+<circle cx="474.0" cy="224.3" r="2.5" fill="#00a888"/>
+<text x="480.0" y="237.8" text-anchor="start" font-size="10" font-weight="bold">6</text>
+<polyline points="74.0,203.5 114.0,225.1 154.0,246.3 274.0,306.9 474.0,399.3" fill="none" stroke="#e76624" stroke-width="2" stroke-opacity="1"/>
+<circle cx="74.0" cy="203.5" r="2.5" fill="#e76624"/>
+<circle cx="114.0" cy="225.1" r="2.5" fill="#e76624"/>
+<circle cx="154.0" cy="246.3" r="2.5" fill="#e76624"/>
+<circle cx="274.0" cy="306.9" r="2.5" fill="#e76624"/>
 <circle cx="474.0" cy="399.3" r="2.5" fill="#e76624"/>
 <text x="480.0" y="402.8" text-anchor="start" font-size="10" font-weight="bold">7</text>
-<polyline points="74.0,186.9 114.0,186.9 154.0,186.9 274.0,186.9 474.0,186.9" fill="none" stroke="#8b949e" stroke-width="2" stroke-opacity="1" stroke-dasharray="5 3"/>
-<circle cx="74.0" cy="186.9" r="2.5" fill="#8b949e"/>
-<circle cx="114.0" cy="186.9" r="2.5" fill="#8b949e"/>
-<circle cx="154.0" cy="186.9" r="2.5" fill="#8b949e"/>
-<circle cx="274.0" cy="186.9" r="2.5" fill="#8b949e"/>
-<circle cx="474.0" cy="186.9" r="2.5" fill="#8b949e"/>
-<text x="480.0" y="190.4" text-anchor="start" font-size="10" font-weight="bold">8</text>
+<polyline points="74.0,194.5 114.0,194.5 154.0,194.5 274.0,194.5 474.0,194.5" fill="none" stroke="#8b949e" stroke-width="2" stroke-opacity="1" stroke-dasharray="5 3"/>
+<circle cx="74.0" cy="194.5" r="2.5" fill="#8b949e"/>
+<circle cx="114.0" cy="194.5" r="2.5" fill="#8b949e"/>
+<circle cx="154.0" cy="194.5" r="2.5" fill="#8b949e"/>
+<circle cx="274.0" cy="194.5" r="2.5" fill="#8b949e"/>
+<circle cx="474.0" cy="194.5" r="2.5" fill="#8b949e"/>
+<text x="480.0" y="248.0" text-anchor="start" font-size="10" font-weight="bold">8</text>
 <text x="594.0" y="110.0" text-anchor="start" font-size="12" font-weight="bold">Sharpe lost to late execution</text>
-<line x1="594.0" y1="420.0" x2="994.0" y2="420.0" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
-<text x="589.0" y="423.5" text-anchor="end" font-size="10">-0.02</text>
-<line x1="594.0" y1="336.3" x2="994.0" y2="336.3" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
-<text x="589.0" y="339.8" text-anchor="end" font-size="10">0</text>
-<line x1="594.0" y1="252.6" x2="994.0" y2="252.6" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
-<text x="589.0" y="256.1" text-anchor="end" font-size="10">0.02</text>
-<line x1="594.0" y1="169.0" x2="994.0" y2="169.0" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
-<text x="589.0" y="172.5" text-anchor="end" font-size="10">0.04</text>
+<line x1="594.0" y1="418.8" x2="994.0" y2="418.8" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<text x="589.0" y="422.3" text-anchor="end" font-size="10">-0.02</text>
+<line x1="594.0" y1="300.5" x2="994.0" y2="300.5" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<text x="589.0" y="304.0" text-anchor="end" font-size="10">0</text>
+<line x1="594.0" y1="182.1" x2="994.0" y2="182.1" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<text x="589.0" y="185.6" text-anchor="end" font-size="10">0.02</text>
 <line x1="594.0" y1="120.0" x2="594.0" y2="420.0" stroke="#8b949e" stroke-width="1"/>
 <line x1="594.0" y1="420.0" x2="994.0" y2="420.0" stroke="#8b949e" stroke-width="1"/>
 <text x="794.0" y="450.0" text-anchor="middle" font-size="11">group (median of its rows)</text>
 <text x="552.0" y="270.0" text-anchor="middle" font-size="11" transform="rotate(-90 552.0 270.0)">Sharpe lost (on time - late)</text>
-<line x1="594.0" y1="336.3" x2="994.0" y2="336.3" stroke="#8b949e" stroke-width="1"/>
-<rect x="606.0" y="336.3" width="26.0" height="0.5" fill="#338ced"/>
-<text x="619.0" y="333.3" text-anchor="middle" font-size="9">0</text>
-<rect x="634.0" y="336.3" width="26.0" height="0.5" fill="#e76624"/>
-<text x="647.0" y="333.3" text-anchor="middle" font-size="9">0</text>
+<line x1="594.0" y1="300.5" x2="994.0" y2="300.5" stroke="#8b949e" stroke-width="1"/>
+<rect x="606.0" y="300.5" width="26.0" height="0.5" fill="#338ced"/>
+<text x="619.0" y="297.5" text-anchor="middle" font-size="9">0</text>
+<rect x="634.0" y="300.5" width="26.0" height="0.5" fill="#e76624"/>
+<text x="647.0" y="297.5" text-anchor="middle" font-size="9">0</text>
 <text x="634.0" y="434.0" text-anchor="middle" font-size="10">SPY, QQQ</text>
-<rect x="686.0" y="257.7" width="26.0" height="78.7" fill="#338ced"/>
-<text x="699.0" y="254.7" text-anchor="middle" font-size="9">0.02</text>
-<rect x="714.0" y="203.7" width="26.0" height="132.6" fill="#e76624"/>
-<text x="727.0" y="200.7" text-anchor="middle" font-size="9">0.03</text>
+<rect x="686.0" y="266.7" width="26.0" height="33.7" fill="#338ced"/>
+<text x="699.0" y="263.7" text-anchor="middle" font-size="9">0.01</text>
+<rect x="714.0" y="300.5" width="26.0" height="1.2" fill="#e76624"/>
+<text x="727.0" y="312.7" text-anchor="middle" font-size="9">0</text>
 <text x="714.0" y="434.0" text-anchor="middle" font-size="10">top 5 surv.</text>
-<rect x="766.0" y="236.3" width="26.0" height="100.0" fill="#338ced"/>
-<text x="779.0" y="233.3" text-anchor="middle" font-size="9">0.02</text>
-<rect x="794.0" y="216.2" width="26.0" height="120.1" fill="#e76624"/>
-<text x="807.0" y="213.2" text-anchor="middle" font-size="9">0.03</text>
+<rect x="766.0" y="254.9" width="26.0" height="45.6" fill="#338ced"/>
+<text x="779.0" y="251.9" text-anchor="middle" font-size="9">0.01</text>
+<rect x="794.0" y="254.3" width="26.0" height="46.2" fill="#e76624"/>
+<text x="807.0" y="251.3" text-anchor="middle" font-size="9">0.01</text>
 <text x="794.0" y="434.0" text-anchor="middle" font-size="10">all surv.</text>
-<rect x="846.0" y="269.8" width="26.0" height="66.5" fill="#338ced"/>
-<text x="859.0" y="266.8" text-anchor="middle" font-size="9">0.02</text>
-<rect x="874.0" y="233.0" width="26.0" height="103.3" fill="#e76624"/>
-<text x="887.0" y="230.0" text-anchor="middle" font-size="9">0.02</text>
+<rect x="846.0" y="241.3" width="26.0" height="59.2" fill="#338ced"/>
+<text x="859.0" y="238.3" text-anchor="middle" font-size="9">0.01</text>
+<rect x="874.0" y="277.4" width="26.0" height="23.1" fill="#e76624"/>
+<text x="887.0" y="274.4" text-anchor="middle" font-size="9">0</text>
 <text x="874.0" y="434.0" text-anchor="middle" font-size="10">blends</text>
-<rect x="926.0" y="292.4" width="26.0" height="43.9" fill="#338ced"/>
-<text x="939.0" y="289.4" text-anchor="middle" font-size="9">0.01</text>
-<rect x="954.0" y="298.7" width="26.0" height="37.7" fill="#e76624"/>
-<text x="967.0" y="295.7" text-anchor="middle" font-size="9">0.01</text>
+<rect x="926.0" y="238.3" width="26.0" height="62.1" fill="#338ced"/>
+<text x="939.0" y="235.3" text-anchor="middle" font-size="9">0.01</text>
+<rect x="954.0" y="247.2" width="26.0" height="53.3" fill="#e76624"/>
+<text x="967.0" y="244.2" text-anchor="middle" font-size="9">0.01</text>
 <text x="954.0" y="434.0" text-anchor="middle" font-size="10">templates</text>
-<text x="74.0" y="482.0" text-anchor="start" font-size="10">1 gen_0346 (survivor): 0.61 at +0, 0.34 at +50</text>
-<text x="74.0" y="496.0" text-anchor="start" font-size="10">2 gen_2371 (survivor): 0.6 at +0, 0.3 at +50</text>
+<text x="74.0" y="482.0" text-anchor="start" font-size="10">1 gen_3469 (survivor): 0.65 at +0, 0.33 at +50</text>
+<text x="74.0" y="496.0" text-anchor="start" font-size="10">2 gen_2700 (survivor): 0.6 at +0, 0.43 at +50</text>
 <text x="74.0" y="510.0" text-anchor="start" font-size="10">3 gen_2240 (survivor): 0.59 at +0, 0.02 at +50</text>
-<text x="74.0" y="524.0" text-anchor="start" font-size="10">4 gen_0028 (survivor): 0.59 at +0, 0.06 at +50</text>
-<text x="74.0" y="538.0" text-anchor="start" font-size="10">5 gen_2261 (survivor): 0.58 at +0, 0.32 at +50</text>
-<text x="74.0" y="552.0" text-anchor="start" font-size="10">6 gen-decorrelated (blend): 0.64 at +0, 0.2 at +50</text>
+<text x="74.0" y="524.0" text-anchor="start" font-size="10">4 gen_3969 (survivor): 0.59 at +0, 0.38 at +50</text>
+<text x="74.0" y="538.0" text-anchor="start" font-size="10">5 gen_0028 (survivor): 0.59 at +0, 0.06 at +50</text>
+<text x="74.0" y="552.0" text-anchor="start" font-size="10">6 gen-decorrelated (blend): 0.69 at +0, 0.25 at +50</text>
 <text x="74.0" y="566.0" text-anchor="start" font-size="10">7 levered-trend-rider (template): 0.36 at +0, -0.66 at +50</text>
 <text x="74.0" y="580.0" text-anchor="start" font-size="10">8 hold-spy (reference): 0.41 at +0, 0.41 at +50</text>
 <text x="594.0" y="482.0" text-anchor="start" font-size="10">Right: median Sharpe lost (on time minus late)</text>
