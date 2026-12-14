@@ -319,7 +319,7 @@ fn row_units(d: &RowDef) -> Vec<Unit> {
 }
 
 /// The symbols `bm_backtest::run` would trade for `req` (its `universe_for`).
-fn universe(req: &BacktestRequest, info: &StrategyInfo) -> Result<Vec<String>, String> {
+pub(crate) fn universe(req: &BacktestRequest, info: &StrategyInfo) -> Result<Vec<String>, String> {
     if req.symbols.is_empty() {
         return Ok(info.required_symbols.clone());
     }

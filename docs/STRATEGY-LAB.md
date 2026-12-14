@@ -1239,3 +1239,75 @@ How to read the table:
   among the evaluation paths, so both tables flatter the slow templates a little.
 - The chained paths are drawn from the same model.
 - The cost model charges each dollar moved; it has no market impact and no tax.
+
+## Round 18: cost-aware walk-forward
+
+**SYNTHETIC.** Every number below comes from `bm-lab generate --walk-forward`
+(`docs/lab/generated/walkforward.md`, chart `docs/lab/report/walkforward.svg`): 50 chained
+20-year paths (seeds 7001-7050), 4,170 generated rules, 900 held path-years. None of it is market
+data.
+
+**Question.** Round 17 found that picking rules from the past only (trailing 2 years) did no
+better than holding every rule. Does it work if the picker accounts for trading costs and reads
+more history?
+
+**New scores** (all on the plain Sharpe, each with the same six picks as round 17: top 1, 5, 10,
+20, best per entry family, decorrelated 8):
+- `net-sharpe`: each day's return minus 10 bps per side times the rule's own turnover that day.
+- `sharpe-5y`: trailing 5 years (2 to 4 in the first held years).
+- `sharpe-exp`: every past year of the path.
+- `sharpe-cap`: only rules under 300% turnover a year over the trailing 2 years are eligible.
+- `net-sharpe-5y-cap`: all three together.
+
+The constants were fixed from first principles before the run and not tuned: 10 bps per side is
+the switching cost the study already charges and the middle of the `costs.md` grid; 5 years is
+about one business cycle; 300% a year costs about 0.36% a year at 10 + 2 bps per side. Every
+round-17 row reproduces exactly (1,122 rows, every number). A new "+10 bps" view also charges
+every held rule 10 bps per side on its own trading, so busy picks pay for their trades. Option
+legs are not counted as turnover; the engine already charges them per contract plus half the
+spread.
+
+Family medians over the six picks (range in brackets). Skill is the share of held path-years
+that beat the all-rules average at the same cost:
+
+| family | Sharpe | Sharpe +10 bps | skill +10 bps | excess / yr +10 bps | rule turnover / yr |
+|---|---:|---:|---:|---:|---:|
+| `wf-sharpe` (round 17) | 0.05 (-0.01 to 0.08) | -0.07 | 53.8% | -0.1 pt | 526% |
+| `wf-sharpe-dd` (round 17) | 0.06 (0.01 to 0.08) | -0.05 | 54.7% | -0.1 pt | 499% |
+| `wf-net-sharpe` | 0.05 (0.01 to 0.09) | -0.03 | 55.4% | +0.1 pt | 448% |
+| `wf-sharpe-5y` | 0.16 (0.07 to 0.20) | 0.07 | 57.2% | +0.5 pt | 479% |
+| `wf-sharpe-exp` | 0.20 (0.15 to 0.23) | 0.10 | 59.6% | +0.7 pt | 457% |
+| `wf-sharpe-cap` | 0.08 (0.01 to 0.11) | 0.02 | 58.3% | +0.3 pt | 308% |
+| `wf-net-sharpe-5y-cap` | 0.14 (0.12 to 0.20) | 0.10 (0.07 to 0.15) | 60.9% | +0.8 pt | 231% |
+| `all-rules` | 0.05 | -0.02 | - | - | 448% |
+| `consensus_trend` | 0.17 | 0.14 | 58.7% | +1.4 pt | 272% |
+| `static-top-10` (hindsight) | 0.31 | 0.25 | 72.8% | +2.1 pt | 446% |
+| `static-50` (hindsight) | 0.28 | 0.21 | 70.6% | +1.8 pt | 497% |
+
+CAGR barely moves. The median is +2.5% for all rules, +2.9% to +3.4% for the 5-year,
+expanding and combined top-10/20 picks, and +4.6% for `static-top-10`. For the picks of 5 or
+more rules in those three families, worst drawdowns are -20% to -31%, against -24% for all
+rules. Their top-1 picks reach -36% to -46%.
+
+**Conclusion.**
+- **More history helps most.** With 5 years or every past year, picking beats holding every
+  rule in Sharpe (0.16 to 0.20 vs 0.05) and in 57% to 63% of path-years, at about +0.5 to
+  +0.8 pt a year.
+- **Cost-awareness alone adds little.** The net score cuts the picks' turnover from about
+  520% to 450% a year but leaves Sharpe at 0.05. The cap alone gives a little more.
+- **The combination is the most robust after costs.** It holds the least turnover (230% a
+  year). At +10 bps per side, its median Sharpe is 0.10 against -0.02 for all rules, and its
+  skill is 61%.
+- **The edge is small and still short of hindsight.**
+  - Every walk-forward family stays well below the hindsight survivors (Sharpe 0.31, +2.1 pt
+    a year).
+  - None beats `consensus_trend`, a fixed panel vote with no picking (0.17, and 0.14 at
+    +10 bps).
+  - Skill of 60% sits outside the 50% +/- 3.3 point coin-flip band. Years on one path are not
+    independent, so the true band is wider.
+  - 42 walk-forward methods were tried, so the best row is flattered.
+  - These are the same 50 paths round 17 already reported on.
+- **Answer:** walk-forward picking can be made to beat holding everything, mainly by reading
+  more history. It does not beat a simple consensus rule or the hindsight survivors, and the
+  margin over all rules (under 1 pt of return a year) is too small to trust before it is seen
+  on fresh seeds and real bars.

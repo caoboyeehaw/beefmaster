@@ -1,16 +1,19 @@
 //! The chart of `bm-lab generate --walk-forward` (`docs/lab/report/walkforward.svg`), drawn
 //! from `walkforward.csv` alone so the research report can draw it from the file too.
 //!
-//! Two panels over the held years of the SYNTHETIC chained paths: each method's CAGR 10th
-//! percentile against its worst drawdown (walk-forward picks, the static survivor blends, the
-//! all-rules average, SPY and QQQ), and each method's selection skill (the share of held
-//! path-years it beat the all-rules average) as bars against the 50% coin-flip line.
-//! Hand-written SVG in the style of `robust_charts`: transparent background, mid-tone colors,
-//! a title, axis labels, a legend, the SYNTHETIC label and a source footer. Deterministic: the
-//! same CSV gives byte-identical SVG.
+//! One row per method over the held years of the SYNTHETIC chained paths, grouped and coloured
+//! by score family (the round-17 and round-18 walk-forward scores, buy and hold, the consensus
+//! rules, the static survivor blends, the all-rules average), and one column of bars per
+//! measure: CAGR 10th percentile, median Sharpe, worst drawdown, selection skill (the share of
+//! held path-years it beat the all-rules average, from the 50% coin flip), and, when the CSV
+//! has them, the Sharpe and skill with every held rule paying 10 bps per side on its own
+//! trading. Hand-written SVG in the style of `robust_charts`: transparent background, mid-tone
+//! colours, flat square bars, a title, column titles and ticks, the SYNTHETIC label and a
+//! source footer. Deterministic: the same CSV gives byte-identical SVG.
 
 use std::fmt::Write as _;
 
+use crate::generated_wf::{LONG_LOOKBACK_YEARS, RULE_COST, TURNOVER_CAP};
 use crate::report_charts::{AQUA, BLUE, ORANGE, SYNTH, TEXT};
 use crate::research_report::Table;
 
@@ -61,13 +64,6 @@ impl Svg {
             esc(t)
         );
     }
-    fn text_up(&mut self, x: f64, y: f64, size: f64, t: &str) {
-        let _ = writeln!(
-            self.s,
-            r#"<text x="{x:.1}" y="{y:.1}" text-anchor="middle" font-size="{size}" transform="rotate(-90 {x:.1} {y:.1})">{}</text>"#,
-            esc(t)
-        );
-    }
     #[allow(clippy::too_many_arguments)]
     fn line(&mut self, x1: f64, y1: f64, x2: f64, y2: f64, color: &str, width: f64, dash: &str) {
         let d = if dash.is_empty() {
@@ -86,12 +82,6 @@ impl Svg {
             r#"<line x1="{x1:.1}" y1="{y1:.1}" x2="{x2:.1}" y2="{y2:.1}" stroke="{TEXT}" stroke-opacity="0.25" stroke-width="1"/>"#
         );
     }
-    fn dot(&mut self, x: f64, y: f64, r: f64, color: &str) {
-        let _ = writeln!(
-            self.s,
-            r#"<circle cx="{x:.1}" cy="{y:.1}" r="{r}" fill="{color}"/>"#
-        );
-    }
     fn rect(&mut self, x: f64, y: f64, w: f64, h: f64, color: &str) {
         let _ = writeln!(
             self.s,
@@ -105,7 +95,7 @@ impl Svg {
             if *dash {
                 self.line(x, y - 4.0, x + 16.0, y - 4.0, color, 1.5, "5 3");
             } else {
-                self.dot(x + 8.0, y - 4.0, 4.0, color);
+                self.rect(x + 3.5, y - 8.5, 9.0, 9.0, color);
             }
             self.text(x + 21.0, y, "start", 11.0, false, label);
             x += 21.0 + text_w(label, 11.0) + 18.0;
@@ -166,26 +156,105 @@ fn span(v: &[f64], min_pad: f64) -> (f64, f64) {
     (lo - pad, hi + pad)
 }
 
-/// The color of a method: walk-forward picks by score, the static blends, the rest.
-fn color(method: &str, kind: &str) -> &'static str {
-    match kind {
-        "walk-forward" if method.starts_with("wf-sharpe-dd") => AQUA,
-        "walk-forward" => BLUE,
-        "static" => ORANGE,
-        _ => TEXT,
+// Mid-tone colours for the round-18 score families (read on light and dark backgrounds).
+const PURPLE: &str = "#a371f7";
+const GOLD: &str = "#c69026";
+const TAN: &str = "#b08968";
+const GREEN: &str = "#5f9e3a";
+const CRIMSON: &str = "#d6336c";
+
+/// The group of a row: a walk-forward method's score (`wf-<score>-<pick>` -> `<score>`), or
+/// its kind for the rest.
+fn group_of(method: &str, kind: &str) -> String {
+    if kind != "walk-forward" {
+        return kind.to_string();
+    }
+    let rest = method.strip_prefix("wf-").unwrap_or(method);
+    for pick in ["-top-", "-family-", "-decor-"] {
+        if let Some(i) = rest.rfind(pick) {
+            return rest[..i].to_string();
+        }
+    }
+    rest.to_string()
+}
+
+/// A walk-forward row's pick (`top-10`, `decor-8`), or the method id for the rest.
+fn row_label(method: &str, kind: &str) -> String {
+    if kind == "walk-forward" {
+        let g = group_of(method, kind);
+        if let Some(p) = method.strip_prefix(&format!("wf-{g}-")) {
+            return p.to_string();
+        }
+    }
+    method.to_string()
+}
+
+/// The title and colour of a group.
+fn group_style(group: &str) -> (String, &'static str) {
+    let cap = format!("turnover under {:.0}%/yr", TURNOVER_CAP * 100.0);
+    let net = format!("net of {:.0} bps/side", RULE_COST * 10_000.0);
+    let long = format!("{LONG_LOOKBACK_YEARS} years");
+    match group {
+        "sharpe" => ("walk-forward: Sharpe, 2 years (round 17)".into(), BLUE),
+        "sharpe-dd" => (
+            "walk-forward: Sharpe - 2 x max DD, 2 years (round 17)".into(),
+            AQUA,
+        ),
+        "net-sharpe" => (
+            format!("walk-forward: Sharpe {net}, 2 years (round 18)"),
+            PURPLE,
+        ),
+        "sharpe-5y" => (format!("walk-forward: Sharpe, {long} (round 18)"), GOLD),
+        "sharpe-exp" => (
+            "walk-forward: Sharpe, all past years (round 18)".into(),
+            TAN,
+        ),
+        "sharpe-cap" => (
+            format!("walk-forward: Sharpe, 2 years, {cap} (round 18)"),
+            GREEN,
+        ),
+        "net-sharpe-5y-cap" => (
+            format!("walk-forward: Sharpe {net}, {long}, {cap} (round 18)"),
+            CRIMSON,
+        ),
+        "reference" => ("buy and hold".into(), TEXT),
+        "consensus" => ("consensus rules (panel vote, no picking)".into(), TEXT),
+        "static" => ("static survivors (picked with hindsight)".into(), ORANGE),
+        "all-rules" => ("every rule, equal weight (the baseline)".into(), TEXT),
+        g => (format!("walk-forward: {g}"), BLUE),
     }
 }
 
 struct Row {
     method: String,
     kind: String,
-    /// Worst drawdown as a negative number.
-    dd: f64,
-    p10: f64,
-    skill: Option<f64>,
+    group: String,
+    /// Values by panel (None where the CSV has none).
+    v: Vec<Option<f64>>,
+}
+
+/// One column of bars: a CSV column, its title, the value bars start from, and its format.
+struct Panel {
+    col: &'static str,
+    title: &'static str,
+    base: f64,
+    /// Plot the negative of the value (drawdowns).
+    neg: bool,
+    fmt: fn(f64) -> String,
+}
+
+fn pct1(v: f64) -> String {
+    format!("{:+.1}%", v * 100.0)
+}
+
+fn num2(v: f64) -> String {
+    format!("{v:.2}")
 }
 
 /// The walk-forward chart from the text of `walkforward.csv`; `source` names it in the footer.
+/// One row per method, grouped and coloured by score family; one column of bars per measure
+/// (CAGR p10, median Sharpe, worst drawdown, skill, and the +10 bps Sharpe and skill when the
+/// CSV has them), with the all-rules average as a dashed line (skill: the 50% coin flip).
 pub fn walkforward_chart(csv: &str, source: &str) -> Result<String, String> {
     let t = Table::parse(csv);
     for c in ["scope", "method", "kind", "cagr_p10", "worst_dd", "skill"] {
@@ -193,70 +262,101 @@ pub fn walkforward_chart(csv: &str, source: &str) -> Result<String, String> {
             return Err(format!("{source}: no `{c}` column"));
         }
     }
+    let all_panels = [
+        Panel {
+            col: "cagr_p10",
+            title: "CAGR p10",
+            base: 0.0,
+            neg: false,
+            fmt: pct1,
+        },
+        Panel {
+            col: "sharpe_median",
+            title: "Sharpe",
+            base: 0.0,
+            neg: false,
+            fmt: num2,
+        },
+        Panel {
+            col: "worst_dd",
+            title: "worst DD",
+            base: 0.0,
+            neg: true,
+            fmt: pct0,
+        },
+        Panel {
+            col: "skill",
+            title: "skill",
+            base: 0.5,
+            neg: false,
+            fmt: pct0,
+        },
+        Panel {
+            col: "sharpe_median_plus10bps",
+            title: "Sharpe +10 bps",
+            base: 0.0,
+            neg: false,
+            fmt: num2,
+        },
+        Panel {
+            col: "skill_plus10bps",
+            title: "skill +10 bps",
+            base: 0.5,
+            neg: false,
+            fmt: pct0,
+        },
+    ];
+    let panels: Vec<&Panel> = all_panels
+        .iter()
+        .filter(|p| t.col(p.col).is_some())
+        .collect();
     let rows: Vec<Row> = t
         .rows
         .iter()
         .filter(|r| t.get(r, "scope") == "all")
-        .filter_map(|r| {
-            Some(Row {
-                method: t.get(r, "method").to_string(),
-                kind: t.get(r, "kind").to_string(),
-                dd: -t.num(r, "worst_dd")?,
-                p10: t.num(r, "cagr_p10")?,
-                skill: t.num(r, "skill"),
-            })
+        .map(|r| {
+            let (method, kind) = (t.get(r, "method").to_string(), t.get(r, "kind").to_string());
+            Row {
+                group: group_of(&method, &kind),
+                v: panels
+                    .iter()
+                    .map(|p| t.num(r, p.col).map(|x| if p.neg { -x } else { x }))
+                    .collect(),
+                method,
+                kind,
+            }
         })
         .collect();
     if rows.is_empty() {
         return Err(format!("{source}: no `all` rows"));
     }
-    let (pw, ph, top, left) = (420.0, 330.0, 120.0, 74.0);
+    let mut groups: Vec<String> = Vec::new();
+    for r in &rows {
+        if !groups.contains(&r.group) {
+            groups.push(r.group.clone());
+        }
+    }
+    let base_row = rows.iter().find(|r| r.kind == "all-rules");
 
-    // ---- left: CAGR p10 vs worst DD
-    let mut xs: Vec<f64> = rows.iter().map(|r| r.dd).collect();
-    xs.push(0.0);
-    let mut ys: Vec<f64> = rows.iter().map(|r| r.p10).collect();
-    ys.push(0.0);
-    let ((x0, x1), (y0, y1)) = (span(&xs, 0.02), span(&ys, 0.01));
-    let sx = |v: f64| left + (v - x0) / (x1 - x0) * pw;
-    let sy = |v: f64| top + ph - (v - y0) / (y1 - y0) * ph;
-
-    // ---- right: skill bars
-    let bars: Vec<&Row> = rows.iter().filter(|r| r.skill.is_some()).collect();
-    let bx = left + pw + 250.0;
-    let bw = 300.0;
-    let bh = (ph / bars.len().max(1) as f64).min(22.0);
-    let label_w = bars
+    // Geometry.
+    let (row_h, head_h, top) = (14.0, 20.0, 148.0);
+    let label_w = rows
         .iter()
-        .map(|r| text_w(&r.method, 10.0))
-        .fold(0.0, f64::max);
+        .map(|r| text_w(&row_label(&r.method, &r.kind), 10.0))
+        .fold(0.0, f64::max)
+        + 30.0;
+    let left = 16.0 + label_w;
+    let (pw, val_w, gap) = (130.0, 48.0, 14.0);
+    let px = |k: usize| left + k as f64 * (pw + val_w + gap);
+    let body_h = groups.len() as f64 * head_h + rows.len() as f64 * row_h;
+    let bottom = top + body_h;
 
-    let keys: Vec<String> = rows
-        .iter()
-        .enumerate()
-        .map(|(i, r)| {
-            format!(
-                "{:>2} {}: CAGR p10 {:+.1}%, worst DD {}",
-                i + 1,
-                r.method,
-                r.p10 * 100.0,
-                pct0(r.dd)
-            )
-        })
-        .collect();
-    let key_top = top + ph + 62.0;
-    let key_col = keys.iter().map(|k| text_w(k, 10.0)).fold(0.0, f64::max) + 24.0;
-    let per_col = keys.len().div_ceil(2);
-    let notes = [
-        "Each year from the third: rules scored on the trailing 2 years only,",
-        "held at equal weight for a year, 10 bps per unit of turnover.",
-        "Static rows: survivors fixed, picked with hindsight on other paths.",
-        "Skill: share of held path-years beating the all-rules average.",
-    ];
-    let w = (bx + bw + 60.0).max(left + 2.0 * key_col);
-    let hgt = key_top + per_col.max(notes.len()) as f64 * 14.0 + notes.len() as f64 * 14.0 + 40.0;
     let wf: Vec<&Row> = rows.iter().filter(|r| r.kind == "walk-forward").collect();
-    let sk: Vec<f64> = wf.iter().filter_map(|r| r.skill).collect();
+    let skill_k = panels.iter().position(|p| p.col == "skill");
+    let sk: Vec<f64> = wf
+        .iter()
+        .filter_map(|r| skill_k.and_then(|k| r.v[k]))
+        .collect();
     let (lo, hi) = sk
         .iter()
         .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), x| {
@@ -272,150 +372,95 @@ pub fn walkforward_chart(csv: &str, source: &str) -> Result<String, String> {
             hi * 100.0
         )
     };
-    let sub2 = "Left: CAGR 10th percentile vs worst drawdown over the held years. Right: selection skill (share of path-years beating all rules).";
-    let mut svg = Svg::new(w, hgt, &title, &[SYNTH, sub2]);
+    let sub2 = "One row per method, grouped by how it scores rules. Bars start at 0 (skill at the 50% coin flip); dashed line: the all-rules average.";
+    let sub3 = format!(
+        "+10 bps: every held rule also pays {:.0} bps per side on its own trading (the all-rules line too).",
+        RULE_COST * 10_000.0
+    );
+    let notes = [
+        "Each year from the third: rules scored on a trailing window (2 years; 5 or all past years where the family says so),",
+        "held at equal weight for a year, 10 bps per unit of turnover between rules. Skill: share of held path-years beating all rules.",
+        "Static rows: survivors fixed, picked with hindsight on other paths. Round-18 constants fixed before the run, not tuned.",
+    ];
+    let w = px(panels.len()) + 16.0;
+    let hgt = bottom + 40.0 + notes.len() as f64 * 14.0 + 30.0;
+    let mut svg = Svg::new(w, hgt, &title, &[SYNTH, sub2, &sub3]);
     svg.legend(
         16.0,
-        82.0,
+        96.0,
         &[
-            (BLUE, false, "walk-forward, Sharpe"),
-            (AQUA, false, "walk-forward, Sharpe - DD"),
+            (TEXT, true, "all-rules average (skill: 50%)"),
             (ORANGE, false, "static survivors (hindsight)"),
             (TEXT, false, "SPY, QQQ, consensus, all rules"),
-            (TEXT, true, "SPY p10 (left), 50% (right)"),
         ],
     );
 
-    // Left axes.
-    svg.text(
-        left,
-        top - 10.0,
-        "start",
-        12.0,
-        true,
-        "CAGR p10 vs worst drawdown",
-    );
-    let (b, r) = (top + ph, left + pw);
-    for v in ticks(x0, x1, 5.0) {
-        svg.grid(sx(v), top, sx(v), b);
-        svg.text(sx(v), b + 14.0, "middle", 10.0, false, &pct0(v));
-    }
-    for v in ticks(y0, y1, 5.0) {
-        svg.grid(left, sy(v), r, sy(v));
-        svg.text(left - 5.0, sy(v) + 3.5, "end", 10.0, false, &pct0(v));
-    }
-    svg.line(left, top, left, b, TEXT, 1.0, "");
-    svg.line(left, b, r, b, TEXT, 1.0, "");
-    svg.text(
-        left + pw / 2.0,
-        b + 30.0,
-        "middle",
-        11.0,
-        false,
-        "worst drawdown of any path",
-    );
-    svg.text_up(
-        left - 42.0,
-        top + ph / 2.0,
-        11.0,
-        "CAGR, 10th percentile of paths",
-    );
-    if let Some(spy) = rows.iter().find(|r| r.method == "hold-spy") {
-        let y = sy(spy.p10);
-        svg.line(left, y, r, y, TEXT, 1.2, "5 3");
-        svg.text(r - 3.0, y - 4.0, "end", 10.0, false, "SPY p10");
-    }
-    let mut placed: Vec<(f64, f64, f64, f64)> = Vec::new();
-    for (i, row) in rows.iter().enumerate() {
-        let (x, y) = (sx(row.dd), sy(row.p10));
-        svg.dot(x, y, 4.0, color(&row.method, &row.kind));
-        let label = format!("{}", i + 1);
-        let lw = text_w(&label, 10.0);
-        let cands = [
-            (x + 6.0, y + 3.5),
-            (x - 6.0 - lw, y + 3.5),
-            (x - lw / 2.0, y - 7.0),
-            (x - lw / 2.0, y + 14.0),
-            (x + 6.0, y - 6.0),
-            (x - 6.0 - lw, y + 12.0),
-            (x + 6.0, y + 12.0),
-            (x - 6.0 - lw, y - 6.0),
-        ];
-        let free = |q: &(f64, f64, f64, f64)| {
-            !placed
-                .iter()
-                .any(|p| q.0 < p.2 + 1.0 && p.0 < q.2 + 1.0 && q.1 < p.3 + 1.0 && p.1 < q.3 + 1.0)
+    // Panel frames, titles, ticks, reference lines.
+    for (k, p) in panels.iter().enumerate() {
+        let vals: Vec<f64> = rows.iter().filter_map(|r| r.v[k]).collect();
+        let mut dom = vals.clone();
+        dom.push(p.base);
+        let (x0, x1) = span(&dom, if p.base == 0.5 { 0.05 } else { 0.01 });
+        let sx = |v: f64| px(k) + (v - x0) / (x1 - x0) * pw;
+        svg.text(px(k), top - 24.0, "start", 11.0, true, p.title);
+        for v in ticks(x0, x1, 4.0) {
+            svg.grid(sx(v), top - 4.0, sx(v), bottom);
+            svg.text(sx(v), top - 8.0, "middle", 9.0, false, &(p.fmt)(v));
+        }
+        svg.line(sx(p.base), top - 4.0, sx(p.base), bottom, TEXT, 1.0, "");
+        let refv = if p.base == 0.5 {
+            Some(0.5)
+        } else {
+            base_row.and_then(|r| r.v[k])
         };
-        let (tx, ty) = cands
-            .iter()
-            .copied()
-            .find(|(cx, cy)| free(&(*cx, cy - 8.0, cx + lw, cy + 2.5)))
-            .unwrap_or(cands[0]);
-        placed.push((tx, ty - 8.0, tx + lw, ty + 2.5));
-        svg.text(tx, ty, "start", 10.0, true, &label);
+        if let Some(v) = refv {
+            svg.line(sx(v), top - 4.0, sx(v), bottom, TEXT, 1.2, "5 3");
+        }
     }
 
-    // Right: skill bars, 0 to 100%.
-    svg.text(
-        bx - label_w - 8.0,
-        top - 10.0,
-        "start",
-        12.0,
-        true,
-        "Selection skill (years beating all rules)",
-    );
-    let bsx = |v: f64| bx + v.clamp(0.0, 1.0) * bw;
-    for k in 0..=4 {
-        let v = k as f64 * 0.25;
-        svg.grid(bsx(v), top, bsx(v), top + bh * bars.len() as f64);
-        svg.text(
-            bsx(v),
-            top + bh * bars.len() as f64 + 14.0,
-            "middle",
-            10.0,
-            false,
-            &pct0(v),
-        );
+    // Rows.
+    let mut y = top;
+    for g in &groups {
+        let (name, color) = group_style(g);
+        svg.rect(16.0, y + 6.0, 9.0, 9.0, color);
+        svg.text(30.0, y + 14.5, "start", 11.0, true, &name);
+        y += head_h;
+        for r in rows.iter().filter(|r| &r.group == g) {
+            svg.text(
+                30.0,
+                y + 10.5,
+                "start",
+                10.0,
+                false,
+                &row_label(&r.method, &r.kind),
+            );
+            for (k, p) in panels.iter().enumerate() {
+                let vals: Vec<f64> = rows.iter().filter_map(|r| r.v[k]).collect();
+                let mut dom = vals;
+                dom.push(p.base);
+                let (x0, x1) = span(&dom, if p.base == 0.5 { 0.05 } else { 0.01 });
+                let sx = |v: f64| px(k) + (v - x0) / (x1 - x0) * pw;
+                let Some(v) = r.v[k] else {
+                    svg.text(px(k) + pw + 4.0, y + 10.5, "start", 10.0, false, "-");
+                    continue;
+                };
+                let (a, b) = (sx(p.base).min(sx(v)), sx(p.base).max(sx(v)));
+                svg.rect(a, y + 2.5, (b - a).max(1.0), row_h - 5.0, color);
+                svg.text(
+                    px(k) + pw + 4.0,
+                    y + 10.5,
+                    "start",
+                    10.0,
+                    false,
+                    &(p.fmt)(v),
+                );
+            }
+            y += row_h;
+        }
     }
-    for (k, row) in bars.iter().enumerate() {
-        let y = top + bh * k as f64;
-        let s = row.skill.unwrap_or(0.0);
-        svg.text(bx - 6.0, y + bh * 0.7, "end", 10.0, false, &row.method);
-        svg.rect(
-            bx,
-            y + bh * 0.15,
-            bsx(s) - bx,
-            bh * 0.7,
-            color(&row.method, &row.kind),
-        );
-        svg.text(bsx(s) + 4.0, y + bh * 0.7, "start", 10.0, false, &pct0(s));
-    }
-    let base = top + bh * bars.len() as f64;
-    svg.line(bsx(0.5), top - 2.0, bsx(0.5), base, TEXT, 1.2, "5 3");
-    svg.line(bx, top, bx, base, TEXT, 1.0, "");
-    svg.text(
-        bx + bw / 2.0,
-        base + 30.0,
-        "middle",
-        11.0,
-        false,
-        "share of held path-years",
-    );
-
-    for (i, k) in keys.iter().enumerate() {
-        let (col, row) = (i / per_col, i % per_col);
-        svg.text(
-            left + col as f64 * key_col,
-            key_top + 14.0 * row as f64,
-            "start",
-            10.0,
-            false,
-            k,
-        );
-    }
-    let notes_top = key_top + 14.0 * per_col as f64 + 10.0;
+    let notes_top = bottom + 30.0;
     for (i, n) in notes.iter().enumerate() {
-        svg.text(left, notes_top + 14.0 * i as f64, "start", 10.0, false, n);
+        svg.text(16.0, notes_top + 14.0 * i as f64, "start", 10.0, false, n);
     }
     Ok(svg.finish(&format!(
         "Source: {source} (bm-lab generate --walk-forward). SYNTHETIC: generated prices, not market data."
@@ -492,13 +537,67 @@ pub(crate) mod tests {
         for l in a.lines().filter(|l| l.starts_with("<text")) {
             assert_eq!(l.matches('<').count(), 2, "{l}");
         }
-        // Six points with keys (the per-path row is not drawn), five skill bars (all-rules has
-        // none).
-        assert_eq!(a.matches("<circle").count(), 6 + 4);
-        assert_eq!(a.matches("<rect").count(), 5);
-        for k in [" 1 wf-sharpe-top-5", " 3 hold-spy", " 6 all-rules"] {
+        // Six rows (the per-path row is not drawn) in five groups; bars for CAGR p10 and
+        // worst DD on every row, skill on five (all-rules has none), none for the empty
+        // columns; two legend squares and one per group.
+        assert_eq!(a.matches("<rect").count(), 2 + 5 + 6 + 6 + 5);
+        for g in [
+            "walk-forward: Sharpe, 2 years (round 17)",
+            "walk-forward: Sharpe - 2 x max DD, 2 years (round 17)",
+            "buy and hold",
+            "static survivors (picked with hindsight)",
+            "every rule, equal weight (the baseline)",
+        ] {
+            assert!(a.contains(&format!(">{g}</text>")), "{g}");
+        }
+        for k in [">top-5<", ">hold-spy<", ">all-rules<", ">static-top-10<"] {
             assert!(a.contains(k), "{k}");
         }
+        for k in [
+            ">CAGR p10<",
+            ">Sharpe<",
+            ">worst DD<",
+            ">skill<",
+            ">skill +10 bps<",
+        ] {
+            assert!(a.contains(k), "{k}");
+        }
+        // Flat and square: no circles, no rounded corners, no CSS.
+        assert!(!a.contains("<circle") && !a.contains(" rx=") && !a.contains("<style"));
+    }
+
+    #[test]
+    fn rows_group_by_score_family() {
+        assert_eq!(group_of("wf-sharpe-top-10", "walk-forward"), "sharpe");
+        assert_eq!(
+            group_of("wf-sharpe-dd-family-5", "walk-forward"),
+            "sharpe-dd"
+        );
+        assert_eq!(
+            group_of("wf-net-sharpe-5y-cap-decor-8", "walk-forward"),
+            "net-sharpe-5y-cap"
+        );
+        assert_eq!(group_of("hold-spy", "reference"), "reference");
+        assert_eq!(row_label("wf-sharpe-exp-top-20", "walk-forward"), "top-20");
+        assert_eq!(row_label("consensus_trend", "consensus"), "consensus_trend");
+        // Every round-18 family has its own colour.
+        let colours: Vec<&str> = [
+            "sharpe",
+            "sharpe-dd",
+            "net-sharpe",
+            "sharpe-5y",
+            "sharpe-exp",
+            "sharpe-cap",
+            "net-sharpe-5y-cap",
+            "static",
+        ]
+        .iter()
+        .map(|g| group_style(g).1)
+        .collect();
+        let mut d = colours.clone();
+        d.sort();
+        d.dedup();
+        assert_eq!(d.len(), colours.len());
     }
 
     #[test]
