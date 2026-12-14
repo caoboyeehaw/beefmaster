@@ -239,6 +239,7 @@ fn confirmation_reads_no_future() {
             family: Vec::new(),
             caps: None,
             exposure: Vec::new(),
+            lever: None,
         },
         NodePlan {
             id: "off".into(),
@@ -249,6 +250,7 @@ fn confirmation_reads_no_future() {
             family: Vec::new(),
             caps: None,
             exposure: Vec::new(),
+            lever: None,
         },
     ];
     let mut x: u64 = 7;

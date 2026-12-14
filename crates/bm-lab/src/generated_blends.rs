@@ -10,6 +10,16 @@
 //!   the 60/40 core and satellite of the "Crash-aware core and satellite (60/40)" template with
 //!   the first [`SATELLITE`] of the decorrelated pick as the satellite. Always-on blends trade
 //!   back to their shares monthly.
+//! * Round 19, aggressive blends (appended, so the rows above are unchanged): the first
+//!   [`LEV_MEMBERS`] survivors traded as unlevered SPY or QQQ shares, equal weight, monthly,
+//!   at 1x (`gen-shares`, the baseline that separates the members from the leverage) and four
+//!   times under the allocator's leverage overlay (`bm_blend::Lever`): a constant 2x, the same with a
+//!   drawdown brake (1x for a quarter after the blend is 20% under its peak), a 25% volatility
+//!   target up to 2x with that brake, and a 20% volatility target up to 2x. Leverage above 1x
+//!   needs margin, which the paper broker refuses, so these run in the lab only; they are
+//!   modelled as borrowing at the cash yield plus [`LEV_SPREAD`], the cost of holding the
+//!   share members' index exposure through 2x funds (QLD, SSO) instead, which keeps cash at or
+//!   above zero because each member holds at most 100% of its capital in shares.
 //! * References: buy-and-hold SPY and QQQ, the best single survivor (the first row of
 //!   `survivors.csv`) and the "Crash-aware core and satellite (60/40)" template.
 //! * Worlds: the six scenarios of `stress.md` from seed 1 and the six perturbed shapes of
@@ -29,7 +39,7 @@ use std::sync::Mutex;
 use bm_backtest::stats::rf_series;
 use bm_backtest::BacktestRequest;
 use bm_blend::alloc::RegimeSpec;
-use bm_blend::{Blend, Cadence, SleeveSpec, WeightMode, Weighting, MAX_SLEEVES};
+use bm_blend::{Blend, Cadence, Lever, Node, SleeveSpec, WeightMode, Weighting, MAX_SLEEVES};
 
 use crate::cli::write;
 use crate::generated::{
@@ -52,6 +62,22 @@ pub const MAX_DECOR: usize = 8;
 pub const SATELLITE: usize = 4;
 /// Top-N equal-weight blends.
 pub const TOPS: [usize; 3] = [5, 10, 20];
+/// Members of the round-19 levered blends: the first survivors traded as unlevered shares.
+pub const LEV_MEMBERS: usize = 10;
+/// Most leverage of the levered blends: the 2x funds' multiple (`bm_blend::MAX_LEVER`).
+pub const LEV_MAX: f64 = 2.0;
+/// The brake: at this drawdown of the blend from its peak, at most [`LEV_BRAKE_TO`] for
+/// [`LEV_COOLDOWN`] closes (as `consensus_lev_braked`: a 20% fall is the usual line of a bear
+/// market, a quarter long enough for the trend rules to turn on their own).
+pub const LEV_BRAKE: f64 = 0.20;
+pub const LEV_BRAKE_TO: f64 = 1.0;
+pub const LEV_COOLDOWN: u32 = 63;
+/// Yearly cost over the cash yield of the borrowed half: about a 2x fund's expense ratio plus
+/// its swap financing spread.
+pub const LEV_SPREAD: f64 = 0.01;
+/// Volatility targets of the overlay blends (aggressive, moderate).
+pub const LEV_VOL_HIGH: f64 = 0.25;
+pub const LEV_VOL_MID: f64 = 0.20;
 
 // ------------------------------------------------------------------ survivors
 
@@ -129,6 +155,35 @@ pub struct RowDef {
 }
 
 impl RowDef {
+    /// The leverage overlay of a blend row (its first ALLOCATE's), if any.
+    pub fn lever(&self) -> Option<&Lever> {
+        let Item::Blend(b) = &self.item else {
+            return None;
+        };
+        fn find(nodes: &[Node]) -> Option<&Lever> {
+            nodes.iter().find_map(|n| match n {
+                Node::Allocate { lever, .. } => lever.as_ref(),
+                Node::If {
+                    then, otherwise, ..
+                } => find(then).or_else(|| find(otherwise)),
+                Node::Prompt { children, .. } => find(children),
+                Node::Action { .. } => None,
+            })
+        }
+        find(&b.nodes)
+    }
+
+    /// The app column: `yes`, or why the row runs in the lab only.
+    pub fn app_text(&self) -> &'static str {
+        if self.app {
+            "yes"
+        } else if self.lever().is_some_and(|l| l.max > 1.0) {
+            "no, leverage needs margin"
+        } else {
+            "no, over 12"
+        }
+    }
+
     /// Its strategies, labelled as the blend engine labels sleeves.
     pub fn members(&self) -> Vec<String> {
         match &self.item {
@@ -389,7 +444,124 @@ pub fn blend_rows(surv: &[Survivor], decor: &[usize]) -> Result<Vec<RowDef>, Str
             list(&sat)
         ),
     )?);
+    out.extend(levered_rows(surv)?);
     Ok(out)
+}
+
+/// A generated rule that holds SPY or QQQ shares (no 2x or 3x fund, no option, no basket): its
+/// index exposure is at most its capital, so a 2x fund can carry twice it without margin.
+pub fn share_vehicle(id: &str) -> bool {
+    bm_backtest::generated_spec(id).is_some_and(|g| {
+        g.vehicle.leverage() == 1 && !g.uses_options() && !g.vehicle.base().is_empty()
+    })
+}
+
+/// Round 19's rows: the first [`LEV_MEMBERS`] share-vehicle survivors at equal weight,
+/// monthly, unlevered (`gen-shares`) and under four leverage overlays (no rows when no
+/// survivor trades shares).
+pub fn levered_rows(surv: &[Survivor]) -> Result<Vec<RowDef>, String> {
+    let idx: Vec<usize> = (0..surv.len())
+        .filter(|&i| share_vehicle(&surv[i].id))
+        .take(LEV_MEMBERS)
+        .collect();
+    if idx.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ids: Vec<&str> = idx.iter().map(|&i| surv[i].id.as_str()).collect();
+    let n = ids.len();
+    let brake = |l: Lever| Lever {
+        brake_dd: LEV_BRAKE,
+        brake_to: LEV_BRAKE_TO,
+        cooldown_days: LEV_COOLDOWN,
+        ..l
+    };
+    let fixed = Lever {
+        target_vol: 0.0,
+        max: LEV_MAX,
+        borrow_spread: LEV_SPREAD,
+        ..Lever::default()
+    };
+    let vol = |t: f64| Lever {
+        target_vol: t,
+        ..fixed.clone()
+    };
+    let defs: [(&str, String, Option<Lever>); 5] = [
+        ("gen-shares", "Survivors (shares) at 1x".into(), None),
+        (
+            "gen-lev2",
+            format!("Survivors (shares) at {LEV_MAX}x"),
+            Some(fixed.clone()),
+        ),
+        (
+            "gen-lev2-brake",
+            format!("Survivors (shares) at {LEV_MAX}x, braked"),
+            Some(brake(fixed.clone())),
+        ),
+        (
+            "gen-vol25-brake",
+            format!(
+                "Survivors (shares), vol target {:.0}%, braked",
+                LEV_VOL_HIGH * 100.0
+            ),
+            Some(brake(vol(LEV_VOL_HIGH))),
+        ),
+        (
+            "gen-vol20",
+            format!("Survivors (shares), vol target {:.0}%", LEV_VOL_MID * 100.0),
+            Some(vol(LEV_VOL_MID)),
+        ),
+    ];
+    let mut out = Vec::new();
+    for (id, name, lever) in defs {
+        let how = lever.as_ref().map_or("unlevered".to_string(), Lever::text);
+        let spec = RegimeSpec {
+            name,
+            description: match &lever {
+                None => format!("The {n} best generated survivors that trade SPY or QQQ shares, equal money, always on, traded back monthly, unlevered: the baseline of the round-19 levered blends. SYNTHETIC screen only."),
+                Some(l) => format!("The {n} best generated survivors that trade SPY or QQQ shares, equal money, always on, traded back monthly, under a leverage overlay ({}). Leverage above 1x is modelled as borrowing at the cash yield plus {:.0}% a year (holding the shares' index exposure through 2x funds instead keeps cash at or above zero); the paper broker refuses margin, so it runs in the lab only. SYNTHETIC screen only.", l.text(), LEV_SPREAD * 100.0),
+            },
+            regime: "SPY".into(),
+            risk_on: equal(&ids, 1.0),
+            weighting: Some(monthly(WeightMode::Equal)),
+            ..Default::default()
+        };
+        let mut row = blend_row(
+            id,
+            "blend",
+            &spec,
+            format!(
+                "top {n} share-vehicle survivors ({}), equal weight, always on, monthly; {}",
+                ids.join(", "),
+                how
+            ),
+        )?;
+        if let Some(l) = &lever {
+            let Item::Blend(b) = &mut row.item else {
+                return Err(format!("{id}: not a blend"));
+            };
+            set_lever(&mut b.nodes, l);
+            row.app = b.clone().validate().is_ok();
+        }
+        out.push(row);
+    }
+    Ok(out)
+}
+
+/// Put `lever` on every ALLOCATE of `nodes`.
+fn set_lever(nodes: &mut [Node], lever: &Lever) {
+    for n in nodes {
+        match n {
+            Node::Allocate { lever: l, .. } => *l = Some(lever.clone()),
+            Node::If {
+                then, otherwise, ..
+            } => {
+                set_lever(then, lever);
+                set_lever(otherwise, lever);
+            }
+            Node::Prompt { children, .. } => set_lever(children, lever),
+            Node::Action { .. } => {}
+        }
+    }
 }
 
 /// The 60/40 core and satellite with `satellite` (up to four generated rules, 10% each) in
@@ -905,7 +1077,7 @@ pub fn markdown(st: &BlendStudy, command: &str) -> String {
             name(k),
             d.kind,
             d.members().len(),
-            if d.app { "yes" } else { "no, over 12" },
+            d.app_text(),
             md_label(&cut(&d.how, 200))
         );
     }
@@ -1048,8 +1220,15 @@ pub fn markdown(st: &BlendStudy, command: &str) -> String {
     let _ = writeln!(md, "\n## Caveats ({SYN})\n");
     let _ = writeln!(md, "- Generated prices from a five-factor model with hand-made crash shapes, not market data. The survivors were selected on the out-of-sample halves of these same paths and the decorrelated pick reads their out-of-sample returns, so the blends' out-of-sample numbers are in-sample for those choices. The DSR column deflates for the {} trials; no row reaching {DSR_PASS} means none of these out-of-sample Sharpes is distinguishable from the best of that many skill-less rules.", st.trials);
     let _ = writeln!(md, "- Most survivors are QQQ trend and momentum rules with a VIX term-structure or credit filter: they hold the same asset at the same times, so mixing them diversifies little.");
-    if st.rows.iter().any(|r| !r.app) {
+    if st.rows.iter().any(|r| r.app_text() == "no, over 12") {
         let _ = writeln!(md, "- Rows marked `no, over 12` hold more strategies than the app allows in one blend (`MAX_SLEEVES` = {MAX_SLEEVES}); they run in the lab only.");
+    }
+    if st
+        .rows
+        .iter()
+        .any(|r| r.app_text() == "no, leverage needs margin")
+    {
+        let _ = writeln!(md, "- Rows marked `no, leverage needs margin` (round 19) scale their split above 1x. The paper broker refuses margin (cash after an order must stay at or above zero), so the app does not accept them; the lab models the leverage as borrowing at the cash yield plus {:.0}% a year, about what holding the share members' index exposure through 2x funds (QLD, SSO) would cost. Daily-reset funds rebalance every day where the lab trues the multiple up weekly, so their volatility drag differs somewhat.", LEV_SPREAD * 100.0);
     }
     md
 }
@@ -1177,9 +1356,10 @@ SYNTHETIC,gen_0071,g,TSMOM 63d,0.47,true\n";
         };
         assert_eq!(json(&a), json(&b));
         let ids: Vec<&str> = a.iter().map(|r| r.id.as_str()).collect();
-        // Seven survivors: the top 10 and top 20 are both all seven, built once.
+        // Seven survivors: the top 10 and top 20 are both all seven, built once; the round-19
+        // levered rows (if any survivor trades shares) follow.
         assert_eq!(
-            ids,
+            &ids[..6],
             [
                 "gen-top-5",
                 "gen-top-7",
@@ -1195,7 +1375,12 @@ SYNTHETIC,gen_0071,g,TSMOM 63d,0.47,true\n";
                 _ => Vec::new(),
             }
         };
-        for r in &a {
+        let lev = levered_rows(&s).unwrap();
+        assert_eq!(
+            ids[6..],
+            lev.iter().map(|r| r.id.as_str()).collect::<Vec<_>>()[..]
+        );
+        for r in a.iter().filter(|r| r.lever().is_none()) {
             assert!(r.app, "{}", r.id);
             let Item::Blend(b) = &r.item else { panic!() };
             assert!(b.is_allocator() && !b.uses_puts(), "{}", r.id);
@@ -1246,7 +1431,162 @@ SYNTHETIC,gen_0071,g,TSMOM 63d,0.47,true\n";
         let top = rows.iter().find(|r| r.id == "gen-top-14").unwrap();
         assert!(!top.app);
         assert_eq!(top.members().len(), 14);
-        assert!(rows.iter().filter(|r| r.id != "gen-top-14").all(|r| r.app));
+        assert!(rows
+            .iter()
+            .filter(|r| r.id != "gen-top-14" && r.lever().is_none())
+            .all(|r| r.app));
+    }
+
+    fn committed(name: &str) -> String {
+        std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../docs/lab/generated")
+                .join(name),
+        )
+        .unwrap()
+    }
+
+    /// The seven rows of round 18, rebuilt from the committed survivors and decorrelated pick:
+    /// the same members as the committed `blends.csv`, no leverage overlay, and blend JSON
+    /// without a `lever` key (so their runs are the old runs); round 19's rows follow them.
+    #[test]
+    fn old_rows_reproduce_and_levered_rows_follow() {
+        let surv = read_survivors(&committed("survivors.csv")).unwrap();
+        let csv = committed("blends.csv");
+        let decor = crate::generated_robust::decor_from_blends(&csv, &surv).unwrap();
+        let rows = blend_rows(&surv, &decor).unwrap();
+        let old = [
+            "gen-top-5",
+            "gen-top-10",
+            "gen-top-20",
+            "gen-family",
+            "gen-decorrelated",
+            "gen-risk-off",
+            "gen-core-satellite",
+        ];
+        let t = Table::parse(&csv);
+        for (r, id) in rows.iter().zip(old) {
+            assert_eq!(r.id, id);
+            let line = t
+                .rows
+                .iter()
+                .find(|x| t.get(x, "row") == id && t.get(x, "scenario") == "all")
+                .unwrap();
+            assert_eq!(
+                r.members().join(" + ").replace(',', ";"),
+                t.get(line, "members"),
+                "{id}"
+            );
+            assert!(r.lever().is_none(), "{id}");
+            let Item::Blend(b) = &r.item else { panic!() };
+            assert!(!serde_json::to_string(b).unwrap().contains("lever"), "{id}");
+        }
+        let lev: Vec<&RowDef> = rows[old.len()..].iter().collect();
+        assert_eq!(
+            lev.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+            [
+                "gen-shares",
+                "gen-lev2",
+                "gen-lev2-brake",
+                "gen-vol25-brake",
+                "gen-vol20"
+            ]
+        );
+        // The baseline: the same members at 1x, valid in the app.
+        assert!(lev[0].lever().is_none() && lev[0].app);
+        let lev = &lev[1..];
+        for r in lev {
+            assert_eq!(r.members(), rows[old.len()].members());
+            let l = r.lever().unwrap();
+            assert!(
+                l.max <= LEV_MAX && LEV_MAX <= bm_blend::MAX_LEVER,
+                "{}",
+                r.id
+            );
+            assert_eq!(l.borrow_spread, LEV_SPREAD);
+            assert_eq!(r.members().len(), LEV_MEMBERS, "{}", r.id);
+            assert!(r.members().iter().all(|m| share_vehicle(m)), "{}", r.id);
+            assert!(!r.app && r.app_text() == "no, leverage needs margin");
+            let Item::Blend(b) = &r.item else { panic!() };
+            assert!(b.clone().validate().unwrap_err().contains("margin"));
+            assert!(!b.uses_puts());
+        }
+        // The members: the first ten share-vehicle survivors, in survivor order.
+        let first: Vec<String> = surv
+            .iter()
+            .filter(|s| share_vehicle(&s.id))
+            .take(LEV_MEMBERS)
+            .map(|s| s.id.clone())
+            .collect();
+        assert_eq!(lev[0].members(), first);
+        assert_eq!(lev[1].lever().unwrap().brake_dd, LEV_BRAKE);
+        assert_eq!(lev[2].lever().unwrap().target_vol, LEV_VOL_HIGH);
+        assert_eq!(lev[3].lever().unwrap().brake_dd, 0.0);
+    }
+
+    /// On a crash world the levered rows' splits never pass the cap, a braked row holds at
+    /// most 1x through each brake's cooldown, and the split at each close is the one set at the
+    /// latest close up to it (the overlay reads no later bar: `bm_blend`'s tests).
+    #[test]
+    fn levered_rows_stay_under_the_cap_on_a_crash_world() {
+        let surv = read_survivors(&committed("survivors.csv")).unwrap();
+        let rows = levered_rows(&surv).unwrap();
+        let sets = scenario_sets(&Some(vec!["fast_crash_2008".into()]));
+        let (sc, seed) = &sets[0];
+        let mut need: Vec<String> = vec!["SPY".into(), "QQQ".into(), "^IRX".into()];
+        for d in &rows {
+            for s in d.symbols() {
+                if !need.contains(&s) {
+                    need.push(s);
+                }
+            }
+        }
+        let w = generate(sc, *seed, &need);
+        let req = BacktestRequest {
+            start: Some(w.t[w.start]),
+            ..BacktestRequest::default()
+        };
+        for r in rows.iter().filter(|r| r.lever().is_some()) {
+            let Item::Blend(b) = &r.item else { panic!() };
+            let l = r.lever().unwrap();
+            let run = bm_blend::alloc::run(b, &req, &w.bars).unwrap();
+            let gross: Vec<(usize, f64)> = run
+                .sim
+                .sets
+                .iter()
+                .map(|(k, x)| (*k, x.iter().sum::<f64>()))
+                .collect();
+            assert!(
+                gross.iter().all(|g| g.1 <= l.max + 1e-9 && g.1 >= 0.0),
+                "{}",
+                r.id
+            );
+            let guards: Vec<usize> = run
+                .sim
+                .sets
+                .iter()
+                .zip(&run.sim.causes)
+                .filter(|(_, c)| c.kind == bm_blend::alloc::SetKind::Guard)
+                .map(|((k, _), _)| *k)
+                .collect();
+            if l.brake_dd > 0.0 {
+                if r.id == "gen-lev2-brake" {
+                    assert!(
+                        !guards.is_empty(),
+                        "a constant 2x book brakes in a fast crash"
+                    );
+                }
+                for &g in guards.iter().step_by(2) {
+                    for &(k, x) in &gross {
+                        if k >= g && k < g + l.cooldown_days as usize {
+                            assert!(x <= l.brake_to + 1e-9, "{} bar {k}: {x}", r.id);
+                        }
+                    }
+                }
+            } else {
+                assert!(guards.is_empty(), "{}", r.id);
+            }
+        }
     }
 
     #[test]

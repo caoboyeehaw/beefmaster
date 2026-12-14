@@ -211,6 +211,11 @@ preset and a guard toggle on every ALLOCATE strategy whose catalog params includ
 Round 12: `aggressive_pool()` appends the seven crash-aware strategies (`search::CRASH_AWARE`, 42 in all,
 same `MAX_SETS`/`MAX_PAIRS` caps) and the templates add "Crash-aware leverage", "Crash-aware core and
 satellite (60/40)" and "Crash-aware capped" (family-weighted, core-and-satellite and capped blends of them).
+Round 19: an ALLOCATE may carry `lever` (`bm_blend::Lever`, absent = off and not serialised): its split
+times a multiple, constant or a trailing-63-day vol target, capped at `MAX_LEVER` (2), trued up weekly,
+with an optional drawdown brake (at most `brake_to` for `cooldown_days` after `brake_dd` below the peak);
+cash below zero pays the cash yield plus `borrow_spread`. Leverage above 1x is margin, which `bm-risk`
+refuses, so `Blend::validate` rejects it and only the lab runs it (`generated_blends` round-19 rows).
 The allocator templates have one source, `bm_blend::templates::allocator_specs()`: the app's
 `blend_templates` and `bm-lab stress` both build from it (the lab adds a shape label per name), and a
 `bm-app` test fails if the lab's stressed set drifts from the app's list.

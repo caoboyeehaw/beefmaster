@@ -1180,6 +1180,7 @@ impl Pool {
                 Vec::new()
             },
             caps,
+            lever: None,
         };
         Plan {
             nodes: vec![
