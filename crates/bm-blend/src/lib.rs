@@ -95,7 +95,9 @@ pub fn family(strategy: &str) -> &'static str {
         | "managed_futures_trend"
         | "value_dividend_trend"
         | "lev_trend_atr"
-        | "lev_dual_speed" => "trend",
+        | "lev_dual_speed"
+        | "consensus_trend"
+        | "consensus_lev" => "trend",
         "xs_momentum"
         | "high52_momentum"
         | "sector_rotation"
@@ -151,7 +153,8 @@ pub fn family(strategy: &str) -> &'static str {
         | "nontech_covered_calls"
         | "itm_leaps_trend"
         | "momentum_overwrite"
-        | "trend_call_overlay" => "calls",
+        | "trend_call_overlay"
+        | "consensus_calls" => "calls",
         id => generated_family(id).unwrap_or("other"),
     }
 }

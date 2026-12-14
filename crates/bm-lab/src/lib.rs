@@ -13,16 +13,20 @@
 //! (see `generated`), `--blend` blends its survivors (see `generated_blends`) and `--robust`
 //! tests them on parameter neighbours and chained-regime paths (see `generated_robust`, chart in
 //! `robust_charts`) and `--walk-forward` picks rules each year from the trailing two years only
-//! on fresh chained paths (see `generated_wf`, chart in `wf_charts`).
+//! on fresh chained paths (see `generated_wf`, chart in `wf_charts`) and `--costs` reruns the
+//! survivors, blends and templates with added trading costs and late fills (see
+//! `generated_costs`, chart in `cost_charts`).
 
 pub mod caps;
 pub mod check;
 pub mod ci;
 pub mod cli;
+pub mod cost_charts;
 pub mod daily;
 pub mod foldblend;
 pub mod generated;
 pub mod generated_blends;
+pub mod generated_costs;
 pub mod generated_robust;
 pub mod generated_wf;
 pub mod grid;

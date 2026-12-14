@@ -2,7 +2,7 @@
 
 > **SYNTHETIC scenarios, not market data.** Every number here comes from generated price paths; none has been checked on real bars. Unlike `survivors.csv`, `blends.md` and `robust.md`, no pick here uses hindsight: each year's picks read only the two years before it on the same path. The static survivor rows are the exception, kept as a yardstick: their members were chosen with hindsight on other synthetic paths (`bm-lab generate`).
 
-Command: `bm-lab generate --walk-forward` (581 s)
+Command: `bm-lab generate --walk-forward` (620 s)
 
 ## Setup (SYNTHETIC scenarios, fixed before the first run)
 
@@ -11,7 +11,7 @@ Command: `bm-lab generate --walk-forward` (581 s)
 - **Years**: 252-bar years from the first trading bar, the last one running to the end of the path. The first 2 years are history only; years 3 to the end are held (18 held years per path, 900 path-years in all).
 - **Scores** at each year's start, from the trailing 2 years only: `sharpe` is the Sharpe over the cash yield; `sharpe-dd` is that Sharpe minus 2 x the window's max drawdown. A rule with a flat window scores 0 (cash). Ties go to the lower rule id.
 - **Picks**: the top 1, 5, 10 and 20; `family-5` the best rule of each entry family (momentum, trend, breakout, mean reversion, rotation); `decor-8` greedy from the top 40: the best rule, then repeatedly the one with the lowest mean trailing daily-return correlation to those picked (`generated_blends::decorrelated`). Picks are held at equal weight for the year.
-- **References**, on the same held years, paths, yearly rebalance and costs: buy-and-hold SPY and QQQ; `static-top-10` (the gen-top-10 members, the first 10 rows of `survivors.csv`) and `static-50` (all survivors), fixed: chosen with hindsight on the paths of `bm-lab generate`, so not a fair walk-forward rival but the yardstick the walk-forward picks have to beat; `all-rules`, every rule that ran at equal weight.
+- **References**, on the same held years, paths, yearly rebalance and costs: buy-and-hold SPY and QQQ; the consensus catalog rules `consensus_trend`, `consensus_lev`, `consensus_calls` (each one rule: QQQ exposure set daily by the share of a fixed panel, every distinct entry x filter pair of the generated rules on QQQ shares, that is long; chosen by rule, not by results); `static-top-10` (the gen-top-10 members, the first 10 rows of `survivors.csv`) and `static-50` (all survivors), fixed: chosen with hindsight on the paths of `bm-lab generate`, so not a fair walk-forward rival but the yardstick the walk-forward picks have to beat; `all-rules`, every rule that ran at equal weight.
 - **Costs**: between rebalances each holding drifts with its own returns; at each rebalance the set trades back to equal weights at 10 bps per unit of turnover (sum of absolute weight changes: the first buy from cash is 1, a full switch 2). Rule returns already carry the backtest engine's own costs; the 10 bps charge the switching between rules.
 - **Columns**: over the held years of each path; **CAGR** median and 10th percentile over paths; **Sharpe** over the cash yield, median; **worst DD** the deepest drawdown of any path; a **blow-up** a path with a drawdown of 75% or more; **turnover** per held year (median over paths, the first buy included); **skill** the share of held path-years whose net return beat the all-rules average's that year (50% is a coin flip); **excess** the mean over held path-years of the year's net return minus the all-rules average's, in percentage points; **survivor share** the share of held rule-years that went to one of the 50 survivors.
 
@@ -22,6 +22,9 @@ Command: `bm-lab generate --walk-forward` (581 s)
 - Reference: `all-rules` CAGR median +2% / p10 +1%, Sharpe 0.04, worst DD -25%, 0 blow-ups.
 - Reference: `static-top-10` CAGR median +5% / p10 +3%, Sharpe 0.34, worst DD -34%, 0 blow-ups.
 - Reference: `static-50` CAGR median +5% / p10 +3%, Sharpe 0.30, worst DD -28%, 0 blow-ups.
+- Consensus rule: `consensus_trend` CAGR median +3% / p10 +2%, Sharpe 0.17, worst DD -32%, 0 blow-ups; beat the all-rules average in 56.3% of held path-years (+1.3 pt a year).
+- Consensus rule: `consensus_lev` CAGR median +4% / p10 -3%, Sharpe 0.17, worst DD -82%, 5 blow-ups; beat the all-rules average in 45.4% of held path-years (+4.3 pt a year).
+- Consensus rule: `consensus_calls` CAGR median +2% / p10 -1%, Sharpe 0.02, worst DD -56%, 0 blow-ups; beat the all-rules average in 45.8% of held path-years (+0.1 pt a year).
 - Best walk-forward method by CAGR p10: `wf-sharpe-dd-decor-8` CAGR median +2% / p10 +1%, Sharpe 0.08, worst DD -25%, 0 blow-ups.
 - Best walk-forward method by median Sharpe: `wf-sharpe-top-20` CAGR median +3% / p10 +1%, Sharpe 0.13, worst DD -31%, 0 blow-ups.
 - Selection skill: 12 of 12 walk-forward methods beat the all-rules average in more than half of the held path-years; their skill runs from 51.4% to 57.9% (median 55.4%). A coin flip over 900 path-years lands within 50% +/- 3.3 points 95% of the time (path-years taken as independent; years on one path are not, so the true band is wider).
@@ -50,6 +53,9 @@ Command: `bm-lab generate --walk-forward` (581 s)
 | `wf-sharpe-dd-decor-8` | walk-forward | decorrelated 8 from the top 40 by trailing Sharpe - 2 x max DD, equal weight | +2% | +1% | 0.08 | -25% | -11% | 0 | 1.82 | 56.0% | +0.1 pt | 2% |
 | `hold-spy` | reference | buy and hold SPY | +0% | -4% | 0.02 | -87% | -69% | 13 | 0.06 | 55.0% | +0.3 pt | n/a |
 | `hold-qqq` | reference | buy and hold QQQ | +0% | -4% | 0.03 | -88% | -74% | 25 | 0.06 | 55.3% | +0.9 pt | n/a |
+| `consensus_trend` | consensus | the catalog rule `consensus_trend` (panel vote of every QQQ entry x filter pair, no picking) | +3% | +2% | 0.17 | -32% | -19% | 0 | 0.06 | 56.3% | +1.3 pt | n/a |
+| `consensus_lev` | consensus | the catalog rule `consensus_lev` (panel vote of every QQQ entry x filter pair, no picking) | +4% | -3% | 0.17 | -82% | -61% | 5 | 0.06 | 45.4% | +4.3 pt | n/a |
+| `consensus_calls` | consensus | the catalog rule `consensus_calls` (panel vote of every QQQ entry x filter pair, no picking) | +2% | -1% | 0.02 | -56% | -35% | 0 | 0.06 | 45.8% | +0.1 pt | n/a |
 | `static-top-10` | static | the gen-top-10 survivors, fixed (picked with hindsight on other paths) | +5% | +3% | 0.34 | -34% | -19% | 0 | 0.08 | 69.4% | +2.9 pt | 100% |
 | `static-50` | static | all 50 survivors, fixed (picked with hindsight on other paths) | +5% | +3% | 0.30 | -28% | -16% | 0 | 0.09 | 70.4% | +2.2 pt | 100% |
 | `all-rules` | all-rules | every rule, equal weight | +2% | +1% | 0.04 | -25% | -14% | 0 | 0.10 | - | - | 2% |

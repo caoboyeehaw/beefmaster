@@ -1,5 +1,5 @@
 //! Generated strategies: a small grammar of building blocks composed into one rule each, for
-//! screening about a thousand rules at once (`bm-lab generate`). They are not in the 94-entry
+//! screening about a thousand rules at once (`bm-lab generate`). They are not in the 97-entry
 //! catalog (`catalog()` does not list them); `resolve` builds one from its id (`gen_0001`...)
 //! so `crate::run` and `crate::strategy` take them like any catalog id.
 //!
@@ -720,8 +720,7 @@ const V1_ENTRIES: usize = 13;
 const V1_FILTERS: usize = 4;
 const V1_EXITS: usize = 4;
 /// The 1,064 rules of the first generator.
-#[cfg(test)]
-const V1_RULES: usize = 1_064;
+pub(crate) const V1_RULES: usize = 1_064;
 
 /// Single-index vehicles of the first generator, and the call-only vehicles of round 15.
 const SINGLE: [Vehicle; 6] = [
@@ -1106,38 +1105,105 @@ fn vol_below_median(c: &[f64], n: usize, window: usize) -> Option<bool> {
     Some(now < vols[vols.len() / 2])
 }
 
+/// Filter `f` with window `len` after this close (bars up to the close only).
+fn filter_on(f: Filter, len: usize, ctx: &BarContext) -> bool {
+    match f {
+        Filter::None => true,
+        Filter::Trend200 => {
+            let c = ctx.bars(MARKET).close;
+            c.len() > len && above_sma(c, len)
+        }
+        Filter::VixTerm => match (ctx.aux("^VIX"), ctx.aux("^VIX3M")) {
+            (Some(v), Some(v3)) => v < v3,
+            _ => false,
+        },
+        Filter::Credit => {
+            let (h, i) = (ctx.bars(CREDIT).close, ctx.bars(BOND).close);
+            let n = h.len().min(i.len());
+            if n < len {
+                return false;
+            }
+            let ratio: Vec<f64> = (n - len..n).map(|k| h[k] / i[k]).collect();
+            sma(&ratio, len).is_some_and(|m| ratio[len - 1] > m)
+        }
+        Filter::VolRegime => vol_below_median(ctx.bars(MARKET).close, VOL_N, len).unwrap_or(false),
+        Filter::DdRegime => {
+            let c = ctx.bars(MARKET).close;
+            highest(c, len).is_some_and(|h| c[c.len() - 1] >= (1.0 - DD_REGIME) * h)
+        }
+    }
+}
+
+/// One block of a rule as a voter of a consensus panel (`consensus.rs`): an entry's signal or
+/// a filter's gate, each with its default windows, read exactly as the rule reads it (bars up
+/// to the close; the entry's own on/off state carried from bar to bar). Exits, sizing and the
+/// vehicle play no part.
+pub(crate) struct EntryVoter {
+    entry: Entry,
+    k: Knobs,
+    on: bool,
+}
+
+impl EntryVoter {
+    /// A voter for a single-index entry (a trend state, a dip or dual momentum); `None` for the
+    /// sector baskets, which hold sectors rather than the index.
+    pub(crate) fn new(entry: Entry) -> Option<Self> {
+        if entry.kind() == EntryKind::Basket {
+            return None;
+        }
+        let s = GenSpec {
+            index: 0,
+            entry,
+            filter: Filter::None,
+            sizing: Sizing::Equal,
+            exit: Exit::Flip,
+            vehicle: Vehicle::Qqq,
+        };
+        Some(Self {
+            entry,
+            k: Knobs::of(&s),
+            on: false,
+        })
+    }
+    /// The entry signal on `base` after this close, as `GenStrategy::on_bar` sets it: trend
+    /// states and dips every bar, dual momentum on the first bar and at month ends.
+    pub(crate) fn step(&mut self, ctx: &BarContext, base: &str) -> bool {
+        let e = self.entry;
+        self.on = match e.kind() {
+            EntryKind::Dual => {
+                if ctx.first || ctx.is_month_end() {
+                    let l = self.k.lookback;
+                    let hurdle = ctx.rate() * l as f64 / 252.0;
+                    let ra = ret(ctx.bars(base).close, l);
+                    let rb = ret(ctx.bars(BOND).close, l);
+                    matches!((ra, rb), (Some(a), Some(b)) if a > b && a > hurdle)
+                } else {
+                    self.on
+                }
+            }
+            _ if e == Entry::Breadth => breadth(ctx, self.k.uptrend, self.on),
+            _ => signal_with(e, &self.k, &ctx.bars(base), ctx.rate(), self.on).unwrap_or(false),
+        };
+        self.on
+    }
+}
+
+/// A filter's gate with its default window (see [`EntryVoter`]).
+pub(crate) fn filter_vote(f: Filter, ctx: &BarContext) -> bool {
+    let s = GenSpec {
+        index: 0,
+        entry: Entry::Tsmom63,
+        filter: f,
+        sizing: Sizing::Equal,
+        exit: Exit::Flip,
+        vehicle: Vehicle::Qqq,
+    };
+    filter_on(f, Knobs::of(&s).filter_sma, ctx)
+}
+
 impl GenStrategy {
     fn filter_ok(&self, ctx: &BarContext) -> bool {
-        match self.spec.filter {
-            Filter::None => true,
-            Filter::Trend200 => {
-                let c = ctx.bars(MARKET).close;
-                let n = self.k.filter_sma;
-                c.len() > n && above_sma(c, n)
-            }
-            Filter::VixTerm => match (ctx.aux("^VIX"), ctx.aux("^VIX3M")) {
-                (Some(v), Some(v3)) => v < v3,
-                _ => false,
-            },
-            Filter::Credit => {
-                let (h, i) = (ctx.bars(CREDIT).close, ctx.bars(BOND).close);
-                let n = h.len().min(i.len());
-                let len = self.k.filter_sma;
-                if n < len {
-                    return false;
-                }
-                let ratio: Vec<f64> = (n - len..n).map(|k| h[k] / i[k]).collect();
-                sma(&ratio, len).is_some_and(|m| ratio[len - 1] > m)
-            }
-            Filter::VolRegime => {
-                vol_below_median(ctx.bars(MARKET).close, VOL_N, self.k.filter_sma).unwrap_or(false)
-            }
-            Filter::DdRegime => {
-                let c = ctx.bars(MARKET).close;
-                highest(c, self.k.filter_sma)
-                    .is_some_and(|h| c[c.len() - 1] >= (1.0 - DD_REGIME) * h)
-            }
-        }
+        filter_on(self.spec.filter, self.k.filter_sma, ctx)
     }
 
     /// Weight of a position in `sym` before the governor and the basket split (0 without

@@ -3,11 +3,11 @@
 ## Summary
 Built by fixed rules from 9 of 9 lab files plus the unseen-data file.
 The real-data zoo leaderboard holds 1564 strategy x symbol rows (51 strategies); 3 pass the deflated Sharpe test.
-43 of the catalog's 94 strategies have no real-data row yet.
+46 of the catalog's 97 strategies have no real-data row yet.
 In the real-data holdout (chosen on data through 2020, scored from 2021), 4 of 13 published blend methods beat SPY's CAGR and 5 beat its Sharpe.
 0 of 8 robustness configs kept SPY's CAGR lead in every leave-out cut.
 4 of 30 capped and uncapped configs kept SPY's CAGR lead in every leave-out cut.
-In the SYNTHETIC crash scenarios, 63 of 78 strategies never blew up (drawdown of 75% or more in any seed).
+In the SYNTHETIC crash scenarios, 66 of 81 strategies never blew up (drawdown of 75% or more in any seed).
 
 ## What worked
 - **Deflated Sharpe** (real-data walk-forward, `docs/lab/zoo/leaderboard.csv`): 3 of 1564 rows pass (DSR at least 0.95; 1230 rows have the 5 full folds needed to test):
@@ -29,7 +29,7 @@ In the SYNTHETIC crash scenarios, 63 of 78 strategies never blew up (drawdown of
   - `zoo:top_cagr:top5:lb3`: CAGR 26.5%, Sharpe 0.74, max drawdown (year-end) 26.0%, total 301.9%; beat SPY on CAGR yes, on Sharpe no (chosen by: Best 2008-2020 CAGR / Aggressive: best 2008-2020 CAGR with Sharpe at least SPY's)
   - `proof:balanced:top10:lb3`: CAGR 6.0%, Sharpe 0.63, max drawdown (year-end) 8.5%, total 41.0%; beat SPY on CAGR no, on Sharpe no (chosen by: Best 2008-2020 Sharpe)
 - **Leave-out survivors, capped and uncapped** (real-data holdout reruns with names taken out, `docs/lab/study/caps_leaveout.csv`): 4 of 30 configs beat SPY's CAGR in every cut: `cap1:zoo:concentrated` (5 of 5 cuts), `cap2:zoo:concentrated` (5 of 5 cuts), `cap1:proof:aggressive` (5 of 5 cuts), `cap2:proof:aggressive` (5 of 5 cuts).
-- **No blow-ups** (SYNTHETIC crash scenarios, not market data; `docs/lab/stress/stress.csv`): 63 of 78 strategies had zero blow-up seeds across all 6 scenarios: `equal_weight`, `sixty_forty`, `permanent_portfolio`, `faber_gtaa`, `dual_momentum`, `risk_parity`, `vol_target`, `golden_cross`, `macd`, `donchian`, `tsmom`, `sector_rotation`, `rsi2`, `bollinger`, `turn_of_month`, `sell_in_may`, `ibs_reversion`, `double_sevens`, `keltner_breakout`, `kama_trend`, `trend_ensemble`, `vix_term_structure`, `vix_spike_reversion`, `vrp_timing`, `xs_momentum`, `low_vol_stocks`, `pairs_ratio_reversion`, `sector_momentum_crash`, `covered_call`, `momentum_overwrite`, `trend_call_overlay`, `call_debit_spread`, `pmcc`, `calendar_spread`, `leaps_trend_call`, `high52_breakout_atr`, `lev_tsmom_vol`, `drawdown_floor_trend`, `atr_trail_reentry`, `multi_tsmom_vol` and 23 more.
+- **No blow-ups** (SYNTHETIC crash scenarios, not market data; `docs/lab/stress/stress.csv`): 66 of 81 strategies had zero blow-up seeds across all 6 scenarios: `equal_weight`, `sixty_forty`, `permanent_portfolio`, `faber_gtaa`, `dual_momentum`, `risk_parity`, `vol_target`, `golden_cross`, `macd`, `donchian`, `tsmom`, `sector_rotation`, `rsi2`, `bollinger`, `turn_of_month`, `sell_in_may`, `ibs_reversion`, `double_sevens`, `keltner_breakout`, `kama_trend`, `trend_ensemble`, `vix_term_structure`, `vix_spike_reversion`, `vrp_timing`, `xs_momentum`, `low_vol_stocks`, `pairs_ratio_reversion`, `sector_momentum_crash`, `covered_call`, `momentum_overwrite`, `trend_call_overlay`, `call_debit_spread`, `pmcc`, `calendar_spread`, `leaps_trend_call`, `high52_breakout_atr`, `lev_tsmom_vol`, `drawdown_floor_trend`, `atr_trail_reentry`, `multi_tsmom_vol` and 26 more.
 - **Blend templates with no blow-ups** (SYNTHETIC, `docs/lab/stress/stress_blends.csv`): 13 of 16 templates: `call-overwriter`, `momentum-basket`, `risk-balanced-momentum`, `three-state-market-regime`, `credit-confirmed-trend`, `family-balanced-aggressive`, `capped-family-balanced`, `core-and-satellite-60-40`, `guarded-core-and-satellite-60-40`, `crash-aware-leverage`, `crash-aware-core-and-satellite-60-40`, `crash-aware-capped`, `generated-survivors-core-and-satellite-60-40`. All blends: 25 of 28 with none.
 - **Crash guard** (SYNTHETIC, `docs/lab/stress/stress_guard.csv`): blow-up seeds across the 9 guarded strategies: guard 0 245 of 540, guard 1 27 of 540, guard 2 18 of 540, guard 3 46 of 540, guard 4 45 of 540. Fewest at guard 2 (18 against 245 unguarded).
 - **Unseen data** (SYNTHETIC, `docs/lab/stress/unseen.csv`): 1908 rows; columns: data, set, scenario, paired_with, row, kind, family, leveraged, seeds, ret_median, ret_worst, max_dd_median, max_dd_worst, time_in_market, crash_ret_median, cut_before_trough, exposed_seeds, blowup_seeds, error.
@@ -37,7 +37,7 @@ In the SYNTHETIC crash scenarios, 63 of 78 strategies never blew up (drawdown of
 
 ## What didn't
 - **Deflated Sharpe** (`docs/lab/zoo/leaderboard.csv`): 1561 of 1564 rows do not pass (marked `luck?`: DSR below 0.95 or too few folds).
-- **Not yet run on real data**: 43 of 94 catalog strategies (`bm_backtest::catalog()`) have no row in `docs/lab/zoo/leaderboard.csv`: `buy_hold`, `lev_seasonal`, `sector_momentum_crash`, `accel_momentum`, `iv_rank_covered_call`, `momentum_overwrite`, `trend_call_overlay`, `daily_momentum`, `daily_reversal`, `breakout_runner`, `gap_go`, `levered_trend`, `lev_rotation`, `lev_dual_momentum`, `high52_breakout_atr`, `lev_dip_buyer`, `lev_tsmom_vol`, `drawdown_floor_trend`, `atr_trail_reentry`, `multi_tsmom_vol`, `vol_scaled_momentum`, `chandelier_breakout`, `itm_call_replacement`, `adaptive_overwrite`, `call_spread_overlay`, `vol_regime_leverage`, `bond_trend_rotation`, `gold_commodity_trend`, `diversified_dual_momentum`, `defensive_sector_rotation`, `intl_em_momentum`, `managed_futures_trend`, `credit_curve_switch`, `value_dividend_trend`, `nontech_covered_calls`, `vaa_breadth`, `lev_sector_momentum`, `lev_trend_atr`, `lev_dip_contango`, `lev_dual_speed` and 3 more.
+- **Not yet run on real data**: 46 of 97 catalog strategies (`bm_backtest::catalog()`) have no row in `docs/lab/zoo/leaderboard.csv`: `buy_hold`, `lev_seasonal`, `sector_momentum_crash`, `accel_momentum`, `iv_rank_covered_call`, `momentum_overwrite`, `trend_call_overlay`, `daily_momentum`, `daily_reversal`, `breakout_runner`, `gap_go`, `levered_trend`, `lev_rotation`, `lev_dual_momentum`, `high52_breakout_atr`, `lev_dip_buyer`, `lev_tsmom_vol`, `drawdown_floor_trend`, `atr_trail_reentry`, `multi_tsmom_vol`, `vol_scaled_momentum`, `chandelier_breakout`, `itm_call_replacement`, `adaptive_overwrite`, `call_spread_overlay`, `vol_regime_leverage`, `bond_trend_rotation`, `gold_commodity_trend`, `diversified_dual_momentum`, `defensive_sector_rotation`, `intl_em_momentum`, `managed_futures_trend`, `credit_curve_switch`, `value_dividend_trend`, `nontech_covered_calls`, `vaa_breadth`, `lev_sector_momentum`, `lev_trend_atr`, `lev_dip_contango`, `lev_dual_speed` and 6 more.
 - **Holdout** (`docs/lab/study/holdout_configs.csv`): 6 of 13 published methods beat SPY on neither CAGR nor Sharpe after 2020: `zoo:top_sharpe`, `zoo:corr_greedy`, `zoo:inverse_vol`, `zoo:risk_parity`, `zoo:momentum_tilt`, `proof:aggressive`. 8 of 13 lost SPY's Sharpe.
 - **Leave-out, robustness** (`docs/lab/study/robust_leaveout.csv`): 8 of 8 configs lost SPY's CAGR lead in at least one cut (fewest cuts beaten first):
   - `zoo:all_eligible`: 0 of 28 cuts (lost the lead: as run / without top 1 (MU) / without top 2 (MU; MSTR) / and 25 more)
@@ -81,7 +81,7 @@ In the SYNTHETIC crash scenarios, 63 of 78 strategies never blew up (drawdown of
 - **Generated rules** (SYNTHETIC scenarios, `docs/lab/generated/generated.csv`): 0 of 2682 pass the deflated Sharpe test (N = 2682); the Spearman rank correlation of in-sample and out-of-sample Sharpe is 0.49, so the in-sample ranking says little. Blends below the best single survivor's OOS Sharpe (0.612): `gen-risk-off` 0.208, `gen-core-satellite` 0.238. No blend reaches DSR 0.95 (best `gen-family` 0.18).
 
 ## Charts
-Drawn by `bm-lab report` from the files under Evidence (10 of 10 charts; SVG in `docs/lab/report`). Each chart's footer names its source file; synthetic ones say so on the chart.
+Drawn by `bm-lab report` from the files under Evidence (11 of 11 charts; SVG in `docs/lab/report`). Each chart's footer names its source file; synthetic ones say so on the chart.
 
 **Research progress per round: catalog size, strategy rows tested, allocator templates (hand-maintained)**
 
@@ -123,6 +123,10 @@ Drawn by `bm-lab report` from the files under Evidence (10 of 10 charts; SVG in 
 
 ![Walk-forward picking from the past only vs holding every rule, SPY and QQQ (SYNTHETIC scenarios, not market data)](report/walkforward.svg)
 
+**Trading costs and late execution: Sharpe of survivors, blends and templates vs SPY (SYNTHETIC scenarios, not market data)**
+
+![Trading costs and late execution: Sharpe of survivors, blends and templates vs SPY (SYNTHETIC scenarios, not market data)](report/costs.svg)
+
 ## Evidence
 Every number above comes from these files (rows counted without the header):
 - `docs/lab/zoo/leaderboard.csv`: 1564 rows; real-data walk-forward (yearly out-of-sample folds; option rows use synthetic Black-Scholes prices).
@@ -131,13 +135,13 @@ Every number above comes from these files (rows counted without the header):
 - `docs/lab/study/robust_leaveout.csv`: 124 rows; real-data holdout, leave-out reruns.
 - `docs/lab/study/caps_leaveout.csv`: 150 rows; real-data holdout, capped leave-out reruns.
 - `docs/lab/study/caps_configs.csv`: 198 rows; real-data holdout, concentration caps.
-- `docs/lab/stress/stress.csv`: 564 rows; SYNTHETIC crash scenarios, generated prices.
+- `docs/lab/stress/stress.csv`: 582 rows; SYNTHETIC crash scenarios, generated prices.
 - `docs/lab/stress/stress_blends.csv`: 168 rows; SYNTHETIC crash scenarios, blends.
 - `docs/lab/stress/stress_guard.csv`: 270 rows; SYNTHETIC crash scenarios, crash guard.
 - `docs/lab/stress/unseen.csv`: 1908 rows; unseen data, SYNTHETIC.
 - `docs/lab/generated/generated.csv`: 2682 rows; SYNTHETIC scenarios, generated rules (optional).
 - `docs/lab/generated/blends.csv`: 143 rows; SYNTHETIC scenarios, survivor blends (optional).
-- `bm_backtest::catalog()` at this commit: 94 strategies.
+- `bm_backtest::catalog()` at this commit: 97 strategies.
 
 Rerun (paper only, read-only analysis; `zoo` and `study` read earlier lab runs, `stress` generates its prices):
 ```bash
@@ -154,7 +158,7 @@ https://github.com/caoboyeehaw/beefmaster/pull/2
 
 ## Next
 Drafted by fixed rules from the files (pass `--next` to replace):
-- Run the 43 catalog strategies with no real-data row through the walk-forward lab and the zoo.
+- Run the 46 catalog strategies with no real-data row through the walk-forward lab and the zoo.
 - Guard, resize or drop the 15 strategies that blew up in the SYNTHETIC scenarios before any of them goes in a blend.
 
 Backtests, synthetic tests and paper results don't guarantee live returns. Paper money only.

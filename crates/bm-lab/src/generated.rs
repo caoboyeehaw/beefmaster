@@ -992,6 +992,10 @@ struct Opts {
     wf_seeds: u64,
     /// The chart (`--robust`: robust.svg, `--walk-forward`: walkforward.svg).
     chart: Option<PathBuf>,
+    /// Rerun survivors, blends and templates with costs and delays instead (`generated_costs`).
+    costs: bool,
+    cost_seed: u64,
+    cost_seeds: u64,
 }
 
 const USAGE: &str =
@@ -1003,6 +1007,8 @@ const USAGE: &str =
                         [--chart docs/lab/report/robust.svg] [--threads N] [--scenarios a,b]
        bm-lab generate --walk-forward [--out docs/lab/generated] [--wf-seed 7001] [--wf-seeds 50]
                         [--chart docs/lab/report/walkforward.svg] [--threads N]
+       bm-lab generate --costs [--out docs/lab/generated] [--seeds 10] [--cost-seed 9001] [--cost-seeds 20]
+                        [--chart docs/lab/report/costs.svg] [--threads N] [--scenarios a,b]
 Screens every generated rule on the SYNTHETIC crash scenarios (no download), in-sample first half,
 out-of-sample second half, deflated Sharpe over all rules. --only reruns a few rules (spot checks;
 writes to --out). --real loads daily bars through the lab's Yahoo cache and runs real walk-forward
@@ -1016,7 +1022,9 @@ SYNTHETIC paths, runs survivors, blends, templates, SPY and QQQ on 20-year chain
 rule on 20-year chained paths from fresh seeds, picks rules each year from the trailing two years
 only (top 1/5/10/20, family-balanced, decorrelated; Sharpe and Sharpe minus drawdown), holds them a
 year at 10 bps per unit of turnover against SPY, QQQ, the static survivor blends and all rules, and
-writes walkforward.csv, walkforward.md and the chart.";
+writes walkforward.csv, walkforward.md and the chart. --costs reruns the survivors, their blends, the
+templates, SPY and QQQ on the screening paths and fresh chained paths with 0-50 bps added per side and
+fills 0-2 days late, and writes costs.csv, costs.md and the chart.";
 
 fn parse(args: &[String]) -> Result<Opts, String> {
     let mut o = Opts {
@@ -1037,6 +1045,9 @@ fn parse(args: &[String]) -> Result<Opts, String> {
         wf_seed: crate::generated_wf::WF_SEED,
         wf_seeds: crate::generated_wf::WF_SEEDS,
         chart: None,
+        costs: false,
+        cost_seed: crate::generated_costs::COST_SEED,
+        cost_seeds: crate::generated_costs::COST_SEEDS,
     };
     let list = |v: &str| -> Vec<String> {
         v.split(',')
@@ -1069,6 +1080,9 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "--wf-seed" => o.wf_seed = num(val()?)?,
             "--wf-seeds" => o.wf_seeds = num(val()?)?,
             "--chart" => o.chart = Some(PathBuf::from(val()?)),
+            "--costs" => o.costs = true,
+            "--cost-seed" => o.cost_seed = num(val()?)?,
+            "--cost-seeds" => o.cost_seeds = num(val()?)?,
             "--from" => {
                 let v = val()?;
                 let p: Vec<i64> = v.split('-').filter_map(|x| x.parse().ok()).collect();
@@ -1081,23 +1095,30 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             x => return Err(format!("unknown option {x}")),
         }
     }
-    if o.real && (o.blend || o.robust || o.walk_forward) {
+    if o.real && (o.blend || o.robust || o.walk_forward || o.costs) {
         return Err(
-            "--blend, --robust and --walk-forward run on the SYNTHETIC scenarios; drop --real"
+            "--blend, --robust, --walk-forward and --costs run on the SYNTHETIC scenarios; drop --real"
                 .into(),
         );
     }
-    if [o.blend, o.robust, o.walk_forward]
+    if [o.blend, o.robust, o.walk_forward, o.costs]
         .iter()
         .filter(|x| **x)
         .count()
         > 1
     {
-        return Err("--blend, --robust and --walk-forward are separate runs; pick one".into());
-    }
-    if o.screen_seeds == 0 || o.seeds == 0 || o.chain_seeds == 0 || o.wf_seeds == 0 {
         return Err(
-            "--screen-seeds, --seeds, --chain-seeds and --wf-seeds must be at least 1".into(),
+            "--blend, --robust, --walk-forward and --costs are separate runs; pick one".into(),
+        );
+    }
+    if o.screen_seeds == 0
+        || o.seeds == 0
+        || o.chain_seeds == 0
+        || o.wf_seeds == 0
+        || o.cost_seeds == 0
+    {
+        return Err(
+            "--screen-seeds, --seeds, --chain-seeds, --wf-seeds and --cost-seeds must be at least 1".into(),
         );
     }
     o.out = out.unwrap_or_else(|| {
@@ -1337,6 +1358,22 @@ pub fn main(args: &[String]) -> Result<(), String> {
             .unwrap_or_else(|| PathBuf::from("docs/lab/report/walkforward.svg"));
         return crate::generated_wf::main(
             &o.out, &chart, o.wf_seed, o.wf_seeds, o.threads, &command,
+        );
+    }
+    if o.costs {
+        let chart = o
+            .chart
+            .clone()
+            .unwrap_or_else(|| PathBuf::from("docs/lab/report/costs.svg"));
+        return crate::generated_costs::main(
+            &o.out,
+            &chart,
+            o.seeds,
+            o.cost_seed,
+            o.cost_seeds,
+            &o.scenarios,
+            o.threads,
+            &command,
         );
     }
     let specs = specs();

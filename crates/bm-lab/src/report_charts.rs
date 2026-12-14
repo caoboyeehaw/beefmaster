@@ -143,8 +143,27 @@ pub fn draw(lab: &Path) -> Vec<Chart> {
                 }
             },
         },
+        Chart {
+            file: "costs.svg",
+            caption: format!(
+                "Trading costs and late execution: Sharpe of survivors, blends and templates vs SPY ({SYNTH})"
+            ),
+            svg: {
+                let p = lab.join(GENERATED_COSTS);
+                match std::fs::read_to_string(&p) {
+                    Ok(csv) => crate::cost_charts::costs_chart(
+                        &csv,
+                        &format!("docs/lab/{GENERATED_COSTS}"),
+                    ),
+                    Err(_) => Err(format!("`{}`: missing, not read", p.display())),
+                }
+            },
+        },
     ]
 }
+
+/// The cost and delay file `bm-lab generate --costs` writes.
+pub const GENERATED_COSTS: &str = "generated/costs.csv";
 
 /// The walk-forward selection file `bm-lab generate --walk-forward` writes.
 pub const GENERATED_WF: &str = "generated/walkforward.csv";

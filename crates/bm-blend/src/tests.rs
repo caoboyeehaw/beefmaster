@@ -341,6 +341,7 @@ fn every_option_strategy_is_classed_as_puts_or_calls_only() {
         "call_spread_overlay",
         "nontech_covered_calls",
         "itm_leaps_trend",
+        "consensus_calls",
     ];
     for s in bm_backtest::catalog() {
         if s.category == bm_backtest::StrategyCategory::Options {

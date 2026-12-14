@@ -281,7 +281,7 @@ pub fn walkforward_chart(csv: &str, source: &str) -> Result<String, String> {
             (BLUE, false, "walk-forward, Sharpe"),
             (AQUA, false, "walk-forward, Sharpe - DD"),
             (ORANGE, false, "static survivors (hindsight)"),
-            (TEXT, false, "SPY, QQQ, all rules"),
+            (TEXT, false, "SPY, QQQ, consensus, all rules"),
             (TEXT, true, "SPY p10 (left), 50% (right)"),
         ],
     );

@@ -86,7 +86,9 @@ fn market(n: usize) -> HashMap<String, Vec<Bar>> {
     // get seeds after the rest, so the older symbols keep the exact paths the pinned baseline
     // was recorded on.
     let group = |id: &str| {
-        if ROUND11.contains(&id) {
+        if ROUND16.contains(&id) {
+            4
+        } else if ROUND11.contains(&id) {
             3
         } else if ROUND6.contains(&id) {
             2
@@ -107,7 +109,7 @@ fn market(n: usize) -> HashMap<String, Vec<Bar>> {
         v
     };
     let mut all = syms(0);
-    for g in [1, 2, 3] {
+    for g in [1, 2, 3, 4] {
         let extra: Vec<String> = syms(g).into_iter().filter(|s| !all.contains(s)).collect();
         all.extend(extra);
     }
@@ -2572,8 +2574,8 @@ fn round6_additions_are_cited_bounded_diversified_and_call_only() {
     let cat = catalog();
     assert_eq!(
         cat.len(),
-        94,
-        "77 strategies before round six, plus ten, plus seven in round eleven"
+        97,
+        "77 strategies before round six, plus ten, plus seven in round eleven, plus three consensus rules in round sixteen"
     );
     for id in ROUND6 {
         let i = cat
@@ -4149,5 +4151,190 @@ mod round11 {
             "no re-entry"
         );
         assert!(res.trades.iter().all(|t| t.symbol == "LEV"));
+    }
+}
+
+// ------------------------------------------------------------ round sixteen (S106-S108)
+
+const ROUND16: [&str; 3] = ["consensus_trend", "consensus_lev", "consensus_calls"];
+
+mod round16 {
+    use super::*;
+
+    #[test]
+    fn consensus_rules_are_cited_bounded_and_call_only() {
+        let cat = catalog();
+        for id in ROUND16 {
+            let i = cat
+                .iter()
+                .find(|i| i.id == id)
+                .unwrap_or_else(|| panic!("{id} missing"));
+            assert!(i.citation.contains("20"), "{id}");
+            assert!(i.description.len() > 150, "{id}: describe it");
+            assert!(crate::strategy_span(id).is_some(), "{id}: no source span");
+            assert!(i.params.len() <= 3, "{id}: keep the parameters few");
+            assert!(i.params.iter().any(|p| p.key == "panel"), "{id}");
+            for spec in &i.params {
+                for bad in [spec.min - 1.0, spec.max + 1.0, f64::NAN] {
+                    let o = HashMap::from([(spec.key.clone(), bad)]);
+                    assert!(strategy(id, &o).is_err(), "{id}.{} = {bad}", spec.key);
+                }
+            }
+            let ax = crate::grid::axes(
+                id,
+                crate::grid::GridCtx {
+                    median_price: 100.0,
+                    n_symbols: i.required_symbols.len(),
+                },
+            );
+            let n = crate::grid::configs(id, &ax).len();
+            assert!((10..=120).contains(&n), "{id}: {n} grid configs");
+            if i.category == StrategyCategory::Options {
+                assert!(i.description.contains("Synthetic"), "{id} must say so");
+            }
+        }
+        let opts: Vec<&str> = ROUND16
+            .iter()
+            .copied()
+            .filter(|id| {
+                cat.iter()
+                    .any(|i| i.id == *id && i.category == StrategyCategory::Options)
+            })
+            .collect();
+        assert_eq!(opts, ["consensus_calls"]);
+    }
+
+    #[test]
+    fn consensus_rules_are_deterministic_and_trade_within_the_rules() {
+        // `watched` fails on margin, short stock, any put leg, a naked short call or a weight
+        // outside [0, 1].
+        let data = market(1500);
+        for id in ROUND16 {
+            let (a, ws) = watched_weights(&req(id), &data);
+            let b = run(&req(id), &data).unwrap();
+            assert_eq!(a.equity, b.equity, "{id}: not deterministic");
+            assert!(a.metrics.trades > 0, "{id} never traded");
+            assert!(
+                per_bar(&ws).values().all(|t| *t <= 1.0 + 1e-9),
+                "{id}: more than 100% queued on one bar"
+            );
+            for p in [0.0, 1.0] {
+                let mut r = req(id);
+                r.params.insert("panel".into(), p);
+                assert!(run(&r, &data).is_ok(), "{id} panel {p}");
+            }
+        }
+        // The covered calls are written (and only calls: `watched` checks every leg).
+        let (res, _) = watched_weights(&req("consensus_calls"), &data);
+        assert!(res.trades.iter().any(|t| t.label == "cons_cc"));
+    }
+
+    #[test]
+    fn consensus_rules_do_not_look_ahead() {
+        let data = market(1300);
+        let cut = 1000;
+        let mut poisoned = data.clone();
+        for (sym, bars) in poisoned.iter_mut() {
+            for (k, b) in bars[cut..].iter_mut().enumerate() {
+                let f = if k % 7 < 3 { 0.4 } else { 2.5 };
+                if sym.starts_with('^') {
+                    b.close *= f;
+                    b.adj_close *= f;
+                    continue;
+                }
+                b.open *= f;
+                b.high *= f * 1.1;
+                b.low *= f * 0.9;
+                b.close *= f;
+                b.adj_close *= f;
+            }
+        }
+        for id in ROUND16 {
+            let a = run(&req(id), &data).unwrap();
+            let b = run(&req(id), &poisoned).unwrap();
+            for k in 0..cut {
+                assert_eq!(a.equity[k], b.equity[k], "{id}: bar {k}");
+            }
+            let short = truncate(&data, cut);
+            let c = run(&req(id), &short).unwrap();
+            assert_eq!(&a.equity[..cut - 1], &c.equity[..cut - 1], "{id}");
+        }
+    }
+
+    /// Every panel symbol on one path: `up` bars rising, then falling, so trend votes turn.
+    fn turning(n: usize, up: usize) -> HashMap<String, Vec<Bar>> {
+        let info = catalog()
+            .into_iter()
+            .find(|i| i.id == "consensus_lev")
+            .unwrap();
+        let mut m = HashMap::new();
+        for (k, s) in info.required_symbols.iter().enumerate() {
+            let lev = match s.as_str() {
+                "QLD" => 2.0,
+                "TQQQ" => 3.0,
+                _ => 1.0,
+            };
+            // (growth in the rise, in the fall); bonds keep rising, credit falls with stocks.
+            let (g_up, g_down) = match s.as_str() {
+                "IEF" => (0.0002, 0.0002),
+                "HYG" => (0.0006, -0.002),
+                _ => (0.0015, -0.003),
+            };
+            let px: Vec<f64> = (0..n)
+                .scan(100.0 + k as f64, |x, i| {
+                    let g = if i < up { g_up } else { g_down };
+                    // A wobble that shrinks slowly: realised vol falls through the rise.
+                    let a = 0.006 * (1.0 - 0.5 * i as f64 / n as f64);
+                    let wob = if i % 2 == 0 { a } else { -a };
+                    *x *= 1.0 + lev * (g + wob);
+                    Some(*x)
+                })
+                .collect();
+            m.insert(s.clone(), bars_of(&px));
+        }
+        m.insert("^IRX".into(), level(n, 1.0));
+        m.insert("^VIX".into(), level(n, 14.0));
+        m.insert("^VIX3M".into(), level(n, 17.0));
+        m
+    }
+
+    #[test]
+    fn exposure_follows_the_vote_and_its_tiers() {
+        let (n, up) = (1200, 800);
+        let data = turning(n, up);
+        // consensus_trend: long in the rise at no more than full weight, out after the fall.
+        let (_, ws) = watched_weights(&req("consensus_trend"), &data);
+        let held = |ws: &[(usize, String, f64)], sym: &str, upto: usize| {
+            ws.iter()
+                .rfind(|(i, s, _)| s == sym && *i <= upto)
+                .map_or(0.0, |x| x.2)
+        };
+        let w_up = held(&ws, "QQQ", up - 1);
+        assert!(w_up > 0.5 && w_up <= 1.0, "weight in the rise {w_up}");
+        assert_eq!(held(&ws, "QQQ", n - 1), 0.0, "still long after the fall");
+        // consensus_lev: one holding at a time, all of it; in a calm rise the vote reaches 3x.
+        let (_, ws) = watched_weights(&req("consensus_lev"), &data);
+        assert!(ws.iter().all(|(_, _, w)| *w == 0.0 || *w == 1.0));
+        for (i, _, _) in ws.iter().filter(|x| x.2 > 0.0) {
+            let n_long = ws.iter().filter(|(j, _, w)| j == i && *w > 0.0).count();
+            assert_eq!(n_long, 1, "bar {i}");
+        }
+        let lev_up = held(&ws, "QLD", up - 1) + held(&ws, "TQQQ", up - 1);
+        assert_eq!(
+            lev_up, 1.0,
+            "no leverage in a calm rise with most rules long"
+        );
+        // Smoothed votes and the hysteresis keep tier changes rare.
+        let changes = ws.iter().filter(|x| x.2 > 0.0).count();
+        assert!(changes < 30, "{changes} tier changes");
+        for s in ["QQQ", "QLD", "TQQQ"] {
+            assert_eq!(held(&ws, s, n - 1), 0.0, "{s} held after the fall");
+        }
+        // A vol cap under the path's vol: never above 1x.
+        let mut capped = req("consensus_lev");
+        capped.params.insert("vol_cap".into(), 0.05);
+        let (_, ws) = watched_weights(&capped, &data);
+        assert!(ws.iter().all(|(_, s, w)| *w == 0.0 || s.as_str() == "QQQ"));
+        assert!(ws.iter().any(|(_, s, w)| *w > 0.0 && s.as_str() == "QQQ"));
     }
 }

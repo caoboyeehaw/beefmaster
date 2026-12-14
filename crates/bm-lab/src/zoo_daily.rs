@@ -73,8 +73,9 @@ pub fn default_groups() -> Vec<(String, Vec<String>)> {
     ]
 }
 
-/// The `levered` group: catalog additions S69-S78 on fixed symbols (empty = the strategy's
-/// defaults). Leveraged ETFs, sector baskets and Treasuries are in no other group.
+/// The `levered` group: catalog additions S69-S78, and the consensus rules (S106-S108, whose
+/// panel reads fixed symbols), on fixed symbols (empty = the strategy's defaults). Leveraged
+/// ETFs, sector baskets and Treasuries are in no other group.
 const LEVERED_RUNS: &[(&str, &[&str])] = &[
     ("lev_rotation", &[]),
     ("lev_dual_momentum", &[]),
@@ -89,6 +90,9 @@ const LEVERED_RUNS: &[(&str, &[&str])] = &[
     ("iv_rank_covered_call", &["SOXL"]),
     ("momentum_overwrite", &["TQQQ"]),
     ("trend_call_overlay", &["TQQQ"]),
+    ("consensus_trend", &[]),
+    ("consensus_lev", &[]),
+    ("consensus_calls", &[]),
 ];
 
 /// Additions (S69-S78) that also run as baskets on every group's own list.
@@ -104,7 +108,8 @@ fn levered_symbols(info: &StrategyInfo, syms: &[&str]) -> Vec<String> {
 }
 
 fn is_single(info: &StrategyInfo) -> bool {
-    EQUITY_SINGLE.contains(&info.id.as_str()) || info.category == StrategyCategory::Options
+    (EQUITY_SINGLE.contains(&info.id.as_str()) || info.category == StrategyCategory::Options)
+        && info.min_symbols <= 1
 }
 
 /// Up to `per_cell` grid points of one strategy: the defaults first, then evenly spaced

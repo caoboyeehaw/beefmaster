@@ -19,7 +19,9 @@
 //!   from the top [`DECOR_POOL`].
 //!
 //! References over the same years, on the same paths and the same yearly rebalance and costs:
-//! buy-and-hold SPY and QQQ; the static survivor blends (the gen-top-10 members and all 50
+//! buy-and-hold SPY and QQQ; the three consensus catalog rules ([`CONSENSUS`], round 16: one
+//! rule each, QQQ exposure set by the vote of a fixed panel of generated rules); the static
+//! survivor blends (the gen-top-10 members and all 50
 //! survivors of `survivors.csv`, fixed, which were chosen with hindsight on other synthetic
 //! paths); and an equal weight of every rule (the all-rules average).
 //!
@@ -72,6 +74,9 @@ pub const DECOR: usize = 8;
 pub const DECOR_POOL: usize = 40;
 /// Members of the static top survivor blend (`gen-top-10`).
 pub const STATIC_TOP: usize = 10;
+/// Catalog rules held as fixed references (round 16): each votes with a fixed panel of the
+/// generated rules (`bm_backtest` `strategies/consensus.rs`) and trades one position.
+pub const CONSENSUS: [&str; 3] = ["consensus_trend", "consensus_lev", "consensus_calls"];
 
 // ------------------------------------------------------------------ methods
 
@@ -143,10 +148,17 @@ pub struct Method {
     pub rule: Rule,
 }
 
-/// The methods, walk-forward first: both scores x every pick, then SPY, QQQ, the static
-/// survivor blends and the all-rules average. `spy`, `qqq` are asset columns; `static_top` and
-/// `static_all` rule columns.
-pub fn methods(spy: usize, qqq: usize, static_top: &[usize], static_all: &[usize]) -> Vec<Method> {
+/// The methods, walk-forward first: both scores x every pick, then SPY, QQQ, the consensus
+/// rules, the static survivor blends and the all-rules average. `spy`, `qqq` and `consensus`
+/// (one per [`CONSENSUS`] id, or none) are asset columns; `static_top` and `static_all` rule
+/// columns.
+pub fn methods(
+    spy: usize,
+    qqq: usize,
+    static_top: &[usize],
+    static_all: &[usize],
+    consensus: &[usize],
+) -> Vec<Method> {
     let mut v = Vec::new();
     for s in [ScoreKind::Sharpe, ScoreKind::SharpeDd] {
         let picks = TOPS
@@ -174,6 +186,16 @@ pub fn methods(spy: usize, qqq: usize, static_top: &[usize], static_all: &[usize
         about: "buy and hold QQQ".into(),
         rule: Rule::Fixed(vec![qqq]),
     });
+    for (id, col) in CONSENSUS.iter().zip(consensus) {
+        v.push(Method {
+            id: (*id).to_string(),
+            kind: "consensus",
+            about: format!(
+                "the catalog rule `{id}` (panel vote of every QQQ entry x filter pair, no picking)"
+            ),
+            rule: Rule::Fixed(vec![*col]),
+        });
+    }
     v.push(Method {
         id: format!("static-top-{STATIC_TOP}"),
         kind: "static",
@@ -552,7 +574,7 @@ fn parallel<T: Send>(n: usize, threads: usize, f: impl Fn(usize) -> T + Sync) ->
     v.into_iter().map(|x| x.1).collect()
 }
 
-/// Every rule, then SPY and QQQ, on the chained path of `seed`.
+/// Every rule, then SPY, QQQ and the [`CONSENSUS`] rules, on the chained path of `seed`.
 pub fn path_returns(
     seed: u64,
     rules: &[WfRule],
@@ -575,6 +597,14 @@ pub fn path_returns(
             item: Item::Hold(s.to_string()),
             app: true,
             how: format!("buy and hold {s}"),
+        }))
+        .chain(CONSENSUS.iter().map(|id| RowDef {
+            id: (*id).to_string(),
+            name: (*id).to_string(),
+            kind: "reference",
+            item: Item::Rule((*id).to_string()),
+            app: true,
+            how: format!("the catalog rule {id}"),
         }))
         .collect();
     let mut need: Vec<String> = vec!["SPY".into(), "QQQ".into(), "^IRX".into()];
@@ -721,7 +751,8 @@ pub fn study(
         return Err("no generated rules".into());
     }
     let top: Vec<usize> = survivors.iter().take(STATIC_TOP).copied().collect();
-    let ms = methods(n, n + 1, &top, &survivors);
+    let cons: Vec<usize> = (0..CONSENSUS.len()).map(|k| n + 2 + k).collect();
+    let ms = methods(n, n + 1, &top, &survivors, &cons);
     let mut aggs = vec![MethodAgg::default(); ms.len()];
     let mut held: Vec<HashMap<usize, usize>> = vec![HashMap::new(); ms.len()];
     let (mut errors, mut first_error, mut years_held) = (0, None, 0);
@@ -734,13 +765,20 @@ pub fn study(
                 let name = if k < n {
                     rules[k].id.clone()
                 } else {
-                    ["SPY", "QQQ"][k - n].to_string()
+                    ["SPY", "QQQ"]
+                        .iter()
+                        .chain(&CONSENSUS)
+                        .nth(k - n)
+                        .map_or_else(String::new, |s| s.to_string())
                 };
                 first_error.get_or_insert(format!("{name} on seed {seed}: {e}"));
             }
         }
         if !p.ok[n] || !p.ok[n + 1] {
             return Err(format!("buy-and-hold SPY or QQQ failed on seed {seed}"));
+        }
+        if let Some(k) = cons.iter().position(|&c| !p.ok[c]) {
+            return Err(format!("{} failed on seed {seed}", CONSENSUS[k]));
         }
         let ran = (0..n).filter(|&i| p.ok[i]).count();
         let (res, h) = run_path(&p, &ms, COST);
@@ -935,7 +973,7 @@ pub fn markdown(st: &WfStudy, command: &str) -> String {
     let _ = writeln!(md, "- **Years**: {YEAR}-bar years from the first trading bar, the last one running to the end of the path. The first {LOOKBACK_YEARS} years are history only; years {} to the end are held ({} held years per path, {} path-years in all).", FIRST_YEAR + 1, st.years_held, st.years_held as u64 * st.seeds);
     let _ = writeln!(md, "- **Scores** at each year's start, from the trailing {LOOKBACK_YEARS} years only: `sharpe` is the Sharpe over the cash yield; `sharpe-dd` is that Sharpe minus {DD_PENALTY} x the window's max drawdown. A rule with a flat window scores 0 (cash). Ties go to the lower rule id.");
     let _ = writeln!(md, "- **Picks**: the top 1, 5, 10 and 20; `family-{FAMILY_TOP}` the best rule of each entry family (momentum, trend, breakout, mean reversion, rotation); `decor-{DECOR}` greedy from the top {DECOR_POOL}: the best rule, then repeatedly the one with the lowest mean trailing daily-return correlation to those picked (`generated_blends::decorrelated`). Picks are held at equal weight for the year.");
-    let _ = writeln!(md, "- **References**, on the same held years, paths, yearly rebalance and costs: buy-and-hold SPY and QQQ; `static-top-{STATIC_TOP}` (the gen-top-{STATIC_TOP} members, the first {STATIC_TOP} rows of `survivors.csv`) and `static-{}` (all survivors), fixed: chosen with hindsight on the paths of `bm-lab generate`, so not a fair walk-forward rival but the yardstick the walk-forward picks have to beat; `all-rules`, every rule that ran at equal weight.", st.survivors.len());
+    let _ = writeln!(md, "- **References**, on the same held years, paths, yearly rebalance and costs: buy-and-hold SPY and QQQ; the consensus catalog rules {} (each one rule: QQQ exposure set daily by the share of a fixed panel, every distinct entry x filter pair of the generated rules on QQQ shares, that is long; chosen by rule, not by results); `static-top-{STATIC_TOP}` (the gen-top-{STATIC_TOP} members, the first {STATIC_TOP} rows of `survivors.csv`) and `static-{}` (all survivors), fixed: chosen with hindsight on the paths of `bm-lab generate`, so not a fair walk-forward rival but the yardstick the walk-forward picks have to beat; `all-rules`, every rule that ran at equal weight.", CONSENSUS.map(|c| format!("`{c}`")).join(", "), st.survivors.len());
     let _ = writeln!(md, "- **Costs**: between rebalances each holding drifts with its own returns; at each rebalance the set trades back to equal weights at {} bps per unit of turnover (sum of absolute weight changes: the first buy from cash is 1, a full switch 2). Rule returns already carry the backtest engine's own costs; the {} bps charge the switching between rules.", COST * 10_000.0, COST * 10_000.0);
     let _ = writeln!(md, "- **Columns**: over the held years of each path; **CAGR** median and 10th percentile over paths; **Sharpe** over the cash yield, median; **worst DD** the deepest drawdown of any path; a **blow-up** a path with a drawdown of 75% or more; **turnover** per held year (median over paths, the first buy included); **skill** the share of held path-years whose net return beat the all-rules average's that year (50% is a coin flip); **excess** the mean over held path-years of the year's net return minus the all-rules average's, in percentage points; **survivor share** the share of held rule-years that went to one of the {} survivors.\n", st.survivors.len());
 
@@ -970,6 +1008,10 @@ pub fn markdown(st: &WfStudy, command: &str) -> String {
     .flatten()
     {
         let _ = writeln!(md, "- Reference: {}.", line(k));
+    }
+    for k in CONSENSUS.iter().filter_map(|c| find(st, c)) {
+        let a = &st.aggs[k];
+        let _ = writeln!(md, "- Consensus rule: {}; beat the all-rules average in {} of held path-years ({} a year).", line(k), share1(a.skill()), pp(a.excess()));
     }
     if let Some(best) = wf.iter().copied().max_by(|a, b| {
         st.aggs[*a]
@@ -1190,7 +1232,8 @@ pub fn main(
 mod tests {
     use super::*;
 
-    /// A deterministic pseudo-random path: `n` rules plus two reference assets, `years` years.
+    /// A deterministic pseudo-random path: `n` rules plus five reference assets (SPY, QQQ and
+    /// the three consensus rules), `years` years.
     fn fake(n: usize, years: usize, seed: u64) -> PathRets {
         let days = years * YEAR + 30;
         let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
@@ -1207,7 +1250,7 @@ mod tests {
             "mean reversion",
             "rotation",
         ];
-        let r: Vec<Vec<f64>> = (0..n + 2)
+        let r: Vec<Vec<f64>> = (0..n + 5)
             .map(|i| {
                 // Each rule has its own drift that changes every year, so picks move.
                 let drifts: Vec<f64> = (0..=years).map(|_| next() * 0.002).collect();
@@ -1222,13 +1265,19 @@ mod tests {
             rf: vec![0.02; days],
             t: (0..=days as i64).map(|d| d * 86_400 * 365 / 252).collect(),
             n_rules: n,
-            ok: vec![true; n + 2],
+            ok: vec![true; n + 5],
             family: (0..n).map(|i| fams[i % 5]).collect(),
         }
     }
 
     fn all_methods(n: usize) -> Vec<Method> {
-        methods(n, n + 1, &[0, 1, 2], &[0, 1, 2, 3, 4, 5])
+        methods(
+            n,
+            n + 1,
+            &[0, 1, 2],
+            &[0, 1, 2, 3, 4, 5],
+            &[n + 2, n + 3, n + 4],
+        )
     }
 
     #[test]
@@ -1251,10 +1300,15 @@ mod tests {
             "static-top-10",
             "static-6",
             "all-rules",
+            "consensus_trend",
+            "consensus_lev",
+            "consensus_calls",
         ] {
             assert!(ids.iter().any(|x| x == id), "{id}");
         }
-        assert_eq!(ids.len(), 17);
+        assert_eq!(ids.len(), 20);
+        // Without consensus columns the pre-registered 17 are unchanged.
+        assert_eq!(methods(30, 31, &[0], &[0, 1], &[]).len(), 17);
     }
 
     #[test]
@@ -1435,7 +1489,7 @@ mod tests {
             })
             .collect();
         let survivors = vec![0, 1, 2, 3, 4, 5];
-        let ms = methods(40, 41, &survivors[..3], &survivors);
+        let ms = methods(40, 41, &survivors[..3], &survivors, &[42, 43, 44]);
         let mut aggs = vec![MethodAgg::default(); ms.len()];
         let mut held = vec![HashMap::new(); ms.len()];
         for seed in 0..3 {
@@ -1466,12 +1520,13 @@ mod tests {
         let c = csv(&st);
         assert!(c.starts_with("# SYNTHETIC"));
         assert_eq!(c.lines().nth(1).unwrap(), CSV_COLUMNS.join(","));
-        assert_eq!(c.lines().count(), 2 + 17 + 17 * 3);
+        assert_eq!(c.lines().count(), 2 + 20 + 20 * 3);
         assert!(c.lines().all(|l| !l.contains("NaN")));
         let md = markdown(&st, "bm-lab generate --walk-forward");
         assert!(md.contains("SYNTHETIC scenarios, not market data"));
         assert!(md.contains("`wf-sharpe-top-10`"));
         assert!(md.contains("seeds 7001-7003"));
+        assert!(md.contains("Consensus rule: `consensus_lev`"));
         let svg = crate::wf_charts::walkforward_chart(&c, "walkforward.csv").unwrap();
         assert!(svg.contains("SYNTHETIC"));
     }
