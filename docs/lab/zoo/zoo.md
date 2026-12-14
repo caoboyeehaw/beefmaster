@@ -30,16 +30,16 @@ Top 10 single strategies without puts (from the leaderboard below, which ranks b
 
 | # | Strategy | Symbols | CAGR | CAGR 90% CI | B&H CAGR | Sharpe | Sharpe 90% CI | DSR | Max DD (year-end) | B&H max DD | Folds beating B&H | Folds (years) | Flags |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| 2 | low_vol_stocks | AAPL+MSFT+NVDA+GOOGL+AMZN+META+TSLA+AMD+AVGO+NFLX | 25.1% | 20.9% to 32.7% | 34.1% | 2.33 | 1.81 to 3.90 | 0.83 | 0.0% | 7.5% | 30% | 10 (9.6) | mid-year folds, luck? |
-| 8 | tsmom | AAPL+MSFT+NVDA+GOOGL+AMZN+META+TSLA+AMD+AVGO+NFLX | 26.8% | 20.4% to 39.3% | 34.1% | 1.71 | 1.18 to 3.83 | 0.41 | 5.3% | 7.5% | 20% | 10 (9.6) | mid-year folds, luck? |
-| 11 | equal_weight | AAPL+MSFT+NVDA+GOOGL+AMZN+META+TSLA+AMD+AVGO+NFLX | 34.1% | 24.5% to 51.2% | 34.1% | 1.62 | 1.05 to 3.40 | 0.35 | 7.5% | 7.5% | 0% | 10 (9.6) | mid-year folds, luck? |
-| 14 | faber_gtaa | AAPL+MSFT+NVDA+GOOGL+AMZN+META+TSLA+AMD+AVGO+NFLX | 25.4% | 19.3% to 38.1% | 34.1% | 1.58 | 1.12 to 2.81 | 0.27 | 8.2% | 7.5% | 10% | 10 (9.6) | mid-year folds, luck? |
-| 15 | risk_parity | AAPL+MSFT+NVDA+GOOGL+AMZN+META+TSLA+AMD+AVGO+NFLX | 31.1% | 22.3% to 46.3% | 34.1% | 1.57 | 1.05 to 2.98 | 0.29 | 5.0% | 7.5% | 20% | 10 (9.6) | mid-year folds, luck? |
-| 17 | covered_call | AVGO | 23.6% | 15.5% to 32.2% | 43.3% | 1.54 | 1.25 to 3.25 | 0.18 | 0.0% | 3.4% | 29% | 7 (6.9) | options†, mid-year folds, luck? |
-| 18 | vol_target | GOOGL | 15.6% | 11.6% to 19.5% | 22.1% | 1.54 | 1.11 to 2.39 | 0.21 | 5.8% | 18.4% | 29% | 17 (17.0) | mid-year folds, luck? |
-| 19 | covered_call | IJH | 7.9% | 5.6% to 10.1% | 10.1% | 1.53 | 1.21 to 2.20 | 0.13 | 0.0% | 11.5% | 31% | 13 (12.8) | options†, mid-year folds, luck? |
-| 21 | vol_target | VOO | 10.9% | 7.0% to 14.5% | 15.1% | 1.45 | 0.84 to 3.08 | 0.24 | 5.7% | 6.6% | 9% | 11 (11.0) | mid-year folds, luck? |
-| 26 | high52_momentum | AAPL+MSFT+NVDA+GOOGL+AMZN+META+TSLA+AMD+AVGO+NFLX | 28.3% | 19.4% to 44.4% | 34.1% | 1.39 | 0.95 to 2.51 | 0.14 | 9.5% | 7.5% | 30% | 10 (9.6) | mid-year folds, luck? |
+| 2 | low_vol_stocks | AAPL+MSFT+NVDA+GOOGL+AMZN+META+TSLA+AMD+AVGO+NFLX | 25.1% | 21.1% to 33.1% | 34.1% | 2.33 | 1.68 to 3.26 | 0.83 | 0.0% | 7.5% | 30% | 10 (9.6) | mid-year folds, luck? |
+| 8 | tsmom | AAPL+MSFT+NVDA+GOOGL+AMZN+META+TSLA+AMD+AVGO+NFLX | 26.8% | 19.3% to 37.9% | 34.1% | 1.71 | 0.82 to 2.65 | 0.41 | 5.3% | 7.5% | 20% | 10 (9.6) | mid-year folds, luck? |
+| 11 | equal_weight | AAPL+MSFT+NVDA+GOOGL+AMZN+META+TSLA+AMD+AVGO+NFLX | 34.1% | 23.3% to 50.0% | 34.1% | 1.62 | 0.75 to 2.48 | 0.35 | 7.5% | 7.5% | 0% | 10 (9.6) | mid-year folds, luck? |
+| 14 | faber_gtaa | AAPL+MSFT+NVDA+GOOGL+AMZN+META+TSLA+AMD+AVGO+NFLX | 25.4% | 19.1% to 38.0% | 34.1% | 1.58 | 0.86 to 2.19 | 0.27 | 8.2% | 7.5% | 10% | 10 (9.6) | mid-year folds, luck? |
+| 15 | risk_parity | AAPL+MSFT+NVDA+GOOGL+AMZN+META+TSLA+AMD+AVGO+NFLX | 31.1% | 21.6% to 45.6% | 34.1% | 1.57 | 0.85 to 2.42 | 0.29 | 5.0% | 7.5% | 20% | 10 (9.6) | mid-year folds, luck? |
+| 17 | covered_call | AVGO | 23.6% | 16.0% to 33.5% | 43.3% | 1.54 | 0.96 to 1.93 | 0.18 | 0.0% | 3.4% | 29% | 7 (6.9) | options†, mid-year folds, luck? |
+| 18 | vol_target | GOOGL | 15.6% | 11.6% to 19.5% | 22.1% | 1.54 | 0.92 to 2.09 | 0.21 | 5.8% | 18.4% | 29% | 17 (17.0) | mid-year folds, luck? |
+| 19 | covered_call | IJH | 7.9% | 5.7% to 10.2% | 10.1% | 1.53 | 1.09 to 1.97 | 0.13 | 0.0% | 11.5% | 31% | 13 (12.8) | options†, mid-year folds, luck? |
+| 21 | vol_target | VOO | 10.9% | 6.5% to 14.2% | 15.1% | 1.45 | 0.59 to 2.55 | 0.24 | 5.7% | 6.6% | 9% | 11 (11.0) | mid-year folds, luck? |
+| 26 | high52_momentum | AAPL+MSFT+NVDA+GOOGL+AMZN+META+TSLA+AMD+AVGO+NFLX | 28.3% | 18.4% to 43.2% | 34.1% | 1.39 | 0.82 to 2.11 | 0.14 | 9.5% | 7.5% | 30% | 10 (9.6) | mid-year folds, luck? |
 
 0 of these 10 had a higher CAGR than buy-and-hold of their own symbols over the same folds; where they lead, it is on Sharpe and drawdown, not return.
 Picking these ten by their whole-period numbers is hindsight; only the blends above choose walk-forward.
@@ -52,7 +52,7 @@ Curves in `equity.csv`, every pick in `blends.csv`, every row in `leaderboard.cs
 
 1,564 strategy x symbol rows were tested, so the best of them look good partly by chance. Three checks, all on each row's full yearly out-of-sample folds:
 
-- **Bootstrap interval.** The row's yearly returns are resampled with replacement 2,000 times (fixed seed, so reruns match); the 90% interval runs from the 5th to the 95th percentile of the compound growth per year (CAGR) and of the Sharpe across the draws. A wide interval means a few years carry the number. With 5 to 22 yearly points the bootstrap Sharpe leans high (a resample repeats years, which narrows its spread), so read the lower end.
+- **Interval (BCa bootstrap).** The row's yearly returns are resampled with replacement 2,000 times (fixed seed, so reruns match), and the 90% interval of the compound growth per year (CAGR) and of the Sharpe is read from the draws. It is bias-corrected and accelerated (BCa, Efron 1987): the plain 5th-to-95th percentile interval leaned high with 5 to 22 yearly points (a resample repeats years, which narrows its spread and lifts mean/stdev), so BCa moves both ends by the draws' median bias against the row's own estimate and by the skew a leave-one-out jackknife measures. `docs/lab/study/study.md` compares it with the percentile and jackknife intervals on these rows and checks coverage on simulated years with a known Sharpe. A wide interval means a few years carry the number.
 - **PSR** (probabilistic Sharpe ratio, Bailey and Lopez de Prado 2012): the chance that the row's true Sharpe is above 0, given how many years it has, their skew and their fat tails, as if it were the only strategy ever tried.
 - **DSR** (deflated Sharpe ratio, Bailey and Lopez de Prado 2014): the same chance, measured against the Sharpe that the best of 1,564 strategies with no skill at all would show by luck. Annual Sharpe varies across the 1,230 rows with at least five full folds with a variance of 0.30, so the luckiest of 1,564 coin-flippers is expected to show an annual Sharpe of about **1.84**. A row survives when its DSR is at least 0.95; rows that do not are marked `luck?` on the leaderboard. Rows with fewer than 5 full folds get no interval, PSR or DSR, and count as not surviving.
 
@@ -60,19 +60,19 @@ Curves in `equity.csv`, every pick in `blends.csv`, every row in `leaderboard.cs
 
 In plain words: most rows near the top of the table could be the luckiest of 1,564 draws rather than skill. The ones whose record is long and steady enough to clear the bar: wheel on XLV (Sharpe 3.40, DSR 1.00, 22 full folds, puts); cash_secured_put on TLT (Sharpe 2.66, DSR 0.98, 19 full folds, puts); cash_secured_put on GLD (Sharpe 2.72, DSR 1.00, 17 full folds, puts). None of them could go in a blend: every survivor trades puts, which stay out of the blends, and is priced with Black-Scholes model prices rather than historical option chains, so even these may be flattered.
 
-Blends: each method's full calendar years are resampled together with SPY's same years (2,000 draws). The chance it beat SPY is the share of draws in which the blend compounded faster than SPY (or had the higher Sharpe). The partial last year is left out of the intervals, so they can sit apart from the CAGR over the whole span. The methods pick walk-forward and are not deflated by the number of rows, but seven methods are seven tries: the best of them is flattered too.
+Blends: each method's full calendar years are resampled together with SPY's same years (2,000 draws). The chance it beat SPY is the share of draws in which the blend compounded faster than SPY (or had the higher Sharpe). Intervals: BCa bootstrap, from the blend's side of the same draws. The partial last year is left out of the intervals, so they can sit apart from the CAGR over the whole span. The methods pick walk-forward and are not deflated by the number of rows, but seven methods are seven tries: the best of them is flattered too.
 
 | Method | Full years | CAGR | CAGR 90% CI | Sharpe | Sharpe 90% CI | Chance CAGR beat SPY | Chance Sharpe beat SPY |
 |---|---|---|---|---|---|---|---|
-| Top 10 by trailing Sharpe, equal weight | 18 | 9.7% | 5.8% to 13.8% | 0.99 | 0.64 to 1.47 | 34% | 80% |
-| Top 10 by trailing CAGR, equal weight | 18 | 20.6% | 9.5% to 29.1% | 0.78 | 0.48 to 1.24 | 98% | 58% |
-| Correlation-aware greedy (cap 0.5), top 10 by Sharpe | 18 | 8.7% | 4.6% to 13.2% | 0.84 | 0.46 to 1.49 | 19% | 67% |
-| Top 10 by Sharpe, inverse-volatility weights | 18 | 8.3% | 4.7% to 12.0% | 0.92 | 0.52 to 1.58 | 14% | 78% |
-| Top 10 by Sharpe, risk-parity/min-correlation weights | 18 | 8.2% | 4.7% to 11.6% | 0.90 | 0.53 to 1.54 | 16% | 76% |
-| Top 10 by Sharpe, tilted to last year's winners | 18 | 12.1% | 7.1% to 18.3% | 0.83 | 0.61 to 1.16 | 59% | 59% |
-| Aggressive: top 4 by trailing CAGR, high-beta allowed | 18 | 16.9% | 4.1% to 30.2% | 0.52 | 0.26 to 0.81 | 78% | 18% |
-| Baseline: every eligible row, equal weight | 18 | 10.0% | 5.4% to 14.3% | 0.90 | 0.55 to 1.45 | 32% | 76% |
-| SPY buy-and-hold | 18 | 11.0% | 3.6% to 18.3% | 0.73 | 0.28 to 1.78 | | |
+| Top 10 by trailing Sharpe, equal weight | 18 | 9.7% | 6.1% to 14.0% | 0.99 | 0.52 to 1.37 | 34% | 80% |
+| Top 10 by trailing CAGR, equal weight | 18 | 20.6% | 9.7% to 29.5% | 0.78 | 0.41 to 1.13 | 98% | 58% |
+| Correlation-aware greedy (cap 0.5), top 10 by Sharpe | 18 | 8.7% | 4.4% to 13.0% | 0.84 | 0.30 to 1.26 | 19% | 67% |
+| Top 10 by Sharpe, inverse-volatility weights | 18 | 8.3% | 4.6% to 11.7% | 0.92 | 0.42 to 1.43 | 14% | 78% |
+| Top 10 by Sharpe, risk-parity/min-correlation weights | 18 | 8.2% | 4.6% to 11.4% | 0.90 | 0.38 to 1.34 | 16% | 76% |
+| Top 10 by Sharpe, tilted to last year's winners | 18 | 12.1% | 7.5% to 19.3% | 0.83 | 0.50 to 1.03 | 59% | 59% |
+| Aggressive: top 4 by trailing CAGR, high-beta allowed | 18 | 16.9% | 5.4% to 32.3% | 0.52 | 0.20 to 0.75 | 78% | 18% |
+| Baseline: every eligible row, equal weight | 18 | 10.0% | 5.3% to 14.2% | 0.90 | 0.47 to 1.31 | 32% | 76% |
+| SPY buy-and-hold | 18 | 11.0% | 2.4% to 17.5% | 0.73 | 0.15 to 1.41 | | |
 
 ## Sensitivity: all rows, folds interpolated onto calendar years
 
@@ -149,60 +149,60 @@ Written: `zoo-top-sharpe`, `zoo-top-cagr`, `zoo-corr-greedy`, `zoo-inverse-vol`,
 
 ## Leaderboard (top 50)
 
-Every row's own folds chained: CAGR over its whole span, Sharpe = mean/stdev of its full yearly folds (no cash yield subtracted), max drawdown at fold ends. Ranked by Sharpe with the stdev floored at 5% (so a row that barely trades does not top the table), rows with fewer than five full folds after the rest. 90% CI: bootstrap of the row's full folds; DSR: deflated Sharpe ratio; `luck?`: DSR below 0.95 or too few folds to test (see Is it luck?). † synthetic option prices. All rows in `leaderboard.csv`.
+Every row's own folds chained: CAGR over its whole span, Sharpe = mean/stdev of its full yearly folds (no cash yield subtracted), max drawdown at fold ends. Ranked by Sharpe with the stdev floored at 5% (so a row that barely trades does not top the table), rows with fewer than five full folds after the rest. 90% CI: BCa bootstrap of the row's full folds; DSR: deflated Sharpe ratio; `luck?`: DSR below 0.95 or too few folds to test (see Is it luck?). † synthetic option prices. All rows in `leaderboard.csv`.
 
 | # | Strategy | Symbols | CAGR | CAGR 90% CI | B&H CAGR | Sharpe | Sharpe 90% CI | DSR | Max DD (year-end) | B&H max DD | Folds beating B&H | Folds (years) | Flags |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| 1 | wheel | TSLA | 28.7% | 23.7% to 36.8% | 37.3% | 2.42 | 2.01 to 4.03 | 0.93 | 0.0% | 26.1% | 60% | 10 (9.8) | PUTS, options†, mid-year folds, luck? |
-| 2 | low_vol_stocks | AAPL+MSFT+NVDA+GOOGL+AMZN+META+TSLA+AMD+AVGO+NFLX | 25.1% | 20.9% to 32.7% | 34.1% | 2.33 | 1.81 to 3.90 | 0.83 | 0.0% | 7.5% | 30% | 10 (9.6) | mid-year folds, luck? |
-| 3 | wheel | XRT | 12.9% | 10.5% to 15.8% | 8.5% | 2.18 | 1.85 to 4.59 | 0.82 | 0.0% | 17.8% | 71% | 14 (13.8) | PUTS, options†, mid-year folds, luck? |
-| 4 | wheel | AVGO | 18.8% | 13.0% to 24.1% | 43.3% | 1.93 | 1.62 to 3.62 | 0.61 | 0.0% | 3.4% | 29% | 7 (6.9) | PUTS, options†, mid-year folds, luck? |
-| 5 | jade_lizard | AMZN | 9.7% | 7.0% to 12.1% | 20.8% | 1.89 | 1.17 to 4.86 | 0.53 | 1.2% | 40.6% | 30% | 10 (10.0) | PUTS, options†, mid-year folds, luck? |
-| 6 | cash_secured_put | AVGO | 21.9% | 14.6% to 28.4% | 43.3% | 1.83 | 1.14 to 4.01 | 0.49 | 0.0% | 3.4% | 29% | 7 (6.9) | PUTS, options†, mid-year folds, luck? |
-| 7 | wheel | GOOGL | 11.6% | 8.9% to 14.3% | 22.6% | 1.79 | 1.15 to 3.16 | 0.46 | 4.8% | 30.0% | 25% | 16 (16.0) | PUTS, options†, mid-year folds, luck? |
-| 8 | tsmom | AAPL+MSFT+NVDA+GOOGL+AMZN+META+TSLA+AMD+AVGO+NFLX | 26.8% | 20.4% to 39.3% | 34.1% | 1.71 | 1.18 to 3.83 | 0.41 | 5.3% | 7.5% | 20% | 10 (9.6) | mid-year folds, luck? |
-| 9 | wheel | XLV | 8.3% | 7.4% to 9.0% | 10.5% | 3.40 | 2.81 to 4.84 | 1.00 | 0.0% | 21.0% | 50% | 22 (21.9) | PUTS, options† |
-| 10 | cash_secured_put | TLT | 8.1% | 7.0% to 9.3% | 2.8% | 2.66 | 2.21 to 3.82 | 0.98 | 0.0% | 42.1% | 53% | 19 (19.0) | PUTS, options†, mid-year folds |
-| 11 | equal_weight | AAPL+MSFT+NVDA+GOOGL+AMZN+META+TSLA+AMD+AVGO+NFLX | 34.1% | 24.5% to 51.2% | 34.1% | 1.62 | 1.05 to 3.40 | 0.35 | 7.5% | 7.5% | 0% | 10 (9.6) | mid-year folds, luck? |
-| 12 | cash_secured_put | MSFT | 9.5% | 7.3% to 11.6% | 16.0% | 1.60 | 1.16 to 2.48 | 0.25 | 3.4% | 39.2% | 36% | 22 (21.9) | PUTS, options†, luck? |
-| 13 | cash_secured_put | XLU | 7.9% | 6.1% to 9.7% | 8.3% | 2.35 | 1.75 to 4.11 | 0.81 | 0.0% | 6.3% | 67% | 9 (9.0) | PUTS, options†, mid-year folds, luck? |
-| 14 | faber_gtaa | AAPL+MSFT+NVDA+GOOGL+AMZN+META+TSLA+AMD+AVGO+NFLX | 25.4% | 19.3% to 38.1% | 34.1% | 1.58 | 1.12 to 2.81 | 0.27 | 8.2% | 7.5% | 10% | 10 (9.6) | mid-year folds, luck? |
-| 15 | risk_parity | AAPL+MSFT+NVDA+GOOGL+AMZN+META+TSLA+AMD+AVGO+NFLX | 31.1% | 22.3% to 46.3% | 34.1% | 1.57 | 1.05 to 2.98 | 0.29 | 5.0% | 7.5% | 20% | 10 (9.6) | mid-year folds, luck? |
-| 16 | cash_secured_put | EEM | 7.8% | 6.0% to 9.5% | 3.0% | 1.63 | 1.19 to 2.39 | 0.27 | 2.4% | 36.0% | 53% | 19 (18.6) | PUTS, options†, mid-year folds, luck? |
-| 17 | covered_call | AVGO | 23.6% | 15.5% to 32.2% | 43.3% | 1.54 | 1.25 to 3.25 | 0.18 | 0.0% | 3.4% | 29% | 7 (6.9) | options†, mid-year folds, luck? |
-| 18 | vol_target | GOOGL | 15.6% | 11.6% to 19.5% | 22.1% | 1.54 | 1.11 to 2.39 | 0.21 | 5.8% | 18.4% | 29% | 17 (17.0) | mid-year folds, luck? |
-| 19 | covered_call | IJH | 7.9% | 5.6% to 10.1% | 10.1% | 1.53 | 1.21 to 2.20 | 0.13 | 0.0% | 11.5% | 31% | 13 (12.8) | options†, mid-year folds, luck? |
-| 20 | cash_secured_put | IBB | 7.4% | 5.5% to 8.7% | 11.0% | 1.62 | 1.10 to 2.57 | 0.30 | 2.8% | 23.4% | 43% | 21 (20.8) | PUTS, options†, mid-year folds, luck? |
-| 21 | vol_target | VOO | 10.9% | 7.0% to 14.5% | 15.1% | 1.45 | 0.84 to 3.08 | 0.24 | 5.7% | 6.6% | 9% | 11 (11.0) | mid-year folds, luck? |
-| 22 | wheel | DIA | 7.1% | 5.7% to 8.4% | 9.7% | 1.88 | 1.32 to 3.07 | 0.54 | 2.3% | 28.1% | 41% | 22 (21.9) | PUTS, options†, luck? |
-| 23 | wheel | IJH | 9.9% | 6.6% to 12.8% | 10.1% | 1.43 | 0.98 to 2.33 | 0.14 | 2.1% | 11.5% | 54% | 13 (12.8) | PUTS, options†, mid-year folds, luck? |
-| 24 | cash_secured_put | CRSP | 12.0% | 6.6% to 17.8% | -12.2% | 1.42 | 0.99 to 3.85 | 0.23 | 0.0% | 58.0% | 60% | 5 (5.0) | PUTS, options†, high-beta, mid-year folds, luck? |
-| 25 | cash_secured_put | GLD | 7.0% | 6.1% to 8.0% | 6.4% | 2.72 | 2.36 to 3.53 | 1.00 | 0.0% | 38.9% | 47% | 17 (17.0) | PUTS, options†, mid-year folds |
-| 26 | high52_momentum | AAPL+MSFT+NVDA+GOOGL+AMZN+META+TSLA+AMD+AVGO+NFLX | 28.3% | 19.4% to 44.4% | 34.1% | 1.39 | 0.95 to 2.51 | 0.14 | 9.5% | 7.5% | 30% | 10 (9.6) | mid-year folds, luck? |
-| 27 | cash_secured_put | FXI | 8.0% | 5.9% to 10.3% | 1.0% | 1.37 | 1.04 to 2.24 | 0.06 | 2.7% | 38.8% | 65% | 17 (17.0) | PUTS, options†, mid-year folds, luck? |
-| 28 | cash_secured_put | XLV | 6.7% | 5.1% to 8.0% | 10.5% | 1.67 | 0.92 to 3.69 | 0.41 | 8.0% | 21.0% | 45% | 22 (21.9) | PUTS, options†, luck? |
-| 29 | covered_call | AMZN | 11.2% | 6.8% to 15.4% | 20.8% | 1.35 | 0.69 to 3.74 | 0.22 | 7.8% | 40.6% | 20% | 10 (10.0) | options†, mid-year folds, luck? |
-| 30 | cash_secured_put | AMZN | 10.5% | 6.1% to 14.5% | 20.8% | 1.33 | 0.62 to 5.59 | 0.23 | 8.7% | 40.6% | 20% | 10 (10.0) | PUTS, options†, mid-year folds, luck? |
-| 31 | vol_target | AVGO | 21.6% | 15.0% to 30.0% | 44.1% | 1.32 | 1.03 to 2.16 | 0.03 | 1.0% | 9.3% | 17% | 12 (12.0) | mid-year folds, luck? |
-| 32 | wheel | VOO | 6.4% | 4.2% to 8.5% | 15.1% | 1.44 | 0.91 to 2.91 | 0.20 | 1.2% | 6.6% | 18% | 11 (11.0) | PUTS, options†, mid-year folds, luck? |
-| 33 | cash_secured_put | IJH | 6.5% | 4.4% to 8.2% | 10.1% | 1.57 | 0.91 to 3.82 | 0.33 | 3.3% | 11.5% | 46% | 13 (12.8) | PUTS, options†, mid-year folds, luck? |
-| 34 | wheel | AMZN | 13.9% | 7.8% to 19.2% | 20.8% | 1.30 | 0.60 to 3.45 | 0.21 | 11.9% | 40.6% | 50% | 10 (10.0) | PUTS, options†, mid-year folds, luck? |
-| 35 | cash_secured_put | XLK | 9.7% | 5.8% to 13.6% | 21.8% | 1.29 | 0.70 to 2.87 | 0.15 | 5.6% | 22.1% | 20% | 10 (10.0) | PUTS, options†, mid-year folds, luck? |
-| 36 | turn_of_month | NFLX | 20.6% | 15.1% to 27.6% | 30.6% | 1.29 | 0.90 to 1.95 | 0.03 | 15.6% | 72.9% | 45% | 20 (19.5) | mid-year folds, luck? |
-| 37 | vrp_put_write | SPY | 6.4% | 4.9% to 7.6% | 10.5% | 1.67 | 0.99 to 3.38 | 0.39 | 6.4% | 32.7% | 27% | 22 (21.9) | PUTS, options†, luck? |
-| 38 | protective_put | VOO | 9.0% | 5.4% to 12.5% | 15.1% | 1.28 | 0.74 to 2.62 | 0.12 | 5.0% | 6.6% | 9% | 11 (11.0) | PUTS, options†, mid-year folds, luck? |
-| 39 | donchian | AVGO | 8.7% | 5.6% to 11.9% | 44.1% | 1.28 | 0.91 to 2.13 | 0.04 | 1.0% | 9.3% | 8% | 12 (12.0) | mid-year folds, luck? |
-| 40 | low_vol_stocks | SPY+NVDA+QQQ+MU+AMD+AAPL+TSLA+META+MSFT+AMZN+GOOGL+INTC+AVGO+IWM+VOO | 15.6% | 10.0% to 24.0% | 29.7% | 1.28 | 0.91 to 2.19 | 0.05 | 0.9% | 4.8% | 20% | 10 (9.6) | mid-year folds, luck? |
-| 41 | cash_secured_put | XRT | 6.8% | 4.3% to 9.0% | 8.5% | 1.27 | 0.85 to 2.09 | 0.04 | 2.8% | 17.8% | 64% | 14 (13.8) | PUTS, options†, mid-year folds, luck? |
-| 42 | risk_parity | SPY+NVDA+QQQ+MU+AMD+AAPL+TSLA+META+MSFT+AMZN+GOOGL+INTC+AVGO+IWM+VOO | 24.3% | 15.2% to 38.2% | 29.7% | 1.24 | 0.84 to 2.09 | 0.05 | 2.4% | 4.8% | 20% | 10 (9.6) | mid-year folds, luck? |
-| 43 | faber_gtaa | SPY+NVDA+QQQ+MU+AMD+AAPL+TSLA+META+MSFT+AMZN+GOOGL+INTC+AVGO+IWM+VOO | 22.6% | 14.6% to 36.1% | 29.7% | 1.24 | 0.89 to 1.99 | 0.03 | 6.2% | 4.8% | 10% | 10 (9.6) | mid-year folds, luck? |
-| 44 | ibs_reversion | AVGO | 15.2% | 10.3% to 21.2% | 44.1% | 1.23 | 1.00 to 2.38 | 0.00 | 0.0% | 9.3% | 8% | 12 (12.0) | mid-year folds, luck? |
-| 45 | cash_secured_put | XLF | 6.1% | 4.3% to 7.7% | 5.2% | 1.34 | 0.87 to 2.10 | 0.07 | 4.7% | 73.2% | 45% | 20 (19.9) | PUTS, options†, mid-year folds, luck? |
-| 46 | wheel | XLP | 6.1% | 5.0% to 7.2% | 10.5% | 2.02 | 1.61 to 3.02 | 0.69 | 0.0% | 0.5% | 35% | 17 (17.0) | PUTS, options†, mid-year folds, luck? |
-| 47 | tsmom | SPY+NVDA+QQQ+MU+AMD+AAPL+TSLA+META+MSFT+AMZN+GOOGL+INTC+AVGO+IWM+VOO | 21.9% | 13.6% to 34.8% | 29.7% | 1.21 | 0.79 to 2.12 | 0.05 | 6.4% | 4.8% | 20% | 10 (9.6) | mid-year folds, luck? |
-| 48 | equal_weight | SPY+NVDA+QQQ+MU+AMD+AAPL+TSLA+META+MSFT+AMZN+GOOGL+INTC+AVGO+IWM+VOO | 29.7% | 19.3% to 48.3% | 29.7% | 1.21 | 0.84 to 2.05 | 0.03 | 4.8% | 4.8% | 0% | 10 (9.6) | mid-year folds, luck? |
-| 49 | sector_rotation | AAPL+MSFT+NVDA+GOOGL+AMZN+META+TSLA+AMD+AVGO+NFLX | 47.9% | 32.9% to 79.1% | 34.1% | 1.20 | 0.91 to 2.02 | 0.01 | 10.6% | 7.5% | 60% | 10 (9.6) | mid-year folds, luck? |
-| 50 | wheel | AAPL | 15.6% | 9.1% to 21.4% | 23.9% | 1.20 | 0.73 to 2.33 | 0.07 | 9.6% | 22.5% | 33% | 12 (11.8) | PUTS, options†, mid-year folds, luck? |
+| 1 | wheel | TSLA | 28.7% | 24.1% to 37.3% | 37.3% | 2.42 | 1.81 to 3.08 | 0.93 | 0.0% | 26.1% | 60% | 10 (9.8) | PUTS, options†, mid-year folds, luck? |
+| 2 | low_vol_stocks | AAPL+MSFT+NVDA+GOOGL+AMZN+META+TSLA+AMD+AVGO+NFLX | 25.1% | 21.1% to 33.1% | 34.1% | 2.33 | 1.68 to 3.26 | 0.83 | 0.0% | 7.5% | 30% | 10 (9.6) | mid-year folds, luck? |
+| 3 | wheel | XRT | 12.9% | 10.8% to 16.3% | 8.5% | 2.18 | 1.65 to 3.05 | 0.82 | 0.0% | 17.8% | 71% | 14 (13.8) | PUTS, options†, mid-year folds, luck? |
+| 4 | wheel | AVGO | 18.8% | 13.7% to 24.8% | 43.3% | 1.93 | 1.51 to 2.56 | 0.61 | 0.0% | 3.4% | 29% | 7 (6.9) | PUTS, options†, mid-year folds, luck? |
+| 5 | jade_lizard | AMZN | 9.7% | 6.7% to 11.9% | 20.8% | 1.89 | 0.91 to 3.63 | 0.53 | 1.2% | 40.6% | 30% | 10 (10.0) | PUTS, options†, mid-year folds, luck? |
+| 6 | cash_secured_put | AVGO | 21.9% | 13.5% to 27.4% | 43.3% | 1.83 | 0.88 to 2.97 | 0.49 | 0.0% | 3.4% | 29% | 7 (6.9) | PUTS, options†, mid-year folds, luck? |
+| 7 | wheel | GOOGL | 11.6% | 8.7% to 14.0% | 22.6% | 1.79 | 0.91 to 2.76 | 0.46 | 4.8% | 30.0% | 25% | 16 (16.0) | PUTS, options†, mid-year folds, luck? |
+| 8 | tsmom | AAPL+MSFT+NVDA+GOOGL+AMZN+META+TSLA+AMD+AVGO+NFLX | 26.8% | 19.3% to 37.9% | 34.1% | 1.71 | 0.82 to 2.65 | 0.41 | 5.3% | 7.5% | 20% | 10 (9.6) | mid-year folds, luck? |
+| 9 | wheel | XLV | 8.3% | 7.5% to 9.0% | 10.5% | 3.40 | 2.58 to 4.22 | 1.00 | 0.0% | 21.0% | 50% | 22 (21.9) | PUTS, options† |
+| 10 | cash_secured_put | TLT | 8.1% | 7.1% to 9.4% | 2.8% | 2.66 | 2.03 to 3.29 | 0.98 | 0.0% | 42.1% | 53% | 19 (19.0) | PUTS, options†, mid-year folds |
+| 11 | equal_weight | AAPL+MSFT+NVDA+GOOGL+AMZN+META+TSLA+AMD+AVGO+NFLX | 34.1% | 23.3% to 50.0% | 34.1% | 1.62 | 0.75 to 2.48 | 0.35 | 7.5% | 7.5% | 0% | 10 (9.6) | mid-year folds, luck? |
+| 12 | cash_secured_put | MSFT | 9.5% | 7.2% to 11.4% | 16.0% | 1.60 | 0.97 to 2.16 | 0.25 | 3.4% | 39.2% | 36% | 22 (21.9) | PUTS, options†, luck? |
+| 13 | cash_secured_put | XLU | 7.9% | 6.1% to 9.6% | 8.3% | 2.35 | 1.42 to 3.28 | 0.81 | 0.0% | 6.3% | 67% | 9 (9.0) | PUTS, options†, mid-year folds, luck? |
+| 14 | faber_gtaa | AAPL+MSFT+NVDA+GOOGL+AMZN+META+TSLA+AMD+AVGO+NFLX | 25.4% | 19.1% to 38.0% | 34.1% | 1.58 | 0.86 to 2.19 | 0.27 | 8.2% | 7.5% | 10% | 10 (9.6) | mid-year folds, luck? |
+| 15 | risk_parity | AAPL+MSFT+NVDA+GOOGL+AMZN+META+TSLA+AMD+AVGO+NFLX | 31.1% | 21.6% to 45.6% | 34.1% | 1.57 | 0.85 to 2.42 | 0.29 | 5.0% | 7.5% | 20% | 10 (9.6) | mid-year folds, luck? |
+| 16 | cash_secured_put | EEM | 7.8% | 5.9% to 9.4% | 3.0% | 1.63 | 0.93 to 2.08 | 0.27 | 2.4% | 36.0% | 53% | 19 (18.6) | PUTS, options†, mid-year folds, luck? |
+| 17 | covered_call | AVGO | 23.6% | 16.0% to 33.5% | 43.3% | 1.54 | 0.96 to 1.93 | 0.18 | 0.0% | 3.4% | 29% | 7 (6.9) | options†, mid-year folds, luck? |
+| 18 | vol_target | GOOGL | 15.6% | 11.6% to 19.5% | 22.1% | 1.54 | 0.92 to 2.09 | 0.21 | 5.8% | 18.4% | 29% | 17 (17.0) | mid-year folds, luck? |
+| 19 | covered_call | IJH | 7.9% | 5.7% to 10.2% | 10.1% | 1.53 | 1.09 to 1.97 | 0.13 | 0.0% | 11.5% | 31% | 13 (12.8) | options†, mid-year folds, luck? |
+| 20 | cash_secured_put | IBB | 7.4% | 5.4% to 8.7% | 11.0% | 1.62 | 0.98 to 2.31 | 0.30 | 2.8% | 23.4% | 43% | 21 (20.8) | PUTS, options†, mid-year folds, luck? |
+| 21 | vol_target | VOO | 10.9% | 6.5% to 14.2% | 15.1% | 1.45 | 0.59 to 2.55 | 0.24 | 5.7% | 6.6% | 9% | 11 (11.0) | mid-year folds, luck? |
+| 22 | wheel | DIA | 7.1% | 5.5% to 8.3% | 9.7% | 1.88 | 1.11 to 2.62 | 0.54 | 2.3% | 28.1% | 41% | 22 (21.9) | PUTS, options†, luck? |
+| 23 | wheel | IJH | 9.9% | 6.8% to 13.1% | 10.1% | 1.43 | 0.78 to 1.98 | 0.14 | 2.1% | 11.5% | 54% | 13 (12.8) | PUTS, options†, mid-year folds, luck? |
+| 24 | cash_secured_put | CRSP | 12.0% | 6.6% to 17.8% | -12.2% | 1.42 | 0.74 to 2.45 | 0.23 | 0.0% | 58.0% | 60% | 5 (5.0) | PUTS, options†, high-beta, mid-year folds, luck? |
+| 25 | cash_secured_put | GLD | 7.0% | 6.1% to 8.1% | 6.4% | 2.72 | 2.23 to 3.18 | 1.00 | 0.0% | 38.9% | 47% | 17 (17.0) | PUTS, options†, mid-year folds |
+| 26 | high52_momentum | AAPL+MSFT+NVDA+GOOGL+AMZN+META+TSLA+AMD+AVGO+NFLX | 28.3% | 18.4% to 43.2% | 34.1% | 1.39 | 0.82 to 2.11 | 0.14 | 9.5% | 7.5% | 30% | 10 (9.6) | mid-year folds, luck? |
+| 27 | cash_secured_put | FXI | 8.0% | 5.8% to 10.3% | 1.0% | 1.37 | 0.83 to 1.83 | 0.06 | 2.7% | 38.8% | 65% | 17 (17.0) | PUTS, options†, mid-year folds, luck? |
+| 28 | cash_secured_put | XLV | 6.7% | 4.6% to 7.8% | 10.5% | 1.67 | 0.67 to 3.33 | 0.41 | 8.0% | 21.0% | 45% | 22 (21.9) | PUTS, options†, luck? |
+| 29 | covered_call | AMZN | 11.2% | 5.5% to 14.7% | 20.8% | 1.35 | 0.39 to 2.86 | 0.22 | 7.8% | 40.6% | 20% | 10 (10.0) | options†, mid-year folds, luck? |
+| 30 | cash_secured_put | AMZN | 10.5% | 4.5% to 13.8% | 20.8% | 1.33 | 0.30 to 3.10 | 0.23 | 8.7% | 40.6% | 20% | 10 (10.0) | PUTS, options†, mid-year folds, luck? |
+| 31 | vol_target | AVGO | 21.6% | 15.4% to 30.7% | 44.1% | 1.32 | 0.86 to 1.74 | 0.03 | 1.0% | 9.3% | 17% | 12 (12.0) | mid-year folds, luck? |
+| 32 | wheel | VOO | 6.4% | 4.1% to 8.4% | 15.1% | 1.44 | 0.77 to 2.29 | 0.20 | 1.2% | 6.6% | 18% | 11 (11.0) | PUTS, options†, mid-year folds, luck? |
+| 33 | cash_secured_put | IJH | 6.5% | 3.9% to 7.9% | 10.1% | 1.57 | 0.63 to 2.74 | 0.33 | 3.3% | 11.5% | 46% | 13 (12.8) | PUTS, options†, mid-year folds, luck? |
+| 34 | wheel | AMZN | 13.9% | 5.8% to 18.3% | 20.8% | 1.30 | 0.29 to 2.85 | 0.21 | 11.9% | 40.6% | 50% | 10 (10.0) | PUTS, options†, mid-year folds, luck? |
+| 35 | cash_secured_put | XLK | 9.7% | 5.2% to 13.2% | 21.8% | 1.29 | 0.43 to 2.30 | 0.15 | 5.6% | 22.1% | 20% | 10 (10.0) | PUTS, options†, mid-year folds, luck? |
+| 36 | turn_of_month | NFLX | 20.6% | 15.1% to 27.6% | 30.6% | 1.29 | 0.70 to 1.72 | 0.03 | 15.6% | 72.9% | 45% | 20 (19.5) | mid-year folds, luck? |
+| 37 | vrp_put_write | SPY | 6.4% | 4.5% to 7.4% | 10.5% | 1.67 | 0.70 to 2.83 | 0.39 | 6.4% | 32.7% | 27% | 22 (21.9) | PUTS, options†, luck? |
+| 38 | protective_put | VOO | 9.0% | 5.2% to 12.3% | 15.1% | 1.28 | 0.52 to 2.19 | 0.12 | 5.0% | 6.6% | 9% | 11 (11.0) | PUTS, options†, mid-year folds, luck? |
+| 39 | donchian | AVGO | 8.7% | 5.8% to 12.2% | 44.1% | 1.28 | 0.80 to 1.83 | 0.04 | 1.0% | 9.3% | 8% | 12 (12.0) | mid-year folds, luck? |
+| 40 | low_vol_stocks | SPY+NVDA+QQQ+MU+AMD+AAPL+TSLA+META+MSFT+AMZN+GOOGL+INTC+AVGO+IWM+VOO | 15.6% | 10.1% to 24.2% | 29.7% | 1.28 | 0.77 to 1.79 | 0.05 | 0.9% | 4.8% | 20% | 10 (9.6) | mid-year folds, luck? |
+| 41 | cash_secured_put | XRT | 6.8% | 4.4% to 9.1% | 8.5% | 1.27 | 0.63 to 1.78 | 0.04 | 2.8% | 17.8% | 64% | 14 (13.8) | PUTS, options†, mid-year folds, luck? |
+| 42 | risk_parity | SPY+NVDA+QQQ+MU+AMD+AAPL+TSLA+META+MSFT+AMZN+GOOGL+INTC+AVGO+IWM+VOO | 24.3% | 15.5% to 38.4% | 29.7% | 1.24 | 0.74 to 1.79 | 0.05 | 2.4% | 4.8% | 20% | 10 (9.6) | mid-year folds, luck? |
+| 43 | faber_gtaa | SPY+NVDA+QQQ+MU+AMD+AAPL+TSLA+META+MSFT+AMZN+GOOGL+INTC+AVGO+IWM+VOO | 22.6% | 15.2% to 36.5% | 29.7% | 1.24 | 0.77 to 1.73 | 0.03 | 6.2% | 4.8% | 10% | 10 (9.6) | mid-year folds, luck? |
+| 44 | ibs_reversion | AVGO | 15.2% | 11.0% to 22.8% | 44.1% | 1.23 | 0.80 to 1.60 | 0.00 | 0.0% | 9.3% | 8% | 12 (12.0) | mid-year folds, luck? |
+| 45 | cash_secured_put | XLF | 6.1% | 4.3% to 7.7% | 5.2% | 1.34 | 0.70 to 1.85 | 0.07 | 4.7% | 73.2% | 45% | 20 (19.9) | PUTS, options†, mid-year folds, luck? |
+| 46 | wheel | XLP | 6.1% | 5.0% to 7.3% | 10.5% | 2.02 | 1.43 to 2.56 | 0.69 | 0.0% | 0.5% | 35% | 17 (17.0) | PUTS, options†, mid-year folds, luck? |
+| 47 | tsmom | SPY+NVDA+QQQ+MU+AMD+AAPL+TSLA+META+MSFT+AMZN+GOOGL+INTC+AVGO+IWM+VOO | 21.9% | 13.1% to 34.5% | 29.7% | 1.21 | 0.60 to 1.77 | 0.05 | 6.4% | 4.8% | 20% | 10 (9.6) | mid-year folds, luck? |
+| 48 | equal_weight | SPY+NVDA+QQQ+MU+AMD+AAPL+TSLA+META+MSFT+AMZN+GOOGL+INTC+AVGO+IWM+VOO | 29.7% | 19.5% to 48.8% | 29.7% | 1.21 | 0.73 to 1.74 | 0.03 | 4.8% | 4.8% | 0% | 10 (9.6) | mid-year folds, luck? |
+| 49 | sector_rotation | AAPL+MSFT+NVDA+GOOGL+AMZN+META+TSLA+AMD+AVGO+NFLX | 47.9% | 33.4% to 79.7% | 34.1% | 1.20 | 0.79 to 1.65 | 0.01 | 10.6% | 7.5% | 60% | 10 (9.6) | mid-year folds, luck? |
+| 50 | wheel | AAPL | 15.6% | 8.5% to 20.8% | 23.9% | 1.20 | 0.44 to 1.87 | 0.07 | 9.6% | 22.5% | 33% | 12 (11.8) | PUTS, options†, mid-year folds, luck? |
 
 ## Methods
 

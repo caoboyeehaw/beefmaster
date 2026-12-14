@@ -848,6 +848,12 @@ button.chip { cursor: pointer; }
 .bh-bar i.up { background: var(--green); }
 .bh-bar i.down { background: var(--red); }
 .bh-actions { display: flex; gap: 6px; }
+.badge.bh-src.paper { color: var(--green); border: 1px solid var(--green); }
+.badge.bh-src.paper.ended { color: var(--dim); border-color: var(--line); }
+.bh-fwd { display: inline-flex; gap: 5px; align-items: center; white-space: nowrap; }
+.bh-track { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--line); padding: 6px 8px; margin-bottom: 6px; }
+.bh-track-h { display: flex; align-items: center; gap: 6px; }
+.bh-track-facts { display: flex; flex-wrap: wrap; gap: 12px; align-items: baseline; }
 .lc .lc-mark line { stroke: var(--gold); stroke-width: 1; stroke-dasharray: 5 3; }
 .bl-side-tools { display: flex; gap: 4px; margin-bottom: 8px; }
 .bl-side-tools select { flex: 1; min-width: 0; }

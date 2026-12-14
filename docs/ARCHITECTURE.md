@@ -140,6 +140,15 @@ blend over the last two years and its trace carries the split that run ends on, 
 rebalance and the agents' brief use the backtest's own weights. `blend_search` takes
 `weightings` (default `["equal"]`), `lookback` and `rebalance` as one more dimension.
 
+Market signals (`bm-blend/src/signals.rs`): IF operands `vix_term` (^VIX/^VIX3M), `credit` (HYG/IEF
+vs its N-day average, %), `curve` (^TNX - ^IRX), `breadth` (RSP/SPY vs its average, %), `trend_atr`,
+`vol_pct`, `drawdown` and `risk_score` (0-4: trend, VIX term, credit, breadth). Their series load as
+optional data (`Blend::signal_symbols`, in `data_symbols`), aligned to the decided bars (last close on
+or before that day); missing data makes the condition NO with a fact naming the symbol. `RegimeSpec`
+adds `filters` (two-state, ANDed) and `three_state {bull_at, bear_at, neutral}` (`regime_nodes3`:
+bull = risk_on, neutral, bear = risk_off on the score). `SearchSpec` adds `filter_sets`, `three_state`,
+`bull_at`, `bear_at` (defaults change nothing; neutral holds half of each side).
+
 Walk-forward search (`bm-blend/src/search_wf.rs`, `search::walk_forward(spec, wf, data)`): every
 strategy runs once, then each window ranks the same candidate blends on its training bars only
 (`train_days`, rolling or `anchored`), holds the best through the next `test_days` (the step), and
@@ -163,6 +172,22 @@ candidate moves its runs to the new id; deleting a blend keeps its history. Comm
 `blend_history {blend_id?}`, `blend_run {id}`, `delete_blend_run {id}`, `delete_blend_history {blend_id}`.
 The Blend tab's History view lists them (equity vs benchmark with the IS/OOS split, drawdown,
 metrics, per-strategy contribution, compare up to 4 runs).
+
+Forward paper tracks (`bm-app/src/blend_track.rs`, `<home>/blends/track/<blend id>.jsonl`): every saved
+blend (on by default, `set_blend_track {blend_id, on}`) gets an append-only ledger that starts when it is
+saved. The `blend_track` feed (data only, no Claude calls, on by default, hourly) books each US close 30 min
+after 16:00 New York: the decision from bars up to that close exactly as `blend_eval` makes it (tree blends:
+the per-symbol walk; allocating blends: the regime walk, or `alloc::run` over the last two years when the
+blend re-weights or guards), and the return of the previous close's weights over the day (tree blends:
+adjusted close-to-close returns of the symbols; allocating blends: each strategy's own return from a
+150-day trailing backtest), cash at the engine's T-bill yield, minus slippage + commission bps on every
+weight change; weights drift between changes. Lines are `start` (the blend's JSON), `day` and `end`;
+none is ever rewritten. A track is keyed by a hash of the blend's symbols and tree: an edit, a delete or
+turning it off ends it, and a new one starts (a rename keeps it). Missed closes are booked in order on the
+next run; holidays have no line. It places no orders and never calls the broker. Each track shows in the
+backtest history as a `BlendRun` with source `paper` (id `paper:<blend id>:<track>`, metrics after 20
+closes, append-only so it cannot be deleted). Commands: `blend_tracks`, `blend_track {blend_id}` (the
+ledger), `set_blend_track`, `run_blend_tracks` (book due closes now).
 
 Strategy zoo (`bm-app/src/zoo.rs`): `zoo_leaderboard {dir?, filter?}` reads `docs/lab/zoo/leaderboard.csv`
 (found like `import_lab_blends`; rows with bootstrap intervals, PSR and the deflated Sharpe ratio that

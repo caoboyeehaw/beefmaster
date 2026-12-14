@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 480" width="900" height="480" font-family="monospace" font-size="12">
+<rect width="900" height="480" fill="#ffffff"/>
+<text x="70" y="22" font-size="14" fill="#212529">Holdout 2021-2026: methods chosen on 2008-2020 vs SPY</text>
+<line x1="70" x2="710" y1="424.0" y2="424.0" stroke="#e9ecef"/><text x="64" y="428.0" text-anchor="end" fill="#495057">1.00x</text>
+<line x1="70" x2="710" y1="304.8" y2="304.8" stroke="#e9ecef"/><text x="64" y="308.8" text-anchor="end" fill="#495057">2.00x</text>
+<line x1="70" x2="710" y1="185.5" y2="185.5" stroke="#e9ecef"/><text x="64" y="189.5" text-anchor="end" fill="#495057">3.00x</text>
+<line x1="70" x2="710" y1="66.3" y2="66.3" stroke="#e9ecef"/><text x="64" y="70.3" text-anchor="end" fill="#495057">4.00x</text>
+<text x="70.0" y="448" text-anchor="middle" fill="#495057">2021</text>
+<text x="176.7" y="448" text-anchor="middle" fill="#495057">2022</text>
+<text x="283.3" y="448" text-anchor="middle" fill="#495057">2023</text>
+<text x="390.0" y="448" text-anchor="middle" fill="#495057">2024</text>
+<text x="496.7" y="448" text-anchor="middle" fill="#495057">2025</text>
+<text x="603.3" y="448" text-anchor="middle" fill="#495057">2026</text>
+<text x="710.0" y="448" text-anchor="middle" fill="#495057">2026-12-08</text>
+<line x1="70" x2="70" y1="40" y2="430" stroke="#adb5bd"/><line x1="70" x2="710" y1="430" y2="430" stroke="#adb5bd"/>
+<polyline fill="none" stroke="#d9480f" stroke-width="2" points="70.0,424.0 176.7,404.3 283.3,416.2 390.0,402.5 496.7,385.7 603.3,384.0 710.0,375.2"/>
+<line x1="720" x2="740" y1="50" y2="50" stroke="#d9480f" stroke-width="2"/><text x="744" y="54" fill="#212529">proof:balanced top 10 lookback 3 1.41x</text>
+<polyline fill="none" stroke="#1971c2" stroke-width="2" points="70.0,424.0 176.7,378.2 283.3,421.0 390.0,337.5 496.7,217.1 603.3,200.4 710.0,64.0"/>
+<line x1="720" x2="740" y1="68" y2="68" stroke="#1971c2" stroke-width="2"/><text x="744" y="72" fill="#212529">zoo:top_cagr top 5 lookback 3 4.02x</text>
+<polyline fill="none" stroke="#2f9e44" stroke-width="2" points="70.0,424.0 176.7,378.2 283.3,421.0 390.0,337.5 496.7,217.1 603.3,200.4 710.0,64.0"/>
+<line x1="720" x2="740" y1="86" y2="86" stroke="#2f9e44" stroke-width="2"/><text x="744" y="90" fill="#212529">zoo:top_cagr top 5 lookback 3 4.02x</text>
+<polyline fill="none" stroke="#ae3ec9" stroke-width="2" points="70.0,424.0 176.7,400.6 283.3,412.5 390.0,391.7 496.7,361.8 603.3,345.0 710.0,323.5"/>
+<line x1="720" x2="740" y1="104" y2="104" stroke="#ae3ec9" stroke-width="2"/><text x="744" y="108" fill="#212529">frozen rows 2005-2020 Sharpe 1.84x</text>
+<polyline fill="none" stroke="#e8590c" stroke-width="2" points="70.0,424.0 176.7,377.0 283.3,398.0 390.0,345.5 496.7,290.2 603.3,258.7 710.0,212.5"/>
+<line x1="720" x2="740" y1="122" y2="122" stroke="#e8590c" stroke-width="2"/><text x="744" y="126" fill="#212529">frozen rows 2005-2020 CAGR 2.77x</text>
+<polyline fill="none" stroke="#868e96" stroke-width="2" stroke-dasharray="6 4" points="70.0,424.0 176.7,386.8 283.3,415.5 390.0,385.3 496.7,340.6 603.3,305.1 710.0,290.4"/>
+<line x1="720" x2="740" y1="140" y2="140" stroke="#868e96" stroke-width="2" stroke-dasharray="6 4"/><text x="744" y="144" fill="#212529">SPY buy-and-hold 2.12x</text>
+<text x="70" y="472" fill="#868e96">growth of 1 (linear scale)</text>
+</svg>

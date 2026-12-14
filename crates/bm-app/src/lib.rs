@@ -7,6 +7,7 @@
 
 pub mod about;
 pub mod blend_history;
+pub mod blend_track;
 pub mod blend_wf;
 mod blends;
 pub mod chat;
@@ -394,6 +395,9 @@ impl AppService {
             "blend_run" => to_value(self.blend_run(&arg::<String>(a, "id")?)?),
             "delete_blend_run" => self.delete_blend_run(&arg::<String>(a, "id")?),
             "delete_blend_history" => self.delete_blend_history(&arg::<String>(a, "blend_id")?),
+            "blend_tracks" | "blend_track" | "set_blend_track" | "run_blend_tracks" => {
+                self.track_dispatch(cmd, a)
+            }
             "import_lab_blends" => {
                 let dir: Option<String> = opt_arg(a, "dir")?;
                 let dir = dir.filter(|d| !d.trim().is_empty()).map(PathBuf::from);
@@ -1023,6 +1027,9 @@ impl AppService {
             // Auto research (the `research` feed, off by default) starts its round in a
             // thread of its own, so ticks keep marking while it runs.
             app.tick_research();
+            // Forward paper tracks of saved blends (the `blend_track` feed): data only, in a
+            // thread of its own, books each close once.
+            app.tick_track();
             std::thread::sleep(Duration::from_secs(20));
         });
     }

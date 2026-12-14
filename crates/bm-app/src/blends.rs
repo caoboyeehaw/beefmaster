@@ -6,7 +6,7 @@ use crate::{market, now, AppService};
 use bm_backtest::{
     BacktestRequest, BacktestResult, BarContext, Strategy, StrategyCategory, StrategyInfo,
 };
-use bm_blend::alloc::RegimeSpec;
+use bm_blend::alloc::{RegimeFilter, RegimeSpec, ThreeState};
 use bm_blend::search::{SearchResult, SearchSpec};
 use bm_blend::{Blend, Cadence, Guard, Inputs, SleeveSpec, Trace, WeightMode, Weighting};
 use bm_core::{Bar, Instrument, OrderLeg, OrderRequest, OrderStatus, Side};
@@ -22,11 +22,11 @@ const MIX: &str = "pool_mix.json";
 /// Serializes read-modify-write of both files.
 pub(crate) static LOCK: Mutex<()> = Mutex::new(());
 /// Daily history for live checks: enough for a 200-day average plus a year.
-const LIVE_DAYS: i64 = 600;
+pub(crate) const LIVE_DAYS: i64 = 600;
 /// Warm-up history loaded before a backtest's first day (200-day SMA, 12-month momentum).
-const WARMUP_DAYS: i64 = 400;
+pub(crate) const WARMUP_DAYS: i64 = 400;
 /// Window a re-weighting or guarded allocating blend is simulated over to find today's split.
-const LIVE_SIM_DAYS: i64 = 2 * 365;
+pub(crate) const LIVE_SIM_DAYS: i64 = 2 * 365;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -114,7 +114,7 @@ fn dedup(v: &mut Vec<String>) {
 /// Symbols a blend backtest loads: `(all, required)`. An allocating blend needs its regime
 /// symbol, every sleeve's traded symbols and their index series (`^VIX`, `^IRX`, ...). Every
 /// blend loads `^IRX` so its cash earns the T-bill yield, as catalog strategies' cash does.
-fn backtest_symbols(b: &Blend, bench: &str) -> (Vec<String>, Vec<String>) {
+pub(crate) fn backtest_symbols(b: &Blend, bench: &str) -> (Vec<String>, Vec<String>) {
     let (required, mut optional) = b.data_symbols();
     if b.is_allocator() {
         optional.push("^VIX".to_string());
@@ -273,6 +273,48 @@ pub fn allocator_templates() -> Vec<Blend> {
                 cooldown_days: 30,
                 fallback: "off".into(),
             }),
+            ..Default::default()
+        },
+        RegimeSpec {
+            name: "Three-state market regime".into(),
+            description: "Counts four risk-on signals on SPY: above its 200-day average, VIX below VIX3M, credit (HYG/IEF) and breadth (RSP/SPY) above their 50-day averages. All four (bull): leveraged trend and momentum. Two or three (neutral): QQQ covered calls and cross-sectional momentum. One or none (bear): dual momentum. Missing signal data counts as bear. No puts; aggressive.".into(),
+            regime: "SPY".into(),
+            sma: 200,
+            risk_on: vec![
+                s("levered_trend", &[], &[], 0.4),
+                s("daily_momentum", &[], &[], 0.3),
+                s("trend_ensemble", &["TQQQ"], &[("target_vol", 0.0)], 0.3),
+            ],
+            risk_off: vec![s("dual_momentum", &[], &[], 1.0)],
+            three_state: Some(ThreeState {
+                bull_at: 4,
+                bear_at: 1,
+                neutral: vec![
+                    s("covered_call", &["QQQ"], &[("delta", 0.3)], 0.5),
+                    s("xs_momentum", &[], &[], 0.5),
+                ],
+            }),
+            ..Default::default()
+        },
+        RegimeSpec {
+            name: "Credit-confirmed trend".into(),
+            description: "Risk on only while SPY is above its 200-day average, credit investors are taking risk (HYG/IEF above its 50-day average) and the VIX is below VIX3M: then leveraged trend, 52-week-high momentum and a trend-following LEAPS call on QQQ. Otherwise dual momentum. A 20% drawdown moves it to dual momentum until it recovers. No puts.".into(),
+            regime: "SPY".into(),
+            sma: 200,
+            filters: vec![RegimeFilter::Credit, RegimeFilter::VixTerm],
+            risk_on: vec![
+                s("levered_trend", &[], &[], 0.4),
+                s("high52_momentum", &[], &[], 0.3),
+                s("leaps_trend_call", &["QQQ"], &[], 0.3),
+            ],
+            risk_off: vec![s("dual_momentum", &[], &[], 1.0)],
+            guard: Some(Guard {
+                max_drawdown: 0.20,
+                recover: 0.08,
+                cooldown_days: 30,
+                fallback: "off".into(),
+            }),
+            ..Default::default()
         },
     ];
     specs.iter().filter_map(|r| r.blend().ok()).collect()
@@ -375,10 +417,15 @@ impl AppService {
                 drop(_g);
                 // Runs it had as an unsaved draft or a search candidate follow it.
                 crate::blend_history::adopt(&self.home, &b);
+                // Its forward paper track starts now (on by default).
+                crate::blend_track::on_save(&self.home, &b, now());
                 return Ok(b);
             }
         }
         write(&self.home.join(BLENDS), &all)?;
+        drop(_g);
+        // An edit ends the old forward track and starts one for the blend as it is now.
+        crate::blend_track::on_save(&self.home, &b, now());
         Ok(b)
     }
 
@@ -416,6 +463,8 @@ impl AppService {
             return Err(format!("no blend `{id}`"));
         }
         write(&self.home.join(BLENDS), &all)?;
+        drop(_g);
+        crate::blend_track::on_delete(&self.home, id, now());
         Ok(json!({ "deleted": id }))
     }
 
@@ -438,6 +487,9 @@ impl AppService {
         if b.uses_vix() {
             syms.push("^VIX".into());
         }
+        // Market-signal series (HYG, ^VIX3M, ...) are optional: a missing one reads as NO.
+        syms.extend(b.signal_symbols());
+        dedup(&mut syms);
         let data = self.load_history(&syms, &b.symbols, end - LIVE_DAYS * 86_400, end)?;
         Ok(live_traces(&b, &data))
     }
@@ -995,7 +1047,7 @@ fn rescale(opts: &[SleeveSpec], k: f64) -> Vec<SleeveSpec> {
         .collect()
 }
 
-fn decision_text(t: &Trace) -> String {
+pub(crate) fn decision_text(t: &Trace) -> String {
     if let Some(a) = &t.alloc {
         return bm_blend::alloc_text(a);
     }
@@ -1058,13 +1110,15 @@ fn dynamic_traces(b: &Blend, data: &HashMap<String, Vec<Bar>>, start: i64, end: 
 
 /// Traces of every symbol on the latest adjusted bars in `data` (as the backtest reads them); an
 /// allocating blend walks once, on its regime symbol.
-fn live_traces(b: &Blend, data: &HashMap<String, Vec<Bar>>) -> Vec<Trace> {
+pub(crate) fn live_traces(b: &Blend, data: &HashMap<String, Vec<Bar>>) -> Vec<Trace> {
     if b.is_allocator() {
         let Some(regime) = b.symbols.first() else {
             return Vec::new();
         };
-        let (h, l, c) = adjusted(data.get(regime).map(Vec::as_slice).unwrap_or_default());
+        let bars = data.get(regime).map(Vec::as_slice).unwrap_or_default();
+        let (h, l, c) = adjusted(bars);
         let (_, _, vix) = adjusted(data.get("^VIX").map(Vec::as_slice).unwrap_or_default());
+        let aux = bm_blend::signals::aux_for(bars, &b.signal_symbols(), data);
         let mut t = bm_blend::evaluate(
             &b.nodes,
             &Inputs {
@@ -1072,6 +1126,7 @@ fn live_traces(b: &Blend, data: &HashMap<String, Vec<Bar>>) -> Vec<Trace> {
                 low: &l,
                 close: &c,
                 vix: &vix,
+                aux: Some(&aux),
             },
             1,
         );
@@ -1086,7 +1141,9 @@ fn live_traces(b: &Blend, data: &HashMap<String, Vec<Bar>>) -> Vec<Trace> {
         .iter()
         .map(|sym| {
             // Adjusted, as the backtest reads them, so live and backtest decide alike.
-            let (h, l, c) = adjusted(data.get(sym).map(Vec::as_slice).unwrap_or_default());
+            let bars = data.get(sym).map(Vec::as_slice).unwrap_or_default();
+            let (h, l, c) = adjusted(bars);
+            let aux = bm_blend::signals::aux_for(bars, &b.signal_symbols(), data);
             let mut t = bm_blend::evaluate(
                 &b.nodes,
                 &Inputs {
@@ -1094,6 +1151,7 @@ fn live_traces(b: &Blend, data: &HashMap<String, Vec<Bar>>) -> Vec<Trace> {
                     low: &l,
                     close: &c,
                     vix: &vix,
+                    aux: Some(&aux),
                 },
                 b.symbols.len(),
             );
@@ -1261,9 +1319,20 @@ mod tests {
                 "Levered trend rider",
                 "Call overwriter",
                 "Momentum basket",
-                "Risk-balanced momentum"
+                "Risk-balanced momentum",
+                "Three-state market regime",
+                "Credit-confirmed trend"
             ]
         );
+        // The market-signal templates declare their signal data (optional) and say what it means.
+        for b in &t[4..] {
+            let (_, opt) = b.data_symbols();
+            for x in ["HYG", "IEF", "^VIX3M"] {
+                assert!(opt.iter().any(|s| s == x), "{}: {x} in {opt:?}", b.name);
+            }
+            assert!(bm_blend::render(b).contains("Market signals in this tree"));
+        }
+        assert!(bm_blend::render(&t[4]).contains("[neutral] ALLOCATE"));
         for b in &t {
             let mut v = b.clone();
             v.validate().unwrap();
@@ -1306,7 +1375,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&app_home);
         let app = AppService::open(&app_home).unwrap();
         let v = app.dispatch("blend_templates", json!({})).unwrap();
-        assert_eq!(v["templates"].as_array().map(Vec::len), Some(4));
+        assert_eq!(v["templates"].as_array().map(Vec::len), Some(6));
         assert!(v["puts"]
             .as_array()
             .unwrap()

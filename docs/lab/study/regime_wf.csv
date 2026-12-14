@@ -1,0 +1,77 @@
+rule,year,partial,prior_regime,families,return,spy
+prior_regime,2008,false,flat,momentum+trend,-0.1408,-0.3271
+prior_regime,2009,false,down,trend+momentum,0.1975,0.2488
+prior_regime,2010,false,up,trend+seasonal,0.0214,0.1424
+prior_regime,2011,false,up,momentum+risk-managed,0.0827,0.0268
+prior_regime,2012,false,flat,mean reversion+risk-managed,0.0770,0.1665
+prior_regime,2013,false,up,momentum+risk-managed,0.2855,0.2803
+prior_regime,2014,false,up,momentum+risk-managed,0.1070,0.1245
+prior_regime,2015,false,up,momentum+risk-managed,0.0494,0.0171
+prior_regime,2016,false,flat,seasonal+risk-managed,0.1306,0.1445
+prior_regime,2017,false,up,momentum+risk-managed,0.2360,0.2242
+prior_regime,2018,false,up,risk-managed+momentum,0.0100,-0.0491
+prior_regime,2019,false,down,risk-managed+seasonal,0.1868,0.3066
+prior_regime,2020,false,up,risk-managed+momentum,0.1505,0.1608
+prior_regime,2021,false,up,risk-managed+momentum,0.2162,0.3126
+prior_regime,2022,false,up,risk-managed+momentum,-0.0700,-0.1836
+prior_regime,2023,false,down,seasonal+trend,0.2735,0.2361
+prior_regime,2024,false,up,risk-managed+momentum,0.1681,0.2830
+prior_regime,2025,false,up,momentum+risk-managed,0.1454,0.1754
+prior_regime,2026,true,up,momentum+risk-managed,0.1433,0.0615
+unconditional,2008,false,flat,momentum+trend,-0.1408,-0.3271
+unconditional,2009,false,down,trend+momentum,0.1975,0.2488
+unconditional,2010,false,up,trend+seasonal,0.0214,0.1424
+unconditional,2011,false,up,trend+risk-managed,0.0561,0.0268
+unconditional,2012,false,flat,risk-managed+seasonal,0.1743,0.1665
+unconditional,2013,false,up,seasonal+risk-managed,0.2824,0.2803
+unconditional,2014,false,up,seasonal+risk-managed,0.0817,0.1245
+unconditional,2015,false,up,risk-managed+seasonal,0.0550,0.0171
+unconditional,2016,false,flat,risk-managed+seasonal,0.1317,0.1445
+unconditional,2017,false,up,risk-managed+seasonal,0.2535,0.2242
+unconditional,2018,false,up,risk-managed+seasonal,0.0209,-0.0491
+unconditional,2019,false,down,risk-managed+seasonal,0.1880,0.3066
+unconditional,2020,false,up,risk-managed+seasonal,0.2386,0.1608
+unconditional,2021,false,up,seasonal+risk-managed,0.1999,0.3126
+unconditional,2022,false,up,seasonal+risk-managed,-0.0921,-0.1836
+unconditional,2023,false,down,seasonal+risk-managed,0.2695,0.2361
+unconditional,2024,false,up,seasonal+risk-managed,0.0805,0.2830
+unconditional,2025,false,up,seasonal+risk-managed,0.0543,0.1754
+unconditional,2026,true,up,risk-managed+seasonal,0.1765,0.0615
+all_families,2008,false,flat,calls+mean reversion+momentum+risk-managed+seasonal+trend,-0.1017,-0.3271
+all_families,2009,false,down,calls+mean reversion+momentum+risk-managed+seasonal+trend,0.2113,0.2488
+all_families,2010,false,up,calls+mean reversion+momentum+risk-managed+seasonal+trend,0.0241,0.1424
+all_families,2011,false,up,calls+mean reversion+momentum+risk-managed+seasonal+trend,0.0442,0.0268
+all_families,2012,false,flat,calls+mean reversion+momentum+risk-managed+seasonal+trend,0.1061,0.1665
+all_families,2013,false,up,calls+mean reversion+momentum+risk-managed+seasonal+trend,0.2225,0.2803
+all_families,2014,false,up,calls+mean reversion+momentum+risk-managed+seasonal+trend,0.0685,0.1245
+all_families,2015,false,up,calls+mean reversion+momentum+risk-managed+seasonal+trend,0.0382,0.0171
+all_families,2016,false,flat,calls+mean reversion+momentum+risk-managed+seasonal+trend,0.1237,0.1445
+all_families,2017,false,up,calls+mean reversion+momentum+risk-managed+seasonal+trend,0.2107,0.2242
+all_families,2018,false,up,calls+mean reversion+momentum+risk-managed+seasonal+trend,0.0234,-0.0491
+all_families,2019,false,down,calls+mean reversion+momentum+risk-managed+seasonal+trend,0.1691,0.3066
+all_families,2020,false,up,calls+mean reversion+momentum+risk-managed+seasonal+trend,0.1803,0.1608
+all_families,2021,false,up,calls+mean reversion+momentum+risk-managed+seasonal+trend,0.1639,0.3126
+all_families,2022,false,up,calls+mean reversion+momentum+risk-managed+seasonal+trend,-0.0717,-0.1836
+all_families,2023,false,down,calls+mean reversion+momentum+risk-managed+seasonal+trend,0.1848,0.2361
+all_families,2024,false,up,calls+mean reversion+momentum+risk-managed+seasonal+trend,0.1188,0.2830
+all_families,2025,false,up,calls+mean reversion+momentum+risk-managed+seasonal+trend,0.1334,0.1754
+all_families,2026,true,up,calls+mean reversion+momentum+risk-managed+seasonal+trend,0.1595,0.0615
+same_year_hindsight,2008,false,flat,momentum+trend,-0.1408,-0.3271
+same_year_hindsight,2009,false,down,trend+momentum,0.1975,0.2488
+same_year_hindsight,2010,false,up,seasonal+trend,0.0214,0.1424
+same_year_hindsight,2011,false,up,momentum+trend,0.0690,0.0268
+same_year_hindsight,2012,false,flat,seasonal+risk-managed,0.1731,0.1665
+same_year_hindsight,2013,false,up,seasonal+risk-managed,0.2824,0.2803
+same_year_hindsight,2014,false,up,seasonal+risk-managed,0.0817,0.1245
+same_year_hindsight,2015,false,up,momentum+trend,0.0340,0.0171
+same_year_hindsight,2016,false,flat,risk-managed+seasonal,0.1295,0.1445
+same_year_hindsight,2017,false,up,risk-managed+seasonal,0.2535,0.2242
+same_year_hindsight,2018,false,up,risk-managed+seasonal,0.0209,-0.0491
+same_year_hindsight,2019,false,down,risk-managed+seasonal,0.1880,0.3066
+same_year_hindsight,2020,false,up,risk-managed+seasonal,0.2386,0.1608
+same_year_hindsight,2021,false,up,seasonal+risk-managed,0.1999,0.3126
+same_year_hindsight,2022,false,up,mean reversion+trend,-0.0608,-0.1836
+same_year_hindsight,2023,false,down,seasonal+risk-managed,0.2670,0.2361
+same_year_hindsight,2024,false,up,seasonal+risk-managed,0.0805,0.2830
+same_year_hindsight,2025,false,up,seasonal+risk-managed,0.0543,0.1754
+same_year_hindsight,2026,true,up,momentum+trend,0.1598,0.0615

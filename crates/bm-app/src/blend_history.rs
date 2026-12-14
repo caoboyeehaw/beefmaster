@@ -667,15 +667,31 @@ impl AppService {
         });
     }
 
+    /// The history with each blend's forward paper tracks (`blend_track`) first in its runs.
+    /// A blend's `runs` count stays its backtests (the tracks are listed by `blend_tracks`).
     pub fn blend_history(&self, blend_id: Option<&str>) -> BlendHistory {
-        list(&self.home, blend_id, &self.blends())
+        let mut h = list(&self.home, blend_id, &self.blends());
+        let mut runs: Vec<RunSummary> = crate::blend_track::runs(&self.home, blend_id)
+            .iter()
+            .map(summary)
+            .collect();
+        runs.append(&mut h.runs);
+        h.runs = runs;
+        h
     }
 
     pub fn blend_run(&self, id: &str) -> Result<BlendRun, String> {
+        if id.starts_with(crate::blend_track::RUN_PREFIX) {
+            return crate::blend_track::run_by_id(&self.home, id)
+                .ok_or_else(|| format!("no run `{id}`"));
+        }
         get(&self.home, id)
     }
 
     pub fn delete_blend_run(&self, id: &str) -> Result<Value, String> {
+        if id.starts_with(crate::blend_track::RUN_PREFIX) {
+            return Err("a forward paper track is append-only: turn tracking off to end it".into());
+        }
         delete_run(&self.home, id)
     }
 
@@ -860,6 +876,13 @@ impl AppService {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Backtest runs only: saved blends also list their forward paper track (`blend_track`).
+    fn backtests(v: Vec<RunSummary>) -> Vec<RunSummary> {
+        v.into_iter()
+            .filter(|r| r.source != RunSource::Paper)
+            .collect()
+    }
     use bm_blend::alloc::RegimeSpec;
     use bm_blend::SleeveSpec;
 
@@ -976,7 +999,7 @@ mod tests {
         assert!(!saved.id.is_empty());
         app.record_blend_backtest(&saved, &r);
         let hist = app.blend_history(Some(&saved.id));
-        assert_eq!(hist.runs.len(), 2);
+        assert_eq!(backtests(hist.runs.clone()).len(), 2);
         assert!(hist.runs.iter().all(|x| x.blend_id == saved.id));
         assert!(app
             .blend_history(Some(&draft_key("Trend QQQ")))
@@ -994,12 +1017,12 @@ mod tests {
         assert_eq!(mine[0]["runs"], 2);
         assert_eq!(mine[0]["saved"], true);
         // Fetch and delete one run through dispatch.
-        let id = hist.runs[0].id.clone();
+        let id = backtests(hist.runs.clone())[0].id.clone();
         let one = app.dispatch("blend_run", json!({ "id": id })).unwrap();
         assert_eq!(one["id"], id.as_str());
         app.dispatch("delete_blend_run", json!({ "id": id }))
             .unwrap();
-        assert_eq!(app.blend_history(Some(&saved.id)).runs.len(), 1);
+        assert_eq!(backtests(app.blend_history(Some(&saved.id)).runs).len(), 1);
         assert!(app.dispatch("blend_run", json!({ "id": id })).is_err());
         let _ = std::fs::remove_dir_all(&h);
     }
@@ -1060,9 +1083,9 @@ mod tests {
         // Saving the candidate re-keys its runs to the saved id.
         let app = AppService::open(&h).unwrap();
         let saved = app.save_blend(c.blend.clone()).unwrap();
-        let hist = app.blend_history(Some(&saved.id));
-        assert_eq!(hist.runs.len(), 1);
-        assert_eq!(hist.runs[0].split_t, split);
+        let runs = backtests(app.blend_history(Some(&saved.id)).runs);
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].split_t, split);
         assert!(list(&h, Some(&key), &[]).runs.is_empty());
         let _ = std::fs::remove_dir_all(&h);
     }
@@ -1114,13 +1137,16 @@ mod tests {
         assert_eq!(e["saved"], false);
         assert_eq!(e["blend_name"], "Short lived");
         assert_eq!(e["runs"], 1);
-        assert_eq!(v["runs"].as_array().unwrap().len(), 1);
+        let listed = v["runs"].as_array().unwrap();
+        assert_eq!(listed.iter().filter(|r| r["source"] != "paper").count(), 1);
         let gone = app
             .dispatch("delete_blend_history", json!({ "blend_id": saved.id }))
             .unwrap();
         assert_eq!(gone["deleted"], 1);
         let v = app.dispatch("blend_history", json!({})).unwrap();
-        assert!(v["runs"].as_array().unwrap().is_empty());
+        // The forward paper track is append-only: it outlives both (ended).
+        let left = v["runs"].as_array().unwrap();
+        assert!(left.iter().all(|r| r["source"] == "paper"), "{left:?}");
         let _ = std::fs::remove_dir_all(&h);
     }
 
@@ -1202,7 +1228,7 @@ mod tests {
         assert_eq!(runs[0].source, RunSource::LabFolds);
         assert_eq!(runs[0].bars, "yearly");
         assert_eq!(runs[0].blend_name, "Lab trend QQQ");
-        assert!(app.blend_history(Some("trend-qqq")).runs.is_empty());
+        assert!(backtests(app.blend_history(Some("trend-qqq")).runs).is_empty());
         let fresh_runs = app.blend_history(Some("zoo-fresh"));
         assert!(fresh_runs.runs[0].synthetic_data);
 

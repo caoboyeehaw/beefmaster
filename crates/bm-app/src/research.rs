@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use bm_agents::{AgentPatch, ResearchCrew, ResearchTools};
 use bm_backtest::{BacktestRequest, BacktestResult};
-use bm_blend::alloc::RegimeSpec;
+use bm_blend::alloc::{RegimeFilter, RegimeSpec};
 use bm_blend::search::{SearchSpec, WfResult, WfSpec};
 use bm_blend::{Blend, Node};
 use serde::{Deserialize, Serialize};
@@ -312,7 +312,11 @@ pub(crate) fn parse_regime(v: &Value) -> Result<RegimeSpec, String> {
     }
     let mut spec: RegimeSpec =
         serde_json::from_value(v.clone()).map_err(|e| format!("blend: {e}"))?;
-    for side in [&mut spec.risk_on, &mut spec.risk_off] {
+    let mut sides = vec![&mut spec.risk_on, &mut spec.risk_off];
+    if let Some(ts) = spec.three_state.as_mut() {
+        sides.push(&mut ts.neutral);
+    }
+    for side in sides {
         if !side.is_empty() && side.iter().all(|s| s.weight == 0.0) {
             let w = 1.0 / side.len() as f64;
             side.iter_mut().for_each(|s| s.weight = w);
@@ -347,6 +351,7 @@ pub(crate) fn parse_search(v: &Value, start: i64, end: i64) -> Result<SearchSpec
     spec.smas.truncate(MAX_SEARCH_RULES);
     spec.vix_max.truncate(MAX_SEARCH_RULES);
     spec.weightings.truncate(3);
+    spec.filter_sets.truncate(MAX_SEARCH_RULES);
     spec.top = spec.top.clamp(1, MAX_SEARCH_TOP);
     Ok(spec)
 }
@@ -382,6 +387,7 @@ pub(crate) fn parse_walk_forward(
     spec.max_sleeves = spec.max_sleeves.clamp(1, 2);
     spec.smas.truncate(MAX_WF_RULES);
     spec.vix_max.truncate(MAX_WF_RULES);
+    spec.filter_sets.truncate(2);
     spec.weightings.truncate(1);
     let v = if wf.is_object() {
         wf.clone()
@@ -399,7 +405,8 @@ pub(crate) fn parse_walk_forward(
 }
 
 /// Read a regime blend back into its plain fields (the blend search builds them with
-/// `regime_nodes`: an IF `trend` on the SMA, an IF `vix`, ALLOCATE `on` and `off`).
+/// `regime_nodes`: an IF `trend` on the SMA, an IF `vix`, IFs `f-<filter>`, ALLOCATE `on` and
+/// `off`; three-state ones IFs `bull` and `bear` on the risk-on score and ALLOCATE `neutral`).
 pub(crate) fn regime_spec_of(b: &Blend) -> RegimeSpec {
     fn walk(nodes: &[Node], s: &mut RegimeSpec) {
         for n in nodes {
@@ -410,10 +417,25 @@ pub(crate) fn regime_spec_of(b: &Blend) -> RegimeSpec {
                     then,
                     otherwise,
                 } => {
+                    let three = cond.left.src == bm_blend::Src::RiskScore;
                     if id == "trend" {
                         s.sma = cond.right.period;
                     } else if id == "vix" {
                         s.vix_max = cond.right.value;
+                    } else if let Some(f) = id
+                        .strip_prefix("f-")
+                        .and_then(|k| RegimeFilter::ALL.into_iter().find(|f| f.key() == k))
+                    {
+                        s.filters.push(f);
+                    } else if three && (id == "bull" || id == "bear") {
+                        s.sma = cond.left.period;
+                        let ts = s.three_state.get_or_insert_with(Default::default);
+                        let v = cond.right.value;
+                        if id == "bull" {
+                            ts.bull_at = (v + 0.5).round().clamp(1.0, 4.0) as u32;
+                        } else {
+                            ts.bear_at = (v - 0.5).round().clamp(0.0, 3.0) as u32;
+                        }
                     }
                     walk(then, s);
                     walk(otherwise, s);
@@ -429,6 +451,9 @@ pub(crate) fn regime_spec_of(b: &Blend) -> RegimeSpec {
                         s.risk_on = sleeves.clone();
                         s.weighting = weighting.clone();
                         s.guard = guard.clone();
+                    } else if id == "neutral" {
+                        s.three_state.get_or_insert_with(Default::default).neutral =
+                            sleeves.clone();
                     } else if s.risk_off.is_empty() {
                         s.risk_off = sleeves.clone();
                     }
@@ -457,7 +482,11 @@ pub(crate) fn request_trades_puts(req: &Value) -> bool {
             .any(|s| s["strategy"].as_str().is_some_and(bm_blend::uses_puts))
     };
     match req["strategy"].as_str().unwrap_or_default().trim() {
-        bm_agents::BLEND => any(&req["blend"]["risk_on"]) || any(&req["blend"]["risk_off"]),
+        bm_agents::BLEND => {
+            any(&req["blend"]["risk_on"])
+                || any(&req["blend"]["risk_off"])
+                || any(&req["blend"]["three_state"]["neutral"])
+        }
         bm_agents::BLEND_SEARCH | bm_agents::BLEND_WALK_FORWARD => {
             req["search"]["allow_puts"] == true
                 && (any(&req["search"]["candidates"]) || any(&req["search"]["defensive"]))
@@ -901,6 +930,49 @@ mod tests {
             {"strategy": "levered_trend", "weight": 0.7}, {"strategy": "rsi2", "weight": 0.7}]}))
         .unwrap();
         assert!(over.blend().is_err());
+    }
+
+    #[test]
+    fn three_state_and_filter_requests_round_trip_through_the_tree() {
+        let spec = parse_regime(&json!({
+            "sma": 150,
+            "risk_on": [{"strategy": "levered_trend"}],
+            "risk_off": [{"strategy": "dual_momentum"}],
+            "three_state": {"bull_at": 3, "bear_at": 1,
+                "neutral": [{"strategy": "covered_call", "symbols": ["QQQ"]}, {"strategy": "xs_momentum"}]},
+        }))
+        .unwrap();
+        let ts = spec.three_state.clone().unwrap();
+        assert!(ts.neutral.iter().all(|s| (s.weight - 0.5).abs() < 1e-12));
+        let b = spec.blend().unwrap();
+        let back = regime_spec_of(&b);
+        assert_eq!(back.sma, 150);
+        assert_eq!(
+            back.three_state.as_ref().map(|t| (t.bull_at, t.bear_at)),
+            Some((3, 1))
+        );
+        assert_eq!(back.three_state.unwrap().neutral.len(), 2);
+        assert_eq!(back.risk_off[0].strategy, "dual_momentum");
+        // Two-state filters come back as filters.
+        let two = parse_regime(&json!({
+            "sma": 200, "filters": ["credit", "breadth"],
+            "risk_on": [{"strategy": "levered_trend"}],
+        }))
+        .unwrap();
+        let back = regime_spec_of(&two.blend().unwrap());
+        assert_eq!(back.filters, [RegimeFilter::Credit, RegimeFilter::Breadth]);
+        // A put strategy in the neutral bucket counts as trading puts.
+        assert!(request_trades_puts(&json!({"strategy": bm_agents::BLEND,
+            "blend": {"three_state": {"neutral": [{"strategy": "cash_secured_put"}]}}})));
+        // Searches keep their market-signal options, bounded.
+        let s = parse_search(
+            &json!({"three_state": true, "filter_sets": [[], ["credit"], ["vix_term"], ["breadth"], ["curve"], ["credit", "breadth"]]}),
+            T0,
+            T0 + 1,
+        )
+        .unwrap();
+        assert!(s.three_state);
+        assert_eq!(s.filter_sets.len(), MAX_SEARCH_RULES);
     }
 
     #[test]

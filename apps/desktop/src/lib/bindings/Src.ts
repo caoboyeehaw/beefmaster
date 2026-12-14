@@ -3,4 +3,4 @@
 /**
  * What an operand reads. Returns and ATR are percentages.
  */
-export type Src = "price" | "sma" | "ema" | "rsi" | "ret" | "high" | "low" | "atr" | "vix" | "value";
+export type Src = "price" | "sma" | "ema" | "rsi" | "ret" | "high" | "low" | "atr" | "vix" | "value" | "vix_term" | "credit" | "curve" | "breadth" | "trend_atr" | "vol_pct" | "drawdown" | "risk_score";

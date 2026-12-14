@@ -25,6 +25,9 @@ pub enum RunSource {
     LabDaily,
     /// The strategy lab's yearly walk-forward folds (`bm-lab fold-blend` / `zoo`).
     LabFolds,
+    /// A forward paper track: recorded close by close after the blend was saved, never a
+    /// backtest (`bm-app` `blend_track`).
+    Paper,
 }
 
 /// One strategy's share of a run.

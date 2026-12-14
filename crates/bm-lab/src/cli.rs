@@ -93,7 +93,8 @@ const USAGE: &str =
        bm-lab target --help  (the 5%-a-day search)
        bm-lab fold-blend --help  (blend proof from docs/lab/*_folds.csv, no download)
        bm-lab blend --help  (blend search, proof and paper replay on daily bars)
-       bm-lab zoo --help  (every lab strategy x symbol ranked and blended walk-forward; --daily for bars)";
+       bm-lab zoo --help  (every lab strategy x symbol ranked and blended walk-forward; --daily for bars)
+       bm-lab study --help  (holdout, persistence, regime and interval studies on docs/lab folds)";
 
 fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
@@ -333,6 +334,7 @@ pub fn main(args: Vec<String>) -> i32 {
         Some("fold-blend") => crate::foldblend::main(&args[1..]),
         Some("blend") => crate::daily::main(&args[1..]),
         Some("zoo") => crate::zoo::main(&args[1..]),
+        Some("study") => crate::study::main(&args[1..]),
         _ => real_main(&args),
     };
     match res {
