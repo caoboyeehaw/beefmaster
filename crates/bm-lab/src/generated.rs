@@ -49,18 +49,22 @@ const REAL: &str = "REAL market data";
 
 // ------------------------------------------------------------------ specs
 
-/// One generated rule, as the lab sees it: its id, label and the five blocks of the label.
+/// One generated rule, as the lab sees it: its id, label and the five blocks of the label,
+/// plus its check cadence (the label's sixth segment from round 17; "daily check" without).
 #[derive(Debug, Clone)]
 pub struct Spec {
     pub id: String,
     pub label: String,
     /// entry, filter, sizing, exit, vehicle.
     pub blocks: [String; 5],
+    pub cadence: String,
     pub symbols: Vec<String>,
     pub options: bool,
 }
 
 pub const BLOCKS: [&str; 5] = ["entry", "filter", "sizing", "exit", "vehicle"];
+/// The cadence of a rule whose label has five segments.
+pub const DAILY: &str = "daily check";
 
 impl Spec {
     pub fn levered(&self) -> bool {
@@ -76,12 +80,18 @@ pub fn specs() -> Vec<Spec> {
         .map_while(|k| {
             let id = format!("gen_{k:04}");
             let (info, _) = bm_backtest::strategy(&id, &none).ok()?;
-            let p: Vec<String> = info.name.split(" | ").map(str::to_string).collect();
+            let mut p: Vec<String> = info.name.split(" | ").map(str::to_string).collect();
+            let cadence = if p.len() == 6 {
+                p.pop()?
+            } else {
+                DAILY.to_string()
+            };
             let blocks: [String; 5] = p.try_into().ok()?;
             Some(Spec {
                 id,
                 label: info.name.clone(),
                 blocks,
+                cadence,
                 symbols: info
                     .required_symbols
                     .iter()
@@ -698,17 +708,20 @@ fn block_table(st: &Study, top_oos: &BTreeSet<usize>, surv: &[usize]) -> String 
     let mut md = String::from(
         "| block | value | rules | 0 blow-ups | beat SPY OOS | pass DSR | survive screen | median OOS Sharpe | in OOS top 100 | in survivors |\n|---|---|---:|---:|---:|---:|---:|---:|---:|---:|\n",
     );
-    for (b, name) in BLOCKS.iter().enumerate() {
-        let mut values: Vec<&str> = Vec::new();
+    let names = BLOCKS.iter().copied().chain(["cadence"]);
+    let block = |s: &Spec, b: usize| -> String { s.blocks.get(b).unwrap_or(&s.cadence).clone() };
+    for (b, name) in names.enumerate() {
+        let mut values: Vec<String> = Vec::new();
         for s in &st.specs {
-            if !values.contains(&s.blocks[b].as_str()) {
-                values.push(&s.blocks[b]);
+            let v = block(s, b);
+            if !values.contains(&v) {
+                values.push(v);
             }
         }
         let mut lines: Vec<(f64, String)> = Vec::new();
         for v in values {
             let idx: Vec<usize> = (0..st.specs.len())
-                .filter(|i| st.specs[*i].blocks[b] == v && st.screen[*i].ran())
+                .filter(|i| block(&st.specs[*i], b) == v && st.screen[*i].ran())
                 .collect();
             let n = idx.len().max(1) as f64;
             let share =
@@ -808,7 +821,7 @@ pub fn markdown(st: &Study, command: &str) -> String {
     let _ = writeln!(md, "## Setup ({src})\n");
     let _ = writeln!(
         md,
-        "- **{n} rules** from the grammar in `crates/bm-backtest/src/strategies/generated.rs` (ids `gen_0001` to `gen_{n:04}`, labels `entry | filter | sizing | exit | vehicle`). Blocks: 13 entries (time-series momentum 63/126/252d, SMA 20/100 and 50/200 crosses, Donchian 55/20 and 52-week breakouts, RSI(2) and IBS dips in an uptrend, dual momentum 126/252d vs IEF, sector momentum 63d top 3 and 126d top 2), 4 filters (none, SPY above its 200d SMA, VIX below VIX3M, HYG/IEF above its 50d SMA), 4 sizings (equal, vol target 10% and 20%, ATR risk 2%), 4 exits on top of the signal (none, ATR trail 3x, time stop, 25% drawdown floor) and 9 vehicles (SPY, QQQ, SSO, QLD, UPRO, TQQQ, SPY with covered calls, a deep ITM QQQ call, sector ETFs). No puts. A 4 x 4 Latin square of filter x sizing x exit per (entry, vehicle) cell; 3x funds always carry a filter and vol or ATR sizing, 2x funds vol or ATR sizing; equivalent combinations are folded."
+        "- **{n} rules** from the grammar in `crates/bm-backtest/src/strategies/generated.rs` (ids `gen_0001` to `gen_{n:04}`, labels `entry | filter | sizing | exit | vehicle`, plus ` | cadence` for the low-turnover rules from `gen_2683`). Blocks: 21 entries (time-series momentum in six forms, SMA 20/100 and 50/200 crosses, MACD, Donchian, 52-week, Keltner and volatility-contraction breakouts, sector breadth, RSI(2) and IBS dips in an uptrend, dual momentum 126/252d vs IEF, sector momentum 63d, 126d and 12-1), 6 filters (none, SPY above its 200d SMA, VIX below VIX3M, HYG/IEF above its 50d SMA, SPY vol below its 1-year median, SPY within 10% of its 1-year high), 4 sizings (equal, vol target 10% and 20%, ATR risk 2%), 6 exits on top of the signal (none, ATR trail 3x, time stop, 25% drawdown floor, chandelier, profit-take then trail), 13 vehicles (SPY, QQQ, their 2x and 3x funds, covered calls on SPY, QQQ and QLD, deep ITM SPY and QQQ calls, QQQ with a call spread overlay, sector ETFs) and 4 cadences (daily for `gen_0001` to `gen_2682`; weekly, every 2 weeks, or weekly with a 21-day minimum hold for their low-turnover twins, three in five of the non-dip rules). No puts. Latin squares of filter x sizing x exit per (entry, vehicle) cell; 3x funds always carry a filter and vol or ATR sizing, 2x funds vol or ATR sizing; equivalent combinations are folded."
     );
     if synth {
         let _ = writeln!(
@@ -1433,7 +1446,9 @@ mod tests {
     #[test]
     fn specs_resolve_with_five_blocks_and_no_puts() {
         let v = specs();
-        assert!(v.len() >= 1000, "{}", v.len());
+        assert_eq!(v.len(), bm_backtest::generated_specs().len());
+        assert!(v.iter().any(|s| s.cadence != DAILY));
+        assert!(v[..2682].iter().all(|s| s.cadence == DAILY));
         let ids: BTreeSet<&str> = v.iter().map(|s| s.id.as_str()).collect();
         assert_eq!(ids.len(), v.len());
         for s in &v {

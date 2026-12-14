@@ -73,7 +73,7 @@ pub fn default_groups() -> Vec<(String, Vec<String>)> {
     ]
 }
 
-/// The `levered` group: catalog additions S69-S78, and the consensus rules (S106-S108, whose
+/// The `levered` group: catalog additions S69-S78, and the consensus rules (S106-S110, whose
 /// panel reads fixed symbols), on fixed symbols (empty = the strategy's defaults). Leveraged
 /// ETFs, sector baskets and Treasuries are in no other group.
 const LEVERED_RUNS: &[(&str, &[&str])] = &[
@@ -93,6 +93,8 @@ const LEVERED_RUNS: &[(&str, &[&str])] = &[
     ("consensus_trend", &[]),
     ("consensus_lev", &[]),
     ("consensus_calls", &[]),
+    ("consensus_lev_braked", &[]),
+    ("consensus_slow", &[]),
 ];
 
 /// Additions (S69-S78) that also run as baskets on every group's own list.

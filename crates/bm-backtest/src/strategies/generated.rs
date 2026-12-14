@@ -1,9 +1,9 @@
 //! Generated strategies: a small grammar of building blocks composed into one rule each, for
-//! screening about a thousand rules at once (`bm-lab generate`). They are not in the 97-entry
+//! screening a few thousand rules at once (`bm-lab generate`). They are not in the 99-entry
 //! catalog (`catalog()` does not list them); `resolve` builds one from its id (`gen_0001`...)
 //! so `crate::run` and `crate::strategy` take them like any catalog id.
 //!
-//! A rule is five blocks:
+//! A rule is five blocks, and from round 17 a sixth, the check cadence:
 //!
 //! * **entry**: time-series momentum (63, 126, 252 bars, over the cash yield), a moving-average
 //!   cross (20/100, 50/200), a Donchian 55/20 or 52-week (252/63) breakout, an RSI(2) or IBS
@@ -23,7 +23,14 @@
 //!   already trades, SPY with a covered call (0.30 delta, 30 days, one per 100 shares) or a deep
 //!   in-the-money QQQ call (0.80 delta, 180 days, notional 1.5 x the sizing weight, premium at
 //!   most 40% of equity), or the sector ETFs. Signals are read on the unlevered index; sizing
-//!   and stops on what is traded.
+//!   and stops on what is traded;
+//! * **cadence** (round 17, `gen_2683` onward): how often the rule acts on its signal. Every
+//!   earlier rule checks daily (its label has no sixth segment). The low-turnover rules check
+//!   only on the first bar of each calendar week, or of every second week, or weekly with a
+//!   21-bar minimum hold; entries, signal and filter exits and resizes wait for a check bar,
+//!   resizes inside a wider 10% band. The signals themselves (and their on/off state) are still
+//!   computed every bar, and the exit block's stops (ATR trail, chandelier, time stop, the
+//!   drawdown floor at zero) still act on any bar.
 //!
 //! Every number above is a default: [`GenSpec::param_specs`] lists the ones a rule's blocks read
 //! and [`GenSpec::build_with`] builds the rule with some of them overridden (the parameter
@@ -34,8 +41,11 @@
 //! always carry a filter and vol or ATR sizing, 2x funds vol or ATR sizing. The set is a 4 x 4
 //! Latin square of filter x sizing x exit for every (entry, vehicle) cell, rotated across cells,
 //! so each pair of those blocks appears equally often and every triple appears across cells;
-//! equivalent combinations are folded together before ids are assigned. These are backtest
-//! rules only: they queue orders on the engine's simulated portfolio and nothing else.
+//! equivalent combinations are folded together before ids are assigned. Round 17 gives three
+//! of every five earlier rules (dips excepted) a low-turnover twin: the same five blocks with
+//! a weekly, two-weekly or held-weekly cadence, rotated within each (entry, vehicle) cell.
+//! These are backtest rules only: they queue orders on the engine's simulated portfolio and
+//! nothing else.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::OnceLock;
@@ -110,6 +120,11 @@ const CS_DTE: u32 = 45;
 const CS_ROLL_DTE: f64 = 10.0;
 const CS_RISK: f64 = 0.03;
 const CS_TAG: &str = "gen_cs";
+// Round 17 blocks.
+/// Rebalance band of the low-turnover cadences (a resize smaller than this waits).
+const HOLD_BAND: f64 = 0.10;
+/// Bars a position of the held-weekly cadence is kept before a signal or filter exit.
+const MIN_HOLD: usize = 21;
 const SEP: &str = " | ";
 
 // ------------------------------------------------------------------ blocks
@@ -193,6 +208,36 @@ block!(
         ProfitTrail => "profit-take 15% then trail",
     }
 );
+
+block!(
+    /// How often a rule acts on its signal (round 17). `Daily` is every rule before
+    /// `gen_2683` and is left out of the label.
+    Cadence {
+        Daily => "daily check",
+        Weekly => "weekly check",
+        Biweekly => "check every 2 weeks",
+        HeldWeekly => "weekly check + 21d min hold",
+    }
+);
+
+impl Cadence {
+    /// Whether the rule acts on this bar: every bar, or the first bar of a calendar week (of an
+    /// even-numbered week for `Biweekly`) and the first traded bar. `prev_week` is the
+    /// calendar week of the bar before (bars up to this one only).
+    fn due(self, first: bool, week: i64, prev_week: Option<i64>) -> bool {
+        let new_week = prev_week != Some(week);
+        match self {
+            Cadence::Daily => true,
+            Cadence::Weekly | Cadence::HeldWeekly => first || new_week,
+            Cadence::Biweekly => first || (new_week && week.rem_euclid(2) == 0),
+        }
+    }
+}
+
+/// Calendar week (Monday to Sunday) of a bar time, as the engine's weekly rebalance counts it.
+pub(crate) fn week_of(t: i64) -> i64 {
+    (t.div_euclid(86_400) + 3).div_euclid(7)
+}
 
 block!(
     /// What is traded.
@@ -313,7 +358,7 @@ impl Vehicle {
 
 // ------------------------------------------------------------------ specs
 
-/// One generated rule: five blocks and its place in [`generated_specs`].
+/// One generated rule: five blocks, its check cadence and its place in [`generated_specs`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct GenSpec {
     /// 0-based position; the id is `gen_{index + 1:04}`.
@@ -323,9 +368,10 @@ pub struct GenSpec {
     pub sizing: Sizing,
     pub exit: Exit,
     pub vehicle: Vehicle,
+    pub cadence: Cadence,
 }
 
-type Blocks = (Entry, Filter, Sizing, Exit, Vehicle);
+type Blocks = (Entry, Filter, Sizing, Exit, Vehicle, Cadence);
 
 impl GenSpec {
     pub fn id(&self) -> String {
@@ -338,24 +384,33 @@ impl GenSpec {
             self.sizing,
             self.exit,
             self.vehicle,
+            self.cadence,
         )
     }
-    /// `entry | filter | sizing | exit | vehicle`, each segment a block label.
+    /// `entry | filter | sizing | exit | vehicle`, each segment a block label, then
+    /// ` | cadence` for a rule that does not check daily (round 17), so every earlier label
+    /// stays as it was.
     pub fn label(&self) -> String {
-        [
+        let mut v = vec![
             self.entry.label(),
             self.filter.label(),
             self.sizing.label(),
             self.exit.label(),
             self.vehicle.label(),
-        ]
-        .join(SEP)
+        ];
+        if self.cadence != Cadence::Daily {
+            v.push(self.cadence.label());
+        }
+        v.join(SEP)
     }
-    /// The blocks of a label (index 0: labels carry no position).
+    /// The blocks of a label (index 0: labels carry no position). Five segments are a daily
+    /// rule; a sixth names the cadence.
     pub fn parse_label(s: &str) -> Option<GenSpec> {
         let p: Vec<&str> = s.split(SEP.trim()).collect();
-        let [e, f, z, x, v] = p[..] else {
-            return None;
+        let (e, f, z, x, v, c) = match p[..] {
+            [e, f, z, x, v] => (e, f, z, x, v, Cadence::Daily),
+            [e, f, z, x, v, c] => (e, f, z, x, v, Cadence::parse(c)?),
+            _ => return None,
         };
         Some(GenSpec {
             index: 0,
@@ -364,6 +419,7 @@ impl GenSpec {
             sizing: Sizing::parse(z)?,
             exit: Exit::parse(x)?,
             vehicle: Vehicle::parse(v)?,
+            cadence: c,
         })
     }
     /// 0-based index of a `gen_NNNN` id.
@@ -410,8 +466,11 @@ impl GenSpec {
         };
         // The profit-take halves a position: not done to the ITM call (one contract).
         let exit_ok = !(self.exit == Exit::ProfitTrail && tier == Tier::ItmCall);
+        // A dip is bought and sold within days: checking it weekly is another rule.
+        let cadence_ok = self.cadence == Cadence::Daily || kind != EntryKind::Event;
         vehicle_ok
             && exit_ok
+            && cadence_ok
             && match self.vehicle.leverage() {
                 3 => self.filter != Filter::None && self.sizing != Sizing::Equal,
                 2 => self.sizing != Sizing::Equal,
@@ -473,12 +532,16 @@ impl GenSpec {
             },
             citation: "Generated by the strategy grammar (crates/bm-backtest/src/strategies/generated.rs): Moskowitz, Ooi & Pedersen (2012) time-series momentum; Faber (2007) trend filter; Antonacci (2014) dual momentum; Moreira & Muir (2017) volatility-managed portfolios; Connors & Alvarez (2009) short-term dips".into(),
             description: format!(
-                "Generated rule: entry {}, filter {}, sizing {}, exit {} (always also on the entry signal turning off), traded as {}. Signals use bars up to the close and fill at the next open. Long only, no margin, no puts. Screened on SYNTHETIC scenarios only (bm-lab generate), not market data.",
+                "Generated rule: entry {}, filter {}, sizing {}, exit {} (always also on the entry signal turning off), traded as {}.{} Signals use bars up to the close and fill at the next open. Long only, no margin, no puts. Screened on SYNTHETIC scenarios only (bm-lab generate), not market data.",
                 self.entry.label(),
                 self.filter.label(),
                 self.sizing.label(),
                 self.exit.label(),
-                self.vehicle.label()
+                self.vehicle.label(),
+                match self.cadence {
+                    Cadence::Daily => String::new(),
+                    c => format!(" Cadence {}: entries, signal and filter exits and resizes (10% band) only on check bars; stops on any bar.", c.label()),
+                }
             ),
             params: Vec::new(),
             required_symbols: symbols,
@@ -721,6 +784,13 @@ const V1_FILTERS: usize = 4;
 const V1_EXITS: usize = 4;
 /// The 1,064 rules of the first generator.
 pub(crate) const V1_RULES: usize = 1_064;
+/// The rules of the first two generators (rounds 12 to 16, `gen_0001`..`gen_2682`): all
+/// check daily, and round 17 appends after them.
+pub(crate) const V2_RULES: usize = 2_682;
+/// The low-turnover cadences of round 17, in the order a cell rotates through them.
+const SLOW: [Cadence; 3] = [Cadence::Weekly, Cadence::Biweekly, Cadence::HeldWeekly];
+/// A cell's `j`-th earlier rule gets the twin `SLOW[(j + cell) % 5]` when that is below 3.
+const SLOW_CYCLE: usize = 5;
 
 /// Single-index vehicles of the first generator, and the call-only vehicles of round 15.
 const SINGLE: [Vehicle; 6] = [
@@ -808,6 +878,16 @@ fn push(out: &mut Vec<GenSpec>, seen: &mut BTreeSet<Blocks>, s: GenSpec) {
 ///
 /// Triples a vehicle does not allow are dropped and equivalent rules folded (see
 /// `canonical`), across both parts.
+///
+/// Round 17 appends low-turnover twins (`gen_2683` onward, after the `V2_RULES` daily rules):
+/// the earlier rules are grouped by (entry, vehicle) cell, cells numbered in order of first
+/// appearance; the `j`-th rule of cell `c` (in id order) gets a twin with cadence
+/// `SLOW[(j + c) % 5]` when that index is below 3, and none otherwise. So three in five rules
+/// of every cell get one, each cadence takes every fifth rule rotated across cells (five is
+/// prime to the period-4 and period-6 orders of the Latin squares, so each cadence meets every
+/// filter, sizing and exit), and every new rule has a daily twin with the same five blocks.
+/// Dips are left out (their entries and exits are days apart). Twins are appended in the id
+/// order of their daily rules.
 pub fn generated_specs() -> Vec<GenSpec> {
     let mut seen: BTreeSet<Blocks> = BTreeSet::new();
     let mut out = Vec::new();
@@ -822,6 +902,7 @@ pub fn generated_specs() -> Vec<GenSpec> {
                     sizing,
                     exit: Exit::ALL[..V1_EXITS][xi],
                     vehicle,
+                    cadence: Cadence::Daily,
                 };
                 push(&mut out, &mut seen, s);
             }
@@ -845,9 +926,30 @@ pub fn generated_specs() -> Vec<GenSpec> {
                     sizing,
                     exit: Exit::ALL[xi],
                     vehicle,
+                    cadence: Cadence::Daily,
                 };
                 push(&mut out, &mut seen, s);
             }
+        }
+    }
+    debug_assert_eq!(out.len(), V2_RULES, "the daily rules moved");
+    let daily = out.clone();
+    let mut cell_of: Vec<(Entry, Vehicle)> = Vec::new();
+    let mut seen_in_cell: Vec<usize> = Vec::new();
+    for s in daily {
+        let key = (s.entry, s.vehicle);
+        let c = cell_of.iter().position(|x| *x == key).unwrap_or_else(|| {
+            cell_of.push(key);
+            seen_in_cell.push(0);
+            cell_of.len() - 1
+        });
+        let j = seen_in_cell[c];
+        seen_in_cell[c] += 1;
+        if s.entry.kind() == EntryKind::Event {
+            continue;
+        }
+        if let Some(&cadence) = SLOW.get((j + c) % SLOW_CYCLE) {
+            push(&mut out, &mut seen, GenSpec { cadence, ..s });
         }
     }
     out
@@ -941,6 +1043,8 @@ pub struct GenStrategy {
     on: bool,
     bond_on: bool,
     picks: Vec<String>,
+    /// Calendar week of the bar before (the check cadence).
+    last_week: Option<i64>,
 }
 
 impl GenStrategy {
@@ -954,6 +1058,7 @@ impl GenStrategy {
             on: false,
             bond_on: false,
             picks: Vec::new(),
+            last_week: None,
         }
     }
 }
@@ -975,6 +1080,7 @@ fn signal(e: Entry, b: &Bars, rate: f64, on: bool) -> Option<bool> {
         sizing: Sizing::Equal,
         exit: Exit::Flip,
         vehicle: Vehicle::Spy,
+        cadence: Cadence::Daily,
     };
     signal_with(e, &Knobs::of(&s), b, rate, on)
 }
@@ -1158,6 +1264,7 @@ impl EntryVoter {
             sizing: Sizing::Equal,
             exit: Exit::Flip,
             vehicle: Vehicle::Qqq,
+            cadence: Cadence::Daily,
         };
         Some(Self {
             entry,
@@ -1197,6 +1304,7 @@ pub(crate) fn filter_vote(f: Filter, ctx: &BarContext) -> bool {
         sizing: Sizing::Equal,
         exit: Exit::Flip,
         vehicle: Vehicle::Qqq,
+        cadence: Cadence::Daily,
     };
     filter_on(f, Knobs::of(&s).filter_sma, ctx)
 }
@@ -1230,8 +1338,20 @@ impl GenStrategy {
         self.k.hold
     }
 
+    /// The rebalance band of a vehicle's `band`: as is when the rule checks daily, at least
+    /// `HOLD_BAND` otherwise.
+    fn band(&self, band: f64) -> f64 {
+        if self.spec.cadence == Cadence::Daily {
+            band
+        } else {
+            band.max(HOLD_BAND)
+        }
+    }
+
     /// One position: exits first (signal, filter, governor at 0, stop, time), then entry or
-    /// a resize. `k` splits the weight over a basket's holdings.
+    /// a resize. `k` splits the weight over a basket's holdings. Off a check bar (`check`
+    /// false, never for a daily rule) only the stops, the time stop and the governor at zero
+    /// act; inside the held-weekly cadence's minimum hold the signal and filter exits wait.
     #[allow(clippy::too_many_arguments)]
     fn step_leg(
         &mut self,
@@ -1242,6 +1362,7 @@ impl GenStrategy {
         m: f64,
         k: usize,
         bar: usize,
+        check: bool,
     ) {
         let mut leg = self.legs.get(sym).copied().unwrap_or_default();
         if !on {
@@ -1251,12 +1372,14 @@ impl GenStrategy {
         let close = b.last();
         if leg.held {
             leg.peak = leg.peak.max(close);
+            let mut just_trimmed = false;
             if self.spec.exit == Exit::ProfitTrail
                 && !leg.trimmed
                 && close >= leg.entry_px * (1.0 + PROFIT_TAKE)
             {
                 leg.trimmed = true;
                 leg.peak = close;
+                just_trimmed = true;
             }
             let stop = match self.spec.exit {
                 Exit::AtrTrail => {
@@ -1274,7 +1397,12 @@ impl GenStrategy {
                 _ => false,
             };
             let timed = self.spec.exit == Exit::TimeStop && bar - leg.entry_bar >= self.hold_bars();
-            if !on || !gate || stop || timed {
+            let min_hold =
+                self.spec.cadence == Cadence::HeldWeekly && bar - leg.entry_bar < MIN_HOLD;
+            // Daily: `check` is always true and `min_hold` false, so this is
+            // `!on || !gate || stop || timed` (the governor at zero closes the gate).
+            let signal_exit = check && !min_hold && (!on || !gate);
+            if signal_exit || m <= 0.0 || stop || timed {
                 self.close(ctx, sym);
                 leg.held = false;
                 if stop {
@@ -1283,14 +1411,14 @@ impl GenStrategy {
                 if timed && on {
                     leg.armed = false;
                 }
-            } else {
+            } else if check || just_trimmed {
                 let mut w = self.size(ctx, sym) * m / k as f64;
                 if leg.trimmed {
                     w *= PROFIT_KEEP;
                 }
                 self.hold(ctx, sym, w, close, &mut leg);
             }
-        } else if on && gate && leg.armed && bar >= leg.cool_until {
+        } else if check && on && gate && leg.armed && bar >= leg.cool_until {
             let w = self.size(ctx, sym) * m / k as f64;
             if w > 0.01 && self.open(ctx, sym, w, close, &mut leg) {
                 leg.held = true;
@@ -1356,7 +1484,7 @@ impl GenStrategy {
                 }
             }
             Tier::CoveredCall => {
-                retarget(ctx, sym, w, OPTION_BAND);
+                retarget(ctx, sym, w, self.band(OPTION_BAND));
                 // Stay covered: close calls the shares no longer cover, write one per 100.
                 let held = ctx.shares(sym);
                 let mut open = false;
@@ -1379,7 +1507,7 @@ impl GenStrategy {
                 }
             }
             Tier::CallSpread => {
-                retarget(ctx, sym, CS_STOCK * w, BAND);
+                retarget(ctx, sym, CS_STOCK * w, self.band(BAND));
                 let mut open = false;
                 for cb in ctx.combos().into_iter().filter(|c| c.tag == CS_TAG) {
                     if cb.days_to_expiry <= CS_ROLL_DTE {
@@ -1392,7 +1520,7 @@ impl GenStrategy {
                     self.buy_spread(ctx, sym, w, spot);
                 }
             }
-            _ => retarget(ctx, sym, w, BAND),
+            _ => retarget(ctx, sym, w, self.band(BAND)),
         }
     }
 
@@ -1454,6 +1582,9 @@ impl Strategy for GenStrategy {
         let gate = m > 0.0 && self.filter_ok(ctx);
         let rate = ctx.rate();
         let monthly = ctx.first || ctx.is_month_end();
+        let week = week_of(ctx.t);
+        let check = self.spec.cadence.due(ctx.first, week, self.last_week);
+        self.last_week = Some(week);
         let e = self.spec.entry;
         match e.kind() {
             EntryKind::State | EntryKind::Event => {
@@ -1464,7 +1595,7 @@ impl Strategy for GenStrategy {
                     signal_with(e, &self.k, &b, rate, self.on).unwrap_or(false)
                 };
                 let traded = self.spec.vehicle.traded();
-                self.step_leg(ctx, traded, self.on, gate, m, 1, bar);
+                self.step_leg(ctx, traded, self.on, gate, m, 1, bar, check);
             }
             EntryKind::Dual => {
                 let l = self.k.lookback;
@@ -1476,14 +1607,17 @@ impl Strategy for GenStrategy {
                     self.bond_on = rb.is_some_and(|b| b > hurdle);
                 }
                 let traded = self.spec.vehicle.traded();
-                self.step_leg(ctx, traded, self.on, gate, m, 1, bar);
+                self.step_leg(ctx, traded, self.on, gate, m, 1, bar, check);
                 let risk_held = self.legs.get(traded).is_some_and(|l| l.held);
                 let w = if self.bond_on && !risk_held && m > 0.0 {
                     self.size(ctx, BOND) * m
                 } else {
                     0.0
                 };
-                retarget(ctx, BOND, w, BAND);
+                // Off a check bar the bonds only leave on the governor at zero.
+                if check || m <= 0.0 {
+                    retarget(ctx, BOND, w, self.band(BAND));
+                }
             }
             EntryKind::Basket => {
                 let (l, k) = (self.k.lookback, e.top_k());
@@ -1512,7 +1646,7 @@ impl Strategy for GenStrategy {
                 }
                 for s in SECTORS {
                     let on = self.picks.iter().any(|p| p == s);
-                    self.step_leg(ctx, s, on, gate, m, k, bar);
+                    self.step_leg(ctx, s, on, gate, m, k, bar, check);
                 }
             }
         }
@@ -1620,6 +1754,7 @@ mod tests {
                 || Filter::ALL[V1_FILTERS..].contains(&s.filter)
                 || Exit::ALL[V1_EXITS..].contains(&s.exit)
                 || NEW_VEHICLES.contains(&s.vehicle)
+                || s.cadence != Cadence::Daily
         };
         assert!(v[..V1_RULES].iter().all(|s| !new_block(s)));
         assert!(v[V1_RULES..].iter().all(new_block));
@@ -1638,10 +1773,235 @@ mod tests {
         }
     }
 
+    /// Round 17 appends: the first 2,682 rules (rounds 12 to 16) keep their ids, labels and
+    /// behaviour. FNV-1a of "id label\n" per rule, and of the equity curves of every 23rd of
+    /// them on the test series (pinned before the cadence block existed).
     #[test]
-    fn two_to_three_thousand_distinct_specs_with_unique_ids_and_labels() {
+    fn the_first_2682_rules_keep_their_ids_labels_and_behaviour() {
         let v = generated_specs();
-        assert!((2000..=3000).contains(&v.len()), "{} specs", v.len());
+        let mut h = 0xcbf2_9ce4_8422_2325u64;
+        for s in &v[..V2_RULES] {
+            fnv(&mut h, s.id().as_bytes());
+            fnv(&mut h, b" ");
+            fnv(&mut h, s.label().as_bytes());
+            fnv(&mut h, b"\n");
+        }
+        assert_eq!(h, 0x821a_cb52_b8bb_c7ea, "the first 2,682 labels changed");
+        assert_eq!(v[V2_RULES - 1].id(), "gen_2682");
+        assert!(v[..V2_RULES].iter().all(|s| s.cadence == Cadence::Daily));
+        assert!(v[V2_RULES..].iter().all(|s| s.cadence != Cadence::Daily));
+        let d = data(420);
+        let req = BacktestRequest {
+            start: Some(d["SPY"][260].t),
+            ..BacktestRequest::default()
+        };
+        let mut e = 0xcbf2_9ce4_8422_2325u64;
+        for s in v[..V2_RULES].iter().step_by(23) {
+            let r = crate::run(
+                &BacktestRequest {
+                    strategy: s.id(),
+                    ..req.clone()
+                },
+                &d,
+            )
+            .unwrap();
+            for x in &r.equity {
+                fnv(&mut e, &x.to_bits().to_le_bytes());
+            }
+        }
+        assert_eq!(e, 0xcbe8_001f_9f24_7fe6, "an old rule trades differently");
+    }
+
+    #[test]
+    fn low_turnover_twins_rotate_through_every_cell() {
+        let v = generated_specs();
+        let slow = &v[V2_RULES..];
+        assert!(slow.len() >= 1000, "{} new rules", slow.len());
+        let mut per: BTreeMap<Cadence, usize> = BTreeMap::new();
+        for s in slow {
+            *per.entry(s.cadence).or_default() += 1;
+            assert_ne!(s.entry.kind(), EntryKind::Event, "{}", s.label());
+            // Every new rule has its daily twin among the first 2,682, before it.
+            let twin = spec_by_id(
+                &GenSpec {
+                    cadence: Cadence::Daily,
+                    ..*s
+                }
+                .label(),
+            )
+            .unwrap_or_else(|| panic!("{} has no daily twin", s.label()));
+            assert!(twin.index < V2_RULES);
+            assert!(s.label().starts_with(&format!("{} | ", twin.label())));
+            assert!(s.label().ends_with(s.cadence.label()));
+        }
+        // The three cadences in near-equal shares; every block value meets every cadence.
+        for c in SLOW {
+            let n = per[&c] as f64 / slow.len() as f64;
+            assert!((0.3..0.37).contains(&n), "{c:?} {n}");
+            let of = |f: &dyn Fn(&GenSpec) -> bool| slow.iter().any(|s| s.cadence == c && f(s));
+            assert!(Filter::ALL.iter().all(|b| of(&|s| s.filter == *b)), "{c:?}");
+            assert!(Sizing::ALL.iter().all(|b| of(&|s| s.sizing == *b)), "{c:?}");
+            assert!(Exit::ALL.iter().all(|b| of(&|s| s.exit == *b)), "{c:?}");
+            assert!(
+                Vehicle::ALL.iter().all(|b| of(&|s| s.vehicle == *b)),
+                "{c:?}"
+            );
+        }
+        // Dips stay daily.
+        let dip = GenSpec {
+            index: 0,
+            entry: Entry::Rsi2Dip,
+            filter: Filter::None,
+            sizing: Sizing::Equal,
+            exit: Exit::Flip,
+            vehicle: Vehicle::Spy,
+            cadence: Cadence::Weekly,
+        };
+        assert!(!dip.allowed());
+        assert!(GenSpec {
+            cadence: Cadence::Daily,
+            ..dip
+        }
+        .allowed());
+        assert_eq!(
+            GenSpec::parse_label(
+                "TSMOM 63d | no filter | equal weight | signal flip | QQQ shares | weekly check"
+            )
+            .map(|s| s.cadence),
+            Some(Cadence::Weekly)
+        );
+    }
+
+    #[test]
+    fn check_cadences_act_only_on_their_check_bars() {
+        // Mondays (the test series has a bar every calendar day), even weeks for two-weekly.
+        let t = |d: i64| d * 86_400;
+        let monday = 4; // 1970-01-05
+        assert_eq!(week_of(t(monday)), week_of(t(monday + 6)));
+        assert_ne!(week_of(t(monday - 1)), week_of(t(monday)));
+        let w = week_of(t(monday));
+        assert!(Cadence::Daily.due(false, w, Some(w)));
+        assert!(!Cadence::Weekly.due(false, w, Some(w)));
+        assert!(Cadence::Weekly.due(false, w, Some(w - 1)));
+        assert!(Cadence::Weekly.due(true, w, Some(w)));
+        assert_eq!(Cadence::Biweekly.due(false, w, Some(w - 1)), w % 2 == 0);
+        assert_eq!(
+            Cadence::Biweekly.due(false, w + 1, Some(w)),
+            (w + 1) % 2 == 0
+        );
+
+        // Rules with no stop and no governor queue orders only on check bars.
+        let d = data(520);
+        let req = BacktestRequest {
+            start: Some(d["SPY"][300].t),
+            ..BacktestRequest::default()
+        };
+        struct Orders {
+            inner: GenStrategy,
+            at: Vec<(i64, bool)>,
+        }
+        impl Strategy for Orders {
+            fn info(&self) -> StrategyInfo {
+                self.inner.info()
+            }
+            fn on_bar(&mut self, ctx: &mut BarContext) {
+                self.inner.on_bar(ctx);
+                if !ctx.queued().is_empty() {
+                    self.at.push((ctx.t, ctx.first));
+                }
+            }
+        }
+        let mut checked = 0;
+        for s in generated_specs()[V2_RULES..]
+            .iter()
+            .filter(|s| matches!(s.exit, Exit::Flip) && !s.uses_options())
+            .step_by(5)
+        {
+            let mut b = Orders {
+                inner: s.build(),
+                at: Vec::new(),
+            };
+            crate::run_strategy(&req, &mut b, &s.symbols(), &d).unwrap();
+            for (bt, first) in &b.at {
+                let wk = week_of(*bt);
+                let monday = week_of(bt - 86_400) != wk;
+                let ok = *first
+                    || match s.cadence {
+                        Cadence::Biweekly => monday && wk % 2 == 0,
+                        _ => monday,
+                    };
+                assert!(ok, "{} traded off its check bars", s.label());
+                checked += 1;
+            }
+        }
+        assert!(checked > 50, "{checked} order bars checked");
+    }
+
+    #[test]
+    fn low_turnover_twins_trade_less_and_do_not_look_ahead() {
+        let d = data(520);
+        let req = BacktestRequest {
+            start: Some(d["SPY"][300].t),
+            ..BacktestRequest::default()
+        };
+        let run = |id: &str, d: &HashMap<String, Vec<Bar>>| {
+            crate::run(
+                &BacktestRequest {
+                    strategy: id.into(),
+                    ..req.clone()
+                },
+                d,
+            )
+            .unwrap()
+        };
+        let (mut daily, mut slow) = (0, 0);
+        let sample: Vec<GenSpec> = generated_specs()[V2_RULES..]
+            .iter()
+            .copied()
+            .step_by(11)
+            .collect();
+        for s in &sample {
+            let twin = spec_by_id(
+                &GenSpec {
+                    cadence: Cadence::Daily,
+                    ..*s
+                }
+                .label(),
+            )
+            .unwrap();
+            daily += run(&twin.id(), &d).metrics.trades;
+            slow += run(&s.id(), &d).metrics.trades;
+        }
+        assert!(
+            (slow as f64) < 0.75 * daily as f64,
+            "{slow} trades against {daily} daily"
+        );
+        // Prices after a bar change nothing up to it.
+        let cut = 450;
+        let mut poisoned = d.clone();
+        for bars in poisoned.values_mut() {
+            for (k, b) in bars[cut..].iter_mut().enumerate() {
+                let f = if k % 3 == 0 { 0.5 } else { 1.8 };
+                b.open *= f;
+                b.high *= f * 1.1;
+                b.low *= f * 0.9;
+                b.close *= f;
+                b.adj_close *= f;
+            }
+        }
+        for s in sample.iter().step_by(4) {
+            let a = run(&s.id(), &d);
+            let b = run(&s.id(), &poisoned);
+            let n = cut - 300;
+            assert_eq!(a.equity[..n], b.equity[..n], "{}", s.label());
+            assert_eq!(run(&s.id(), &d).equity, a.equity, "{}", s.label());
+        }
+    }
+
+    #[test]
+    fn several_thousand_distinct_specs_with_unique_ids_and_labels() {
+        let v = generated_specs();
+        assert!((4000..=4500).contains(&v.len()), "{} specs", v.len());
         let ids: HashSet<String> = v.iter().map(GenSpec::id).collect();
         let labels: HashSet<String> = v.iter().map(GenSpec::label).collect();
         assert_eq!(ids.len(), v.len());
@@ -1659,6 +2019,7 @@ mod tests {
         assert!(Sizing::ALL.iter().all(|b| has(&|s| s.sizing == *b)));
         assert!(Exit::ALL.iter().all(|b| has(&|s| s.exit == *b)));
         assert!(Vehicle::ALL.iter().all(|b| has(&|s| s.vehicle == *b)));
+        assert!(Cadence::ALL.iter().all(|b| has(&|s| s.cadence == *b)));
     }
 
     #[test]
@@ -1686,6 +2047,7 @@ mod tests {
             sizing: Sizing::Vol20,
             exit: Exit::Flip,
             vehicle: Vehicle::Upro,
+            cadence: Cadence::Daily,
         };
         assert_eq!(base.canonical().filter, Filter::None);
         let qqq = GenSpec {
@@ -1979,6 +2341,7 @@ mod tests {
             sizing: Sizing::AtrRisk,
             exit: Exit::Chandelier,
             vehicle: Vehicle::SpyItm,
+            cadence: Cadence::Daily,
         };
         assert_eq!(s.canonical().sizing, Sizing::Equal);
         assert!(!GenSpec {

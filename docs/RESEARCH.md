@@ -545,7 +545,7 @@ Summary: 36 entries in sections A-F; section G adds 15 more (S36-S50) and sectio
 S27-S35 (9) are synthetic-only. S25, S26 and S36 are not backtestable with free data.
 The best LLM-overlay candidates are S13-S19, S25, S26 and S30-S32.
 
-### 1.I Aggressive, risk-managed and diversifying additions, no puts (S69-S108)
+### 1.I Aggressive, risk-managed and diversifying additions, no puts (S69-S110)
 
 Added for the user's request for the most aggressive, highest-return rules the engine can run without puts: leveraged ETFs, concentrated momentum, covered calls and small long-call overlays. Long only, no margin, short calls only against shares. None of these has been through the walk-forward lab yet (no market data where they were written): the only evidence so far is the cited work and unit tests on synthetic bars. Leveraged ETFs reset daily, so they decay in sideways markets and can lose most of their value in a crash week (Cheng & Madhavan 2009); every result on them is also survivor-biased (today's surviving 3x funds).
 
@@ -784,6 +784,20 @@ Consensus rules (round sixteen, S106-S108). The walk-forward test of the generat
 **S108 Consensus with covered calls (`consensus_calls`)** - evidence C, †
 - Rules: hold QQQ while the vote is long; write covered calls only while the vote is under `write_below` (weak trend, where capped upside costs least). Short calls only against shares; no puts.
 - Synthetic results: no blow-ups, worst stress drawdown 36%; on the chained paths CAGR median +2% / p10 -1%, Sharpe 0.02. Synthetic option prices.
+
+Consensus rules, round seventeen (S109-S110). Two answers to round sixteen: `consensus_lev` blew up on 5 of 50 chained paths, and the generated rules lose most of their edge to costs (survivors turn over 300% to 1,500% a year; the median break-even cost is about 18 bps). Same panel and 5-day vote as S106-S108; every constant below is set from what it is for, not tuned on results. Code: `crates/bm-backtest/src/strategies/consensus.rs`.
+
+**S109 Consensus leverage tiers with a brake (`consensus_lev_braked`)** - evidence C
+- Hypothesis: the leverage of `consensus_lev` paid in calm uptrends and lost the account in chop and crashes; letting 2x and 3x run only in a calm market near its high, and cutting to 1x after a drawdown of the rule's own, keeps most of the upside and bounds the loss.
+- Rules: cash below `threshold`, then QQQ, QLD or TQQQ in three vote bands with hysteresis, as S107. QLD and TQQQ also need QQQ's 21-day realised vol under 20% (a daily-reset 3x fund loses about 3 x variance a year to rebalancing: 12% at 20% vol, 19% at 25%) and QQQ within 10% of its 252-day high (the usual line of a correction). Brake: when the rule's equity is `dd_brake` (20%) under its running peak it drops at once to QQQ (cash on a weak vote) and stays at most 1x for 63 days (a quarter); then the peak restarts from that day. Long only, no margin.
+- Src: Avellaneda & Zhang (2010), Path-Dependence of Leveraged ETF Returns, SIAM J. Financial Mathematics 1(1); Moreira & Muir (2017), J. Finance 72(4); Grossman & Zhou (1993), Mathematical Finance 3(3).
+- Synthetic results (`bm-lab stress`, 6 scenarios x 10 seeds): no blow-ups; worst drawdown 56% (sideways chop) against 69% for `consensus_lev`, 44% in the V-shaped crash (59%), 45% in rates 2022 (48%), 45% in the tech crash (49%); median chop return -22% (-30%). Bull and slow-crash medians about the same (+33% and +29%), the V crash lower (+39% against +57%). On these paths the vol and near-high gates do most of the work and the brake rarely binds first; better, not yet safe: a 56% drawdown is still too deep for a candidate. Chained-path results come with the next `bm-lab generate --walk-forward` run (it is one of the consensus references there).
+
+**S110 Slow consensus (`consensus_slow`)** - evidence C
+- Hypothesis: the vote's information is slow (trend states that last months), so reading it once a week with wide bands keeps most of it at a fraction of the turnover.
+- Rules: the vote (5-day mean, computed every day) is acted on only on the first trading day of each calendar week: from cash buy QQQ at full weight when it is above `enter` (0.6); once long, sell only when it is below `exit` (0.4). No resizing in between. Long only, no margin.
+- Src: Garleanu & Pedersen (2013), Dynamic Trading with Predictable Returns and Transaction Costs, J. Finance 68(6); Hurst, Ooi & Pedersen (2017), JPM 44(1).
+- Synthetic results (`bm-lab stress`, 6 scenarios x 10 seeds): no blow-ups; worst drawdown 36% (V-shaped crash), 30% sideways chop, at most 27% elsewhere; in the market 15% (slow crash) to 57% (V crash) of the time; bull median +23% against +20% for `consensus_trend`. All in or all out, so its drawdowns are deeper than the vote-share sizing of `consensus_trend` (worst 20%); what it buys is turnover: one order per band crossing, checked weekly.
 
 ---
 

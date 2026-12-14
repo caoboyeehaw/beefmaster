@@ -564,6 +564,16 @@ pub fn axes(id: &str, ctx: GridCtx) -> Axes {
             ("threshold", vec![0.15, 0.25, 0.35]),
             ("write_below", vec![0.4, 0.6, 0.8]),
         ],
+        "consensus_lev_braked" => vec![
+            ("panel", vec![0.0, 1.0]),
+            ("threshold", vec![0.15, 0.25, 0.35]),
+            ("dd_brake", vec![0.15, 0.2, 0.3]),
+        ],
+        "consensus_slow" => vec![
+            ("panel", vec![0.0, 1.0]),
+            ("enter", vec![0.5, 0.6, 0.7]),
+            ("exit", vec![0.3, 0.4, 0.5]),
+        ],
         // Round 8: the aggressive rules without a grid of their own search the crash guard
         // only (their position-size and signal knobs stay at the defaults).
         "daily_momentum" | "daily_reversal" | "breakout_runner" | "gap_go" | "momentum_calls" => {

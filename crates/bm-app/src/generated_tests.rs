@@ -82,7 +82,8 @@ fn lists_every_rule_with_the_labs_synthetic_metrics() {
     let n = n_rules();
     assert!(n >= 2000, "{n}");
     assert_eq!((l.total, l.matched, l.rows.len()), (n, n, n as usize));
-    assert_eq!(l.lab_rows, n, "{:?}", l.lab_error);
+    // Rules newer than the lab file (appended since its run) list without metrics.
+    assert_eq!(l.lab_rows, lab_rules().min(n), "{:?}", l.lab_error);
     assert!(l.lab_error.is_none(), "{:?}", l.lab_error);
     assert_eq!(l.survivors, 50);
     assert!(l.lab_note.contains("SYNTHETIC"));
@@ -207,8 +208,13 @@ fn filters_by_block_text_and_survivors_and_sorts() {
     let d: Vec<f64> = dd
         .rows
         .iter()
-        .map(|r| r.lab.as_ref().unwrap().worst_dd)
+        .map_while(|r| r.lab.as_ref().map(|l| l.worst_dd))
         .collect();
+    assert_eq!(
+        d.len() as u32,
+        dd.lab_rows,
+        "rules without metrics sort last"
+    );
     assert!(d.windows(2).all(|w| w[0] <= w[1]));
     let ex = f(GenFilter {
         sort: GenSort::Exit,
@@ -256,7 +262,7 @@ fn without_the_lab_file_the_rules_still_list_with_empty_metrics() {
     std::fs::create_dir_all(&d).unwrap();
     std::fs::write(d.join("generated.csv"), stale).unwrap();
     let l = list(Some(d.clone()), &all());
-    assert_eq!(l.lab_rows, n_rules() - 1);
+    assert_eq!(l.lab_rows, lab_rules().min(n_rules()) - 1);
     assert!(l.rows[0].lab.is_none() && l.lab_error.unwrap().contains("1 rows"));
     let _ = std::fs::remove_dir_all(&d);
 }
@@ -393,4 +399,12 @@ fn picked_rules_make_an_unsaved_blend_and_the_app_answers_the_commands() {
 /// How many generated rules there are, as the list counts them.
 fn n_rules() -> u32 {
     bm_backtest::generated_specs().len() as u32
+}
+
+/// Rules in the repo's lab file (`bm-lab generate` may predate the newest rules).
+fn lab_rules() -> u32 {
+    let text = std::fs::read_to_string(repo_lab().join("generated.csv")).unwrap();
+    text.lines()
+        .filter(|l| l.starts_with("SYNTHETIC,") || l.starts_with("REAL,"))
+        .count() as u32
 }
