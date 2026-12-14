@@ -9,8 +9,15 @@
 //! shines in-sample was fitted to noise.
 //!
 //! `weightings` adds a dimension: besides equal shares, the risk-on strategies can be weighted
-//! by inverse volatility or tilted to momentum ([`crate::WeightMode`]), recomputed on
-//! `rebalance`. Each extra mode multiplies the blends tried, so the default is equal only.
+//! by inverse volatility, tilted to momentum or split equally per strategy family
+//! ([`crate::WeightMode`], `family`: each family such as trend or calls gets the same money),
+//! recomputed on `rebalance`. Each extra mode multiplies the blends tried, so the default is
+//! equal only.
+//!
+//! The risk-on sets are every combination of 1 to `max_sleeves` candidates. A wide pool makes
+//! that blow up (28 strategies, 4 at a time: 24,157 sets), so past [`MAX_SETS`] every set of
+//! one or two strategies is kept and the larger ones are sampled at an even stride through
+//! their enumeration order: deterministic, the same sets every run.
 //!
 //! Market signals add regime rules: `filter_sets` ANDs market-condition filters (VIX term
 //! structure, credit, breadth, yield curve) into every trend/VIX rule, and `three_state` adds a
@@ -90,7 +97,8 @@ pub struct SearchSpec {
     /// Leave strategies that trade puts in (off by default).
     pub allow_puts: bool,
     /// Weightings tried for the risk-on strategies (empty = equal). `fixed` is `equal` here;
-    /// the others only change blends of two or more strategies.
+    /// the others only change blends of two or more strategies (`family` only blends with two
+    /// or more families and two strategies sharing one, where it differs from `equal`).
     pub weightings: Vec<WeightMode>,
     /// Trailing days read by `inverse_vol` and `momentum`.
     pub lookback: u32,
@@ -223,8 +231,14 @@ fn rules_of(spec: &SearchSpec) -> Vec<Rule> {
     rules
 }
 
+/// Most risk-on strategy sets a search tries (see the module notes on sampling).
+pub const MAX_SETS: usize = 4_096;
+
 /// Aggressive building blocks with no puts: leveraged-ETF trend and momentum, breakouts,
-/// concentrated trend followers, cross-sectional momentum, covered calls and long calls.
+/// concentrated trend followers, cross-sectional momentum, covered calls and long calls, and
+/// the round-3 no-put strategies (leveraged rotation, dual momentum and dip buying, ATR
+/// breakouts, crash-filtered sector momentum, accelerating momentum, leveraged seasonality,
+/// IV-rank and momentum-faded covered calls, a trend call overlay), each on its defaults.
 pub fn aggressive_pool() -> Vec<SleeveSpec> {
     let s = SleeveSpec::new;
     vec![
@@ -256,6 +270,16 @@ pub fn aggressive_pool() -> Vec<SleeveSpec> {
         s("pmcc", &["QQQ"], &[], 1.0),
         s("call_debit_spread", &["QQQ"], &[], 1.0),
         s("momentum_calls", &[], &[], 1.0),
+        s("lev_rotation", &[], &[], 1.0),
+        s("lev_dual_momentum", &[], &[], 1.0),
+        s("high52_breakout_atr", &[], &[], 1.0),
+        s("lev_dip_buyer", &[], &[], 1.0),
+        s("sector_momentum_crash", &[], &[], 1.0),
+        s("accel_momentum", &[], &[], 1.0),
+        s("lev_seasonal", &[], &[], 1.0),
+        s("iv_rank_covered_call", &[], &[], 1.0),
+        s("momentum_overwrite", &[], &[], 1.0),
+        s("trend_call_overlay", &[], &[], 1.0),
     ]
 }
 
@@ -369,6 +393,39 @@ fn metrics(f: &Frame, eq: &[f64], from: usize, to: usize) -> Metrics {
     bm_backtest::compute_metrics(&eq[from..to], &f.rf()[from..to], &t, &[], 1.0)
 }
 
+/// Number of sets of 1 to `k` items out of `n` ([`subsets`]'s length).
+fn n_subsets(n: usize, k: usize) -> usize {
+    let mut total = 0usize;
+    let mut c = 1usize; // C(n, j)
+    for j in 1..=k.min(n) {
+        c = c * (n + 1 - j) / j;
+        total = total.saturating_add(c);
+    }
+    total
+}
+
+/// [`subsets`] capped at `cap`: past it, every set of one or two items is kept and the larger
+/// ones are sampled at an even stride, in enumeration order (deterministic).
+fn capped_subsets(n: usize, k: usize, cap: usize) -> Vec<Vec<usize>> {
+    let all = subsets(n, k);
+    if all.len() <= cap {
+        return all;
+    }
+    let big: Vec<usize> = (0..all.len()).filter(|&i| all[i].len() > 2).collect();
+    let room = cap.saturating_sub(all.len() - big.len());
+    let mut keep = vec![false; all.len()];
+    for (i, s) in all.iter().enumerate() {
+        keep[i] = s.len() <= 2;
+    }
+    for j in 0..room.min(big.len()) {
+        keep[big[j * big.len() / room]] = true;
+    }
+    all.into_iter()
+        .zip(keep)
+        .filter_map(|(s, k)| k.then_some(s))
+        .collect()
+}
+
 fn subsets(n: usize, k: usize) -> Vec<Vec<usize>> {
     let mut out = Vec::new();
     let mut cur = Vec::new();
@@ -428,7 +485,12 @@ fn weighting_of(spec: &SearchSpec, mode: WeightMode) -> Option<Weighting> {
         mode,
         lookback: spec.lookback.clamp(2, crate::MAX_LOOKBACK),
         rebalance: spec.rebalance,
-        ..Weighting::default()
+        // Family: plain equal inside each family (the lab's best holdout was plain equal).
+        tilt: if mode == WeightMode::Family {
+            0.0
+        } else {
+            Weighting::default().tilt
+        },
     })
 }
 
@@ -568,7 +630,8 @@ impl Pool {
         let offs: Vec<Option<usize>> = std::iter::once(None)
             .chain((self.n_on..self.all.len()).map(Some))
             .collect();
-        for set in subsets(self.n_on, max_sleeves) {
+        for set in capped_subsets(self.n_on, max_sleeves, MAX_SETS) {
+            let fams = self.families(&set);
             for (ri, rule) in self.rules.iter().enumerate() {
                 let always_on = matches!(rule, Rule::Two { sma: 0, vix, filters } if *vix <= 0.0 && filters.is_empty());
                 for &o in &offs {
@@ -578,6 +641,11 @@ impl Pool {
                     for &mode in &self.modes {
                         // One strategy takes the whole share whatever the weighting.
                         if mode != WeightMode::Equal && set.len() < 2 {
+                            continue;
+                        }
+                        // Family weights equal `equal` unless two or more families hold
+                        // and one holds two or more strategies.
+                        if mode == WeightMode::Family && (fams < 2 || fams == set.len()) {
                             continue;
                         }
                         out.push(Pick {
@@ -593,11 +661,36 @@ impl Pool {
         out
     }
 
+    /// Distinct strategy families in a set of risk-on strategies.
+    fn families(&self, set: &[usize]) -> usize {
+        let mut f: Vec<&str> = set
+            .iter()
+            .map(|&i| crate::family(&self.all[i].sleeve.strategy))
+            .collect();
+        f.sort_unstable();
+        f.dedup();
+        f.len()
+    }
+
+    /// Each risk-on strategy's share as written: equal, or equal per family for `family`.
+    fn on_shares(&self, p: &Pick) -> Vec<f64> {
+        if p.mode == WeightMode::Family {
+            let ids: Vec<&str> = p
+                .set
+                .iter()
+                .map(|&i| self.all[i].sleeve.strategy.as_str())
+                .collect();
+            crate::family_shares(&ids)
+        } else {
+            vec![1.0 / p.set.len() as f64; p.set.len()]
+        }
+    }
+
     /// Risk-on, neutral (half of each side) and risk-off splits of a pick over every sleeve.
     fn splits(&self, p: &Pick) -> [Vec<f64>; 3] {
         let mut w_on = vec![0.0; self.all.len()];
-        for &i in &p.set {
-            w_on[i] = 1.0 / p.set.len() as f64;
+        for (&i, w) in p.set.iter().zip(self.on_shares(p)) {
+            w_on[i] = w;
         }
         let mut w_off = vec![0.0; self.all.len()];
         if let Some(i) = p.off {
@@ -615,12 +708,18 @@ impl Pool {
     /// rule at each close.
     fn plan(&self, spec: &SearchSpec, p: &Pick) -> Plan {
         let [w_on, w_mid, w_off] = self.splits(p);
+        let family: Vec<&'static str> = self
+            .all
+            .iter()
+            .map(|x| crate::family(&x.sleeve.strategy))
+            .collect();
         let node = |id: &str, base: Vec<f64>, weighting| NodePlan {
             id: id.into(),
             base,
             weighting,
             guard: None,
             fallback: None,
+            family: family.clone(),
         };
         Plan {
             nodes: vec![
@@ -677,12 +776,12 @@ impl Pool {
 
     /// The pick as a blend ready to save (no id yet).
     fn blend(&self, spec: &SearchSpec, p: &Pick, name: String, description: String) -> Blend {
-        let w = 1.0 / p.set.len() as f64;
         let on_s: Vec<SleeveSpec> = p
             .set
             .iter()
-            .map(|i| SleeveSpec {
-                weight: w,
+            .zip(self.on_shares(p))
+            .map(|(i, weight)| SleeveSpec {
+                weight,
                 ..self.all[*i].sleeve.clone()
             })
             .collect();
@@ -741,6 +840,7 @@ fn mode_tag(m: WeightMode) -> &'static str {
     match m {
         WeightMode::InverseVol => " (inverse vol)",
         WeightMode::Momentum => " (momentum)",
+        WeightMode::Family => " (family)",
         WeightMode::Fixed | WeightMode::Equal => "",
     }
 }
@@ -897,13 +997,27 @@ fn pool_notes(spec: &SearchSpec, pool: &Pool) -> Vec<String> {
             pool.ts.bull_at, pool.ts.bear_at
         ));
     }
+    let max_sleeves = spec.max_sleeves.clamp(1, 4) as usize;
+    let sets = n_subsets(pool.n_on, max_sleeves);
+    if sets > MAX_SETS {
+        notes.push(format!(
+            "{} risk-on strategies {} at a time make {sets} sets; every set of one or two was tried and the larger ones sampled evenly (deterministic) to {MAX_SETS} in all.",
+            pool.n_on, max_sleeves
+        ));
+    }
     let modes = &pool.modes;
-    if modes.iter().any(|m| *m != WeightMode::Equal) {
+    if modes.contains(&WeightMode::Family) {
+        notes.push("Family weights give each strategy family (trend, momentum, mean reversion, seasonal, risk-managed, calls) the same money and split it evenly inside the family; tried where a blend holds two or more families and two strategies share one.".into());
+    }
+    if modes
+        .iter()
+        .any(|m| !matches!(m, WeightMode::Equal | WeightMode::Family))
+    {
         notes.push(format!(
             "Besides equal shares, blends of two or more strategies were tried with {} weights over {} days, recomputed {} from each strategy's own trailing equity; every extra weighting is one more chance to fit noise.",
             modes
                 .iter()
-                .filter(|m| **m != WeightMode::Equal)
+                .filter(|m| !matches!(m, WeightMode::Equal | WeightMode::Family))
                 .map(|m| match m {
                     WeightMode::InverseVol => "inverse-volatility",
                     _ => "momentum-tilt",
@@ -925,3 +1039,7 @@ fn pool_notes(spec: &SearchSpec, pool: &Pool) -> Vec<String> {
 #[path = "search_wf.rs"]
 mod wf;
 pub use wf::*;
+
+#[cfg(test)]
+#[path = "search_tests.rs"]
+mod tests;

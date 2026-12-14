@@ -131,14 +131,17 @@ that sleeve. Agent orders in the pool are held when they would put more than the
 (100% minus the sleeves) at risk or sell shares a sleeve owns.
 
 Allocate options (`bm-blend/src/alloc.rs`, `simulate`): an ALLOCATE may carry `weighting`
-(`fixed` | `equal` | `inverse_vol` | `momentum` tilt, over a trailing `lookback` of each strategy's
+(`fixed` | `equal` | `inverse_vol` | `momentum` tilt | `family`, equal money per strategy family from
+`bm_blend::family()`, split evenly or by trailing return inside a family, over a trailing `lookback` of each strategy's
 own equity, recomputed on a `rebalance` cadence `never` | `weekly` | `monthly` | `quarterly`, cost on
 every dollar moved) and a drawdown `guard` (below `max_drawdown` from the peak, hold cash or another
 ALLOCATE until the left split, followed on paper, is up `recover` or `cooldown_days` pass). Both are
 optional (`null` = the old behavior, so saved blends load unchanged). Live, `blend_eval` runs such a
 blend over the last two years and its trace carries the split that run ends on, so the pool's
 rebalance and the agents' brief use the backtest's own weights. `blend_search` takes
-`weightings` (default `["equal"]`), `lookback` and `rebalance` as one more dimension.
+`weightings` (default `["equal"]`), `lookback` and `rebalance` as one more dimension; above
+`MAX_SETS` (4,096) sleeve sets it keeps every one- and two-strategy set and samples larger ones at
+an even stride.
 
 Market signals (`bm-blend/src/signals.rs`): IF operands `vix_term` (^VIX/^VIX3M), `credit` (HYG/IEF
 vs its N-day average, %), `curve` (^TNX - ^IRX), `breadth` (RSP/SPY vs its average, %), `trend_atr`,

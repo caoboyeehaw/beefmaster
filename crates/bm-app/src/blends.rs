@@ -316,8 +316,55 @@ pub fn allocator_templates() -> Vec<Blend> {
             }),
             ..Default::default()
         },
+        family_balanced(),
     ];
     specs.iter().filter_map(|r| r.blend().ok()).collect()
+}
+
+/// One or two strategies from each of six no-put families (trend, momentum, mean reversion,
+/// seasonal, risk-managed, calls), each family the same money (`family` weighting, plain equal
+/// inside a family, rebalanced monthly). The lab found plain equal weight across no-put
+/// families had the best risk-adjusted holdout result.
+fn family_balanced() -> RegimeSpec {
+    let s = SleeveSpec::new;
+    let mut risk_on = vec![
+        s("levered_trend", &[], &[], 1.0),
+        s("lev_dual_momentum", &[], &[], 1.0),
+        s("xs_momentum", &[], &[], 1.0),
+        s("accel_momentum", &[], &[], 1.0),
+        s("rsi2", &["QQQ"], &[], 1.0),
+        s("lev_dip_buyer", &[], &[], 1.0),
+        s("lev_seasonal", &[], &[], 1.0),
+        s(
+            "vrp_timing",
+            &["QQQ"],
+            &[("rv_window", 10.0), ("smooth", 1.0)],
+            1.0,
+        ),
+        s("covered_call", &["QQQ"], &[("delta", 0.3)], 1.0),
+        s("trend_call_overlay", &[], &[], 1.0),
+    ];
+    let ids: Vec<&str> = risk_on.iter().map(|x| x.strategy.as_str()).collect();
+    let shares = bm_blend::family_shares(&ids);
+    for (x, w) in risk_on.iter_mut().zip(shares) {
+        x.weight = (w * 10_000.0).round() / 10_000.0;
+    }
+    RegimeSpec {
+        name: "Family-balanced aggressive".into(),
+        description: "While SPY is above its 200-day average, give each of six no-put strategy families the same money: trend (leveraged trend, leveraged dual momentum), momentum (cross-sectional, accelerating), mean reversion (QQQ RSI(2), leveraged dip buyer), seasonal (leveraged turn of month), risk-managed (QQQ volatility risk premium timing) and calls (QQQ covered calls, trend call overlay), split evenly inside each family and rebalanced monthly; otherwise dual momentum. Aggressive: leveraged ETFs and synthetic option prices.".into(),
+        regime: "SPY".into(),
+        sma: 200,
+        vix_max: 0.0,
+        risk_on,
+        risk_off: vec![s("dual_momentum", &[], &[], 1.0)],
+        weighting: Some(Weighting {
+            mode: WeightMode::Family,
+            lookback: 63,
+            rebalance: Cadence::Monthly,
+            tilt: 0.0,
+        }),
+        ..Default::default()
+    }
 }
 
 pub(crate) fn slug(name: &str, taken: &[Blend]) -> String {
@@ -1321,11 +1368,12 @@ mod tests {
                 "Momentum basket",
                 "Risk-balanced momentum",
                 "Three-state market regime",
-                "Credit-confirmed trend"
+                "Credit-confirmed trend",
+                "Family-balanced aggressive"
             ]
         );
         // The market-signal templates declare their signal data (optional) and say what it means.
-        for b in &t[4..] {
+        for b in &t[4..6] {
             let (_, opt) = b.data_symbols();
             for x in ["HYG", "IEF", "^VIX3M"] {
                 assert!(opt.iter().any(|s| s == x), "{}: {x} in {opt:?}", b.name);
@@ -1333,6 +1381,38 @@ mod tests {
             assert!(bm_blend::render(b).contains("Market signals in this tree"));
         }
         assert!(bm_blend::render(&t[4]).contains("[neutral] ALLOCATE"));
+        // Family-balanced: six families, each a sixth of the risk-on money, family weighting.
+        let fam = &t[6];
+        fn first_alloc(nodes: &[bm_blend::Node]) -> Option<&bm_blend::Node> {
+            nodes.iter().find_map(|n| match n {
+                bm_blend::Node::Allocate { .. } => Some(n),
+                bm_blend::Node::If {
+                    then, otherwise, ..
+                } => first_alloc(then).or_else(|| first_alloc(otherwise)),
+                bm_blend::Node::Prompt { children, .. } => first_alloc(children),
+                bm_blend::Node::Action { .. } => None,
+            })
+        }
+        let on = match first_alloc(&fam.nodes) {
+            Some(bm_blend::Node::Allocate {
+                sleeves, weighting, ..
+            }) => {
+                assert_eq!(weighting.as_ref().map(|w| w.mode), Some(WeightMode::Family));
+                sleeves.clone()
+            }
+            _ => panic!("an ALLOCATE"),
+        };
+        let mut parts: BTreeMap<&str, f64> = BTreeMap::new();
+        for x in &on {
+            *parts.entry(bm_blend::family(&x.strategy)).or_default() += x.weight;
+        }
+        assert_eq!(parts.len(), 6, "{parts:?}");
+        assert!(
+            parts.values().all(|w| (w - 1.0 / 6.0).abs() < 1e-3),
+            "{parts:?}"
+        );
+        assert!(bm_blend::render(fam).contains("equal per strategy family"));
+        assert!(fam.sleeves().len() <= bm_blend::MAX_SLEEVES);
         for b in &t {
             let mut v = b.clone();
             v.validate().unwrap();
@@ -1375,7 +1455,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&app_home);
         let app = AppService::open(&app_home).unwrap();
         let v = app.dispatch("blend_templates", json!({})).unwrap();
-        assert_eq!(v["templates"].as_array().map(Vec::len), Some(6));
+        assert_eq!(v["templates"].as_array().map(Vec::len), Some(7));
         assert!(v["puts"]
             .as_array()
             .unwrap()

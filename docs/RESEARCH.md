@@ -35,7 +35,7 @@ These come up repeatedly in the catalog. Each needs an explicit owner decision r
 
 ---
 
-## 1. Strategy catalog (36 strategies, plus 15 added in section G, 11 in section H and 10 in section I)
+## 1. Strategy catalog (36 strategies, plus 15 added in section G, 11 in section H and 20 in section I)
 
 Legend for each entry: **Src** = origin and citation. **Rules** = entry, exit and sizing. **Data** = data required.
 **YD** = Yahoo daily OHLCV is enough. **Pit** = known pitfalls. **LLM** = overlay suitability.
@@ -545,9 +545,11 @@ Summary: 36 entries in sections A-F; section G adds 15 more (S36-S50) and sectio
 S27-S35 (9) are synthetic-only. S25, S26 and S36 are not backtestable with free data.
 The best LLM-overlay candidates are S13-S19, S25, S26 and S30-S32.
 
-### 1.I Aggressive additions, no puts (S69-S78)
+### 1.I Aggressive and risk-managed additions, no puts (S69-S88)
 
 Added for the user's request for the most aggressive, highest-return rules the engine can run without puts: leveraged ETFs, concentrated momentum, covered calls and small long-call overlays. Long only, no margin, short calls only against shares. None of these has been through the walk-forward lab yet (no market data where they were written): the only evidence so far is the cited work and unit tests on synthetic bars. Leveraged ETFs reset daily, so they decay in sideways markets and can lose most of their value in a crash week (Cheng & Madhavan 2009); every result on them is also survivor-biased (today's surviving 3x funds).
+
+S79-S88 (round five) follow a holdout study in which three families kept their edge beyond what luck explains: risk-managed rules (volatility targeting, drawdown control), trend rules, and call-only option overlays. They stay inside the same limits: long only, no margin, no puts in any form (no put buying or selling, no collars, no spreads with a put leg); a short call is written only against shares or as the upper leg of a bull call spread whose long call covers it. Code: `crates/bm-backtest/src/strategies/riskmanaged.rs`. Like S69-S78, none has been run on real data yet.
 
 **S69 Leveraged-ETF rotation with trend and VIX filters (`lev_rotation`)** - evidence B for the momentum and trend parts, C for the combination
 - Idea: hold the strongest 3x ETF by trailing return, only while it is above its own SMA and the VIX is below a cap; a broken trend or a VIX spike sends it to cash before the next re-rank. Code: `crates/bm-backtest/src/strategies/aggressive.rs`.
@@ -598,6 +600,66 @@ Added for the user's request for the most aggressive, highest-return rules the e
 - Idea: hold about 90% in the shares and, in a strong trend (close above a rising 50/200 SMA stack with positive 20-day momentum), buy a 30-delta call with a debit of about 3% of equity, closed at a 100% gain, near expiry or on a trend break.
 - Src: Coval & Shumway (2001), Expected Option Returns, J. Finance 56(3): long calls lose on average, so this is a bet on trend persistence, not on a premium.
 - Not yet run in the lab. Synthetic option prices.
+
+**S79 Volatility-targeted trend ensemble on a leveraged ETF (`lev_tsmom_vol`)** - evidence A for vol targeting and trend, C on 3x ETFs
+- Hypothesis: three time-series momentum votes on the index (1, 3 and 12 months over cash) decide how much of the 3x ETF to hold, and an EWMA vol target on the ETF itself cuts exposure when the fund is most volatile, which is when daily-reset decay and crash losses are worst. Scaling by vol should raise the Sharpe ratio over the plain switch in `levered_trend`.
+- Rules: weight = (share of votes up) x min(1, 0.35 / EWMA vol of the ETF over 126 bars, lambda 0.94); trade when it moves by more than 0.1, or to or from zero. Fill at the next open.
+- Src: Moreira & Muir (2017), Volatility-Managed Portfolios, J. Finance 72(4); Hurst, Ooi & Pedersen (2017), A Century of Evidence on Trend-Following Investing, J. Portfolio Management 44(1).
+- Not yet run on real data; unit tests on synthetic bars only.
+
+**S80 Drawdown floor with a trend filter (`drawdown_floor_trend`)** - evidence B
+- Hypothesis: a TIPP floor on the strategy's own equity (80% of the highest equity of the last year) caps the drawdown near 20% without giving up most of the trend's return; the rolling peak keeps the floor from locking the account in cash for good.
+- Rules: weight in SPY = min(1, 4 x (equity - floor) / equity) while the close is above its 200-day SMA, else 0; rebalance when the weight moves by more than 0.1. A gap through the floor is not protected.
+- Src: Grossman & Zhou (1993), Optimal Investment Strategies for Controlling Drawdowns, Mathematical Finance 3(3); Estep & Kritzman (1988), TIPP: Insurance without Complexity, J. Portfolio Management 14(4); Black & Perold (1992), Theory of Constant Proportion Portfolio Insurance, J. Economic Dynamics and Control 16(3).
+- Not yet run on real data; unit tests on synthetic bars only.
+
+**S81 Trend with an ATR trailing stop and re-entry (`atr_trail_reentry`)** - evidence C
+- Hypothesis: a chandelier stop (3 x ATR(20) below the highest close since entry) leaves a falling market sooner than an SMA cross, and a quick re-entry rule (5 bars later, on a 20-day closing high above the 100-day SMA) avoids missing the rest of a trend after a shake-out.
+- Rules: all in when the close is above the SMA and above the prior 20-bar high; all out on the stop (optionally also below the SMA); wait the cooldown, then the same entry rule. Fill at the next open.
+- Src: LeBeau & Lucas (1992), Technical Traders Guide to Computer Analysis of the Futures Markets; Wilder (1978), New Concepts in Technical Trading Systems; Clenow (2013), Following the Trend, Wiley.
+- Not yet run on real data; unit tests on synthetic bars only.
+
+**S82 Multi-asset trend ensemble with inverse-vol sizing (`multi_tsmom_vol`)** - evidence A
+- Hypothesis: the long-only half of managed-futures trend across stocks, bonds, gold and commodities, each asset sized to a similar risk and held in proportion to how many of four lookbacks agree, keeps most of the diversified trend premium with lower drawdowns than any one asset.
+- Rules: at month end, weight = (share of 21/63/126/252-bar returns above cash) x 0.15 / (63-day realised vol) / number of assets, scaled down together if the total passes 100%; the rest in cash. Default basket SPY, EFA, TLT, GLD, DBC.
+- Src: Moskowitz, Ooi & Pedersen (2012), Time Series Momentum, J. Financial Economics 104(2); Hurst, Ooi & Pedersen (2017), J. Portfolio Management 44(1); Harvey et al. (2018), The Impact of Volatility Targeting, J. Portfolio Management 45(1).
+- Not yet run on real data; unit tests on synthetic bars only.
+
+**S83 Volatility-scaled momentum with a crash brake (`vol_scaled_momentum`)** - evidence A for the scaling, B for the brake
+- Hypothesis: momentum's crashes come in high-volatility rebounds, so scaling the winner basket by its own realised vol (and stepping out when its 21-day vol spikes) keeps the momentum premium while cutting the worst months, as Barroso and Santa-Clara found for the long-short factor.
+- Rules: at month end hold the top 3 sector ETFs by 12-1 month return (positive only) at min(1, 0.15 / basket vol over 126 bars) split three ways; any bar on which the held basket's 21-day vol exceeds 35% sells everything until the next month end.
+- Src: Barroso & Santa-Clara (2015), Momentum Has Its Moments, J. Financial Economics 116(1); Daniel & Moskowitz (2016), Momentum Crashes, J. Financial Economics 122(2).
+- Not yet run on real data; unit tests on synthetic bars only. Long-only sector baskets carry far more market beta than the long-short factor the papers test.
+
+**S84 Donchian breakout with a chandelier exit and ATR sizing (`chandelier_breakout`)** - evidence B for the breakout, C for the combination
+- Hypothesis: the Turtle-style breakout on a small multi-asset list, with each position sized so a stop-out costs about 1% of equity, gives trend exposure whose risk per trade does not depend on how volatile the asset is.
+- Rules: per symbol, buy on a close above the prior 55-bar high at weight min(1/N, 1% x close / (3 x ATR(22))); sell on a close below the highest high since entry minus 3 x ATR. Default list SPY, QQQ, EFA, TLT, GLD.
+- Src: Donchian (1960), High Finance in Copper, Financial Analysts J. 16(6); LeBeau & Lucas (1992); Faith (2007), Way of the Turtle, McGraw-Hill.
+- Not yet run on real data; unit tests on synthetic bars only.
+
+**S85 Deep in-the-money call stock replacement (`itm_call_replacement`)** - evidence C, †
+- Hypothesis: one 85-delta call about six months out, sized for 1x notional, tracks the shares while most of the account earns the T-bill rate, and the loss is capped at the premium in a crash. Whether that beats the shares depends on the financing and time value in the call, which synthetic prices can only approximate.
+- Rules: hold the call; roll to a new 85-delta strike and expiry at 45 days to expiry or after a 15% move in the shares; optionally only above a trend SMA. Long calls only. Differs from `leaps_trend_call` (S61) in its sizing (notional, not a premium budget) and its delta-keeping rolls.
+- Src: Black & Scholes (1973), The Pricing of Options and Corporate Liabilities, J. Political Economy 81(3); McMillan (2002), Options as a Strategic Investment; Coval & Shumway (2001), Expected Option Returns, J. Finance 56(3).
+- Not yet run on real data; unit tests on synthetic bars only. Synthetic option prices.
+
+**S86 Covered call written only when the trend is weak (`adaptive_overwrite`)** - evidence B for covered calls, C for the gate, †
+- Hypothesis: covered calls lose most of what they give up in strong rallies; writing only when a 0-3 trend score (close over the 20-day SMA, 20 over 100, positive 3-month return) is at most 1, and buying the call back when the score returns to 3, should keep most of the premium and less of the capped upside.
+- Rules: shares always held; one 30-delta call per 100 shares 30 days out when the score allows; closed at 80% of the credit kept, on a score of 3, or if the shares behind it are sold. Unlike `momentum_overwrite` (S77) the shares are never sold on a trend break.
+- Src: Israelov & Nielsen (2015), Covered Calls Uncovered, Financial Analysts J. 71(6); Israelov & Nielsen (2014), Covered Call Strategies: One Fact and Eight Myths, Financial Analysts J. 70(6).
+- Not yet run on real data; unit tests on synthetic bars only. Synthetic option prices.
+
+**S87 Stock plus a bull call spread in uptrends (`call_spread_overlay`)** - evidence C, †
+- Hypothesis: the same trend bet as `trend_call_overlay` (S78) at a lower premium: selling the upper call funds part of the long call, so less is lost to implied vol above realised, at the price of a capped payoff.
+- Rules: 90% in the shares; above the 100-day SMA with a positive 20-day return, buy a 50/25-delta call spread 45 days out for at most 3% of equity; close at a 100% gain, 10 days to expiry, or below the SMA. Calls only; the short call is covered by the long one.
+- Src: Coval & Shumway (2001), J. Finance 56(3); Brock, Lakonishok & LeBaron (1992), Simple Technical Trading Rules and the Stochastic Properties of Stock Returns, J. Finance 47(5).
+- Not yet run on real data; unit tests on synthetic bars only. Synthetic option prices.
+
+**S88 Volatility-regime leverage ladder (`vol_regime_leverage`)** - evidence B for the vol effect, C for the ladder
+- Hypothesis: low realised vol tends to persist and comes with better risk-adjusted returns, and a 3x fund's decay grows with the square of vol, so leverage only pays in calm uptrends. Hold the 3x ETF below 12% index vol, the index from 12% to 25%, and cash above 25% or below the 200-day SMA.
+- Rules: the regime must read the same on 3 straight closes before the holding changes; all-in on the chosen asset, filled at the next open. Default pair SPY and UPRO.
+- Src: Moreira & Muir (2017), J. Finance 72(4); Avellaneda & Zhang (2010), Path-Dependence of Leveraged ETF Returns, SIAM J. Financial Mathematics 1(1); Cheng & Madhavan (2009), J. Investment Management 7(4).
+- Not yet run on real data; unit tests on synthetic bars only.
 
 ---
 

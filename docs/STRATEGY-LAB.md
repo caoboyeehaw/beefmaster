@@ -1020,3 +1020,26 @@ to `bm_blend::search::run` (up to 3 strategies, SMA 0/200, VIX 0/30), and the to
 (source `lab_daily`, in-sample and out-of-sample metrics, split date), with the report in
 `docs/lab/zoo/daily/`. Other flags: `--to`, `--score`, `--max-sleeves`, `--strategies`,
 `--symbols`, `--threads`, `--allow-puts`. Only tested on synthetic bars here.
+
+## Holdout robustness (`bm-lab study`)
+
+`bm-lab study` (report and CSVs in `docs/lab/study/`) picks methods on 2008-2020 and scores
+them on 2021-2026. Its robustness section asks whether the return choice (top 5 by trailing
+CAGR, lookback 3: 26.5% a year vs SPY 13.5%, Sharpe 0.74 vs 0.82) survives. Mostly it does
+not:
+
+- **Leave-out.** Rerun without MU: 18.0%; without MU and NVDA: 12.4% (below SPY); without
+  the top three names: 3.2%; without every semiconductor row: 16.0%. Its Sharpe stays below
+  SPY's in every cut. With one held name out it still beat SPY's return 7 of 8 times.
+- **Costs** do not decide it: 26.6% at 0 bps, 26.0% at 50 bps per unit traded (about one
+  unit a year). At 50 bps the 2020 CAGR rule would have chosen the high-beta top-4 method
+  instead (20.7%).
+- **Family-balanced** (equal money per no-put family, top rows by trailing CAGR inside each,
+  now a holdout method): the 2020 rules picked top 2 per family, lookback 3: 18.4%, Sharpe
+  0.87, ahead of SPY on both with a 14.8% drawdown, but 5.8% without semiconductors.
+- **Luck baseline.** Random 5- and 10-row sets from the same pool made a median 9.3% and 9.9%
+  a year (20% and 16% beat SPY's return). The return choice is at the 99th percentile on
+  return and the 58th on Sharpe: the rule concentrated money in the few survivors that rose
+  most, which is the survivor bias, not a robust edge.
+
+Treat trailing-CAGR ranking as a bet on a few of today's winners staying in the pool.

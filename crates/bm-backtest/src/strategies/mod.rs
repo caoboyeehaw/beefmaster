@@ -3,6 +3,7 @@
 mod aggressive;
 mod equity;
 mod options;
+mod riskmanaged;
 mod rotation;
 mod spreads;
 mod timing;
@@ -23,6 +24,7 @@ pub(crate) fn defs() -> Vec<Def> {
     d.extend(options::defs());
     d.extend(spreads::defs());
     d.extend(aggressive::defs());
+    d.extend(riskmanaged::defs());
     d
 }
 

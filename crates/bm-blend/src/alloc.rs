@@ -244,6 +244,10 @@ impl Book {
     fn grow(&mut self, f: &Frame, ratios: &[Vec<f64>], k: usize) {
         self.cash *= f.cash[k];
         for (s, r) in ratios.iter().enumerate() {
+            // Most sleeves of a wide pool hold nothing: skip them (same result, less work).
+            if self.v[s] == 0.0 {
+                continue;
+            }
             let g = self.v[s] * (r[k] - 1.0);
             self.v[s] += g;
             if let Some(o) = self.open[s].as_mut() {
@@ -440,6 +444,9 @@ pub struct NodePlan {
     pub guard: Option<Guard>,
     /// Node held while the guard is tripped (`None` = cash).
     pub fallback: Option<usize>,
+    /// Strategy family of each sleeve ([`crate::family`]), read by the `family` weighting
+    /// (empty = every sleeve its own family).
+    pub family: Vec<&'static str>,
 }
 
 /// The nodes and what the tree decided at each close.
@@ -481,6 +488,7 @@ impl Plan {
                     weighting: weighting.clone(),
                     guard: guard.clone(),
                     fallback: None,
+                    family: sleeves.iter().map(|x| crate::family(&x.strategy)).collect(),
                 });
             }
         }
@@ -556,6 +564,43 @@ pub fn node_weights(node: &NodePlan, ratios: &[Vec<f64>], k: usize) -> Vec<f64> 
                 .collect(),
         ),
         WeightMode::InverseVol | WeightMode::Momentum => base.clone(),
+        WeightMode::Family => {
+            let fam = |i: usize| node.family.get(i).copied().unwrap_or("");
+            // Families in order of first appearance; a missing family map = each its own.
+            let mut groups: Vec<Vec<usize>> = Vec::new();
+            for &i in &held {
+                match groups
+                    .iter_mut()
+                    .find(|g| !node.family.is_empty() && fam(g[0]) == fam(i))
+                {
+                    Some(g) => g.push(i),
+                    None => groups.push(vec![i]),
+                }
+            }
+            let part = total / groups.len() as f64;
+            let mut out = vec![0.0; base.len()];
+            for g in &groups {
+                let raw: Vec<f64> = if w.tilt > 0.0 && k >= l {
+                    g.iter()
+                        .map(|&i| {
+                            let ret = window(i).iter().product::<f64>() - 1.0;
+                            (1.0 + w.tilt * ret).max(0.0)
+                        })
+                        .collect()
+                } else {
+                    vec![1.0; g.len()]
+                };
+                let sum: f64 = raw.iter().sum();
+                for (j, &i) in g.iter().enumerate() {
+                    out[i] = if sum > 1e-12 {
+                        part * raw[j] / sum
+                    } else {
+                        part / g.len() as f64
+                    };
+                }
+            }
+            out
+        }
     }
 }
 

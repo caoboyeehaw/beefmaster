@@ -142,6 +142,7 @@ export function BlendTab() {
   const [srMax, setSrMax] = createSignal(3);
   const [srPuts, setSrPuts] = createSignal(false);
   const [srWeights, setSrWeights] = createSignal(false);
+  const [srFamily, setSrFamily] = createSignal(false);
   const [srRegime, setSrRegime] = createSignal("SPY");
   const [srWf, setSrWf] = createSignal(false);
   const [srSignals, setSrSignals] = createSignal(false);
@@ -208,7 +209,7 @@ export function BlendTab() {
   };
   /** The search panel's settings, shared by the plain search and the walk-forward. */
   const searchSpec = () => ({
-    request: { start: dayTs(btStart()), initial_cash: btCash() }, regime: srRegime().trim().toUpperCase() || "SPY", max_sleeves: srMax(), score: srScore(), allow_puts: srPuts(), weightings: srWeights() ? ["equal", "inverse_vol", "momentum"] : ["equal"],
+    request: { start: dayTs(btStart()), initial_cash: btCash() }, regime: srRegime().trim().toUpperCase() || "SPY", max_sleeves: srMax(), score: srScore(), allow_puts: srPuts(), weightings: [...(srWeights() ? ["equal", "inverse_vol", "momentum"] : ["equal"]), ...(srFamily() ? ["family"] : [])],
     ...(srSignals() ? { filter_sets: [[], ["credit"], ["vix_term", "credit", "breadth"]], three_state: true } : {}),
   });
   const search = async () => {
@@ -469,6 +470,7 @@ export function BlendTab() {
             <label>From <input type="date" value={btStart()} onInput={(e) => setBtStart(e.currentTarget.value)} /></label>
             <label class="bl-check"><span><input type="checkbox" checked={srPuts()} data-testid="search-puts" onChange={(e) => setSrPuts(e.currentTarget.checked)} /> allow put strategies</span></label>
             <label class="bl-check" title="Also try inverse volatility and momentum weights (three times slower)"><span><input type="checkbox" checked={srWeights()} data-testid="search-weightings" onChange={(e) => setSrWeights(e.currentTarget.checked)} /> try weighting modes</span></label>
+            <label class="bl-check" title="Also try family-balanced weights: each strategy family (trend, momentum, mean reversion, seasonal, risk-managed, calls) gets the same money, split evenly inside it. Only for blends that hold two or more families with two strategies in one"><span><input type="checkbox" checked={srFamily()} data-testid="search-family" onChange={(e) => setSrFamily(e.currentTarget.checked)} /> try family weights</span></label>
             <label class="bl-check" title="Also try credit (HYG/IEF), VIX term structure and breadth (RSP/SPY) filters, and three-state bull / neutral / bear rules on the risk-on score (about three times slower)"><span><input type="checkbox" checked={srSignals()} data-testid="search-signals" onChange={(e) => setSrSignals(e.currentTarget.checked)} /> try market signals</span></label>
             <label class="bl-check" title="Re-pick the blend on rolling training windows and stitch the test windows into one out-of-sample curve"><span><input type="checkbox" checked={srWf()} data-testid="search-wf" onChange={(e) => setSrWf(e.currentTarget.checked)} /> walk-forward</span></label>
             <Show when={!srWf()}>

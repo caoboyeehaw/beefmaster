@@ -17,6 +17,7 @@ pub mod grid;
 pub mod lab;
 pub mod proof;
 pub mod report;
+pub mod robust;
 pub mod stats;
 pub mod study;
 pub mod target;

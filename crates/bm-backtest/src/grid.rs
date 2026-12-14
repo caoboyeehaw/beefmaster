@@ -327,6 +327,73 @@ pub fn axes(id: &str, ctx: GridCtx) -> Axes {
             ("delta", vec![0.2, 0.35, 0.5]),
             ("dte", vec![14.0, 30.0, 45.0]),
         ],
+        // Round five (S79-S88): risk-managed, trend and call-only overlays. Small grids;
+        // risk knobs (`risk_pct`, `exposure`, `stock_w`) stay at their defaults.
+        "lev_tsmom_vol" => vec![
+            ("l1", vec![21.0, 42.0]),
+            ("l3", vec![126.0, 252.0]),
+            ("target_vol", vec![0.25, 0.35, 0.5]),
+            ("lambda", vec![0.9, 0.97]),
+        ],
+        "drawdown_floor_trend" => vec![
+            ("floor", vec![0.7, 0.8, 0.9]),
+            ("mult", vec![2.0, 4.0, 6.0]),
+            ("peak_window", vec![126.0, 252.0, 504.0]),
+            ("trend", vec![0.0, 200.0]),
+        ],
+        "atr_trail_reentry" => vec![
+            ("trend", vec![50.0, 100.0, 200.0]),
+            ("breakout", vec![0.0, 20.0]),
+            ("atr_mult", vec![2.0, 3.0, 4.0]),
+            ("cooldown", vec![0.0, 5.0, 20.0]),
+        ],
+        "multi_tsmom_vol" => vec![
+            ("target_vol", vec![0.1, 0.15, 0.25]),
+            ("vol_window", vec![21.0, 63.0, 126.0]),
+        ],
+        "vol_scaled_momentum" => vec![
+            ("lookback", vec![126.0, 252.0]),
+            ("skip", vec![0.0, 21.0]),
+            (
+                "top_n",
+                [1.0, 2.0, 3.0]
+                    .into_iter()
+                    .filter(|n| (*n as usize) < ctx.n_symbols.max(2))
+                    .collect(),
+            ),
+            ("target_vol", vec![0.12, 0.2]),
+            ("crash_vol", vec![0.0, 0.35]),
+        ],
+        "chandelier_breakout" => vec![
+            ("entry", vec![20.0, 55.0, 100.0]),
+            ("atr_n", vec![14.0, 22.0]),
+            ("atr_mult", vec![2.0, 3.0, 4.0]),
+        ],
+        "itm_call_replacement" => vec![
+            ("delta", vec![0.75, 0.85, 0.9]),
+            ("dte", vec![90.0, 180.0, 270.0]),
+            ("roll_move", vec![0.1, 0.2]),
+            ("trend", vec![0.0, 200.0]),
+        ],
+        "adaptive_overwrite" => vec![
+            ("max_score", vec![0.0, 1.0, 2.0]),
+            ("delta", vec![0.2, 0.3, 0.4]),
+            ("dte", vec![14.0, 30.0]),
+            ("buyback", vec![0.0, 1.0]),
+        ],
+        "call_spread_overlay" => vec![
+            ("trend", vec![50.0, 100.0, 200.0]),
+            ("long_delta", vec![0.5, 0.65]),
+            ("short_delta", vec![0.2, 0.3]),
+            ("dte", vec![30.0, 60.0]),
+            ("profit_take", vec![0.5, 1.0]),
+        ],
+        "vol_regime_leverage" => vec![
+            ("lo_vol", vec![0.1, 0.12, 0.15]),
+            ("hi_vol", vec![0.2, 0.25, 0.35]),
+            ("vol_window", vec![10.0, 21.0, 63.0]),
+            ("trend", vec![0.0, 200.0]),
+        ],
         "bull_put_spread" => vec![
             ("delta", vec![0.2, 0.3, 0.4]),
             ("width", w),
@@ -377,6 +444,10 @@ fn valid(id: &str, c: &Config) -> bool {
         "pmcc" => g("short_delta") < g("long_delta"),
         "iv_rank_covered_call" => g("lo_delta") <= g("hi_delta"),
         "trend_call_overlay" => g("trend_fast") < g("trend_slow"),
+        // `l2` is not searched: compare with its default.
+        "lev_tsmom_vol" => g("l1").unwrap_or(21.0) < 63.0 && 63.0 < g("l3").unwrap_or(252.0),
+        "call_spread_overlay" => g("short_delta") < g("long_delta"),
+        "vol_regime_leverage" => g("lo_vol") < g("hi_vol"),
         _ => true,
     }
 }
