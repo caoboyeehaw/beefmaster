@@ -309,9 +309,11 @@ pub fn holdout_chart(csv: &str, source: &str) -> Result<String, String> {
     }
     // Tests.
     let test = |stat: &str| {
-        t.rows
-            .iter()
-            .find(|r| t.get(r, "part") == "test" && t.get(r, "stat") == stat)
+        t.rows.iter().find(|r| {
+            t.get(r, "part") == "test"
+                && t.get(r, "stat") == stat
+                && matches!(t.get(r, "shape"), "" | "all")
+        })
     };
     let f = |r: &Vec<String>, c: &str| t.num(r, c).map_or("-".to_string(), |x| format!("{x:+.2}"));
     let p = |r: &Vec<String>| match t.num(r, "p_value") {
@@ -428,8 +430,8 @@ pub fn holdout_chart(csv: &str, source: &str) -> Result<String, String> {
         (p2.x + p2.w + 60.0).max(left + notes.iter().map(|n| text_w(n, 10.0)).fold(0.0, f64::max));
     let hgt = notes_top + notes.len() as f64 * 14.0 + 30.0;
     let title = "Holdout: do the survivors beat 50 rules drawn at random on new shapes?";
-    let sub2 = "7 new shapes, fresh seeds, nothing selected on them. Left: screen vs holdout Sharpe. Right: median holdout Sharpe, p10-p90.";
-    let mut svg = Svg::new(w, hgt, title, &[SYNTH, sub2]);
+    let sub2 = format!("{} new shapes, fresh seeds, nothing selected on them. Left: screen vs holdout Sharpe. Right: median holdout Sharpe, p10-p90.", shape_count(&t));
+    let mut svg = Svg::new(w, hgt, title, &[SYNTH, &sub2]);
     svg.legend(
         16.0,
         82.0,
@@ -549,6 +551,323 @@ pub fn holdout_chart(csv: &str, source: &str) -> Result<String, String> {
     )))
 }
 
+/// Distinct shapes of the `shape` rows (the shapes of the main run).
+fn shape_count(t: &Table) -> usize {
+    let mut v: Vec<&str> = t
+        .rows
+        .iter()
+        .filter(|r| t.get(r, "part") == "shape")
+        .map(|r| t.get(r, "shape"))
+        .collect();
+    v.sort_unstable();
+    v.dedup();
+    v.len()
+}
+
+/// The pool kinds on the left: (kind, color, dashed, legend).
+const POOL_SERIES: [(&str, &str, bool, &str); 4] = [
+    ("top", BLUE, false, "top k survivors"),
+    ("family", AQUA, false, "k survivors, family-balanced"),
+    ("random-survivors", BLUE, true, "k survivors at random"),
+    ("random", ORANGE, false, "k rules at random"),
+];
+/// The path sets on the right: (set, color, legend).
+const MARGIN_SERIES: [(&str, &str, &str); 4] = [
+    ("all", AQUA, "all shapes"),
+    ("rising", BLUE, "rising"),
+    ("flat", TEXT, "flat"),
+    ("falling", ORANGE, "falling"),
+];
+
+/// The pool-size chart (`gen_holdout_pools.svg`) from the text of `holdout.csv`: the median
+/// holdout Sharpe of each pool kind by pool size (random kinds with the 10th-90th percentile
+/// of their draws), and the paired margin top k minus random k by shape group with its 95%
+/// interval. Deterministic: the same CSV gives byte-identical SVG.
+pub fn pools_chart(csv: &str, source: &str) -> Result<String, String> {
+    let t = Table::parse(csv);
+    for c in [
+        "part",
+        "row",
+        "kind",
+        "shape",
+        "stat",
+        "k",
+        "sharpe_median",
+        "draw_p10",
+        "draw_p90",
+        "value",
+        "ci_lo",
+        "ci_hi",
+    ] {
+        if t.col(c).is_none() {
+            return Err(format!("{source}: no `{c}` column"));
+        }
+    }
+    let kn = |r: &Vec<String>| t.num(r, "k").map(|x| x.round() as usize);
+    // (kind, k, median, draw p10, draw p90) over all shapes.
+    let mut pts: Vec<(String, usize, f64, f64, f64)> = Vec::new();
+    for r in t
+        .rows
+        .iter()
+        .filter(|r| t.get(r, "part") == "pool" && t.get(r, "shape") == "all")
+    {
+        if let (Some(k), Some(m)) = (kn(r), t.num(r, "sharpe_median")) {
+            pts.push((
+                t.get(r, "kind").to_string(),
+                k,
+                m,
+                t.num(r, "draw_p10").unwrap_or(f64::NAN),
+                t.num(r, "draw_p90").unwrap_or(f64::NAN),
+            ));
+        }
+    }
+    // (set, k, value, lo, hi) of top_minus_random.
+    let mut mar: Vec<(String, usize, f64, f64, f64)> = Vec::new();
+    for r in t
+        .rows
+        .iter()
+        .filter(|r| t.get(r, "part") == "pool_test" && t.get(r, "stat") == "top_minus_random")
+    {
+        let set = t.get(r, "shape");
+        if !MARGIN_SERIES.iter().any(|m| m.0 == set) {
+            continue;
+        }
+        if let (Some(k), Some(v)) = (kn(r), t.num(r, "value")) {
+            mar.push((
+                set.to_string(),
+                k,
+                v,
+                t.num(r, "ci_lo").unwrap_or(f64::NAN),
+                t.num(r, "ci_hi").unwrap_or(f64::NAN),
+            ));
+        }
+    }
+    let mut ks: Vec<usize> = pts
+        .iter()
+        .map(|p| p.1)
+        .chain(mar.iter().map(|m| m.1))
+        .collect();
+    ks.sort_unstable();
+    ks.dedup();
+    if pts.is_empty() || mar.is_empty() || ks.is_empty() {
+        return Err(format!("{source}: no pool rows or pool margins"));
+    }
+    let spy = t
+        .rows
+        .iter()
+        .find(|r| {
+            t.get(r, "part") == "row" && t.get(r, "row") == "hold-spy" && t.get(r, "shape") == "all"
+        })
+        .and_then(|r| t.num(r, "sharpe_median"));
+
+    let (pw, ph, top, left) = (420.0, 300.0, 130.0, 74.0);
+    let slot = pw / ks.len() as f64;
+    let at = |k: usize| {
+        ks.iter()
+            .position(|x| *x == k)
+            .map(|i| (i as f64 + 0.5) * slot)
+    };
+    let mut ys: Vec<f64> = pts.iter().flat_map(|p| [p.2, p.3, p.4]).collect();
+    ys.extend(spy);
+    let (y0, y1) = span(&ys, 0.05);
+    let p1 = Plot {
+        x: left,
+        y: top,
+        w: pw,
+        h: ph,
+        x0: 0.0,
+        x1: pw,
+        y0,
+        y1,
+    };
+    let mv: Vec<f64> = mar
+        .iter()
+        .flat_map(|m| [m.2, m.3, m.4])
+        .chain([0.0])
+        .collect();
+    let (m0, m1) = span(&mv, 0.05);
+    let p2 = Plot {
+        x: left + pw + 110.0,
+        y: top,
+        w: pw,
+        h: ph,
+        x0: 0.0,
+        x1: pw,
+        y0: m0,
+        y1: m1,
+    };
+    let find = |set: &str, k: usize| mar.iter().find(|m| m.0 == set && m.1 == k);
+    let mut notes: Vec<String> = Vec::new();
+    let mk = |k: usize| {
+        find("all", k).map(|m| format!("k={k}: {:+.2} ({:+.2} to {:+.2})", m.2, m.3, m.4))
+    };
+    // Notes wrap at the plots' width: a lead, then its items, as many to a line as fit.
+    let max_w = p2.x + p2.w - left;
+    let wrap = |notes: &mut Vec<String>, lead: &str, items: Vec<String>| {
+        let mut cur = lead.to_string();
+        let mut first = true;
+        for it in items {
+            let next = if first {
+                format!("{cur} {it}")
+            } else {
+                format!("{cur}, {it}")
+            };
+            if !first && text_w(&next, 10.0) > max_w {
+                notes.push(format!("{cur},"));
+                cur = format!("  {it}");
+            } else {
+                cur = next;
+            }
+            first = false;
+        }
+        notes.push(cur);
+    };
+    let parts: Vec<String> = ks.iter().filter_map(|k| mk(*k)).collect();
+    wrap(
+        &mut notes,
+        "Top k minus random k, Sharpe per path, all shapes (95%):",
+        parts,
+    );
+    let n_bold = notes.len();
+    let pick: Vec<String> = pts
+        .iter()
+        .filter(|p| p.0 == "random-survivors" && p.3.is_finite())
+        .map(|p| format!("k={}: {:.2} to {:.2}", p.1, p.3, p.4))
+        .collect();
+    wrap(
+        &mut notes,
+        "Pick risk, survivors at random (draws' median Sharpe, p10 to p90):",
+        pick,
+    );
+    let notes_top = top + ph + 56.0;
+    let w =
+        (p2.x + p2.w + 30.0).max(left + notes.iter().map(|n| text_w(n, 10.0)).fold(0.0, f64::max));
+    let hgt = notes_top + notes.len() as f64 * 14.0 + 30.0;
+    let title = "Pool size on the holdout: top k survivors vs k drawn at random, equal weight";
+    let sub2 = format!("{} shapes, fresh seeds, nothing selected on them. Left: median holdout Sharpe by pool size. Right: top k minus random k by shape group.", shape_count(&t));
+    let mut svg = Svg::new(w, hgt, title, &[SYNTH, &sub2]);
+    let mut items: Vec<(&str, bool, &str)> = POOL_SERIES.iter().map(|s| (s.1, s.2, s.3)).collect();
+    items.push((TEXT, true, "hold SPY"));
+    svg.legend(16.0, 82.0, &items);
+    let groups: Vec<(&str, bool, &str)> = MARGIN_SERIES.iter().map(|s| (s.1, false, s.2)).collect();
+    svg.legend(16.0, 100.0, &groups);
+
+    // Left panel.
+    svg.text(
+        p1.x,
+        p1.y - 10.0,
+        "start",
+        12.0,
+        true,
+        "Median holdout Sharpe by pool size (bars: random draws p10-p90)",
+    );
+    let (b, r) = (p1.y + p1.h, p1.x + p1.w);
+    for v in ticks(p1.y0, p1.y1, 5.0) {
+        svg.grid(p1.x, p1.sy(v), r, p1.sy(v));
+        svg.text(p1.x - 5.0, p1.sy(v) + 3.5, "end", 10.0, false, &num2(v));
+    }
+    for k in &ks {
+        if let Some(x) = at(*k) {
+            svg.text(p1.x + x, b + 14.0, "middle", 10.0, false, &k.to_string());
+        }
+    }
+    svg.line(p1.x, p1.y, p1.x, b, TEXT, 1.0, "");
+    svg.line(p1.x, b, r, b, TEXT, 1.0, "");
+    svg.text(
+        p1.x + p1.w / 2.0,
+        b + 30.0,
+        "middle",
+        11.0,
+        false,
+        "rules in the pool (k)",
+    );
+    svg.text_up(
+        p1.x - 42.0,
+        p1.y + p1.h / 2.0,
+        11.0,
+        "Sharpe (median over paths)",
+    );
+    if let Some(s) = spy {
+        svg.line(p1.x, p1.sy(s), r, p1.sy(s), TEXT, 1.5, "5 3");
+    }
+    for (j, (kind, color, dash, _)) in POOL_SERIES.iter().enumerate() {
+        let off = (j as f64 - 1.5) * 5.0;
+        let mut line: Vec<(f64, f64)> = Vec::new();
+        for p in pts.iter().filter(|p| p.0 == *kind) {
+            if let Some(x) = at(p.1) {
+                let x = p1.x + x + off;
+                if p.3.is_finite() && p.4.is_finite() {
+                    svg.line(x, p1.sy(p.3), x, p1.sy(p.4), color, 1.5, "");
+                }
+                line.push((x, p1.sy(p.2)));
+            }
+        }
+        if line.len() > 1 {
+            svg.polyline(&line, color, 1.5, if *dash { "5 3" } else { "" });
+        }
+        for (x, y) in &line {
+            svg.dot(*x, *y, 3.0, color);
+        }
+    }
+
+    // Right panel.
+    svg.text(
+        p2.x,
+        p2.y - 10.0,
+        "start",
+        12.0,
+        true,
+        "Top k minus random k, Sharpe per path (bars: 95%)",
+    );
+    let (b2, r2) = (p2.y + p2.h, p2.x + p2.w);
+    for v in ticks(p2.y0, p2.y1, 5.0) {
+        svg.grid(p2.x, p2.sy(v), r2, p2.sy(v));
+        svg.text(p2.x - 5.0, p2.sy(v) + 3.5, "end", 10.0, false, &num2(v));
+    }
+    for k in &ks {
+        if let Some(x) = at(*k) {
+            svg.text(p2.x + x, b2 + 14.0, "middle", 10.0, false, &k.to_string());
+        }
+    }
+    svg.line(p2.x, p2.y, p2.x, b2, TEXT, 1.0, "");
+    svg.line(p2.x, b2, r2, b2, TEXT, 1.0, "");
+    svg.line(p2.x, p2.sy(0.0), r2, p2.sy(0.0), TEXT, 1.0, "");
+    svg.text(
+        p2.x + p2.w / 2.0,
+        b2 + 30.0,
+        "middle",
+        11.0,
+        false,
+        "rules in the pool (k)",
+    );
+    svg.text_up(p2.x - 42.0, p2.y + p2.h / 2.0, 11.0, "Sharpe difference");
+    for (j, (set, color, _)) in MARGIN_SERIES.iter().enumerate() {
+        let off = (j as f64 - 1.5) * 7.0;
+        for k in &ks {
+            if let (Some(x), Some(m)) = (at(*k), find(set, *k)) {
+                let x = p2.x + x + off;
+                if m.3.is_finite() && m.4.is_finite() {
+                    svg.line(x, p2.sy(m.3), x, p2.sy(m.4), color, 1.5, "");
+                }
+                svg.dot(x, p2.sy(m.2), 3.0, color);
+            }
+        }
+    }
+    for (i, n) in notes.iter().enumerate() {
+        svg.text(
+            left,
+            notes_top + 14.0 * i as f64,
+            "start",
+            10.0,
+            i < n_bold,
+            n,
+        );
+    }
+    Ok(svg.finish(&format!(
+        "Source: {source} (bm-lab generate --holdout). SYNTHETIC: generated prices, not market data."
+    )))
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -622,6 +941,47 @@ pub(crate) mod tests {
                     format!("{:.4}", 0.1 + 0.2 * x - 0.1 * x * x),
                 ),
             ]);
+        }
+        // Pool rows: (kind, k, median, draw p10, draw p90); a rising copy the chart ignores.
+        for (kind, rand) in [
+            ("top", false),
+            ("family", false),
+            ("random-survivors", true),
+            ("random", true),
+        ] {
+            for k in [1usize, 5, 50] {
+                let m = 0.02 * k as f64 / 50.0 + if rand { 0.0 } else { 0.05 };
+                let (lo, hi) = if rand && k < 50 {
+                    (format!("{:.4}", m - 0.2), format!("{:.4}", m + 0.2))
+                } else {
+                    (String::new(), String::new())
+                };
+                for shape in ["all", "rising"] {
+                    put(&[
+                        ("part", "pool".into()),
+                        ("row", format!("{kind}-{k}")),
+                        ("kind", kind.into()),
+                        ("shape", shape.into()),
+                        ("k", k.to_string()),
+                        ("sharpe_median", format!("{m:.4}")),
+                        ("draw_p10", lo.clone()),
+                        ("draw_p90", hi.clone()),
+                    ]);
+                }
+            }
+        }
+        for set in ["all", "rising", "flat", "falling", "r19"] {
+            for k in [1usize, 5, 50] {
+                put(&[
+                    ("part", "pool_test".into()),
+                    ("stat", "top_minus_random".into()),
+                    ("shape", set.into()),
+                    ("k", k.to_string()),
+                    ("value", "0.1000".into()),
+                    ("ci_lo", "0.0500".into()),
+                    ("ci_hi", "0.1500".into()),
+                ]);
+            }
         }
         for (stat, v, lo, hi, p) in [
             (
@@ -697,6 +1057,27 @@ pub(crate) mod tests {
             "Spearman screen vs holdout Sharpe: survivors+random +0.12, all rules +0.08"
         ));
         assert!(a.contains("random 50-rule subsets +0.09 to +0.16: p &lt; 0.001"));
+    }
+
+    #[test]
+    fn pools_chart_is_well_formed_and_deterministic() {
+        let text = csv();
+        let src = "docs/lab/generated/holdout.csv";
+        let a = pools_chart(&text, src).unwrap();
+        assert_eq!(a, pools_chart(&text, src).unwrap());
+        assert!(a.starts_with("<svg xmlns=\"http://www.w3.org/2000/svg\""));
+        assert!(a.ends_with("</svg>\n"));
+        assert_eq!(a.matches("<text").count(), a.matches("</text>").count());
+        assert!(a.contains("SYNTHETIC scenarios, not market data"));
+        assert!(a.contains("Source: docs/lab/generated/holdout.csv (bm-lab generate --holdout)"));
+        assert!(!a.contains("NaN") && !a.contains("inf"));
+        assert!(!a.contains("style=") && !a.contains("filter") && !a.contains("<rect"));
+        // Left: 4 kinds x 3 sizes; right: 4 sets x 3 sizes (r19 ignored); legend dots 3 + 4
+        // (the random survivors' key is a dashed line).
+        assert_eq!(a.matches("<circle").count(), 12 + 12 + 3 + 4);
+        assert!(a.contains("k=1: +0.10 (+0.05 to +0.15)"));
+        assert!(a.contains("Pick risk, survivors at random"));
+        assert!(pools_chart(&CSV_COLUMNS.join(","), src).is_err());
     }
 
     #[test]

@@ -81,7 +81,7 @@ In the SYNTHETIC crash scenarios, 68 of 83 strategies never blew up (drawdown of
 - **Generated rules** (SYNTHETIC scenarios, `docs/lab/generated/generated.csv`): 0 of 5243 pass the deflated Sharpe test (N = 5243); the Spearman rank correlation of in-sample and out-of-sample Sharpe is 0.50, so the in-sample ranking says little. Blends below the best single survivor's OOS Sharpe (0.755): `gen-risk-off` 0.187, `gen-core-satellite` 0.224, `gen-lev2` 0.719, `gen-lev2-brake` 0.682, `gen-vol25-brake` 0.687, `gen-vol20` 0.717. No blend reaches DSR 0.95 (best `gen-family` 0.61).
 
 ## Charts
-Drawn by `bm-lab report` from the files under Evidence (12 of 12 charts; SVG in `docs/lab/report`). Each chart's footer names its source file; synthetic ones say so on the chart.
+Drawn by `bm-lab report` from the files under Evidence (13 of 13 charts; SVG in `docs/lab/report`). Each chart's footer names its source file; synthetic ones say so on the chart.
 
 **Research progress per round: catalog size, strategy rows tested, allocator templates (hand-maintained)**
 
@@ -127,9 +127,13 @@ Drawn by `bm-lab report` from the files under Evidence (12 of 12 charts; SVG in 
 
 ![Trading costs and late execution: Sharpe of survivors, blends and templates vs SPY (SYNTHETIC scenarios, not market data)](report/costs.svg)
 
-**Holdout on 7 new shapes: survivors vs 50 random rules, all rules, blends, templates and SPY (SYNTHETIC scenarios, not market data)**
+**Holdout on 12 new shapes: survivors vs 50 random rules, all rules, blends, templates and SPY (SYNTHETIC scenarios, not market data)**
 
-![Holdout on 7 new shapes: survivors vs 50 random rules, all rules, blends, templates and SPY (SYNTHETIC scenarios, not market data)](report/gen_holdout.svg)
+![Holdout on 12 new shapes: survivors vs 50 random rules, all rules, blends, templates and SPY (SYNTHETIC scenarios, not market data)](report/gen_holdout.svg)
+
+**Holdout pool size: equal-weight pools of the top k survivors vs k rules drawn at random, by shape group (SYNTHETIC scenarios, not market data)**
+
+![Holdout pool size: equal-weight pools of the top k survivors vs k rules drawn at random, by shape group (SYNTHETIC scenarios, not market data)](report/gen_holdout_pools.svg)
 
 ## Evidence
 Every number above comes from these files (rows counted without the header):

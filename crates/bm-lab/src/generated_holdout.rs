@@ -36,7 +36,27 @@
 //!   against [`BOOT`] random 50-rule subsets of all rules.
 //! * Spearman rank correlation of the screen's out-of-sample Sharpe with the holdout Sharpe.
 //!
-//! Writes `holdout.csv` and `holdout.md` next to `survivors.csv`, and the chart (drawn by
+//! # Round 20: a balanced holdout and the pool size
+//!
+//! Six of the seven round-19 shapes are flat or falling, and every phase drifts at a constant
+//! rate. Round 20 adds the five rising or mixed shapes of [`new_shapes`] (a 1990s-style long
+//! bull with a sharp 20% correction, a low-vol grind up, a 2009-2021-style recovery bull with V
+//! dips, a rising-rates bull, a rotation-led market where small caps and value lead and QQQ
+//! lags), fixed from first principles before their first run, on the fresh seeds from
+//! [`NEW_SEED`]. Their paths also get randomness inside each phase ([`roughen`]: the phase cut
+//! into 1-4 month stretches whose drift wanders around the phase mean and whose vol switches
+//! between a calm and a stormy regime, the phase's total move kept). The noise would change the
+//! round-19 paths, so the seven round-19 shapes run exactly as before (seeds 13001 up, no noise)
+//! and "all shapes" is those 84 paths plus the 60 new ones. As a check of the noise alone, the
+//! seven round-19 shapes also run with it on the fresh seeds (`*_noisy`), reported apart and
+//! left out of "all shapes". Every shape is in a group fixed by design ([`shape_group`]:
+//! rising, flat or falling) so the results can be read by group.
+//!
+//! The pool-size study (`holdout_pools`) scores equal-weight pools of the top k survivors by
+//! screen score, family-balanced pools, and k rules drawn at random from all rules or from the
+//! survivors, for k in `holdout_pools::POOL_KS`.
+//!
+//! Writes `holdout.csv` and `holdout.md` next to `survivors.csv`, and the two charts (drawn by
 //! `holdout_charts`).
 
 use std::collections::{BTreeSet, HashMap};
@@ -55,6 +75,7 @@ use crate::generated_robust::{
     chain_rows, chain_stats, decor_from_blends, quantile, ChainStats, CHAIN_SEED, CHAIN_SEEDS,
 };
 use crate::generated_wf::{rules, survivor_columns, WfRule, CONSENSUS, WF_SEED, WF_SEEDS};
+use crate::holdout_pools::Pool;
 use crate::research_report::Table;
 use crate::stress::{generate, pct, ph, Phase, Scenario, World, BLOWUP_DD, LEAD, WARMUP};
 
@@ -84,6 +105,48 @@ pub const EW_IDS: [&str; 3] = ["ew-survivors", "ew-random-50", "ew-all-rules"];
 const _: () = assert!(HOLDOUT_SEED > CHAIN_SEED + CHAIN_SEEDS);
 const _: () = assert!(HOLDOUT_SEED > WF_SEED + WF_SEEDS);
 const _: () = assert!(HOLDOUT_SEED > crate::generated_costs::COST_SEED + 1000);
+
+/// First seed of the round-20 paths (the new shapes and the noise check): 17001 and up, clear
+/// of every earlier range (stress 1 up, unseen 1001 up, robust 5001 up, walk-forward 7001 up,
+/// costs 9001 up, the round-19 holdout 13001 up).
+pub const NEW_SEED: u64 = 17001;
+/// `--holdout-seed` moves both ranges together: the new paths start this far above it.
+pub const NEW_OFFSET: u64 = NEW_SEED - HOLDOUT_SEED;
+const _: () = assert!(NEW_SEED > HOLDOUT_SEED + 1000);
+const _: () = assert!(NEW_SEED > HOLDOUT_SEED + HOLDOUT_SEEDS);
+const _: () = assert!(NEW_SEED > CHAIN_SEED + CHAIN_SEEDS);
+const _: () = assert!(NEW_SEED > WF_SEED + WF_SEEDS);
+const _: () = assert!(NEW_SEED > crate::generated_costs::COST_SEED + 1000);
+const _: () = assert!(
+    NEW_SEED > crate::stress_unseen::UNSEEN_SEED + crate::stress_unseen::UNSEEN_SEEDS + 1000
+);
+
+/// The three path sets: the round-19 shapes as round 19 ran them, the new shapes, and the
+/// round-19 shapes with the in-phase noise (the noise check, reported apart).
+pub const SET_R19: &str = "r19";
+pub const SET_NEW: &str = "new";
+pub const SET_NOISE: &str = "r19_noise";
+/// Suffix of a noise-check shape's id.
+pub const NOISY: &str = "_noisy";
+/// Shape groups, fixed by design before the first run.
+pub const GROUPS: [&str; 3] = ["rising", "flat", "falling"];
+
+// The in-phase noise of `roughen`, fixed before the first run.
+/// Stretch lengths, bars (about one to four months).
+const CHUNK_MIN: usize = 21;
+const CHUNK_MAX: usize = 84;
+/// A stretch's drift moves `DRIFT_SD` x the phase vol (annualised) per unit of an AR(1)
+/// with lag correlation `DRIFT_RHO` from stretch to stretch.
+const DRIFT_SD: f64 = 1.0;
+const DRIFT_RHO: f64 = 0.6;
+/// Vol regimes: calm and stormy multipliers (before the phase's vol is restored), the chances
+/// to switch per stretch, and the drift shift of a stormy stretch (in AR units: falls come
+/// with high vol).
+const CALM: f64 = 0.8;
+const STORM: f64 = 1.7;
+const TO_STORM: f64 = 0.2;
+const TO_CALM: f64 = 0.4;
+const STORM_DRIFT: f64 = -1.0;
 
 // ------------------------------------------------------------------ shapes
 
@@ -294,27 +357,256 @@ pub fn shapes() -> Vec<Scenario> {
     ]
 }
 
+/// The five round-20 shapes (rising or mixed), before the per-seed jitter and the in-phase
+/// noise. Each follows `stress`'s calm warm-up. Written from first principles before their
+/// first run; see the module docs.
+pub fn new_shapes() -> Vec<Scenario> {
+    // A low-vol grind: +15% legs at 9% vol, each with a shallow -6% dip, rates drifting up.
+    let mut grind = Vec::new();
+    for k in 0..5 {
+        let k = k as f64 + 1.0;
+        grind.push(ph(
+            "grind",
+            260,
+            0.15,
+            0.03,
+            0.02,
+            2.5 + 0.1 * k,
+            1.0 + 0.15 * k,
+            3.2,
+            0.09,
+            0.07,
+        ));
+        grind.push(ph(
+            "dip",
+            25,
+            -0.06,
+            -0.03,
+            -0.02,
+            2.4 + 0.1 * k,
+            1.0 + 0.15 * k,
+            3.8,
+            0.16,
+            0.12,
+        ));
+    }
+    grind.push(ph(
+        "last_leg", 150, 0.10, 0.04, 0.02, 3.0, 1.75, 3.0, 0.09, 0.08,
+    ));
+    vec![
+        Scenario {
+            id: "nineties_bull",
+            title: "1990s-style long bull with a sharp correction",
+            about: "About 7.4 years: an early bull (+30%), a flat rate-scare year (the 10-year yield 6.5% to 7.8%, bonds lose), a long steady bull (+75% at 12% vol), a sharp 45-bar -20% correction (32% vol, spread to 5%), a V recovery (+25%) and a tech-led late bull (+30%, tech +40%): the market about +195%.",
+            levels: (7.0, 5.0, 3.5),
+            phases: vec![
+                ph("early_bull", 500, 0.30, 0.05, 0.0, 6.5, 3.5, 3.5, 0.13, 0.09),
+                ph("rate_scare", 250, 0.0, -0.03, 0.05, 7.8, 5.5, 3.8, 0.11, 0.08),
+                ph("steady_bull", 600, 0.75, 0.25, -0.05, 6.3, 5.0, 3.0, 0.12, 0.10),
+                ph("sharp_correction", 45, -0.20, -0.10, -0.10, 5.3, 4.8, 5.0, 0.32, 0.22),
+                ph("v_recovery", 120, 0.25, 0.15, 0.0, 5.0, 4.5, 4.0, 0.20, 0.16),
+                ph("late_bull", 350, 0.30, 0.40, 0.10, 6.0, 5.5, 3.5, 0.17, 0.18),
+            ],
+            crash: None,
+        },
+        Scenario {
+            id: "low_vol_grind",
+            title: "Low-vol grind up",
+            about: "About 6.3 years: five 260-bar +15% legs at 9% vol, each followed by a 25-bar -6% dip at 16% vol, then a last +10% leg; the 10-year yield 2.5% to 3%, bills 1% to 1.75%: the market about +60%, its designed dips no deeper than about 6% (the noise and daily moves can deepen them).",
+            levels: (2.5, 1.0, 3.5),
+            phases: grind,
+            crash: None,
+        },
+        Scenario {
+            id: "recovery_bull",
+            title: "2009-2021-style recovery bull with V dips",
+            about: "About 8.1 years after a crash: a relief rally (+55% at 24% vol, spread 8% to 5%), three V dips of -17% to -19% each recovered within months, a QE bull (+45% at 12% vol), a 25-bar -33% crash at 75% vol and a stimulus bull (+75%); bills near zero, tech leading: the market about +235%.",
+            levels: (3.0, 0.3, 8.0),
+            phases: vec![
+                ph("relief_rally", 250, 0.55, 0.10, 0.25, 3.5, 0.15, 5.0, 0.24, 0.16),
+                ph("v_dip_1", 50, -0.17, -0.05, -0.10, 2.8, 0.1, 6.0, 0.30, 0.20),
+                ph("recovery_1", 120, 0.20, 0.05, 0.05, 3.2, 0.1, 5.0, 0.18, 0.14),
+                ph("grind_1", 350, 0.25, 0.08, -0.05, 2.0, 0.1, 4.5, 0.15, 0.12),
+                ph("v_dip_2", 40, -0.18, -0.05, -0.08, 1.8, 0.1, 6.0, 0.28, 0.20),
+                ph("recovery_2", 100, 0.18, 0.06, 0.03, 2.1, 0.1, 5.0, 0.18, 0.15),
+                ph("qe_bull", 500, 0.45, 0.25, -0.10, 2.5, 1.0, 3.5, 0.12, 0.12),
+                ph("v_dip_3", 60, -0.19, -0.08, -0.10, 2.8, 2.0, 4.8, 0.24, 0.22),
+                ph("recovery_3", 250, 0.30, 0.20, 0.05, 1.8, 1.5, 3.8, 0.15, 0.15),
+                ph("crash_v", 25, -0.33, -0.15, -0.30, 0.7, 0.1, 8.0, 0.75, 0.40),
+                ph("stimulus_bull", 300, 0.75, 0.30, 0.40, 1.5, 0.05, 3.2, 0.22, 0.20),
+            ],
+            crash: None,
+        },
+        Scenario {
+            id: "rising_rates_bull",
+            title: "Bull market with rising rates",
+            about: "About 5.4 years of hikes: the 10-year yield 3% to 6.2%, bills 1% to 5.8%; stocks rise in three legs (+18%, +22%, +25%) broken by two rate jumps (-10%, -12% at 22-24% vol) and end on a flat plateau (about +48% in all); rate-sensitive tech lags, commodities rise, long bonds lose.",
+            levels: (3.0, 1.0, 4.0),
+            phases: vec![
+                ph("early_hikes", 300, 0.18, 0.02, 0.10, 3.8, 2.0, 3.6, 0.13, 0.10),
+                ph("rate_jump", 60, -0.10, -0.08, 0.0, 4.6, 2.5, 4.3, 0.22, 0.18),
+                ph("bull_2", 350, 0.22, -0.03, 0.12, 5.0, 3.8, 3.4, 0.13, 0.11),
+                ph("rate_jump_2", 50, -0.12, -0.10, -0.03, 5.8, 4.3, 4.5, 0.24, 0.20),
+                ph("bull_3", 400, 0.25, -0.02, 0.10, 6.0, 5.5, 3.5, 0.14, 0.12),
+                ph("plateau", 200, 0.04, -0.03, 0.05, 6.2, 5.8, 3.8, 0.13, 0.11),
+            ],
+            crash: None,
+        },
+        Scenario {
+            id: "rotation_led",
+            title: "Rotation: small caps and value lead, QQQ lags",
+            about: "About 5.8 years after a tech peak: a tech unwind (market -12%, tech -25%, spread to 7%), then a value rally, a small-cap run and broad value gains (market +30%, +25%, +22% with one -10% wobble) while the tech factor keeps falling (about -41% in all) and the spread narrows 7% to 3%: the market about +57%, QQQ only about +14%, credit-sensitive small caps, financials and REITs lead.",
+            levels: (4.5, 3.0, 6.0),
+            phases: vec![
+                ph("tech_unwind", 250, -0.12, -0.25, 0.05, 4.0, 1.5, 7.0, 0.22, 0.25),
+                ph("value_rally", 350, 0.30, -0.10, 0.20, 4.2, 1.2, 4.5, 0.17, 0.18),
+                ph("small_cap_run", 400, 0.25, -0.08, 0.25, 4.5, 2.5, 3.5, 0.13, 0.14),
+                ph("rotation_wobble", 60, -0.10, 0.05, -0.05, 4.2, 2.8, 4.2, 0.20, 0.16),
+                ph("broad_value", 400, 0.22, -0.10, 0.20, 4.8, 4.5, 3.0, 0.11, 0.12),
+            ],
+            crash: None,
+        },
+    ]
+}
+
+/// The group of a shape (a noise-check copy takes its base's), fixed by design before the
+/// first run: the market factor's net move over the shape.
+pub fn shape_group(id: &str) -> &'static str {
+    match id.strip_suffix(NOISY).unwrap_or(id) {
+        "whipsaw_bull" | "nineties_bull" | "low_vol_grind" | "recovery_bull"
+        | "rising_rates_bull" | "rotation_led" => "rising",
+        "sideways_decade" | "trend_flip_yearly" => "flat",
+        "stagflation_grind" | "meltup_collapse" | "slow_bleed_bear" | "japan_decline" => "falling",
+        _ => "other",
+    }
+}
+
+/// `sc` with randomness inside each phase: every phase is cut into stretches of
+/// [`CHUNK_MIN`]-[`CHUNK_MAX`] bars; each stretch's market and tech drift wander around the
+/// phase mean (an AR(1) across stretches, [`DRIFT_SD`] x the phase vol a year per unit), its
+/// vol switches between a calm and a stormy regime (a two-state Markov chain; stormy
+/// stretches drift lower), and the stretches of a phase sum to its total moves, keep its
+/// average variance, and move yields and the spread in a straight line to its end levels.
+/// A phase shorter than two stretches stays whole. Deterministic per (shape, seed).
+pub fn roughen(sc: &Scenario, seed: u64) -> Scenario {
+    let mut rng = Rng::new(seed ^ fnv(sc.id).rotate_left(41) ^ 0x4F1D_0000_2050_0020);
+    let (mut tnx, mut irx, mut spread) = sc.levels;
+    let (mut dm, mut dt, mut storm) = (0.0f64, 0.0f64, false);
+    let keep = (1.0 - DRIFT_RHO * DRIFT_RHO).sqrt();
+    let mut phases = Vec::new();
+    for p in &sc.phases {
+        let mut lens = Vec::new();
+        let mut left = p.days;
+        while left > 0 {
+            let n = CHUNK_MIN + rng.below(CHUNK_MAX - CHUNK_MIN + 1);
+            let n = if left < n + CHUNK_MIN { left } else { n };
+            lens.push(n);
+            left -= n;
+        }
+        let d = p.days as f64;
+        let (mut raw, mut em, mut et) = (Vec::new(), Vec::new(), Vec::new());
+        for n in &lens {
+            storm = if storm {
+                rng.uniform() >= TO_CALM
+            } else {
+                rng.uniform() < TO_STORM
+            };
+            dm = DRIFT_RHO * dm + keep * rng.normal();
+            dt = DRIFT_RHO * dt + keep * rng.normal();
+            let shift = if storm { STORM_DRIFT } else { 0.0 };
+            raw.push(if storm { STORM } else { CALM });
+            let yrs = *n as f64 / 252.0;
+            em.push(DRIFT_SD * p.vol * (dm + shift) * yrs);
+            et.push(DRIFT_SD * p.tech_vol * (dt + shift) * yrs);
+        }
+        let norm = (lens
+            .iter()
+            .zip(&raw)
+            .map(|(n, m)| *n as f64 * m * m)
+            .sum::<f64>()
+            / d)
+            .sqrt();
+        for e in [&mut em, &mut et] {
+            let tot: f64 = e.iter().sum();
+            for (x, n) in e.iter_mut().zip(&lens) {
+                *x -= tot * *n as f64 / d;
+            }
+        }
+        let lg = |x: f64| (1.0 + x).ln();
+        let (lm, lt, lc) = (lg(p.market), lg(p.tech), lg(p.commod));
+        let mut cum = 0usize;
+        for (c, n) in lens.iter().enumerate() {
+            cum += n;
+            let (f, g) = (*n as f64 / d, cum as f64 / d);
+            let m = raw[c] / norm;
+            phases.push(Phase {
+                days: *n,
+                market: (lm * f + em[c]).exp() - 1.0,
+                tech: (lt * f + et[c]).exp() - 1.0,
+                commod: (lc * f).exp() - 1.0,
+                tnx: tnx + (p.tnx - tnx) * g,
+                irx: irx + (p.irx - irx) * g,
+                spread: spread + (p.spread - spread) * g,
+                vol: p.vol * m,
+                tech_vol: p.tech_vol * m,
+                ..*p
+            });
+        }
+        (tnx, irx, spread) = (p.tnx, p.irx, p.spread);
+    }
+    Scenario {
+        id: sc.id,
+        title: sc.title,
+        about: sc.about,
+        levels: sc.levels,
+        phases,
+        crash: sc.crash,
+    }
+}
+
+/// A noise-check copy of a round-19 shape: the same design under the id `<id>_noisy`.
+pub fn noisy(sc: Scenario) -> Scenario {
+    Scenario {
+        id: Box::leak(format!("{}{NOISY}", sc.id).into_boxed_str()),
+        ..sc
+    }
+}
+
+/// The path of `base` on `seed`: [`variant`], then [`roughen`] when `rough`.
+pub fn path_scenario(base: &Scenario, seed: u64, rough: bool) -> Scenario {
+    let v = variant(base, seed);
+    if rough {
+        roughen(&v, seed)
+    } else {
+        v
+    }
+}
+
 /// SplitMix64 (its own copy: the others are private).
-struct Rng(u64);
+pub(crate) struct Rng(u64);
 
 impl Rng {
-    fn new(seed: u64) -> Rng {
+    pub(crate) fn new(seed: u64) -> Rng {
         let mut r = Rng(seed);
         r.next_u64();
         r
     }
-    fn next_u64(&mut self) -> u64 {
+    pub(crate) fn next_u64(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut z = self.0;
         z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
         z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
         z ^ (z >> 31)
     }
-    fn uniform(&mut self) -> f64 {
+    pub(crate) fn uniform(&mut self) -> f64 {
         ((self.next_u64() >> 11) as f64 + 0.5) / (1u64 << 53) as f64
     }
-    fn below(&mut self, n: usize) -> usize {
+    pub(crate) fn below(&mut self, n: usize) -> usize {
         ((self.uniform() * n as f64) as usize).min(n.saturating_sub(1))
+    }
+    fn normal(&mut self) -> f64 {
+        let (a, b) = (self.uniform(), self.uniform());
+        (-2.0 * a.ln()).sqrt() * (std::f64::consts::TAU * b).cos()
     }
 }
 
@@ -384,9 +676,53 @@ pub struct PathInfo {
     pub bars: usize,
 }
 
+/// One shape of a run: its design, its first seed, whether its paths get the in-phase noise
+/// of [`roughen`], and its set ([`SET_R19`], [`SET_NEW`] or [`SET_NOISE`]).
+pub struct ShapeRun {
+    pub sc: Scenario,
+    pub first: u64,
+    pub rough: bool,
+    pub set: &'static str,
+}
+
+/// The shapes of the main run: the round-19 shapes as round 19 ran them (from `first`, no
+/// noise), then the new shapes with the noise (from `first + NEW_OFFSET`).
+pub fn main_shapes(first: u64) -> Vec<ShapeRun> {
+    let old = shapes().into_iter().map(|sc| ShapeRun {
+        sc,
+        first,
+        rough: false,
+        set: SET_R19,
+    });
+    let new = new_shapes().into_iter().map(|sc| ShapeRun {
+        sc,
+        first: first + NEW_OFFSET,
+        rough: true,
+        set: SET_NEW,
+    });
+    old.chain(new).collect()
+}
+
+/// The noise check: the round-19 shapes with the in-phase noise on the fresh seeds.
+pub fn noise_shapes(first: u64) -> Vec<ShapeRun> {
+    shapes()
+        .into_iter()
+        .map(|sc| ShapeRun {
+            sc: noisy(sc),
+            first: first + NEW_OFFSET,
+            rough: true,
+            set: SET_NOISE,
+        })
+        .collect()
+}
+
 /// Everything the files need.
 pub struct Study {
     pub shapes: Vec<Scenario>,
+    /// Per shape: first seed, in-phase noise, set.
+    pub firsts: Vec<u64>,
+    pub rough: Vec<bool>,
+    pub sets: Vec<&'static str>,
     pub paths: Vec<PathInfo>,
     /// SPY, QQQ, survivor blends, templates and consensus rules.
     pub rows: Vec<RowDef>,
@@ -399,6 +735,9 @@ pub struct Study {
     pub rule_errors: Vec<(usize, Option<String>)>,
     /// The equal-weight rows of [`EW_IDS`]: `[ew][path]`.
     pub ew: Vec<Vec<Option<ChainStats>>>,
+    /// The equal-weight pools of the pool-size study and their runs, `[pool][path]`.
+    pub pools: Vec<Pool>,
+    pub pool_runs: Vec<Vec<Option<ChainStats>>>,
     /// Indices into `rules`.
     pub surv: Vec<usize>,
     pub rand: Vec<usize>,
@@ -408,6 +747,15 @@ pub struct Study {
     pub first: u64,
     pub seeds: u64,
     pub secs: f64,
+}
+
+impl Study {
+    /// Does path `p` belong to the path set `set`: `all`, a set ([`SET_R19`], [`SET_NEW`],
+    /// [`SET_NOISE`]), a group of [`GROUPS`], or a shape id?
+    pub fn in_set(&self, p: &PathInfo, set: &str) -> bool {
+        let sc = &self.shapes[p.shape];
+        set == "all" || self.sets[p.shape] == set || shape_group(sc.id) == set || sc.id == set
+    }
 }
 
 /// `f(0..n)` on `threads` threads, results in index order.
@@ -477,16 +825,17 @@ fn rule_row(r: &WfRule) -> RowDef {
     }
 }
 
-/// Every row and every rule on `seeds` seeds (from `first`) of every shape.
+/// Every row, every rule and every pool on `seeds` seeds of every shape (each from its own
+/// first seed).
 #[allow(clippy::too_many_arguments)]
 pub fn run(
-    shapes: Vec<Scenario>,
-    first: u64,
+    specs: Vec<ShapeRun>,
     seeds: u64,
     rows: Vec<RowDef>,
     rules: Vec<WfRule>,
     surv: Vec<usize>,
     rand: Vec<usize>,
+    pools: Vec<Pool>,
     threads: usize,
 ) -> Study {
     let rule_defs: Vec<RowDef> = rules.iter().map(rule_row).collect();
@@ -501,13 +850,17 @@ pub fn run(
     let mut row_errors: Vec<(usize, Option<String>)> = vec![(0, None); nr];
     let mut rule_errors: Vec<(usize, Option<String>)> = vec![(0, None); nu];
     let mut ew = vec![Vec::new(); EW_IDS.len()];
+    let mut pool_runs = vec![Vec::new(); pools.len()];
     let mut paths = Vec::new();
     let in_surv: BTreeSet<usize> = surv.iter().copied().collect();
     let in_rand: BTreeSet<usize> = rand.iter().copied().collect();
-    for (si, base) in shapes.iter().enumerate() {
+    let (mut shapes, mut firsts, mut rough, mut sets) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for (si, spec) in specs.into_iter().enumerate() {
+        let base = &spec.sc;
         for k in 0..seeds {
-            let seed = first + k;
-            let sc = variant(base, seed);
+            let seed = spec.first + k;
+            let sc = path_scenario(base, seed, spec.rough);
             let w: World = generate(&sc, seed, &need);
             let rf = rf_series(&w.t, w.bars.get("^IRX").map(Vec::as_slice));
             let index: HashMap<i64, usize> = w.t.iter().enumerate().map(|(i, t)| (*t, i)).collect();
@@ -525,6 +878,7 @@ pub fn run(
             });
             let len = w.t.len() - w.start;
             let mut sums = vec![(vec![0.0; len], 0usize); EW_IDS.len()];
+            let mut rels: Vec<Option<Vec<f64>>> = vec![None; nu];
             for (j, r) in res.into_iter().enumerate() {
                 let (runs, errs) = if j < nr {
                     (&mut row_runs[j], &mut row_errors[j])
@@ -545,6 +899,7 @@ pub fn run(
                                     sums[e].1 += 1;
                                 }
                             }
+                            rels[i] = Some(rel);
                         }
                     }
                     Err(e) => {
@@ -558,6 +913,25 @@ pub fn run(
                 let eq = ew_curve(s, *c, w.start, w.t.len());
                 ew[e].push((*c > 0).then(|| chain_stats(&eq, &rf, &w.t, w.start)));
             }
+            let pooled = parallel(pools.len(), threads, |q| {
+                let mut sum = vec![0.0; len];
+                let mut count = 0;
+                for i in &pools[q].members {
+                    if let Some(rel) = rels.get(*i).and_then(Option::as_ref) {
+                        for (a, b) in sum.iter_mut().zip(rel) {
+                            *a += b;
+                        }
+                        count += 1;
+                    }
+                }
+                (count > 0).then(|| {
+                    let eq = ew_curve(&sum, count, w.start, w.t.len());
+                    chain_stats(&eq, &rf, &w.t, w.start)
+                })
+            });
+            for (q, r) in pooled.into_iter().enumerate() {
+                pool_runs[q].push(r);
+            }
             paths.push(PathInfo {
                 shape: si,
                 seed,
@@ -565,9 +939,17 @@ pub fn run(
             });
             eprintln!("generate --holdout: {} seed {seed} done", base.id);
         }
+        firsts.push(spec.first);
+        rough.push(spec.rough);
+        sets.push(spec.set);
+        shapes.push(spec.sc);
     }
     Study {
+        first: firsts.first().copied().unwrap_or(0),
         shapes,
+        firsts,
+        rough,
+        sets,
         paths,
         rows,
         row_runs,
@@ -576,11 +958,12 @@ pub fn run(
         rule_runs,
         rule_errors,
         ew,
+        pools,
+        pool_runs,
         surv,
         rand,
         survivors: Vec::new(),
         screen: Vec::new(),
-        first,
         seeds,
         secs: 0.0,
     }
@@ -622,7 +1005,7 @@ impl Sum {
 }
 
 /// The runs of `runs` on the paths `keep` accepts.
-fn sum_on(
+pub(crate) fn sum_on(
     runs: &[Option<ChainStats>],
     paths: &[PathInfo],
     keep: impl Fn(&PathInfo) -> bool,
@@ -807,10 +1190,12 @@ pub struct Derived {
     pub h_pct: Vec<f64>,
     /// Per rule: percentile of the screen Sharpe among all rules.
     pub screen_pct: Vec<f64>,
-    /// Per path: survivors' mean Sharpe minus the random 50's.
+    /// The paths these numbers are over (indices into `Study::paths`).
+    pub paths: Vec<usize>,
+    /// Per path of `paths`: survivors' mean Sharpe minus the random 50's.
     pub diff: Vec<f64>,
     pub boot: Boot,
-    /// Per path: Sharpe of the survivors' equal weight minus the random 50's.
+    /// Per path of `paths`: Sharpe of the survivors' equal weight minus the random 50's.
     pub ew_diff: Vec<f64>,
     pub ew_boot: Boot,
     /// (survivors' mean h, random subsets' 2.5%, 50%, 97.5%, p).
@@ -847,12 +1232,25 @@ pub fn screen_tops(screen: &[f64], h: &[f64]) -> Vec<(usize, f64)> {
     out
 }
 
+/// [`derive_on`] over every path.
 pub fn derive(st: &Study) -> Derived {
+    derive_on(st, "all")
+}
+
+/// The derived numbers over the paths of `set` (see [`Study::in_set`]).
+pub fn derive_on(st: &Study, set: &str) -> Derived {
+    let sel: Vec<usize> = (0..st.paths.len())
+        .filter(|p| st.in_set(&st.paths[*p], set))
+        .collect();
     let h: Vec<f64> = st
         .rule_runs
         .iter()
         .map(|r| {
-            let v: Vec<f64> = r.iter().flatten().map(|s| s.sharpe).collect();
+            let v: Vec<f64> = sel
+                .iter()
+                .filter_map(|p| r.get(*p).copied().flatten())
+                .map(|s| s.sharpe)
+                .collect();
             quantile(&v, 0.5)
         })
         .collect();
@@ -864,9 +1262,10 @@ pub fn derive(st: &Study) -> Derived {
             .collect();
         mean(&v)
     };
-    let shape: Vec<usize> = st.paths.iter().map(|p| p.shape).collect();
-    let diff: Vec<f64> = (0..st.paths.len())
-        .map(|p| path_mean(&st.surv, p) - path_mean(&st.rand, p))
+    let shape: Vec<usize> = sel.iter().map(|p| st.paths[*p].shape).collect();
+    let diff: Vec<f64> = sel
+        .iter()
+        .map(|p| path_mean(&st.surv, *p) - path_mean(&st.rand, *p))
         .collect();
     let ew_sh = |e: usize, p: usize| {
         st.ew[e]
@@ -875,9 +1274,7 @@ pub fn derive(st: &Study) -> Derived {
             .flatten()
             .map_or(f64::NAN, |s| s.sharpe)
     };
-    let ew_diff: Vec<f64> = (0..st.paths.len())
-        .map(|p| ew_sh(0, p) - ew_sh(1, p))
-        .collect();
+    let ew_diff: Vec<f64> = sel.iter().map(|p| ew_sh(0, *p) - ew_sh(1, *p)).collect();
     let screen: Vec<f64> = if st.screen.len() == h.len() {
         st.screen.clone()
     } else {
@@ -901,6 +1298,7 @@ pub fn derive(st: &Study) -> Derived {
         rho_surv: spearman(&sa, &sb),
         rho_rand: spearman(&ra, &rb),
         screen_tops: screen_tops(&screen, &h),
+        paths: sel,
         diff,
         ew_diff,
         h,
@@ -956,7 +1354,7 @@ fn csv_field(s: &str) -> String {
     }
 }
 
-pub const CSV_COLUMNS: [&str; 25] = [
+pub const CSV_COLUMNS: [&str; 29] = [
     "part",
     "row",
     "kind",
@@ -981,11 +1379,15 @@ pub const CSV_COLUMNS: [&str; 25] = [
     "ci_lo",
     "ci_hi",
     "p_value",
+    "k",
+    "draws",
+    "draw_p10",
+    "draw_p90",
     "note",
 ];
 
 /// One CSV line from (column, value) pairs; columns not named are empty.
-fn line(cells: &[(&str, String)]) -> String {
+pub(crate) fn line(cells: &[(&str, String)]) -> String {
     let v: Vec<String> = CSV_COLUMNS
         .iter()
         .map(|c| {
@@ -998,7 +1400,7 @@ fn line(cells: &[(&str, String)]) -> String {
     v.join(",") + "\n"
 }
 
-fn sum_cells(s: &Sum) -> Vec<(&'static str, String)> {
+pub(crate) fn sum_cells(s: &Sum) -> Vec<(&'static str, String)> {
     vec![
         ("paths", s.paths.to_string()),
         ("sharpe_median", f4(s.sharpe_median)),
@@ -1121,8 +1523,10 @@ fn groups(st: &Study) -> Vec<(&'static str, String, Vec<usize>)> {
     ]
 }
 
-pub fn csv(st: &Study, d: &Derived) -> String {
-    let mut s = format!("# SYNTHETIC scenarios, not market data: holdout of the generated survivors (bm-lab generate --holdout). {} new shapes x {} seeds from {} that no earlier step used and nothing may select on; every row scored over its whole trading window per path. part=row: over all paths (sharpe = median over paths); part=shape: per shape; part=rule: every generated rule (screen_sharpe = generate's screen OOS Sharpe, sharpe_median = holdout); part=test: the survivors-vs-random tests.\n", st.shapes.len(), st.seeds, st.first);
+/// `holdout.csv`: the main study `st` (with `d` over all its paths) and, if given, the noise
+/// check `noise`.
+pub fn csv(st: &Study, d: &Derived, noise: Option<&Study>) -> String {
+    let mut s = format!("# SYNTHETIC scenarios, not market data: holdout of the generated survivors (bm-lab generate --holdout). {} shapes x {} seeds (the 7 round-19 shapes from seed {}, the round-20 shapes from seed {} with in-phase noise) that no earlier step used and nothing may select on; every row scored over its whole trading window per path. part=row: over all paths (sharpe = median over paths); part=shape: per shape; part=rule: every generated rule (screen_sharpe = generate's screen OOS Sharpe, sharpe_median = holdout); part=test: the survivors-vs-random tests (shape = the path set); part=set: rows and groups over a path set (r19 = the round-19 shapes as round 19 ran them, new = the round-20 shapes, rising/flat/falling = shape groups, r19_noise = the round-19 shapes with in-phase noise on fresh seeds, not in all); part=pool / pool_test: the pool-size study (k = pool size, draws = random pools, draw_p10/p90 = their median Sharpe percentiles).\n", st.shapes.len(), st.seeds, st.first, st.first + NEW_OFFSET);
     s.push_str(&CSV_COLUMNS.join(","));
     s.push('\n');
     let full: HashMap<&str, f64> = st
@@ -1225,12 +1629,65 @@ pub fn csv(st: &Study, d: &Derived) -> String {
             ("holdout_rank_pct", f4(d.h_pct[i])),
         ]));
     }
+    s.push_str(&test_lines(d, "all"));
+    s.push_str(&crate::holdout_pools::csv_lines(st, "all", "all"));
+    let mut sets: Vec<&str> = vec![SET_R19, SET_NEW];
+    sets.extend(GROUPS);
+    for set in sets {
+        s.push_str(&set_lines(st, set, set));
+    }
+    if let Some(n) = noise {
+        s.push_str(&set_lines(n, "all", SET_NOISE));
+    }
+    s
+}
+
+/// The `set`, `test`, `pool` and `pool_test` lines of `holdout.csv` over the paths of `set`
+/// of `st`, labelled `label`.
+fn set_lines(st: &Study, set: &str, label: &str) -> String {
+    let mut s = String::new();
+    let keep = |p: &PathInfo| st.in_set(p, set);
+    for r in report_rows(st).iter().filter(|r| r.rule.is_none()) {
+        let sum = sum_on(r.runs, &st.paths, keep);
+        let mut cells = vec![
+            ("part", "set".to_string()),
+            ("row", r.id.clone()),
+            ("kind", r.kind.to_string()),
+            ("label", r.label.clone()),
+            ("shape", label.to_string()),
+            ("errors", r.errors.to_string()),
+        ];
+        cells.extend(sum_cells(&sum));
+        s.push_str(&line(&cells));
+    }
+    for (id, glabel, gset) in groups(st) {
+        let (sum, with) = group_sum(st, &gset, keep);
+        let mut cells = vec![
+            ("part", "set".to_string()),
+            ("row", id.to_string()),
+            ("kind", "group".into()),
+            ("label", glabel),
+            ("shape", label.to_string()),
+            ("note", format!("{with} rules with a blow-up")),
+        ];
+        cells.extend(sum_cells(&sum));
+        s.push_str(&line(&cells));
+    }
+    s.push_str(&test_lines(&derive_on(st, set), label));
+    s.push_str(&crate::holdout_pools::csv_lines(st, set, label));
+    s
+}
+
+/// The `test` lines of `holdout.csv` for one path set (`shape` = its label).
+fn test_lines(d: &Derived, set: &str) -> String {
+    let mut s = String::new();
     for (stat, b, note) in [
         ("paired_bootstrap_mean_sharpe", &d.boot, "per path: survivors' mean Sharpe minus the random 50's; paths resampled within shape; p = share of resampled means <= 0"),
         ("paired_bootstrap_ew_sharpe", &d.ew_boot, "per path: Sharpe of the survivors' equal weight minus the random 50's equal weight; paths resampled within shape"),
     ] {
         s.push_str(&line(&[
             ("part", "test".into()),
+            ("shape", set.into()),
             ("stat", stat.into()),
             ("paths", b.n.to_string()),
             ("value", f4(b.value)),
@@ -1246,6 +1703,7 @@ pub fn csv(st: &Study, d: &Derived) -> String {
     ] {
         s.push_str(&line(&[
             ("part", "test".into()),
+            ("shape", set.into()),
             ("stat", stat.into()),
             ("value", f4(t.0)),
             ("ci_lo", f4(t.1)),
@@ -1278,6 +1736,7 @@ pub fn csv(st: &Study, d: &Derived) -> String {
     ] {
         s.push_str(&line(&[
             ("part", "test".into()),
+            ("shape", set.into()),
             ("stat", stat.into()),
             ("value", f4(v)),
             ("note", note.into()),
@@ -1298,6 +1757,7 @@ pub fn csv(st: &Study, d: &Derived) -> String {
         };
         s.push_str(&line(&[
             ("part", "test".into()),
+            ("shape", set.into()),
             ("stat", stat),
             ("paths", n.to_string()),
             ("value", f4(*v)),
@@ -1338,30 +1798,236 @@ fn clears(b: &Boot) -> bool {
     b.lo.is_finite() && b.lo > 0.0
 }
 
-pub fn markdown(st: &Study, d: &Derived, command: &str) -> String {
+/// The shape ids of group `g`, as a list.
+fn group_list(st: &Study, g: &str) -> String {
+    let v: Vec<String> = st
+        .shapes
+        .iter()
+        .filter(|s| shape_group(s.id) == g)
+        .map(|s| format!("`{}`", s.id))
+        .collect();
+    if v.is_empty() {
+        "none".into()
+    } else {
+        v.join(", ")
+    }
+}
+
+/// One row of a study over a path set: a report row by id, or a group row (`group-...`).
+fn row_on(st: &Study, id: &str, set: &str) -> Option<Sum> {
+    let keep = |p: &PathInfo| st.in_set(p, set);
+    if let Some((_, _, g)) = groups(st).into_iter().find(|g| g.0 == id) {
+        return Some(group_sum(st, &g, keep).0);
+    }
+    report_rows(st)
+        .iter()
+        .find(|r| r.id == id)
+        .map(|r| sum_on(r.runs, &st.paths, keep))
+}
+
+/// The by-group section of `holdout.md`: the main rows and the tests over every path set.
+fn by_group(st: &Study, noise: Option<&Study>) -> String {
+    let mut md = String::new();
+    let mut cols: Vec<(String, &Study, &str)> = vec![
+        ("all shapes".into(), st, "all"),
+        ("round-19 shapes".into(), st, SET_R19),
+        ("round-20 shapes".into(), st, SET_NEW),
+    ];
+    for g in GROUPS {
+        cols.push((g.to_string(), st, g));
+    }
+    if let Some(n) = noise {
+        cols.push(("noise check".into(), n, "all"));
+    }
+    let count = |s: &Study, set: &str| s.paths.iter().filter(|p| s.in_set(p, set)).count();
+    let shapes_in = |s: &Study, set: &str| {
+        s.shapes
+            .iter()
+            .enumerate()
+            .filter(|(i, sc)| set == "all" || s.sets[*i] == set || shape_group(sc.id) == set)
+            .count()
+    };
+    let _ = writeln!(md, "## By shape group (SYNTHETIC scenarios)\n");
+    let _ = writeln!(md, "Every shape sits in a group fixed by design: rising {}; flat {}; falling {}. \"Round-19 shapes\" are the 84 paths of round 19 (they reproduce its numbers); the noise check is the round-19 shapes with the in-phase noise on fresh seeds (not in \"all shapes\").\n", group_list(st, "rising"), group_list(st, "flat"), group_list(st, "falling"));
+    let mut head = String::from("| row |");
+    let mut sep = String::from("|---|");
+    for (label, s, set) in &cols {
+        let _ = write!(
+            head,
+            " {label} ({} shapes, {} paths) |",
+            shapes_in(s, set),
+            count(s, set)
+        );
+        sep.push_str("---:|");
+    }
+    let rows = report_rows(st);
+    let all = |r: &ReportRow| sum_on(r.runs, &st.paths, |_| true);
+    let best = |kind: &str| {
+        rows.iter()
+            .filter(|r| r.kind == kind)
+            .max_by(|a, b| all(a).sharpe_median.total_cmp(&all(b).sharpe_median))
+            .map(|r| r.id.clone())
+    };
+    let mut ids: Vec<String> = ["hold-spy", "hold-qqq"].map(String::from).to_vec();
+    ids.extend(EW_IDS.iter().map(|s| s.to_string()));
+    for kind in ["blend", "template", "consensus"] {
+        ids.extend(best(kind));
+    }
+    ids.extend(["group-survivors", "group-random-50", "group-all-rules"].map(String::from));
+    let _ = writeln!(md, "Median Sharpe (over the cash yield, median over paths; the best blend, template and consensus rule by all shapes):\n");
+    let _ = writeln!(md, "{head}\n{sep}");
+    for id in &ids {
+        let mut l = format!("| `{id}` |");
+        for (_, s, set) in &cols {
+            let _ = write!(
+                l,
+                " {} |",
+                row_on(s, id, set).map_or("n/a".into(), |x| sh(x.sharpe_median))
+            );
+        }
+        let _ = writeln!(md, "{l}");
+    }
+    let _ = writeln!(
+        md,
+        "\nCAGR median / 10th percentile, and the worst drawdown of any path:\n"
+    );
+    let _ = writeln!(md, "{head}\n{sep}");
+    for id in [
+        "hold-spy",
+        "hold-qqq",
+        "ew-survivors",
+        "ew-random-50",
+        "group-survivors",
+        "group-random-50",
+    ] {
+        let mut l = format!("| `{id}` |");
+        for (_, s, set) in &cols {
+            let c = row_on(s, id, set).map_or("n/a".into(), |x| {
+                format!(
+                    "{} / {}, DD {}",
+                    pct(x.cagr_median),
+                    pct(x.cagr_p10),
+                    pc(x.worst_dd)
+                )
+            });
+            let _ = write!(l, " {c} |");
+        }
+        let _ = writeln!(md, "{l}");
+    }
+    let ds: Vec<Derived> = cols.iter().map(|(_, s, set)| derive_on(s, set)).collect();
+    let _ = writeln!(md, "\nSurvivors vs random by path set (paired path bootstrap, 95% interval; random-subset p; Spearman of screen and holdout Sharpe):\n");
+    let mut head = String::from("| test |");
+    for (label, _, _) in &cols {
+        let _ = write!(head, " {label} |");
+    }
+    let _ = writeln!(md, "{head}\n{sep}");
+    type Cell = fn(&Derived) -> String;
+    let tests: [(&str, Cell); 7] = [
+        ("survivors - random 50, mean Sharpe per path", |d| {
+            format!(
+                "{:+.2} ({:+.2} to {:+.2})",
+                d.boot.value, d.boot.lo, d.boot.hi
+            )
+        }),
+        ("equal-weight survivors - equal-weight random 50", |d| {
+            format!(
+                "{:+.2} ({:+.2} to {:+.2})",
+                d.ew_boot.value, d.ew_boot.lo, d.ew_boot.hi
+            )
+        }),
+        (
+            "survivors' mean holdout Sharpe (random subsets' median), p",
+            |d| {
+                format!(
+                    "{} ({}), p {}",
+                    sh(d.subset.0),
+                    sh(d.subset.2),
+                    pval(d.subset.4)
+                )
+            },
+        ),
+        ("Spearman, all rules", |d| sh(d.rho_all)),
+        ("Spearman, within the survivors", |d| sh(d.rho_surv)),
+        (
+            "median holdout Sharpe, top 50 / bottom half by screen",
+            |d| {
+                let first = d.screen_tops.first().map_or(f64::NAN, |x| x.1);
+                let last = d.screen_tops.last().map_or(f64::NAN, |x| x.1);
+                format!("{} / {}", sh(first), sh(last))
+            },
+        ),
+        ("median rule's holdout Sharpe (all rules)", |d| {
+            sh(quantile(&d.h, 0.5))
+        }),
+    ];
+    for (what, f) in tests {
+        let mut l = format!("| {what} |");
+        for d in &ds {
+            let _ = write!(l, " {} |", f(d));
+        }
+        let _ = writeln!(md, "{l}");
+    }
+    let _ = writeln!(md);
+    md
+}
+
+/// The noise check of the pool study: the round-19 shapes with and without the in-phase noise.
+fn noise_pools(st: &Study, n: &Study) -> String {
+    let mut md = String::from("Noise check of the pool study: the round-19 shapes as round 19 ran them, against the same shapes with the in-phase noise on fresh seeds:\n\n");
+    let mut cols: Vec<(String, &Study, &str)> = vec![
+        ("round-19 shapes".into(), st, SET_R19),
+        ("noise check".into(), n, "all"),
+    ];
+    for g in GROUPS {
+        if n.paths.iter().any(|p| n.in_set(p, g)) {
+            cols.push((format!("noise check, {g}"), n, g));
+        }
+    }
+    md.push_str(&crate::holdout_pools::set_table(&cols));
+    md.push('\n');
+    md
+}
+
+/// `holdout.md`: the main study `st` (with `d` over all its paths) and, if given, the noise
+/// check `noise`.
+pub fn markdown(st: &Study, d: &Derived, noise: Option<&Study>, command: &str) -> String {
     let mut md = String::new();
     let n_paths = st.paths.len();
     let bars: Vec<f64> = st.paths.iter().map(|p| p.bars as f64).collect();
+    let n_of = |set: &str| st.sets.iter().filter(|x| **x == set).count();
     let _ = writeln!(
         md,
         "# Holdout of the generated survivors on SYNTHETIC scenarios (not market data)\n"
     );
-    let _ = writeln!(md, "> **SYNTHETIC scenarios, not market data.** Every number here comes from generated price paths. **This is a holdout: nothing may select on it.** The {} shapes below and seeds {}-{} were fixed from first principles before the first run, no earlier step (screen, blends, robust, walk-forward, costs) touched them, and no rule, blend, template or setting may be picked, tuned or dropped by its numbers here.\n", st.shapes.len(), st.first, st.first + st.seeds - 1);
+    let _ = writeln!(md, "> **SYNTHETIC scenarios, not market data.** Every number here comes from generated price paths. **This is a holdout: nothing may select on it.** The {} round-19 shapes (seeds {}-{}) and the {} round-20 shapes (seeds {}-{}) below were fixed from first principles before their first run, no earlier step (screen, blends, robust, walk-forward, costs) touched them, and no rule, blend, template or setting may be picked, tuned or dropped by its numbers here.\n", n_of(SET_R19), st.first, st.first + st.seeds - 1, n_of(SET_NEW), st.first + NEW_OFFSET, st.first + NEW_OFFSET + st.seeds - 1);
     let _ = writeln!(md, "Command: `{command}` ({:.0} s)\n", st.secs);
 
     let _ = writeln!(md, "## Setup (SYNTHETIC scenarios)\n");
-    let _ = writeln!(md, "- **Paths**: {} shapes x {} seeds = {n_paths} paths. Each seed jitters its shape: every phase's length and its factor moves (log) times a factor in [{JITTER_LO:.1}, {:.1}), drawn from the seed, so seeds are variants of the shape. Each path starts with `stress`'s {WARMUP}-bar calm warm-up; trading starts {LEAD} bars before it ends; every number is over the whole trading window ({:.1} to {:.1} years, median {:.1}).", st.shapes.len(), st.seeds, JITTER_LO + JITTER_SPAN, quantile(&bars, 0.0) / 252.0, quantile(&bars, 1.0) / 252.0, quantile(&bars, 0.5) / 252.0);
-    for sc in &st.shapes {
+    let _ = writeln!(md, "- **Paths**: {} shapes x {} seeds = {n_paths} paths (\"all shapes\"): the {} shapes of round 19 exactly as round 19 ran them (seeds from {}), and {} round-20 shapes that rise or are mixed (seeds from {}). Each seed jitters its shape: every phase's length and its factor moves (log) times a factor in [{JITTER_LO:.1}, {:.1}), drawn from the seed, so seeds are variants of the shape. Each path starts with `stress`'s {WARMUP}-bar calm warm-up; trading starts {LEAD} bars before it ends; every number is over the whole trading window ({:.1} to {:.1} years, median {:.1}).", st.shapes.len(), st.seeds, n_of(SET_R19), st.first, n_of(SET_NEW), st.first + NEW_OFFSET, JITTER_LO + JITTER_SPAN, quantile(&bars, 0.0) / 252.0, quantile(&bars, 1.0) / 252.0, quantile(&bars, 0.5) / 252.0);
+    let _ = writeln!(md, "- **Randomness inside phases (round-20 shapes only)**: each phase is cut into stretches of {CHUNK_MIN} to {CHUNK_MAX} bars. A stretch's market and tech drift wander around the phase mean (an AR(1) from stretch to stretch with lag correlation {DRIFT_RHO}, {DRIFT_SD} x the phase vol a year per unit), and its vol switches between a calm and a stormy regime (x{CALM} and x{STORM} before the phase's average variance is restored; {:.0}% chance a stretch turns stormy, {:.0}% that a stormy one calms; stormy stretches drift {} unit lower). The stretches of a phase still sum to its moves; yields and the spread still move in a straight line to its end levels; a phase shorter than {} bars stays whole. The noise would change the round-19 paths, so the round-19 shapes run without it (their numbers reproduce round 19); the noise check below runs them with it on the fresh seeds.", TO_STORM * 100.0, TO_CALM * 100.0, -STORM_DRIFT, 2 * CHUNK_MIN);
+    let _ = writeln!(md, "- **Shape groups** (fixed by design, by the market factor's net move): rising {}; flat {}; falling {}.", group_list(st, "rising"), group_list(st, "flat"), group_list(st, "falling"));
+    for (i, sc) in st.shapes.iter().enumerate() {
         let days: usize = sc.phases.iter().map(|p| p.days).sum();
         let _ = writeln!(
             md,
-            "  - `{}` ({}; {days} bars before jitter): {}",
-            sc.id, sc.title, sc.about
+            "  - `{}` ({}; {}, {}; {days} bars before jitter): {}",
+            sc.id,
+            sc.title,
+            if st.sets[i] == SET_R19 {
+                "round 19"
+            } else {
+                "round 20, in-phase noise"
+            },
+            shape_group(sc.id),
+            sc.about
         );
     }
-    let _ = writeln!(md, "- **Rows**: buy-and-hold SPY and QQQ; the {} survivors of `survivors.csv`; the 7 survivor blends of `blends.md`; the {} allocator templates; the {} consensus catalog rules; the control: {} rules drawn at random from all {} generated rules (seed `{RANDOM_SEED:#x}`, drawn once, {} of them survivors); and every generated rule. The survivors, the random {} and all rules also run as **equal-weight** portfolios: equal money in each rule, traded back every {REBALANCE} bars, no cost beyond each rule's own.", st.surv.len(), st.rows.iter().filter(|r| r.kind == "template").count(), CONSENSUS.len(), st.rand.len(), st.rules.len(), st.rand.iter().filter(|i| st.surv.contains(i)).count(), st.rand.len());
+    if let Some(n) = noise {
+        let _ = writeln!(md, "- **Noise check** (not in \"all shapes\"): the {} round-19 shapes again with the in-phase noise, {} seeds each from {} (`<id>{NOISY}`, {} paths).", n.shapes.len(), n.seeds, n.first, n.paths.len());
+    }
+    let _ = writeln!(md, "- **Rows**: buy-and-hold SPY and QQQ; the {} survivors of `survivors.csv`; the 7 survivor blends of `blends.md`; the {} allocator templates; the {} consensus catalog rules; the control: {} rules drawn at random from all {} generated rules (seed `{RANDOM_SEED:#x}`, drawn once, {} of them survivors); and every generated rule. The survivors, the random {} and all rules also run as **equal-weight** portfolios: equal money in each rule, traded back every {REBALANCE} bars, no cost beyond each rule's own. The pool-size study adds equal-weight pools of {:?} rules (see below).", st.surv.len(), st.rows.iter().filter(|r| r.kind == "template").count(), CONSENSUS.len(), st.rand.len(), st.rules.len(), st.rand.iter().filter(|i| st.surv.contains(i)).count(), st.rand.len(), crate::holdout_pools::POOL_KS);
     let _ = writeln!(md, "- **Per row**: Sharpe over the cash yield, median over paths (with the 10th and 90th percentiles); CAGR median and 10th percentile; the worst drawdown of any path; blow-ups (paths with a drawdown of {:.0}% or more). The \"median survivor\" style rows take the median over the set's rules of each rule's own number (blow-ups summed over rules).", BLOWUP_DD * 100.0);
-    let _ = writeln!(md, "- **Tests**: (1) a paired path bootstrap: on each path the survivors' mean Sharpe minus the random 50's, paths resampled within each shape {BOOT} times; (2) the same for the two equal-weight portfolios; (3) a random-subset test: each rule's holdout Sharpe is its median over the {n_paths} paths, and the survivors' mean is set against {BOOT} random 50-rule subsets of all rules; (4) Spearman rank correlations of the screen's out-of-sample Sharpe (`generated.csv` `oos_sharpe`, 36 screening paths, the same column for every rule) with the holdout Sharpe. A margin counts as outside noise when its 95% interval excludes zero.\n");
+    let _ = writeln!(md, "- **Tests**: (1) a paired path bootstrap: on each path the survivors' mean Sharpe minus the random 50's, paths resampled within each shape {BOOT} times; (2) the same for the two equal-weight portfolios; (3) a random-subset test: each rule's holdout Sharpe is its median over the paths, and the survivors' mean is set against {BOOT} random 50-rule subsets of all rules; (4) Spearman rank correlations of the screen's out-of-sample Sharpe (`generated.csv` `oos_sharpe`, 36 screening paths, the same column for every rule) with the holdout Sharpe. A margin counts as outside noise when its 95% interval excludes zero.\n");
 
     // Summary.
     let rows = report_rows(st);
@@ -1434,6 +2100,13 @@ pub fn markdown(st: &Study, d: &Derived, command: &str) -> String {
         }
     }
     let _ = writeln!(md);
+
+    md.push_str(&by_group(st, noise));
+    let by: Vec<(&str, &str)> = GROUPS.iter().map(|g| (*g, *g)).collect();
+    md.push_str(&crate::holdout_pools::markdown(st, &by));
+    if let Some(n) = noise {
+        md.push_str(&noise_pools(st, n));
+    }
 
     // Main table.
     let _ = writeln!(
@@ -1535,9 +2208,10 @@ pub fn markdown(st: &Study, d: &Derived, command: &str) -> String {
     let _ = writeln!(md, "{l}\n{s2}");
     let mut l = String::from("|");
     for k in 0..st.shapes.len() {
-        let v: Vec<f64> = st
+        let v: Vec<f64> = d
             .paths
             .iter()
+            .map(|p| st.paths[*p])
             .zip(&d.diff)
             .filter(|(p, _)| p.shape == k)
             .map(|(_, x)| *x)
@@ -1683,45 +2357,91 @@ pub fn main(
         eprintln!("holdout: {missing} rules have no screen Sharpe in generated.csv");
     }
     let rows = base_rows(&survivors, &decor)?;
+    if seeds > NEW_OFFSET {
+        return Err(format!(
+            "--holdout-seeds {seeds} would run the round-19 seeds into the round-20 range (at most {NEW_OFFSET})"
+        ));
+    }
+    let fam: Vec<&str> = survivors.iter().map(|s| s.family).collect();
+    let pools = crate::holdout_pools::pools(&surv, &fam, rules.len());
+    let specs = main_shapes(first);
     eprintln!(
-        "holdout: {} rows + {} rules on {} shapes x {seeds} seeds from {first}, {threads} threads",
+        "holdout: {} rows + {} rules + {} pools on {} shapes x {seeds} seeds (from {first} and {}), then the noise check on {} shapes, {threads} threads",
         rows.len(),
         rules.len(),
+        pools.len(),
+        specs.len(),
+        first + NEW_OFFSET,
         shapes().len()
     );
-    let mut st = run(shapes(), first, seeds, rows, rules, surv, rand, threads);
-    st.survivors = survivors;
-    st.screen = screen;
+    let mut st = run(
+        specs,
+        seeds,
+        rows.clone(),
+        rules.clone(),
+        surv.clone(),
+        rand.clone(),
+        pools.clone(),
+        threads,
+    );
+    st.survivors = survivors.clone();
+    st.screen = screen.clone();
+    let mut noise = run(
+        noise_shapes(first),
+        seeds,
+        rows,
+        rules,
+        surv,
+        rand,
+        pools,
+        threads,
+    );
+    noise.survivors = survivors;
+    noise.screen = screen;
     st.secs = clock.elapsed().as_secs_f64();
+    noise.secs = st.secs;
     let d = derive(&st);
     std::fs::create_dir_all(out).map_err(|e| format!("create {}: {e}", out.display()))?;
-    let text = csv(&st, &d);
+    let text = csv(&st, &d, Some(&noise));
     write(&out.join("holdout.csv"), &text)?;
-    write(&out.join("holdout.md"), &markdown(&st, &d, command))?;
+    write(
+        &out.join("holdout.md"),
+        &markdown(&st, &d, Some(&noise), command),
+    )?;
     let src = out.join("holdout.csv").display().to_string();
     let svg = crate::holdout_charts::holdout_chart(&text, &src)?;
+    let pools_svg = crate::holdout_charts::pools_chart(&text, &src)?;
     if let Some(dir) = chart.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
     }
     write(chart, &svg)?;
+    let pools_chart = chart.with_file_name(POOLS_CHART);
+    write(&pools_chart, &pools_svg)?;
+    let r19 = derive_on(&st, SET_R19);
     println!(
-        "holdout (SYNTHETIC): survivors - random 50 mean Sharpe {:+.3} (95% {:+.3} to {:+.3}, p {}); subset test p {}; Spearman screen vs holdout {:.2} (100 rules), {:.2} (all)",
+        "holdout (SYNTHETIC): survivors - random 50 mean Sharpe {:+.3} (95% {:+.3} to {:+.3}, p {}) on all {} shapes, {:+.3} on the round-19 shapes; subset test p {}; Spearman screen vs holdout {:.2} (100 rules), {:.2} (all)",
         d.boot.value,
         d.boot.lo,
         d.boot.hi,
         pval(d.boot.p),
+        st.shapes.len(),
+        r19.boot.value,
         pval(d.subset.4),
         d.rho_100,
         d.rho_all
     );
     eprintln!(
-        "wrote {}/{{holdout.csv,holdout.md}} and {} in {:.0} s",
+        "wrote {}/{{holdout.csv,holdout.md}}, {} and {} in {:.0} s",
         out.display(),
         chart.display(),
+        pools_chart.display(),
         clock.elapsed().as_secs_f64()
     );
     Ok(())
 }
+
+/// File name of the pool-size chart, next to `gen_holdout.svg`.
+pub const POOLS_CHART: &str = "gen_holdout_pools.svg";
 
 #[cfg(test)]
 mod tests {
@@ -1769,6 +2489,110 @@ mod tests {
         let close = |w: &World| w.bars["SPY"].iter().map(|b| b.close).collect::<Vec<f64>>();
         assert_eq!(close(&w1), close(&w2));
         assert!(close(&w1).iter().all(|x| x.is_finite() && *x > 0.0));
+    }
+
+    #[test]
+    fn new_shapes_are_new_grouped_and_roughened_deterministically() {
+        let old: BTreeSet<&str> = crate::stress::scenarios()
+            .iter()
+            .chain(crate::stress_unseen::scenarios().iter())
+            .chain(shapes().iter())
+            .map(|x| x.id)
+            .chain([crate::generated_robust::CHAIN_ID])
+            .collect();
+        let new = new_shapes();
+        assert_eq!(new.len(), 5);
+        let ids: BTreeSet<&str> = new.iter().map(|x| x.id).collect();
+        assert_eq!(ids.len(), 5);
+        assert!(ids.is_disjoint(&old), "a round-20 shape reuses an id");
+        // Groups by design agree with the market factor's net move a year.
+        let yearly = |sc: &Scenario| {
+            let days: usize = sc.phases.iter().map(|p| p.days).sum();
+            sc.phases.iter().map(|p| (1.0 + p.market).ln()).sum::<f64>() * 252.0 / days as f64
+        };
+        for sc in shapes().iter().chain(&new) {
+            let y = yearly(sc);
+            match shape_group(sc.id) {
+                "rising" => assert!(y > 0.05, "{} {y}", sc.id),
+                "flat" => assert!(y.abs() < 0.01, "{} {y}", sc.id),
+                "falling" => assert!(y < -0.01, "{} {y}", sc.id),
+                g => panic!("{} has group {g}", sc.id),
+            }
+            assert_eq!(shape_group(noisy_id(sc.id)), shape_group(sc.id));
+        }
+        let rising = shapes()
+            .iter()
+            .chain(&new)
+            .filter(|s| shape_group(s.id) == "rising")
+            .count();
+        assert_eq!(rising, 6, "6 rising shapes of 12");
+        // The round-19 paths are untouched: no noise means the round-19 variant.
+        for sc in &shapes() {
+            let a = path_scenario(sc, HOLDOUT_SEED, false);
+            assert_eq!(
+                format!("{:?}", a.phases),
+                format!("{:?}", variant(sc, HOLDOUT_SEED).phases)
+            );
+        }
+        // The noise keeps each phase's length, total moves, average variance and end levels.
+        for sc in &new {
+            let v = variant(sc, NEW_SEED);
+            let r = roughen(&v, NEW_SEED);
+            assert_eq!(
+                format!("{:?}", r.phases),
+                format!("{:?}", roughen(&v, NEW_SEED).phases)
+            );
+            assert_ne!(
+                format!("{:?}", r.phases),
+                format!("{:?}", roughen(&v, NEW_SEED + 1).phases)
+            );
+            assert!(r.phases.len() > v.phases.len(), "{}", sc.id);
+            let mut at = 0;
+            for p in &v.phases {
+                let mut days = 0;
+                let (mut lm, mut lt, mut var) = (0.0, 0.0, 0.0);
+                let mut last = None;
+                while days < p.days {
+                    let q = &r.phases[at];
+                    assert_eq!(q.name, p.name);
+                    assert!(q.days >= CHUNK_MIN.min(p.days), "{} {}", sc.id, q.days);
+                    days += q.days;
+                    lm += (1.0 + q.market).ln();
+                    lt += (1.0 + q.tech).ln();
+                    var += q.days as f64 * (q.vol / p.vol).powi(2);
+                    last = Some(q);
+                    at += 1;
+                }
+                assert_eq!(days, p.days);
+                assert!((lm - (1.0 + p.market).ln()).abs() < 1e-9, "{}", sc.id);
+                assert!((lt - (1.0 + p.tech).ln()).abs() < 1e-9, "{}", sc.id);
+                assert!((var / p.days as f64 - 1.0).abs() < 1e-9, "{}", sc.id);
+                let q = last.unwrap();
+                assert!((q.tnx - p.tnx).abs() < 1e-12 && (q.spread - p.spread).abs() < 1e-12);
+            }
+            assert_eq!(at, r.phases.len());
+            let w = generate(&r, NEW_SEED, &[]);
+            assert!(w.bars["SPY"]
+                .iter()
+                .all(|b| b.close.is_finite() && b.close > 0.0));
+        }
+        // The main run is the 7 round-19 shapes on the round-19 seeds, then the 5 new ones.
+        let m = main_shapes(HOLDOUT_SEED);
+        assert_eq!(m.len(), 12);
+        assert!(m[..7]
+            .iter()
+            .all(|x| !x.rough && x.first == HOLDOUT_SEED && x.set == SET_R19));
+        assert!(m[7..]
+            .iter()
+            .all(|x| x.rough && x.first == NEW_SEED && x.set == SET_NEW));
+        let n = noise_shapes(HOLDOUT_SEED);
+        assert!(n
+            .iter()
+            .all(|x| x.rough && x.first == NEW_SEED && x.sc.id.ends_with(NOISY)));
+    }
+
+    fn noisy_id(id: &str) -> &'static str {
+        Box::leak(format!("{id}{NOISY}").into_boxed_str())
     }
 
     #[test]
@@ -1859,20 +2683,12 @@ mod tests {
             })
             .collect();
         assert!(rows.iter().any(|r| r.id == "consensus_slow"));
-        let sh: Vec<Scenario> = shapes()
+        let sh: Vec<ShapeRun> = main_shapes(HOLDOUT_SEED)
             .into_iter()
-            .filter(|s| s.id == "whipsaw_bull")
+            .filter(|s| s.sc.id == "whipsaw_bull" || s.sc.id == "low_vol_grind")
             .collect();
-        let mut st = run(
-            sh,
-            HOLDOUT_SEED,
-            2,
-            rows,
-            rules,
-            vec![0, 1, 2],
-            vec![2, 3],
-            2,
-        );
+        let pools = crate::holdout_pools::pools(&[0, 1, 2], &["trend", "trend", "momentum"], 5);
+        let mut st = run(sh, 1, rows, rules, vec![0, 1, 2], vec![2, 3], pools, 2);
         st.survivors = survivors;
         st.screen = vec![0.6, 0.5, 0.4, 0.1, f64::NAN];
         assert_eq!(st.paths.len(), 2);
@@ -1884,16 +2700,16 @@ mod tests {
         assert!(st.ew.iter().all(|e| e.iter().all(Option::is_some)));
         // The equal weight of one rule is that rule.
         let one = run(
-            shapes()
+            main_shapes(HOLDOUT_SEED)
                 .into_iter()
-                .filter(|s| s.id == "trend_flip_yearly")
+                .filter(|s| s.sc.id == "trend_flip_yearly")
                 .collect(),
-            HOLDOUT_SEED,
             1,
             Vec::new(),
             st.rules[..1].to_vec(),
             vec![0],
             vec![0],
+            crate::holdout_pools::pools(&[0], &["trend"], 1),
             1,
         );
         let (a, b) = (one.ew[2][0].unwrap(), one.rule_runs[0][0].unwrap());
@@ -1905,10 +2721,33 @@ mod tests {
             b.sharpe
         );
         assert!((a.cagr - b.cagr).abs() < 1e-9);
+        // A pool of one rule is that rule too.
+        let q = one
+            .pools
+            .iter()
+            .position(|p| p.kind == "top" && p.k == 1)
+            .unwrap();
+        assert!((one.pool_runs[q][0].unwrap().sharpe - b.sharpe).abs() < 1e-9);
         let d = derive(&st);
         assert_eq!(d.h.len(), 5);
         assert!(d.boot.n == 2);
-        let text = csv(&st, &d);
+        assert_eq!(derive_on(&st, SET_R19).boot.n, 1);
+        assert_eq!(derive_on(&st, "rising").boot.n, 2);
+        assert_eq!(derive_on(&st, "falling").boot.n, 0);
+        let noise = run(
+            noise_shapes(HOLDOUT_SEED)
+                .into_iter()
+                .filter(|s| s.sc.id == "whipsaw_bull_noisy")
+                .collect(),
+            1,
+            st.rows.clone(),
+            st.rules.clone(),
+            st.surv.clone(),
+            st.rand.clone(),
+            st.pools.clone(),
+            2,
+        );
+        let text = csv(&st, &d, Some(&noise));
         assert!(text.starts_with("# SYNTHETIC"));
         let t = Table::parse(&text);
         assert_eq!(t.header.len(), CSV_COLUMNS.len());
@@ -1929,12 +2768,27 @@ mod tests {
             );
         }
         assert!(t.rows.iter().any(|r| t.get(r, "kind") == "survivor+random"));
-        let md = markdown(&st, &d, "test");
+        for part in ["set", "pool", "pool_test"] {
+            assert!(t.rows.iter().any(|r| t.get(r, "part") == part), "{part}");
+        }
+        for set in ["all", SET_R19, SET_NEW, "rising", SET_NOISE] {
+            assert!(
+                t.rows
+                    .iter()
+                    .any(|r| t.get(r, "part") == "pool" && t.get(r, "shape") == set),
+                "{set}"
+            );
+        }
+        let md = markdown(&st, &d, Some(&noise), "test");
+        assert!(md.contains("## Pool size (SYNTHETIC scenarios)"));
+        assert!(md.contains("## By shape group (SYNTHETIC scenarios)"));
         for l in md.lines().filter(|l| l.starts_with('#')) {
             assert!(l.contains("SYNTHETIC"), "header without SYNTHETIC: {l}");
         }
         assert!(md.contains("nothing may select on it"));
         let svg = crate::holdout_charts::holdout_chart(&text, "holdout.csv").unwrap();
+        assert!(svg.contains("SYNTHETIC"));
+        let svg = crate::holdout_charts::pools_chart(&text, "holdout.csv").unwrap();
         assert!(svg.contains("SYNTHETIC"));
     }
 }

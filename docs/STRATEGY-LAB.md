@@ -1498,3 +1498,124 @@ The seven round-18 rows reproduce exactly on both runs, every column. The except
   - Higher returns would need a better underlying edge, not leverage on this one.
   - `--costs` reads the new rows through `chain_rows` but was not rerun this round. Its delayed
     replays (`alloc::replay`) do not charge the borrow spread.
+
+## Round 20: balanced holdout and pool size
+
+**SYNTHETIC.** Every number below comes from `bm-lab generate --holdout`
+(`docs/lab/generated/holdout.md`, `holdout.csv`, charts `docs/lab/report/gen_holdout.svg` and
+`gen_holdout_pools.svg`): generated prices, not market data. Nothing may select on these paths.
+
+**Questions.** Round 19's holdout leaned bearish (6 of 7 shapes flat or falling) and every phase
+drifted at a constant rate, which favours trend rules. Does the survivors' edge hold on rising and
+mixed markets with rougher paths? And how many survivors should an equal-weight pool hold?
+
+**Five new shapes**, written from first principles before their first run (`new_shapes` in
+`crates/bm-lab/src/generated_holdout.rs`), 12 seeds each from 17001. No earlier step used that
+seed range, and compile-time asserts keep it clear of the others.
+- `nineties_bull`: a 1990s-style long bull (about +195%) with a flat rate-scare year and a sharp
+  45-bar -20% correction, then a V recovery and a tech-led late bull.
+- `low_vol_grind`: five +15% legs at 9% vol, each followed by a shallow -6% dip (about +60%).
+- `recovery_bull`: a 2009-2021-style bull after a crash, with three V dips of -17% to -19%, a QE
+  bull, a 25-bar -33% crash and a stimulus bull, with bills near zero (about +235%).
+- `rising_rates_bull`: hikes take the 10-year yield from 3% to 6.2% and bills from 1% to 5.8%.
+  Stocks still rise in three legs broken by two rate jumps (about +48%), while tech lags and long
+  bonds lose.
+- `rotation_led`: a tech unwind, then value and small caps lead while the tech factor keeps falling.
+  The market makes about +57% and QQQ only about +14%.
+
+**Randomness inside phases (new shapes only).** Each phase is cut into 1-4 month stretches. A
+stretch's drift wanders around the phase mean (an AR(1), about one phase vol a year per unit), and
+its vol switches between a calm and a stormy regime (x0.8 / x1.7, stormy stretches drift lower).
+Each phase keeps its total move, average variance and end levels. Adding this to the seven
+round-19 shapes would change their paths, so they run exactly as before and their numbers
+reproduce round 19 (survivors minus random +0.183, Spearman within survivors -0.05). As a
+separate check, the seven round-19 shapes also run with the noise on the fresh seeds ("noise
+check", 84 paths, not in "all shapes").
+
+**Shape groups**, fixed by design: rising (6: `whipsaw_bull` and the five new shapes), flat (2:
+`sideways_decade`, `trend_flip_yearly`), falling (4: `stagflation_grind`, `meltup_collapse`,
+`slow_bleed_bear`, `japan_decline`). All shapes: 12 shapes, 144 paths.
+
+**Survivors vs random by path set** (Sharpe over cash, median over paths; margins are paired per
+path with a 95% bootstrap interval, paths resampled within shape):
+
+| | all shapes (144) | round-19 shapes (84) | round-20 shapes (60) | rising (72) | flat (24) | falling (48) | noise check (84) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| hold SPY | 0.13 | -0.10 | 0.65 | 0.58 | 0.03 | -0.39 | -0.12 |
+| survivors, equal weight | 0.36 | 0.07 | 0.67 | 0.76 | 0.19 | -0.19 | -0.10 |
+| median survivor | 0.29 | 0.06 | 0.57 | 0.62 | 0.14 | -0.10 | -0.05 |
+| median random rule | 0.12 | -0.03 | 0.33 | 0.35 | 0.03 | -0.19 | -0.09 |
+| random 50, equal weight | 0.05 | -0.16 | 0.37 | 0.42 | -0.14 | -0.47 | -0.40 |
+| survivors - random 50, per path | **+0.22** (+0.21 to +0.24) | +0.18 (+0.16 to +0.20) | +0.28 (+0.26 to +0.31) | +0.29 (+0.27 to +0.31) | +0.20 (+0.16 to +0.24) | +0.14 (+0.11 to +0.17) | +0.15 (+0.12 to +0.17) |
+| EW survivors - EW random 50 | +0.31 (+0.29 to +0.33) | +0.30 (+0.28 to +0.33) | +0.32 (+0.29 to +0.35) | +0.34 (+0.31 to +0.36) | +0.29 (+0.23 to +0.34) | +0.28 (+0.24 to +0.33) | +0.29 (+0.26 to +0.32) |
+| Spearman screen vs holdout, all rules | 0.63 | 0.58 | 0.51 | 0.59 | 0.62 | 0.42 | 0.43 |
+| Spearman, within the survivors | 0.14 | -0.05 | -0.02 | 0.09 | -0.06 | 0.06 | 0.17 |
+
+CAGR median / p10 and worst drawdown: SPY makes +11% / +6% (worst DD 45%) in the rising shapes
+and -5% / -12% (85%) in the falling ones. Equal-weight survivors make +9% / +3% (19%) and
++1% / -2% (29%). The survivors beat 50 random rules in each of the 12 shapes (+0.06 Japan to
++0.33 whipsaw and recovery bulls).
+
+**Pool size** (all 144 paths). Equal money in k rules, traded back every 21 bars:
+- top k: the first k survivors by screen score (`survivors.csv` order);
+- family k: survivors round-robin across entry families;
+- random survivors and random k: 200 draws each, of survivors or of all 5,243 rules. A random
+  kind shows the median draw, with the draws' 10th-90th percentile in brackets.
+
+| k | top k: Sharpe (p10) | top k: CAGR med / p10 | top k: worst DD | family k | k survivors at random | k rules at random | random k: worst DD | top k - random k (95%) | top k - random survivors (95%) |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 0.29 (-0.37) | +5% / -4% | 72% | 0.29 | 0.29 (0.18 to 0.35) | 0.09 (-0.11 to 0.26) | 36% | +0.23 (+0.20 to +0.27) | +0.02 (-0.01 to +0.05) |
+| 3 | 0.28 (-0.30) | +5% / -1% | 48% | 0.28 | 0.32 (0.25 to 0.39) | 0.08 (-0.11 to 0.24) | 32% | +0.28 (+0.25 to +0.30) | +0.03 (+0.01 to +0.04) |
+| 5 | 0.32 (-0.31) | +5% / -1% | 41% | 0.30 | 0.33 (0.28 to 0.39) | 0.09 (-0.10 to 0.21) | 29% | +0.28 (+0.25 to +0.30) | +0.01 (+0.00 to +0.03) |
+| 10 | 0.36 (-0.32) | +6% / -1% | 36% | 0.33 | 0.34 (0.30 to 0.38) | 0.06 (-0.08 to 0.17) | 29% | +0.31 (+0.28 to +0.33) | +0.02 (+0.01 to +0.03) |
+| 20 | 0.37 (-0.34) | +5% / -1% | 32% | 0.36 | 0.35 (0.32 to 0.37) | 0.06 (-0.05 to 0.15) | 26% | +0.31 (+0.29 to +0.33) | +0.02 (+0.01 to +0.03) |
+| 50 | 0.36 (-0.38) | +5% / -1% | 29% | 0.36 | 0.36 | 0.06 (-0.01 to 0.12) | 25% | +0.29 (+0.27 to +0.31) | 0 (the same pool) |
+
+By shape group, Sharpe of top k vs the median random-k draw (top k - random k, 95%):
+
+| k | rising (72 paths) | flat (24 paths) | falling (48 paths) | round-19 shapes (84 paths) |
+|---:|---:|---:|---:|---:|
+| 1 | 0.77 vs 0.32 (+0.39, +0.35 to +0.44) | 0.19 vs 0.01 (+0.14, +0.05 to +0.22) | -0.18 vs -0.17 (+0.04, -0.01 to +0.09) | -0.05 vs -0.04 (+0.16, +0.12 to +0.20) |
+| 3 | 0.79 vs 0.36 (+0.32) | 0.21 vs -0.04 (+0.30) | -0.15 vs -0.26 (+0.21) | 0.13 vs -0.10 (+0.29) |
+| 5 | 0.77 vs 0.38 (+0.32) | 0.16 vs -0.04 (+0.28) | -0.17 vs -0.30 (+0.21) | 0.09 vs -0.11 (+0.28) |
+| 10 | 0.76 vs 0.37 (+0.35) | 0.15 vs -0.07 (+0.30) | -0.16 vs -0.37 (+0.25) | 0.07 vs -0.15 (+0.30) |
+| 20 | 0.79 vs 0.37 (+0.36) | 0.19 vs -0.09 (+0.29) | -0.17 vs -0.38 (+0.25) | 0.06 vs -0.16 (+0.30) |
+| 50 | 0.76 vs 0.38 (+0.33) | 0.19 vs -0.10 (+0.28) | -0.19 vs -0.39 (+0.25) | 0.07 vs -0.16 (+0.29) |
+
+For k of 3 or more, every group's interval is clear of zero (the full intervals are in
+`holdout.md`).
+
+**Conclusion (SYNTHETIC).**
+- **The edge survives a balanced holdout.** With six rising shapes added, the survivors beat 50
+  random rules by +0.22 Sharpe per path over all 144 paths. They do so in every group and in all
+  12 shapes. The margin is largest in rising markets (+0.29) and smallest in falling ones (+0.14).
+  Round 19's bearish tilt did not create the edge.
+- **Constant drift flattered absolute numbers, not the margin.** With noise inside the phases,
+  the round-19 shapes give a margin of +0.15 instead of +0.18, and the equal-weight margin stays
+  at +0.29. Absolute Sharpe falls for everyone, though: equal-weight survivors drop from 0.07 to
+  -0.10 and SPY from -0.10 to -0.12. Rougher paths hurt every rule, survivors included.
+- **In bull markets the survivors trade return for drawdown.** Their equal-weight Sharpe beats
+  SPY's in the rising shapes (0.76 vs 0.58), but their CAGR is lower (+9% vs +11%). They lose to
+  SPY on Sharpe in `rising_rates_bull` (0.23 vs 0.29) and `rotation_led` (0.13 vs 0.26). Expect
+  to lag a strong bull, with a worst drawdown of 19% against SPY's 45%.
+- **Ranking within the survivors is still noise.** The Spearman within the survivors is 0.14 over
+  all shapes, -0.06 to 0.09 by group and 0.17 in the noise check. Top k beats k survivors drawn
+  at random by only 0.00 to 0.03 Sharpe at every k. The single best survivor by screen (k = 1)
+  scores -0.05 on the round-19 shapes, no better than a random rule.
+- **Pool size: at least 10, and 20 to 50 is the range to use.**
+  - Sharpe rises from 0.29 (k = 1) to 0.36-0.37 at k = 10-20 and stays flat at 50. The differences
+    above k = 10 sit inside the intervals.
+  - The worst drawdown keeps falling as the pool grows: 72% at k = 1, 41% at 5, 32% at 20 and 29%
+    at 50. The CAGR p10 improves from -4% to about -1% from k = 10.
+  - Picking survivors at random is a real risk only in small pools. Their Sharpe spans 0.18 to
+    0.35 at k = 1 and narrows to 0.32 to 0.37 at k = 20.
+  - In falling markets a single survivor does not beat a random rule (+0.04, interval -0.01 to
+    +0.09), while pools of 3 or more do (+0.21 to +0.25).
+  - So pool 20 to 50 survivors, equal weight, without ranking. With all 50 survivors, the worst
+    drawdown is lowest and there is no ranking step to get wrong. Family balancing adds nothing
+    over top k (within 0.04 at every k).
+- **Caveats.** It is still the same five-factor generator as the screen, so this tests new shapes,
+  not a new market model. Twelve shapes is still a small sample. The bootstrap treats a shape's 12
+  seeds as independent. Pool intervals resample paths only: each top-k pool is a single pool. The
+  shape groups were fixed by design, not from results. The five new shapes and the noise settings
+  were fixed before their first run, and nothing was tuned on them. None of this is market data.

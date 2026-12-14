@@ -1,0 +1,152 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1054 572" width="1054" height="572" font-family="monospace" font-size="11" fill="#8b949e">
+<title>Pool size on the holdout: top k survivors vs k drawn at random, equal weight</title>
+<text x="16.0" y="22.0" text-anchor="start" font-size="15" font-weight="bold">Pool size on the holdout: top k survivors vs k drawn at random, equal weight</text>
+<text x="16.0" y="40.0" text-anchor="start" font-size="11" font-weight="bold">SYNTHETIC scenarios, not market data</text>
+<text x="16.0" y="55.0" text-anchor="start" font-size="11">12 shapes, fresh seeds, nothing selected on them. Left: median holdout Sharpe by pool size. Right: top k minus random k by shape group.</text>
+<circle cx="24.0" cy="78.0" r="4" fill="#338ced"/>
+<text x="37.0" y="82.0" text-anchor="start" font-size="11">top k survivors</text>
+<circle cx="162.0" cy="78.0" r="4" fill="#00a888"/>
+<text x="175.0" y="82.0" text-anchor="start" font-size="11">k survivors, family-balanced</text>
+<line x1="377.8" y1="78.0" x2="393.8" y2="78.0" stroke="#338ced" stroke-width="1.5" stroke-dasharray="5 3"/>
+<text x="398.8" y="82.0" text-anchor="start" font-size="11">k survivors at random</text>
+<circle cx="563.4" cy="78.0" r="4" fill="#e76624"/>
+<text x="576.4" y="82.0" text-anchor="start" font-size="11">k rules at random</text>
+<line x1="706.6" y1="78.0" x2="722.6" y2="78.0" stroke="#8b949e" stroke-width="1.5" stroke-dasharray="5 3"/>
+<text x="727.6" y="82.0" text-anchor="start" font-size="11">hold SPY</text>
+<circle cx="24.0" cy="96.0" r="4" fill="#00a888"/>
+<text x="37.0" y="100.0" text-anchor="start" font-size="11">all shapes</text>
+<circle cx="129.0" cy="96.0" r="4" fill="#338ced"/>
+<text x="142.0" y="100.0" text-anchor="start" font-size="11">rising</text>
+<circle cx="207.6" cy="96.0" r="4" fill="#8b949e"/>
+<text x="220.6" y="100.0" text-anchor="start" font-size="11">flat</text>
+<circle cx="273.0" cy="96.0" r="4" fill="#e76624"/>
+<text x="286.0" y="100.0" text-anchor="start" font-size="11">falling</text>
+<text x="74.0" y="120.0" text-anchor="start" font-size="12" font-weight="bold">Median holdout Sharpe by pool size (bars: random draws p10-p90)</text>
+<line x1="74.0" y1="348.6" x2="494.0" y2="348.6" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<text x="69.0" y="352.1" text-anchor="end" font-size="10">0</text>
+<line x1="74.0" y1="249.7" x2="494.0" y2="249.7" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<text x="69.0" y="253.2" text-anchor="end" font-size="10">0.2</text>
+<line x1="74.0" y1="150.8" x2="494.0" y2="150.8" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<text x="69.0" y="154.3" text-anchor="end" font-size="10">0.4</text>
+<text x="109.0" y="444.0" text-anchor="middle" font-size="10">1</text>
+<text x="179.0" y="444.0" text-anchor="middle" font-size="10">3</text>
+<text x="249.0" y="444.0" text-anchor="middle" font-size="10">5</text>
+<text x="319.0" y="444.0" text-anchor="middle" font-size="10">10</text>
+<text x="389.0" y="444.0" text-anchor="middle" font-size="10">20</text>
+<text x="459.0" y="444.0" text-anchor="middle" font-size="10">50</text>
+<line x1="74.0" y1="130.0" x2="74.0" y2="430.0" stroke="#8b949e" stroke-width="1"/>
+<line x1="74.0" y1="430.0" x2="494.0" y2="430.0" stroke="#8b949e" stroke-width="1"/>
+<text x="284.0" y="460.0" text-anchor="middle" font-size="11">rules in the pool (k)</text>
+<text x="32.0" y="280.0" text-anchor="middle" font-size="11" transform="rotate(-90 32.0 280.0)">Sharpe (median over paths)</text>
+<line x1="74.0" y1="282.9" x2="494.0" y2="282.9" stroke="#8b949e" stroke-width="1.5" stroke-dasharray="5 3"/>
+<polyline points="101.5,207.6 171.5,211.0 241.5,191.5 311.5,172.0 381.5,164.0 451.5,172.6" fill="none" stroke="#338ced" stroke-width="1.5"/>
+<circle cx="101.5" cy="207.6" r="3" fill="#338ced"/>
+<circle cx="171.5" cy="211.0" r="3" fill="#338ced"/>
+<circle cx="241.5" cy="191.5" r="3" fill="#338ced"/>
+<circle cx="311.5" cy="172.0" r="3" fill="#338ced"/>
+<circle cx="381.5" cy="164.0" r="3" fill="#338ced"/>
+<circle cx="451.5" cy="172.6" r="3" fill="#338ced"/>
+<polyline points="106.5,207.6 176.5,207.8 246.5,201.0 316.5,185.5 386.5,169.2 456.5,172.6" fill="none" stroke="#00a888" stroke-width="1.5"/>
+<circle cx="106.5" cy="207.6" r="3" fill="#00a888"/>
+<circle cx="176.5" cy="207.8" r="3" fill="#00a888"/>
+<circle cx="246.5" cy="201.0" r="3" fill="#00a888"/>
+<circle cx="316.5" cy="185.5" r="3" fill="#00a888"/>
+<circle cx="386.5" cy="169.2" r="3" fill="#00a888"/>
+<circle cx="456.5" cy="172.6" r="3" fill="#00a888"/>
+<line x1="111.5" y1="259.7" x2="111.5" y2="176.9" stroke="#338ced" stroke-width="1.5"/>
+<line x1="181.5" y1="224.8" x2="181.5" y2="155.9" stroke="#338ced" stroke-width="1.5"/>
+<line x1="251.5" y1="209.6" x2="251.5" y2="154.7" stroke="#338ced" stroke-width="1.5"/>
+<line x1="321.5" y1="200.0" x2="321.5" y2="159.3" stroke="#338ced" stroke-width="1.5"/>
+<line x1="391.5" y1="191.4" x2="391.5" y2="164.2" stroke="#338ced" stroke-width="1.5"/>
+<polyline points="111.5,204.0 181.5,192.8 251.5,185.4 321.5,179.1 391.5,177.6 461.5,172.6" fill="none" stroke="#338ced" stroke-width="1.5" stroke-dasharray="5 3"/>
+<circle cx="111.5" cy="204.0" r="3" fill="#338ced"/>
+<circle cx="181.5" cy="192.8" r="3" fill="#338ced"/>
+<circle cx="251.5" cy="185.4" r="3" fill="#338ced"/>
+<circle cx="321.5" cy="179.1" r="3" fill="#338ced"/>
+<circle cx="391.5" cy="177.6" r="3" fill="#338ced"/>
+<circle cx="461.5" cy="172.6" r="3" fill="#338ced"/>
+<line x1="116.5" y1="405.3" x2="116.5" y2="220.9" stroke="#e76624" stroke-width="1.5"/>
+<line x1="186.5" y1="401.7" x2="186.5" y2="230.7" stroke="#e76624" stroke-width="1.5"/>
+<line x1="256.5" y1="399.7" x2="256.5" y2="246.8" stroke="#e76624" stroke-width="1.5"/>
+<line x1="326.5" y1="388.4" x2="326.5" y2="266.4" stroke="#e76624" stroke-width="1.5"/>
+<line x1="396.5" y1="374.6" x2="396.5" y2="275.2" stroke="#e76624" stroke-width="1.5"/>
+<line x1="466.5" y1="353.2" x2="466.5" y2="288.6" stroke="#e76624" stroke-width="1.5"/>
+<polyline points="116.5,303.9 186.5,307.5 256.5,304.3 326.5,318.6 396.5,320.6 466.5,321.0" fill="none" stroke="#e76624" stroke-width="1.5"/>
+<circle cx="116.5" cy="303.9" r="3" fill="#e76624"/>
+<circle cx="186.5" cy="307.5" r="3" fill="#e76624"/>
+<circle cx="256.5" cy="304.3" r="3" fill="#e76624"/>
+<circle cx="326.5" cy="318.6" r="3" fill="#e76624"/>
+<circle cx="396.5" cy="320.6" r="3" fill="#e76624"/>
+<circle cx="466.5" cy="321.0" r="3" fill="#e76624"/>
+<text x="604.0" y="120.0" text-anchor="start" font-size="12" font-weight="bold">Top k minus random k, Sharpe per path (bars: 95%)</text>
+<line x1="604.0" y1="396.8" x2="1024.0" y2="396.8" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<text x="599.0" y="400.3" text-anchor="end" font-size="10">0</text>
+<line x1="604.0" y1="288.2" x2="1024.0" y2="288.2" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<text x="599.0" y="291.7" text-anchor="end" font-size="10">0.2</text>
+<line x1="604.0" y1="179.6" x2="1024.0" y2="179.6" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<text x="599.0" y="183.1" text-anchor="end" font-size="10">0.4</text>
+<text x="639.0" y="444.0" text-anchor="middle" font-size="10">1</text>
+<text x="709.0" y="444.0" text-anchor="middle" font-size="10">3</text>
+<text x="779.0" y="444.0" text-anchor="middle" font-size="10">5</text>
+<text x="849.0" y="444.0" text-anchor="middle" font-size="10">10</text>
+<text x="919.0" y="444.0" text-anchor="middle" font-size="10">20</text>
+<text x="989.0" y="444.0" text-anchor="middle" font-size="10">50</text>
+<line x1="604.0" y1="130.0" x2="604.0" y2="430.0" stroke="#8b949e" stroke-width="1"/>
+<line x1="604.0" y1="430.0" x2="1024.0" y2="430.0" stroke="#8b949e" stroke-width="1"/>
+<line x1="604.0" y1="396.8" x2="1024.0" y2="396.8" stroke="#8b949e" stroke-width="1"/>
+<text x="814.0" y="460.0" text-anchor="middle" font-size="11">rules in the pool (k)</text>
+<text x="562.0" y="280.0" text-anchor="middle" font-size="11" transform="rotate(-90 562.0 280.0)">Sharpe difference</text>
+<line x1="628.5" y1="288.0" x2="628.5" y2="252.1" stroke="#00a888" stroke-width="1.5"/>
+<circle cx="628.5" cy="269.8" r="3" fill="#00a888"/>
+<line x1="698.5" y1="260.3" x2="698.5" y2="231.4" stroke="#00a888" stroke-width="1.5"/>
+<circle cx="698.5" cy="245.9" r="3" fill="#00a888"/>
+<line x1="768.5" y1="259.9" x2="768.5" y2="232.6" stroke="#00a888" stroke-width="1.5"/>
+<circle cx="768.5" cy="246.2" r="3" fill="#00a888"/>
+<line x1="838.5" y1="243.6" x2="838.5" y2="218.6" stroke="#00a888" stroke-width="1.5"/>
+<circle cx="838.5" cy="231.0" r="3" fill="#00a888"/>
+<line x1="908.5" y1="241.9" x2="908.5" y2="216.1" stroke="#00a888" stroke-width="1.5"/>
+<circle cx="908.5" cy="229.0" r="3" fill="#00a888"/>
+<line x1="978.5" y1="250.8" x2="978.5" y2="226.1" stroke="#00a888" stroke-width="1.5"/>
+<circle cx="978.5" cy="238.6" r="3" fill="#00a888"/>
+<line x1="635.5" y1="208.7" x2="635.5" y2="157.2" stroke="#338ced" stroke-width="1.5"/>
+<circle cx="635.5" cy="182.6" r="3" fill="#338ced"/>
+<line x1="705.5" y1="243.5" x2="705.5" y2="207.1" stroke="#338ced" stroke-width="1.5"/>
+<circle cx="705.5" cy="225.5" r="3" fill="#338ced"/>
+<line x1="775.5" y1="241.3" x2="775.5" y2="205.9" stroke="#338ced" stroke-width="1.5"/>
+<circle cx="775.5" cy="223.4" r="3" fill="#338ced"/>
+<line x1="845.5" y1="223.2" x2="845.5" y2="193.6" stroke="#338ced" stroke-width="1.5"/>
+<circle cx="845.5" cy="208.4" r="3" fill="#338ced"/>
+<line x1="915.5" y1="218.7" x2="915.5" y2="187.9" stroke="#338ced" stroke-width="1.5"/>
+<circle cx="915.5" cy="203.5" r="3" fill="#338ced"/>
+<line x1="985.5" y1="234.4" x2="985.5" y2="204.9" stroke="#338ced" stroke-width="1.5"/>
+<circle cx="985.5" cy="219.7" r="3" fill="#338ced"/>
+<line x1="642.5" y1="368.5" x2="642.5" y2="276.6" stroke="#8b949e" stroke-width="1.5"/>
+<circle cx="642.5" cy="321.9" r="3" fill="#8b949e"/>
+<line x1="712.5" y1="272.6" x2="712.5" y2="195.6" stroke="#8b949e" stroke-width="1.5"/>
+<circle cx="712.5" cy="233.2" r="3" fill="#8b949e"/>
+<line x1="782.5" y1="278.3" x2="782.5" y2="206.7" stroke="#8b949e" stroke-width="1.5"/>
+<circle cx="782.5" cy="242.5" r="3" fill="#8b949e"/>
+<line x1="852.5" y1="272.1" x2="852.5" y2="200.8" stroke="#8b949e" stroke-width="1.5"/>
+<circle cx="852.5" cy="236.0" r="3" fill="#8b949e"/>
+<line x1="922.5" y1="275.4" x2="922.5" y2="207.3" stroke="#8b949e" stroke-width="1.5"/>
+<circle cx="922.5" cy="240.6" r="3" fill="#8b949e"/>
+<line x1="992.5" y1="279.5" x2="992.5" y2="215.5" stroke="#8b949e" stroke-width="1.5"/>
+<circle cx="992.5" cy="247.0" r="3" fill="#8b949e"/>
+<line x1="649.5" y1="402.8" x2="649.5" y2="345.6" stroke="#e76624" stroke-width="1.5"/>
+<circle cx="649.5" cy="374.6" r="3" fill="#e76624"/>
+<line x1="719.5" y1="310.1" x2="719.5" y2="255.4" stroke="#e76624" stroke-width="1.5"/>
+<circle cx="719.5" cy="282.8" r="3" fill="#e76624"/>
+<line x1="789.5" y1="308.3" x2="789.5" y2="256.9" stroke="#e76624" stroke-width="1.5"/>
+<circle cx="789.5" cy="282.3" r="3" fill="#e76624"/>
+<line x1="859.5" y1="287.8" x2="859.5" y2="237.4" stroke="#e76624" stroke-width="1.5"/>
+<circle cx="859.5" cy="262.5" r="3" fill="#e76624"/>
+<line x1="929.5" y1="287.2" x2="929.5" y2="237.0" stroke="#e76624" stroke-width="1.5"/>
+<circle cx="929.5" cy="261.4" r="3" fill="#e76624"/>
+<line x1="999.5" y1="288.3" x2="999.5" y2="237.8" stroke="#e76624" stroke-width="1.5"/>
+<circle cx="999.5" cy="262.8" r="3" fill="#e76624"/>
+<text x="74.0" y="486.0" text-anchor="start" font-size="10" font-weight="bold">Top k minus random k, Sharpe per path, all shapes (95%): k=1: +0.23 (+0.20 to +0.27), k=3: +0.28 (+0.25 to +0.30), k=5: +0.28 (+0.25 to +0.30),</text>
+<text x="74.0" y="500.0" text-anchor="start" font-size="10" font-weight="bold">  k=10: +0.31 (+0.28 to +0.33), k=20: +0.31 (+0.29 to +0.33), k=50: +0.29 (+0.27 to +0.31)</text>
+<text x="74.0" y="514.0" text-anchor="start" font-size="10">Pick risk, survivors at random (draws' median Sharpe, p10 to p90): k=1: 0.18 to 0.35, k=3: 0.25 to 0.39, k=5: 0.28 to 0.39, k=10: 0.30 to 0.38,</text>
+<text x="74.0" y="528.0" text-anchor="start" font-size="10">  k=20: 0.32 to 0.37</text>
+<text x="16.0" y="562.0" text-anchor="start" font-size="10">Source: docs/lab/generated/holdout.csv (bm-lab generate --holdout). SYNTHETIC: generated prices, not market data.</text>
+</svg>

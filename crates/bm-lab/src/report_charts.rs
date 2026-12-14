@@ -162,12 +162,28 @@ pub fn draw(lab: &Path) -> Vec<Chart> {
         Chart {
             file: "gen_holdout.svg",
             caption: format!(
-                "Holdout on 7 new shapes: survivors vs 50 random rules, all rules, blends, templates and SPY ({SYNTH})"
+                "Holdout on 12 new shapes: survivors vs 50 random rules, all rules, blends, templates and SPY ({SYNTH})"
             ),
             svg: {
                 let p = lab.join(GENERATED_HOLDOUT);
                 match std::fs::read_to_string(&p) {
                     Ok(csv) => crate::holdout_charts::holdout_chart(
+                        &csv,
+                        &format!("docs/lab/{GENERATED_HOLDOUT}"),
+                    ),
+                    Err(_) => Err(format!("`{}`: missing, not read", p.display())),
+                }
+            },
+        },
+        Chart {
+            file: crate::generated_holdout::POOLS_CHART,
+            caption: format!(
+                "Holdout pool size: equal-weight pools of the top k survivors vs k rules drawn at random, by shape group ({SYNTH})"
+            ),
+            svg: {
+                let p = lab.join(GENERATED_HOLDOUT);
+                match std::fs::read_to_string(&p) {
+                    Ok(csv) => crate::holdout_charts::pools_chart(
                         &csv,
                         &format!("docs/lab/{GENERATED_HOLDOUT}"),
                     ),
