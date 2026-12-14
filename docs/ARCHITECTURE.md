@@ -166,7 +166,14 @@ pub trait ResearchTools: Sync { fn backtest(&self, req: &Value) -> Value; fn cat
 ```
 Defaults: lead Opus/medium, two researchers Sonnet/high, two more disabled. Round: lead plans ->
 researchers request backtests (structured json, bounded) -> app runs them -> researchers write
-findings -> lead reviews and publishes. On demand only; backtest-only (no broker, no credentials);
+findings -> lead reviews and publishes. Requests are catalog ids, `{"strategy":"blend","blend":RegimeSpec}`
+allocating blends, or `{"strategy":"blend_search","search":SearchSpec}` (two per round), each reported
+in-sample (first 70%) vs out-of-sample (last 30%); the lead ranks findings by out-of-sample score and
+every round sees the Library's best out-of-sample results so far. Put strategies
+(`bm_blend::uses_puts`) are dropped unless the goal asks for puts. Runs on demand, or from the
+scheduler's `research` feed ("Auto research": off by default, every 3 h, 30 min to 1 day, at most
+`AUTO_ROUNDS_PER_DAY` = 6 rounds a New York day, rotating `bm_agents::AUTO_GOALS`, in its own thread);
+backtest-only (no broker, no credentials);
 per-turn `--model`/`--effort` via `TurnRequest`. Documents carry numbers from the backtest result and
 are rendered to PDF by `sheet.rs`/`pdf.rs`. App commands: `research_agents`, `set_research_agent`,
 `run_research`, `research_status`, `research_docs`, `research_doc`, `research_pdf`, `research_open_pdf`.

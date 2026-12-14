@@ -90,7 +90,9 @@ const USAGE: &str =
     "usage: bm-lab [--universe index|tech|highrisk|biotech|highvol|assets|largecap|pairs|custom|all[,..]] \
 [--out docs/lab] [--from 2000-01-01] [--strategies a,b] [--symbols A,B] [--threads N] \
 [--score sharpe|calmar|both] [--is-years 3] [--oos-years 1]
-       bm-lab target --help  (the 5%-a-day search)";
+       bm-lab target --help  (the 5%-a-day search)
+       bm-lab fold-blend --help  (blend proof from docs/lab/*_folds.csv, no download)
+       bm-lab blend --help  (blend search, proof and paper replay on daily bars)";
 
 fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
@@ -325,10 +327,11 @@ pub(crate) fn write(path: &Path, text: &str) -> Result<(), String> {
 }
 
 pub fn main(args: Vec<String>) -> i32 {
-    let res = if args.first().is_some_and(|a| a == "target") {
-        crate::target::main(&args[1..])
-    } else {
-        real_main(&args)
+    let res = match args.first().map(String::as_str) {
+        Some("target") => crate::target::main(&args[1..]),
+        Some("fold-blend") => crate::foldblend::main(&args[1..]),
+        Some("blend") => crate::daily::main(&args[1..]),
+        _ => real_main(&args),
     };
     match res {
         Ok(()) => 0,

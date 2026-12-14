@@ -73,7 +73,8 @@ pub struct AppService {
     yahoo: Yahoo,
     broker: Mutex<PaperBroker>,
     crew: Mutex<Crew>,
-    /// Research crew (Opus lead + Sonnet researchers): on demand only, backtest-only.
+    /// Research crew (Opus lead + Sonnet researchers): on demand, or on the auto-research
+    /// feed (off by default, capped per day); backtest-only.
     research: bm_agents::ResearchCrew,
     board_path: PathBuf,
     mirror: Mirror,
@@ -368,6 +369,8 @@ impl AppService {
                 let req: BacktestRequest = opt_arg(a, "request")?.unwrap_or_default();
                 to_value(self.backtest_blend(arg(a, "blend")?, req)?)
             }
+            "blend_search" => to_value(self.blend_search(arg(a, "spec")?)?),
+            "blend_templates" => Ok(blends::blend_kit()),
             "pool_mixes" => to_value(self.pool_mixes()),
             "set_pool_mix" => {
                 to_value(self.set_pool_mix(&arg::<String>(a, "pool")?, arg(a, "sleeves")?)?)
@@ -987,6 +990,9 @@ impl AppService {
         let app = Arc::clone(self);
         std::thread::spawn(move || loop {
             app.tick();
+            // Auto research (the `research` feed, off by default) starts its round in a
+            // thread of its own, so ticks keep marking while it runs.
+            app.tick_research();
             std::thread::sleep(Duration::from_secs(20));
         });
     }

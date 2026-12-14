@@ -30,6 +30,8 @@ pub struct Limits {
     /// Fresh input + cache writes + output tokens, summed over every turn of the round.
     pub round_token_budget: u64,
     pub max_curve_points: usize,
+    /// `blend_search` requests (each runs every candidate strategy) per round, whole crew.
+    pub max_blend_searches_per_round: usize,
 }
 
 impl Default for Limits {
@@ -41,17 +43,101 @@ impl Default for Limits {
             max_docs: 6,
             round_token_budget: 400_000,
             max_curve_points: 240,
+            max_blend_searches_per_round: 2,
         }
     }
 }
 
 /// What the crew needs from the app: run a backtest (full result with curves) and list the catalog.
 pub trait ResearchTools: Sync {
-    /// Request `{strategy, symbols, params, start, end}` (dates `YYYY-MM-DD`). Returns
+    /// Request `{strategy, symbols, params, start, end}` (dates `YYYY-MM-DD`), or
+    /// `{strategy:"blend", blend:{RegimeSpec}, start, end}`, or
+    /// `{strategy:"blend_search", search:{partial SearchSpec}, start, end}`. Returns
     /// `{"error": ...}` or `{strategy,name,symbols,benchmark_symbol,start,end,params,
-    /// synthetic,metrics,benchmark_metrics,is_metrics?,oos_metrics?,split_date?,t,equity,benchmark}`.
+    /// synthetic,metrics,benchmark_metrics,is_metrics?,oos_metrics?,split_date?,t,equity,benchmark}`
+    /// (blends add `blend` (the RegimeSpec) and `notes`; a search adds `search`).
     fn backtest(&self, req: &Value) -> Value;
     fn catalog(&self) -> Value;
+    /// Whether the request would trade puts (a put strategy, or a blend holding one). The crew
+    /// drops such requests unless the round's goal asks for puts.
+    fn trades_puts(&self, _req: &Value) -> bool {
+        false
+    }
+}
+
+/// Request kinds besides catalog ids.
+pub const BLEND: &str = "blend";
+pub const BLEND_SEARCH: &str = "blend_search";
+
+/// True when the goal asks for puts in so many words (the user's standing preference is to
+/// avoid them: "it can technically do puts but try not to"). "No puts" or "avoid puts" is not
+/// asking.
+pub fn goal_allows_puts(goal: &str) -> bool {
+    let g = goal.to_lowercase();
+    let w: Vec<&str> = g
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let negated = |i: usize| {
+        (i.saturating_sub(3)..i).any(|j| {
+            matches!(
+                w[j],
+                "no" | "not" | "avoid" | "without" | "never" | "excluding" | "except" | "nor"
+            )
+        })
+    };
+    (0..w.len()).any(|i| {
+        let hit = matches!(
+            w[i],
+            "puts" | "putwrite" | "wheel" | "condor" | "condors" | "straddle" | "straddles"
+        ) || (w[i] == "put"
+            && (w.get(i + 1).is_some_and(|n| {
+                matches!(
+                    *n,
+                    "spread" | "spreads" | "write" | "writing" | "selling" | "option" | "options"
+                )
+            }) || (i > 0
+                && matches!(
+                    w[i - 1],
+                    "secured" | "protective" | "long" | "short" | "sell" | "selling" | "buy"
+                ))));
+        hit && !negated(i)
+    })
+}
+
+/// Goals the scheduler's auto research rotates through: aggressive, no puts, judged out of
+/// sample. Each round also sees the Library's best out-of-sample results so far.
+pub const AUTO_GOALS: [&str; 6] = [
+    "Aggressive leveraged-ETF trend: find the highest out-of-sample Sharpe and CAGR from trend and momentum systems on TQQQ, SOXL, UPRO and other 2x/3x ETFs (levered_trend, trend_ensemble, kama_trend, daily_momentum). No puts.",
+    "Aggressive momentum baskets: cross-sectional and 52-week-high momentum on high-beta tech and growth names; vary lookbacks and basket size and keep what holds up out of sample. No puts.",
+    "Breakouts and gaps: breakout_runner, donchian and other breakout or gap systems on volatile names; maximise out-of-sample Sharpe and CAGR after costs. No puts.",
+    "Covered-call overwriting on high-IV tech (NVDA, TSLA, QQQ, SOXX): which deltas and expiries add return or Sharpe over holding the stock, out of sample? No puts.",
+    "Long-call trend: leaps_trend_call, momentum_calls and call debit spreads timed by trend filters; find the most aggressive call structures that survive out of sample. No puts.",
+    "Regime-switching blends: combine the best out-of-sample results so far into allocating blends (strategy blend, or blend_search over them) that are risk on above a trend filter and below a VIX ceiling; beat every single sleeve out of sample. No puts.",
+];
+
+/// The auto-research goal for round number `n` (rotates).
+pub fn auto_goal(n: usize) -> &'static str {
+    AUTO_GOALS[n % AUTO_GOALS.len()]
+}
+
+/// Out-of-sample score used to rank findings: Sharpe plus one point per 20% CAGR (the blend
+/// search's `aggressive` score), from a metrics object.
+pub fn oos_score(m: &Value) -> Option<f64> {
+    let (s, c) = (m["sharpe"].as_f64()?, m["cagr"].as_f64()?);
+    let v = s + c / 0.20;
+    v.is_finite().then_some(v)
+}
+
+/// In-sample looked good but out-of-sample fell apart (negative, or under half the IS Sharpe).
+pub fn oos_collapse(result: &Value) -> bool {
+    let (Some(is), Some(oos)) = (
+        result["is_metrics"]["sharpe"].as_f64(),
+        result["oos_metrics"]["sharpe"].as_f64(),
+    ) else {
+        return false;
+    };
+    is >= 0.5 && (oos < 0.0 || oos < is * 0.5)
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
@@ -261,7 +347,7 @@ const SPECS: [Spec; 7] = [
         id: "research-6",
         name: "Strike",
         role: "options income and spreads researcher",
-        focus: "cash-secured puts, the wheel, covered calls, verticals and condors; strike delta, expiry, assignment and tail risk",
+        focus: "covered calls on high-IV names, long calls and LEAPS, call debit spreads and poor man's covered calls; strike delta, expiry, assignment and tail risk (puts only when the user asks)",
         model: "sonnet",
         effort: "high",
         enabled: true,
@@ -775,6 +861,13 @@ impl ResearchCrew {
             return Err("enable at least one researcher besides the lead".into());
         }
         let catalog = compact_catalog(&tools.catalog());
+        let allow_puts = goal_allows_puts(goal);
+        let rules = format!("{OBJECTIVE}\n{}", put_rule(allow_puts));
+        let memory = format!(
+            "== BEST OUT-OF-SAMPLE RESULTS SO FAR (carry them forward: beat them, vary them, or combine them in a blend) ==\n{}",
+            self.best_so_far(8)
+        );
+        let schema = blend_schema(&self.limits);
         let today = chrono::Utc::now().date_naive();
         let from = today - chrono::Duration::days(5 * 365);
         let dates = format!("Data is daily bars up to {today}. Unless the goal says otherwise test {from} to {today}.");
@@ -836,11 +929,11 @@ impl ResearchCrew {
             })
             .collect();
         let prompt = format!(
-            "RESEARCH ROUND - PLAN. You lead this round. Goal from the user: {goal}\n{dates}\n\n\
+            "RESEARCH ROUND - PLAN. You lead this round. Goal from the user: {goal}\n{dates}\n{rules}\n\n{memory}\n\n\
              Units (a researcher alone, or a team that writes one paper together). Assign EVERY unit ONE concrete, testable hypothesis \
              in line with its focus; give units different angles so the papers do not overlap:\n[{}]\n\n\
              Each member may request up to {} backtests; each unit writes up its best {} results. \
-             Use only strategy ids from the catalog below.\n\n== STRATEGY CATALOG ==\n{catalog}\n\n\
+             Use only strategy ids from the catalog below, or allocating blends of them.\n{schema}\n\n== STRATEGY CATALOG ==\n{catalog}\n\n\
              Reply with brief reasoning, then exactly ONE fenced json block:\n```json\n\
              {{\"plan\":\"1-3 sentences\",\"assignments\":[{{\"unit\":\"research-2\",\"hypothesis\":\"what to test and why\"}}]}}\n```",
             roster.join(","),
@@ -917,9 +1010,11 @@ impl ResearchCrew {
                     let hyp = &assigned[i].1;
                     let crew_note = team_note(&units[i], a);
                     let prompt = format!(
-                        "RESEARCH ROUND - TEST REQUEST. Your hypothesis from the lead: {hyp}\nGoal of the round: {goal}\n{dates}\n{crew_note}\n\
+                        "RESEARCH ROUND - TEST REQUEST. Your hypothesis from the lead: {hyp}\nGoal of the round: {goal}\n{dates}\n{crew_note}\n{rules}\n\
                          Request {}-{} backtests that test it (vary a parameter or symbol so the evidence is not one lucky run). \
-                         Use strategy ids and parameter keys exactly as in the catalog; leave params empty for defaults.\n\n\
+                         Use strategy ids and parameter keys exactly as in the catalog; leave params empty for defaults. \
+                         Every result comes back with in-sample (first 70%) and out-of-sample (last 30%) numbers.\n{schema}\n\n\
+                         {memory}\n\n\
                          == STRATEGY CATALOG ==\n{catalog}\n\n\
                          Reply with brief reasoning, then exactly ONE fenced json block:\n```json\n\
                          {{\"backtests\":[{{\"strategy\":\"<id>\",\"symbols\":[\"SPY\"],\"params\":{{}},\"start\":\"YYYY-MM-DD\",\"end\":\"YYYY-MM-DD\"}}]}}\n```",
@@ -963,6 +1058,7 @@ impl ResearchCrew {
             })
             .sum();
         self.steps_left(planned + assigned.len() as u32 + 1);
+        let mut searches = 0usize;
         for (i, a, res) in asks {
             if let Ok(t) = &res {
                 let prose = t.split("```").next().unwrap_or_default().trim();
@@ -982,12 +1078,20 @@ impl ResearchCrew {
                     continue;
                 }
             };
-            for req in reqs.into_iter().take(lim.max_backtests_per_researcher) {
+            for mut req in reqs.into_iter().take(lim.max_backtests_per_researcher) {
                 if req["strategy"].as_str().is_none_or(|s| s.trim().is_empty()) {
                     self.log(
                         "app",
                         "info",
                         format!("{}: dropped a backtest request without a strategy", a.name),
+                    );
+                    continue;
+                }
+                if let Some(why) = self.admit(&mut req, allow_puts, &mut searches, tools) {
+                    self.log(
+                        "app",
+                        "info",
+                        format!("{}: dropped {}: {why}", a.name, req_label(&req)),
                     );
                     continue;
                 }
@@ -1036,8 +1140,10 @@ impl ResearchCrew {
                     let prompt = format!(
                         "RESEARCH ROUND - WRITE-UP. Your hypothesis: {hyp}\nGoal of the round: {goal}\n{team_ctx}\n\
                          Backtest results (numbers are exact; buy-and-hold in brackets; IS/OOS is a 70/30 sub-period split with the same parameters):\n{}\n\n\
-                         Write up at most {} findings, each tied to one backtest by its index. Be honest: say when the strategy trails buy-and-hold, \
-                         when trades are few, or when out-of-sample disagrees. Never invent numbers.\n\
+                         {OBJECTIVE}\n\
+                         Write up at most {} findings, each tied to one backtest by its index; prefer the best out-of-sample results. Lead with the OOS Sharpe and CAGR. \
+                         Be honest: say when the strategy trails buy-and-hold, when trades are few, or when out-of-sample disagrees; \
+                         a result marked OOS COLLAPSE won in-sample and fell apart out of sample, so say that plainly. Never invent numbers.\n\
                          Under sources, cite up to 4 published works the idea rests on (author, year, title) that you are certain exist; \
                          add a url only if you are sure of it; leave sources empty rather than guess. The data and backtest are credited automatically.\n\
                          Reply with brief reasoning, then exactly ONE fenced json block:\n```json\n\
@@ -1145,12 +1251,50 @@ impl ResearchCrew {
 
         // ---- review: the lead decides what gets published --------------------------------
         self.set_phase("review");
-        let digest: Vec<String> = findings
+        // Best out-of-sample first: the lead ranks and publishes on OOS, never on in-sample.
+        let oos_of = |f: &Finding| {
+            oos_score(&ran[f.agent][f.bt].result["oos_metrics"]).unwrap_or(f64::NEG_INFINITY)
+        };
+        let mut order: Vec<usize> = (0..findings.len()).collect();
+        order.sort_by(|a, b| oos_of(&findings[*b]).total_cmp(&oos_of(&findings[*a])));
+        self.log(
+            "app",
+            "info",
+            format!(
+                "OOS ranking: {}",
+                order
+                    .iter()
+                    .take(5)
+                    .enumerate()
+                    .map(|(k, i)| {
+                        let f = &findings[*i];
+                        let r = &ran[f.agent][f.bt].result;
+                        format!(
+                            "{}. {} (OOS Sharpe {}, CAGR {}{})",
+                            k + 1,
+                            clip(&f.title, 60),
+                            num(&r["oos_metrics"]["sharpe"]),
+                            pct(&r["oos_metrics"]["cagr"]),
+                            if oos_collapse(r) {
+                                ", collapsed OOS"
+                            } else {
+                                ""
+                            }
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            ),
+        );
+        let digest: Vec<String> = order
             .iter()
-            .map(|f| {
+            .enumerate()
+            .map(|(k, &i)| {
+                let f = &findings[i];
                 let r = &ran[f.agent][f.bt];
                 format!(
-                    "{} \"{}\" by {}: {}\n   write-up: {}",
+                    "#{} {} \"{}\" by {}: {}\n   write-up: {}",
+                    k + 1,
                     f.key,
                     f.title,
                     units[f.agent].label(),
@@ -1160,10 +1304,13 @@ impl ResearchCrew {
             })
             .collect();
         let prompt = format!(
-            "RESEARCH ROUND - REVIEW. Goal: {goal}\nBelow are the researchers' findings. Publish at most {} that are honest, well supported by the numbers, \
+            "RESEARCH ROUND - REVIEW. Goal: {goal}\n{OBJECTIVE}\n\
+             Below are the researchers' findings, ranked best out-of-sample first (score = OOS Sharpe + OOS CAGR / 20%). \
+             Keep that ranking: list publish in OOS order, never promote an in-sample winner over a better OOS result, and name in the summary \
+             every finding marked OOS COLLAPSE. Publish at most {} that are honest, well supported by the numbers, \
              and useful to the user; drop weak or misleading ones. Add a short review note for each (what to trust, what not to).\n\n{}\n\n\
              Reply with brief reasoning, then exactly ONE fenced json block:\n```json\n\
-             {{\"summary\":\"2-3 sentences on the round\",\"publish\":[{{\"finding\":\"research-2/0\",\"note\":\"review note\"}}]}}\n```",
+             {{\"summary\":\"2-3 sentences on the round, best OOS result first\",\"publish\":[{{\"finding\":\"research-2/0\",\"note\":\"review note\"}}]}}\n```",
             lim.max_docs,
             digest.join("\n"),
         );
@@ -1245,6 +1392,89 @@ impl ResearchCrew {
         Ok(())
     }
 
+    /// Check one requested backtest before it runs: `Some(reason)` drops it. A blend search
+    /// takes the round's put setting (the goal decides, not the request) and counts against
+    /// the round's search cap; anything that trades puts is dropped unless the goal asks.
+    fn admit(
+        &self,
+        req: &mut Value,
+        allow_puts: bool,
+        searches: &mut usize,
+        tools: &dyn ResearchTools,
+    ) -> Option<String> {
+        if req["strategy"].as_str().map(str::trim) == Some(BLEND_SEARCH) {
+            if *searches >= self.limits.max_blend_searches_per_round {
+                return Some(format!(
+                    "at most {} blend searches per round",
+                    self.limits.max_blend_searches_per_round
+                ));
+            }
+            *searches += 1;
+            if !req["search"].is_object() {
+                req["search"] = Value::Object(Default::default());
+            }
+            req["search"]["allow_puts"] = Value::Bool(allow_puts);
+        }
+        (!allow_puts && tools.trades_puts(req)).then(|| {
+            "it trades puts, which the user avoids unless the goal asks for them".to_string()
+        })
+    }
+
+    /// The Library's best results by out-of-sample score, one line each (blends as their
+    /// RegimeSpec json, so researchers can reuse them), for the next round to carry forward.
+    pub fn best_so_far(&self, n: usize) -> String {
+        let mut docs: Vec<(f64, ResearchDoc)> = self
+            .library
+            .docs()
+            .into_iter()
+            .filter_map(|d| {
+                let o = d.oos_metrics.as_ref()?;
+                let v = o.sharpe + o.cagr / 0.20;
+                v.is_finite().then_some((v, d))
+            })
+            .collect();
+        docs.sort_by(|a, b| b.0.total_cmp(&a.0));
+        if docs.is_empty() {
+            return "(none yet: this is the first round with out-of-sample results)".into();
+        }
+        docs.iter()
+            .take(n)
+            .enumerate()
+            .map(|(k, (_, d))| {
+                let (is, oos) = (
+                    d.is_metrics.clone().unwrap_or_default(),
+                    d.oos_metrics.clone().unwrap_or_default(),
+                );
+                let what = if d.blend.is_empty() {
+                    serde_json::json!({"strategy": d.strategy, "symbols": d.symbols, "params": d.params})
+                        .to_string()
+                } else {
+                    format!("{{\"strategy\":\"blend\",\"blend\":{}}}", d.blend)
+                };
+                format!(
+                    "{}. \"{}\" {} to {}: OOS Sharpe {:.2} CAGR {:.1}% maxDD {:.1}% | IS Sharpe {:.2} CAGR {:.1}%{}{} | request {}",
+                    k + 1,
+                    clip(&d.title, 80),
+                    d.start,
+                    d.end,
+                    oos.sharpe,
+                    oos.cagr * 100.0,
+                    oos.max_drawdown * 100.0,
+                    is.sharpe,
+                    is.cagr * 100.0,
+                    if is.sharpe >= 0.5 && (oos.sharpe < 0.0 || oos.sharpe < is.sharpe * 0.5) {
+                        " | OOS COLLAPSE"
+                    } else {
+                        ""
+                    },
+                    if d.synthetic_options { " | synthetic option prices" } else { "" },
+                    clip(&what, 700),
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
     fn unique_id(&self, agent: &str, strategy: &str) -> String {
         let slug: String = strategy
             .chars()
@@ -1285,6 +1515,39 @@ fn team_note(u: &Unit, me: &ResearchAgent) -> String {
         if mates.is_empty() { "nobody else yet".to_string() } else { mates.join(", ") },
         role_label(&me.team_role),
         role_job(&me.team_role)
+    )
+}
+
+/// The standing brief every prompt carries.
+const OBJECTIVE: &str = "The user wants aggressive strategies: the highest Sharpe and CAGR you can find, judged ONLY on the \
+out-of-sample (OOS, last 30% of the window) numbers. In-sample (IS) numbers are where ideas get fitted to noise: never rank \
+on them, and call out by name any idea that wins in-sample and collapses out of sample.";
+
+fn put_rule(allow: bool) -> &'static str {
+    if allow {
+        "The goal asks for puts, so strategies that trade puts are allowed this round."
+    } else {
+        "Avoid strategies that buy or sell puts (marked [puts] in the catalog): the user avoids them unless asked, \
+         and the app drops such requests this round. Reach for stocks and ETFs (leveraged ones too), covered calls, long calls and call spreads."
+    }
+}
+
+/// How to ask for allocating blends and blend searches.
+fn blend_schema(lim: &Limits) -> String {
+    format!(
+        "Besides catalog ids you may request ALLOCATING BLENDS: regime switches that hold whole catalog strategies as sleeves \
+         (each sleeve trades as its own sub-account; capital moves between them only when the regime flips):\n\
+         {{\"strategy\":\"blend\",\"blend\":{{\"name\":\"short name\",\"regime\":\"SPY\",\"sma\":200,\"vix_max\":30,\
+         \"risk_on\":[{{\"strategy\":\"<id>\",\"symbols\":[],\"params\":{{}},\"weight\":0.5}}],\"risk_off\":[]}},\"start\":\"YYYY-MM-DD\",\"end\":\"YYYY-MM-DD\"}}\n\
+         Risk on while the regime symbol closes above its sma-day average and the VIX is below vix_max (0 turns either filter off), \
+         otherwise risk_off (empty = cash). Weights are shares of capital summing to at most 1 (leave them all 0 for equal shares); \
+         empty symbols or params mean the strategy's defaults; at most 12 sleeves.\n\
+         Or a BLEND SEARCH (at most {} per round for the whole crew): it tries regime blends of up to max_sleeves candidates, \
+         ranks them on the in-sample 70% and reports the out-of-sample 30% of the best ones:\n\
+         {{\"strategy\":\"blend_search\",\"search\":{{\"candidates\":[{{\"strategy\":\"<id>\",\"symbols\":[],\"params\":{{}}}}],\
+         \"max_sleeves\":3,\"smas\":[0,100,200],\"vix_max\":[0,25,30],\"score\":\"aggressive\"}},\"start\":\"YYYY-MM-DD\",\"end\":\"YYYY-MM-DD\"}}\n\
+         (empty candidates = a built-in aggressive pool with no puts; score is sharpe, cagr, or aggressive = Sharpe + CAGR / 20%).",
+        lim.max_blend_searches_per_round
     )
 }
 
@@ -1340,8 +1603,9 @@ fn compact_catalog(c: &Value) -> String {
             .filter_map(Value::as_str)
             .collect();
         out.push_str(&format!(
-            "{} | {} | {} | symbols {}..{} default {} | {}\n",
+            "{}{} | {} | {} | symbols {}..{} default {} | {}\n",
             s["id"].as_str().unwrap_or("?"),
+            if s["puts"] == true { " [puts]" } else { "" },
             s["category"].as_str().unwrap_or("?"),
             s["name"].as_str().unwrap_or("?"),
             s["min_symbols"],
@@ -1365,7 +1629,89 @@ fn num(v: &Value) -> String {
     v.as_f64().map_or("n/a".into(), |x| format!("{x:.2}"))
 }
 
+fn sleeves_label(v: &Value) -> String {
+    let parts: Vec<String> = v
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|s| {
+            let mut t = s["strategy"].as_str().unwrap_or("?").to_string();
+            let syms: Vec<&str> = s["symbols"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .take(4)
+                .collect();
+            if !syms.is_empty() {
+                t.push_str(&format!(" on {}", syms.join(",")));
+            }
+            if s["params"].as_object().is_some_and(|m| !m.is_empty()) {
+                t.push_str(&format!(" {}", s["params"]));
+            }
+            match s["weight"].as_f64() {
+                Some(w) if w > 0.0 => format!("{:.0}% {t}", w * 100.0),
+                _ => t,
+            }
+        })
+        .collect();
+    if parts.is_empty() {
+        "cash".into()
+    } else {
+        parts.join(" + ")
+    }
+}
+
+/// `blend "Name" (SPY above SMA200, VIX < 30: 50% a + 50% b | else cash)`.
+pub(crate) fn blend_label(b: &Value) -> String {
+    let mut rule = Vec::new();
+    let regime = b["regime"]
+        .as_str()
+        .filter(|r| !r.trim().is_empty())
+        .unwrap_or("SPY");
+    if let Some(n) = b["sma"].as_u64().filter(|n| *n > 0) {
+        rule.push(format!("{regime} above SMA{n}"));
+    }
+    if let Some(v) = b["vix_max"].as_f64().filter(|v| *v > 0.0) {
+        rule.push(format!("VIX < {v}"));
+    }
+    format!(
+        "blend \"{}\" ({}: {} | else {})",
+        clip(b["name"].as_str().unwrap_or("unnamed"), 60),
+        if rule.is_empty() {
+            "always on".to_string()
+        } else {
+            rule.join(", ")
+        },
+        sleeves_label(&b["risk_on"]),
+        sleeves_label(&b["risk_off"]),
+    )
+}
+
 fn req_label(req: &Value) -> String {
+    let dates = format!(
+        "{} to {}",
+        req["start"].as_str().unwrap_or("?"),
+        req["end"].as_str().unwrap_or("?")
+    );
+    match req["strategy"].as_str() {
+        Some(BLEND) => return clip(&format!("{} {dates}", blend_label(&req["blend"])), 600),
+        Some(BLEND_SEARCH) => {
+            let s = &req["search"];
+            let n = s["candidates"].as_array().map_or(0, Vec::len);
+            return format!(
+                "blend_search over {} (up to {} sleeves, score {}) {dates}",
+                if n == 0 {
+                    "the aggressive pool".to_string()
+                } else {
+                    format!("{n} candidates")
+                },
+                s["max_sleeves"].as_u64().unwrap_or(3),
+                s["score"].as_str().unwrap_or("aggressive"),
+            );
+        }
+        _ => {}
+    }
     let syms = req["symbols"]
         .as_array()
         .map(|a| {
@@ -1424,6 +1770,33 @@ fn digest_line(req: &Value, result: &Value) -> String {
             pct(&result["oos_metrics"]["cagr"]),
             result["split_date"].as_str().unwrap_or("?"),
         ));
+        if oos_collapse(result) {
+            s.push_str(" OOS COLLAPSE");
+        }
+    }
+    if result["blend"].is_object() && req["strategy"] != BLEND {
+        s.push_str(&format!("; picked {}", blend_label(&result["blend"])));
+    }
+    for c in result["search"]["candidates"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(5)
+    {
+        s.push_str(&format!(
+            "\n      search #{} {}: IS Sharpe {} CAGR {} | OOS Sharpe {} CAGR {}{}",
+            c["rank"],
+            clip(c["name"].as_str().unwrap_or("?"), 80),
+            num(&c["is"]["sharpe"]),
+            pct(&c["is"]["cagr"]),
+            num(&c["oos"]["sharpe"]),
+            pct(&c["oos"]["cagr"]),
+            if c["held_up"] == true {
+                " (held up)"
+            } else {
+                " (did not hold up)"
+            },
+        ));
     }
     s
 }
@@ -1469,6 +1842,11 @@ fn build_doc(r: &Value, lim: &Limits) -> ResearchDoc {
             Vec::new()
         },
         synthetic_options: r["synthetic"].as_bool().unwrap_or(false),
+        blend: if r["blend"].is_object() {
+            r["blend"].to_string()
+        } else {
+            String::new()
+        },
         ..Default::default()
     }
 }

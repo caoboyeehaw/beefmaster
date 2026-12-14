@@ -900,6 +900,7 @@ Do not give the agents: `iron_condor`, `bull_put_spread`, `collar`, `protective_
 | `docs/lab/index_check.md` | Synthetic put-write vs the real Cboe PUT index |
 | `docs/lab/data_summary.csv`, `data_gaps.csv`, `highvol_selection.csv`, `skipped.csv` | Data coverage, failures, high-volume ranking, skipped jobs |
 | `docs/lab/target-5pct.md`, `target_configs.csv`, `target_wf.csv` | Round four: the 5%-a-day scoreboard, every config by period, walk-forward picks |
+| `docs/lab/blend-proof/` | Blend-mode proof of profit: `fold-blend` output, and `daily/` from `bm-lab blend` |
 | `crates/bm-lab/` | The library (grid, walk-forward, stats, reports); `crates/bm-app/src/bin/bm-lab.rs` is the thin binary |
 
 CSV columns: `oos_*` the walk-forward result, `bh_*` the benchmark over the same windows, `default_*` the catalog defaults over the same windows; stats are `total, cagr, vol, sharpe, sortino, maxdd, calmar`.
@@ -929,3 +930,43 @@ condor). A bull put spread at 2%, 10% and 20% risk per trade loses more as size 
 problem is the wing's cost, not small size. Cash-secured puts keep their edge only because nothing
 is bought below them. Write-up: [lab/spreads-etfs.md](lab/spreads-etfs.md). The Research tab now
 shows these conclusions, with each strategy's sources, on its about page.
+
+## Blend mode: proof of profit
+
+Can blending the accumulated strategies make money? Two commands write the evidence to
+`docs/lab/blend-proof/` (`proof.md`, `equity.csv`, `equity.svg`, `picks.csv`). Backtests and
+paper results do not guarantee live returns.
+
+**From the folds already on disk (no download):**
+
+```powershell
+cargo run --release -p bm-app --bin bm-lab -- fold-blend
+```
+
+Reads every `docs/lab/*_folds.csv` (real Yahoo data, one out-of-sample year per row), and each
+January picks strategy x symbol rows using only folds that ended before that year began, equal
+weight, no put strategies, 10 bps per unit of weight moved. Four fixed recipes: aggressive (top
+5 by trailing 5-year CAGR), balanced (top 10 by trailing Sharpe), aggressive without option
+strategies, and every eligible row (the baseline). Over 2008-01-04 to 2026-12-08 the aggressive
+blend compounded 13.0% a year vs SPY's 11.0% at a lower annual Sharpe (0.52 vs 0.73); the
+balanced blend had the better Sharpe (1.00 vs 0.73, year-end drawdown 7% vs 33%) and the lower
+return (8.8%). Survivorship bias flatters the aggressive recipes most; read
+[lab/blend-proof/proof.md](lab/blend-proof/proof.md) for the caveats before the numbers.
+
+**From daily bars (needs Yahoo or a filled cache):**
+
+```powershell
+cargo run --release -p bm-app --bin bm-lab -- blend --from 2012-01-01
+```
+
+Runs the blend search (`bm_blend::search::run`, aggressive pool, no puts, ranked on the first 70%
+of the window), backtests the top 3 candidates as allocating blends and writes
+`docs/lab/blend-proof/daily/`: equity vs buy-and-hold of the regime symbol, in-sample and
+out-of-sample metrics, each strategy's standalone numbers and its contribution. It then replays
+blend #1 through the paper broker: each close, the stock strategies' holdings times their share
+of the blend become target weights, and the differences go through `PaperBroker::submit` and the
+risk engine (default `--limits ceiling`, the loosest limits a user may set; `--limits default`
+for the stock limits; `--no-replay` to skip) against quotes from that day's adjusted close, in a
+throwaway SQLite file. Option strategies are not replayed (no historical option quotes), so
+their share stays in cash. Other flags: `--to`, `--top`, `--score aggressive|sharpe|cagr`,
+`--max-sleeves`, `--is-frac`, `--regime`, `--out`.

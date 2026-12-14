@@ -313,7 +313,14 @@ pub fn render_pdf(d: &ResearchDoc) -> Vec<u8> {
         ("Period", format!("{} to {}", d.start, d.end)),
         ("Benchmark", format!("buy-and-hold {}", d.benchmark_symbol)),
         ("Parameters", params),
-    ] {
+    ]
+    .into_iter()
+    .chain(
+        serde_json::from_str::<serde_json::Value>(&d.blend)
+            .ok()
+            .filter(|b| b.is_object())
+            .map(|b| ("Blend", crate::research::blend_label(&b))),
+    ) {
         let lines = wrap(&v, 9.0, WIDTH - 90.0);
         l.ensure(13.0 * lines.len() as f64);
         for (i, line) in lines.iter().enumerate() {

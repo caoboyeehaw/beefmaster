@@ -1,6 +1,6 @@
-//! Information feeds and their schedule: one entry per news source, the quote marks and the
-//! trading-crew cycle, each with its own refresh interval (saved in `schedule.json`). News is
-//! cached per source and refetched only when that source is due.
+//! Information feeds and their schedule: one entry per news source, the quote marks, the
+//! trading-crew cycle and auto research, each with its own refresh interval (saved in
+//! `schedule.json`). News is cached per source and refetched only when that source is due.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Mutex, MutexGuard};
@@ -10,18 +10,21 @@ use bm_data::news::{merge, FEEDS, YAHOO_SOURCE};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use crate::research::AUTO_ROUNDS_PER_DAY;
 use crate::{market::WATCHLIST, now, AppService, CYCLE_MINUTES};
 
 pub const QUOTES: &str = "quotes";
 pub const CREW: &str = "crew";
+/// Auto research: a research round on its own while the scheduler is on. Off by default.
+pub const RESEARCH: &str = "research";
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct FeedSetting {
-    /// "news:<source>", "quotes" or "crew".
+    /// "news:<source>", "quotes", "crew" or "research".
     pub id: String,
     pub name: String,
-    /// "news", "quotes" or "crew".
+    /// "news", "quotes", "crew" or "research".
     pub kind: String,
     /// One line on what the feed brings in.
     pub detail: String,
@@ -31,7 +34,7 @@ pub struct FeedSetting {
     pub max_secs: u64,
     pub last_run: Option<i64>,
     pub last_error: Option<String>,
-    /// Items held from this feed (news only).
+    /// Items held from this feed (news), or rounds started today (research).
     pub items: u32,
 }
 
@@ -50,8 +53,11 @@ pub(crate) struct NewsState {
     runs: HashMap<String, i64>,
 }
 
-/// (id, name, kind, detail, default, min, max).
-fn defaults() -> Vec<(String, String, &'static str, String, u64, u64, u64)> {
+/// One feed before the saved settings: (id, name, kind, detail, default interval, min, max,
+/// enabled until the user says otherwise).
+type FeedDefault = (String, String, &'static str, String, u64, u64, u64, bool);
+
+fn defaults() -> Vec<FeedDefault> {
     let mut v: Vec<_> = FEEDS
         .iter()
         .map(|(source, url, kind)| {
@@ -67,6 +73,7 @@ fn defaults() -> Vec<(String, String, &'static str, String, u64, u64, u64)> {
                 300,
                 60,
                 86_400,
+                true,
             )
         })
         .collect();
@@ -81,6 +88,7 @@ fn defaults() -> Vec<(String, String, &'static str, String, u64, u64, u64)> {
         300,
         120,
         86_400,
+        true,
     ));
     v.push((
         QUOTES.into(),
@@ -90,6 +98,7 @@ fn defaults() -> Vec<(String, String, &'static str, String, u64, u64, u64)> {
         60,
         20,
         3_600,
+        true,
     ));
     v.push((
         CREW.into(),
@@ -99,6 +108,21 @@ fn defaults() -> Vec<(String, String, &'static str, String, u64, u64, u64)> {
         CYCLE_MINUTES as u64 * 60,
         300,
         86_400,
+        true,
+    ));
+    v.push((
+        RESEARCH.into(),
+        "Auto research".into(),
+        "research",
+        format!(
+            "Starts a research round on its own (scheduler on): aggressive no-put goals in rotation, \
+             carrying the best out-of-sample results forward; at most {AUTO_ROUNDS_PER_DAY} rounds a day, \
+             each uses your Claude plan"
+        ),
+        3 * 3_600,
+        30 * 60,
+        86_400,
+        false,
     ));
     v
 }
@@ -127,10 +151,11 @@ impl AppService {
     pub fn schedule(&self) -> Vec<FeedSetting> {
         let saved = self.saved_schedule();
         let last_cycle = self.sched_last_cycle();
+        let auto = self.auto_state();
         let st = self.news_state();
         defaults()
             .into_iter()
-            .map(|(id, name, kind, detail, def, min, max)| {
+            .map(|(id, name, kind, detail, def, min, max, on)| {
                 let s = saved.get(&id);
                 let (last_run, last_error, items) = match kind {
                     "news" => st
@@ -140,10 +165,15 @@ impl AppService {
                             (Some(*t), e.clone(), v.len() as u32)
                         }),
                     "crew" => (last_cycle, None, 0),
+                    "research" => (
+                        auto.last_start,
+                        auto.last_error.clone(),
+                        auto.rounds_on(&crate::clock::ny_date(now())),
+                    ),
                     _ => (st.runs.get(&id).copied(), None, 0),
                 };
                 FeedSetting {
-                    enabled: s.is_none_or(|s| s.enabled),
+                    enabled: s.map_or(on, |s| s.enabled),
                     interval_secs: s.map_or(def, |s| s.interval_secs.clamp(min, max)),
                     id,
                     name,

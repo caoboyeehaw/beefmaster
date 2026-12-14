@@ -295,8 +295,11 @@ name = "bm-lab"
 version = "0.1.0"
 dependencies = [
  "bm-backtest",
+ "bm-blend",
+ "bm-broker",
  "bm-core",
  "bm-data",
+ "bm-risk",
 ]
 
 [[package]]

@@ -6,7 +6,9 @@ use crate::{market, now, AppService};
 use bm_backtest::{
     BacktestRequest, BacktestResult, BarContext, Strategy, StrategyCategory, StrategyInfo,
 };
-use bm_blend::{Blend, Inputs, Trace};
+use bm_blend::alloc::RegimeSpec;
+use bm_blend::search::{SearchResult, SearchSpec};
+use bm_blend::{Blend, Inputs, SleeveSpec, Trace};
 use bm_core::{Bar, Instrument, OrderLeg, OrderRequest, OrderStatus, Side};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -21,6 +23,8 @@ const MIX: &str = "pool_mix.json";
 static LOCK: Mutex<()> = Mutex::new(());
 /// Daily history for live checks: enough for a 200-day average plus a year.
 const LIVE_DAYS: i64 = 600;
+/// Warm-up history loaded before a backtest's first day (200-day SMA, 12-month momentum).
+const WARMUP_DAYS: i64 = 400;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -42,6 +46,12 @@ pub struct Sleeve {
     #[serde(default)]
     #[ts(type = "Record<string, number>")]
     pub held: BTreeMap<String, f64>,
+    /// An allocating blend's option strategies as of its last live check, each weight its
+    /// share of the whole pool (0..1). The rebalancer never places them: the pool's agents
+    /// place them within that share through the risk engine, so it adds to their share.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub options: Option<Vec<SleeveSpec>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -78,6 +88,157 @@ fn load_mixes(home: &Path) -> Mixes {
 
 fn agents_pct(sleeves: &[Sleeve]) -> f64 {
     (100.0 - sleeves.iter().map(|s| s.pct).sum::<f64>()).max(0.0)
+}
+
+/// Percent of the pool that allocating blends hand to the agents as option sleeves.
+fn options_pct(sleeves: &[Sleeve]) -> f64 {
+    sleeves
+        .iter()
+        .flat_map(|s| s.options.iter().flatten())
+        .map(|o| o.weight * 100.0)
+        .sum()
+}
+
+fn dedup(v: &mut Vec<String>) {
+    let mut seen = std::collections::HashSet::new();
+    v.retain(|s| seen.insert(s.clone()));
+}
+
+/// Symbols a blend backtest loads: `(all, required)`. An allocating blend needs its regime
+/// symbol, every sleeve's traded symbols and their index series (`^VIX`, `^IRX`, ...).
+fn backtest_symbols(b: &Blend, bench: &str) -> (Vec<String>, Vec<String>) {
+    let (required, mut optional) = b.data_symbols();
+    if b.is_allocator() {
+        optional.extend(["^VIX".to_string(), "^IRX".to_string()]);
+    }
+    let mut all = required.clone();
+    all.extend(optional);
+    all.push(bench.to_string());
+    dedup(&mut all);
+    (all, required)
+}
+
+/// True when a catalog strategy trades options (its sleeve is the agents' to place).
+fn is_options(s: &SleeveSpec) -> bool {
+    bm_backtest::catalog()
+        .iter()
+        .any(|c| c.id == s.strategy && c.category == StrategyCategory::Options)
+}
+
+/// What an allocating blend's live decision asks of its pool sleeve: `None` keeps the current
+/// split (HOLD, or no action reached); `Some((stock, options))` is a new split (SELL = all cash).
+fn split_plan(t: &Trace) -> Option<(Vec<SleeveSpec>, Vec<SleeveSpec>)> {
+    if let Some(a) = &t.alloc {
+        return Some(a.iter().cloned().partition(|s| !is_options(s)));
+    }
+    (t.act == Some(bm_blend::Act::Sell)).then(Default::default)
+}
+
+/// Stock targets of an allocating blend's sleeve: each stock strategy's weights times its
+/// share, summed per symbol; symbols the sleeve holds that no strategy wants go to zero.
+fn alloc_weights(parts: &[(f64, Vec<(String, f64)>)], held: &BTreeMap<String, f64>) -> Targets {
+    let mut w: BTreeMap<String, f64> = BTreeMap::new();
+    for (share, weights) in parts {
+        for (sym, x) in weights {
+            *w.entry(sym.clone()).or_insert(0.0) += share * x;
+        }
+    }
+    for sym in held.keys() {
+        w.entry(sym.clone()).or_insert(0.0);
+    }
+    w.into_iter().map(|(s, x)| (s, Some(x.max(0.0)))).collect()
+}
+
+/// A catalog strategy's stock weights at the last bar of `data` (run from `start` to `end`).
+fn strategy_weights(
+    spec: &SleeveSpec,
+    data: &HashMap<String, Vec<Bar>>,
+    start: i64,
+    end: i64,
+) -> Result<(String, Vec<(String, f64)>), String> {
+    let params: HashMap<String, f64> = spec.params.iter().map(|(k, v)| (k.clone(), *v)).collect();
+    let (info, inner) =
+        bm_backtest::strategy(&spec.strategy, &params).map_err(|e| e.to_string())?;
+    let universe = if spec.symbols.is_empty() {
+        info.required_symbols.clone()
+    } else {
+        spec.symbols.clone()
+    };
+    let mut rec = Recorder {
+        inner,
+        weights: HashMap::new(),
+    };
+    let req = BacktestRequest {
+        strategy: spec.strategy.clone(),
+        params,
+        start: Some(start),
+        end: Some(end),
+        ..Default::default()
+    };
+    bm_backtest::run_strategy(&req, &mut rec, &universe, data).map_err(|e| e.to_string())?;
+    Ok((
+        info.name,
+        universe
+            .iter()
+            .map(|sym| (sym.clone(), rec.weights.get(sym).copied().unwrap_or(0.0)))
+            .collect(),
+    ))
+}
+
+/// What the Blend tab needs to build allocating blends: the starter templates and the catalog
+/// strategies that trade puts (tagged in the strategy picker, left out of the search by default).
+pub fn blend_kit() -> Value {
+    json!({
+        "templates": allocator_templates(),
+        "puts": bm_blend::PUT_STRATEGIES,
+    })
+}
+
+/// Aggressive allocating blends to start from (no puts). Each is a regime switch on SPY.
+pub fn allocator_templates() -> Vec<Blend> {
+    let s = SleeveSpec::new;
+    let specs = [
+        RegimeSpec {
+            name: "Levered trend rider".into(),
+            description: "While SPY is above its 200-day average and the VIX is under 30, ride leveraged-ETF trend and momentum; otherwise fall back to dual momentum. Aggressive: expect deep drawdowns.".into(),
+            regime: "SPY".into(),
+            sma: 200,
+            vix_max: 30.0,
+            risk_on: vec![
+                s("levered_trend", &[], &[], 0.4),
+                s("daily_momentum", &[], &[], 0.3),
+                s("trend_ensemble", &["TQQQ"], &[("target_vol", 0.0)], 0.3),
+            ],
+            risk_off: vec![s("dual_momentum", &[], &[], 1.0)],
+        },
+        RegimeSpec {
+            name: "Call overwriter".into(),
+            description: "In an uptrend (SPY above its 200-day average), write 0.3-delta covered calls on QQQ, hold a trend-following LEAPS call and cross-sectional momentum; cash otherwise. Calls only, no puts.".into(),
+            regime: "SPY".into(),
+            sma: 200,
+            vix_max: 0.0,
+            risk_on: vec![
+                s("covered_call", &["QQQ"], &[("delta", 0.3)], 0.4),
+                s("leaps_trend_call", &["QQQ"], &[], 0.3),
+                s("xs_momentum", &[], &[], 0.3),
+            ],
+            risk_off: vec![],
+        },
+        RegimeSpec {
+            name: "Momentum basket".into(),
+            description: "While SPY is above its 200-day average and the VIX is under 30, split between cross-sectional, 52-week-high and breakout momentum; otherwise dual momentum.".into(),
+            regime: "SPY".into(),
+            sma: 200,
+            vix_max: 30.0,
+            risk_on: vec![
+                s("xs_momentum", &[], &[], 0.34),
+                s("high52_momentum", &[], &[], 0.33),
+                s("breakout_runner", &[], &[], 0.33),
+            ],
+            risk_off: vec![s("dual_momentum", &[], &[], 1.0)],
+        },
+    ];
+    specs.iter().filter_map(|r| r.blend().ok()).collect()
 }
 
 fn slug(name: &str, taken: &[Blend]) -> String {
@@ -216,7 +377,8 @@ impl AppService {
         Ok(json!({ "deleted": id }))
     }
 
-    /// Walk the tree on each symbol's latest daily bars.
+    /// Walk the tree on each symbol's latest daily bars (an allocating blend: once, on its
+    /// regime symbol).
     pub fn blend_eval(&self, mut b: Blend) -> Result<Vec<Trace>, String> {
         b.validate()?;
         let end = now();
@@ -238,25 +400,154 @@ impl AppService {
         let end = req.end.unwrap_or_else(now);
         let start = req.start.unwrap_or(end - 10 * 365 * 86_400);
         let bench = req.benchmark.clone().unwrap_or_else(|| "SPY".into());
-        let mut syms = b.symbols.clone();
-        if b.uses_vix() {
-            syms.push("^VIX".into());
-        }
-        syms.push(bench);
-        let data = self.load_history(&syms, &b.symbols, start - 400 * 86_400, end)?;
+        let (syms, required) = backtest_symbols(&b, &bench);
+        let data = self.load_history(&syms, &required, start - WARMUP_DAYS * 86_400, end)?;
         let mut req = req;
         req.start = Some(start);
         req.end = Some(end);
         bm_blend::backtest(&b, &req, &data)
     }
 
-    /// `{agent id: brief}` for agents that follow a blend: the tree and today's walk.
+    /// Search allocating blends over catalog strategies (see `bm_blend::search`). Only the
+    /// regime symbol must have history; strategies whose data is missing are skipped.
+    pub fn blend_search(&self, mut spec: SearchSpec) -> Result<SearchResult, String> {
+        let end = spec.request.end.unwrap_or_else(now);
+        let start = spec
+            .request
+            .start
+            .unwrap_or(end - 10 * 365 * 86_400)
+            .min(end - 86_400);
+        let (required, optional) = bm_blend::search::data_symbols(&spec);
+        let mut syms = required.clone();
+        syms.extend(optional);
+        syms.push(
+            spec.request
+                .benchmark
+                .clone()
+                .unwrap_or_else(|| "SPY".into()),
+        );
+        dedup(&mut syms);
+        let regime = required.first().cloned().unwrap_or_else(|| "SPY".into());
+        let data = self.load_history(
+            &syms,
+            std::slice::from_ref(&regime),
+            start - WARMUP_DAYS * 86_400,
+            end,
+        )?;
+        spec.request.start = Some(start);
+        spec.request.end = Some(end);
+        bm_blend::search::run(&spec, &data)
+    }
+
+    /// The live decision of every allocating blend in `pool`'s mix, keyed by blend id.
+    fn mix_traces(&self, sleeves: &[Sleeve], blends: &[Blend]) -> HashMap<String, Trace> {
+        let mut out = HashMap::new();
+        for s in sleeves.iter().filter(|s| s.kind == SleeveKind::Blend) {
+            let Some(b) = blends.iter().find(|b| b.id == s.id && b.is_allocator()) else {
+                continue;
+            };
+            if let Some(t) = self
+                .blend_eval(b.clone())
+                .ok()
+                .and_then(|v| v.into_iter().next())
+            {
+                out.insert(s.id.clone(), t);
+            }
+        }
+        out
+    }
+
+    /// Record the option sleeves the allocating blends of `pool` hand to its agents (from
+    /// today's walk; HOLD keeps the last split) and return the brief lines for its agents.
+    fn pool_option_brief(&self, pool: &str, blends: &[Blend]) -> Vec<String> {
+        let sleeves = {
+            let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            load_mixes(&self.home).remove(pool).unwrap_or_default()
+        };
+        let traces = self.mix_traces(&sleeves, blends);
+        let mut fresh: HashMap<String, Vec<SleeveSpec>> = HashMap::new();
+        for (id, t) in &traces {
+            if let (Some(s), Some((_, opts))) = (
+                sleeves
+                    .iter()
+                    .find(|s| s.kind == SleeveKind::Blend && &s.id == id),
+                split_plan(t),
+            ) {
+                fresh.insert(id.clone(), scale_options(&opts, s.pct));
+            }
+        }
+        if !fresh.is_empty() {
+            self.store_options(pool, &fresh);
+        }
+        let mut lines = Vec::new();
+        for s in &sleeves {
+            if s.kind != SleeveKind::Blend {
+                continue;
+            }
+            let opts = fresh.get(&s.id).cloned().or_else(|| s.options.clone());
+            for o in opts.unwrap_or_default() {
+                lines.push(format!(
+                    "- option sleeve {} gets {:.1}% of this pool (from blend `{}`); place covered calls / call strategies within that share through the risk engine",
+                    o.label(),
+                    o.weight * 100.0,
+                    s.id
+                ));
+            }
+        }
+        lines
+    }
+
+    /// Save fresh option sleeves of allocating blends in `pool`'s mix.
+    fn store_options(&self, pool: &str, fresh: &HashMap<String, Vec<SleeveSpec>>) {
+        let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut mixes = load_mixes(&self.home);
+        let Some(cur) = mixes.get_mut(pool) else {
+            return;
+        };
+        let mut changed = false;
+        for c in cur.iter_mut().filter(|c| c.kind == SleeveKind::Blend) {
+            if let Some(o) = fresh.get(&c.id) {
+                let v = (!o.is_empty()).then(|| o.clone());
+                if c.options != v {
+                    c.options = v;
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            let _ = write(&self.home.join(MIX), &mixes);
+        }
+    }
+
+    /// `{agent id: brief}` for agents that follow a blend (the tree and today's walk) or whose
+    /// pool mix hands them option sleeves of an allocating blend.
     pub(crate) fn blend_briefs(&self) -> Value {
         let blends = self.blends();
         let mut out = serde_json::Map::new();
         let mut cache: HashMap<String, String> = HashMap::new();
+        let mut pools: HashMap<String, Vec<String>> = HashMap::new();
         for a in self.agents() {
+            let lines = pools
+                .entry(a.pool.clone())
+                .or_insert_with(|| self.pool_option_brief(&a.pool, &blends))
+                .clone();
+            let pool_text = if lines.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "POOL MIX OPTION SLEEVES (your pool's allocating blends leave these to you, inside your pool's agent share):\n{}\n",
+                    lines.join("\n")
+                )
+            };
             let Some(b) = blends.iter().find(|b| b.id == a.blend) else {
+                if !pool_text.is_empty() {
+                    out.insert(
+                        a.id,
+                        Value::String(format!(
+                            "You follow no blend; this is your pool's mix.\n{pool_text}"
+                        )),
+                    );
+                }
                 continue;
             };
             let brief = cache.entry(b.id.clone()).or_insert_with(|| {
@@ -277,7 +568,7 @@ impl AppService {
                 }
                 text
             });
-            out.insert(a.id, Value::String(brief.clone()));
+            out.insert(a.id, Value::String(format!("{brief}{pool_text}")));
         }
         Value::Object(out)
     }
@@ -342,11 +633,15 @@ impl AppService {
         let sleeves: Vec<Sleeve> = sleeves
             .into_iter()
             .map(|mut s| {
-                s.held = old
-                    .iter()
-                    .find(|o| o.kind == s.kind && o.id == s.id)
-                    .map(|o| o.held.clone())
-                    .unwrap_or_default();
+                let prev = old.iter().find(|o| o.kind == s.kind && o.id == s.id);
+                s.held = prev.map(|o| o.held.clone()).unwrap_or_default();
+                // Option sleeves are shares of the pool: rescale to the sleeve's new share.
+                s.options = match (prev, s.kind) {
+                    (Some(p), SleeveKind::Blend) if p.pct > 0.0 => {
+                        p.options.as_ref().map(|o| rescale(o, s.pct / p.pct))
+                    }
+                    _ => None,
+                };
                 s
             })
             .collect();
@@ -370,50 +665,69 @@ impl AppService {
         }
     }
 
-    /// Target stock weights of one sleeve (`None` per symbol = keep what it holds).
-    fn sleeve_targets(&self, s: &Sleeve) -> Result<(String, Targets), String> {
+    /// A catalog strategy's current stock weights (two years of daily bars, plus warm-up).
+    fn strategy_targets(&self, spec: &SleeveSpec) -> Result<(String, Vec<(String, f64)>), String> {
+        let params: HashMap<String, f64> =
+            spec.params.iter().map(|(k, v)| (k.clone(), *v)).collect();
+        let (info, _) =
+            bm_backtest::strategy(&spec.strategy, &params).map_err(|e| e.to_string())?;
+        let universe = if spec.symbols.is_empty() {
+            info.required_symbols.clone()
+        } else {
+            spec.symbols.clone()
+        };
+        let end = now();
+        let start = end - 2 * 365 * 86_400;
+        let mut syms = universe.clone();
+        syms.extend(info.optional_symbols.iter().cloned());
+        syms.push("SPY".into());
+        let data = self.load_history(&syms, &universe, start - WARMUP_DAYS * 86_400, end)?;
+        strategy_weights(spec, &data, start, end)
+    }
+
+    /// Target stock weights of one sleeve (`None` per symbol = keep what it holds), and for an
+    /// allocating blend its fresh option sleeves (`None` = unchanged).
+    #[allow(clippy::type_complexity)]
+    fn sleeve_targets(
+        &self,
+        s: &Sleeve,
+    ) -> Result<(String, Targets, Option<Vec<SleeveSpec>>), String> {
         match s.kind {
             SleeveKind::Blend => {
                 let b = self.blend(&s.id)?;
                 let traces = self.blend_eval(b.clone())?;
+                if !b.is_allocator() {
+                    return Ok((
+                        b.name,
+                        traces.into_iter().map(|t| (t.symbol, t.target)).collect(),
+                        None,
+                    ));
+                }
+                let t = traces.into_iter().next().ok_or("no live decision")?;
+                let Some((stock, options)) = split_plan(&t) else {
+                    // HOLD: keep every share the sleeve holds and the last option split.
+                    let keep = s.held.keys().map(|k| (k.clone(), None)).collect();
+                    return Ok((b.name, keep, None));
+                };
+                let mut parts = Vec::new();
+                for spec in &stock {
+                    let (_, w) = self
+                        .strategy_targets(spec)
+                        .map_err(|e| format!("{}: {e}", spec.label()))?;
+                    parts.push((spec.weight, w));
+                }
                 Ok((
                     b.name,
-                    traces.into_iter().map(|t| (t.symbol, t.target)).collect(),
+                    alloc_weights(&parts, &s.held),
+                    Some(scale_options(&options, s.pct)),
                 ))
             }
             SleeveKind::Strategy => {
-                let (info, inner) =
-                    bm_backtest::strategy(&s.id, &HashMap::new()).map_err(|e| e.to_string())?;
-                let end = now();
-                let start = end - 2 * 365 * 86_400;
-                let mut syms = info.required_symbols.clone();
-                syms.extend(info.optional_symbols.iter().cloned());
-                syms.push("SPY".into());
-                let data =
-                    self.load_history(&syms, &info.required_symbols, start - 400 * 86_400, end)?;
-                let mut rec = Recorder {
-                    inner,
-                    weights: HashMap::new(),
-                };
-                let req = BacktestRequest {
-                    strategy: s.id.clone(),
-                    start: Some(start),
-                    end: Some(end),
-                    ..Default::default()
-                };
-                bm_backtest::run_strategy(&req, &mut rec, &info.required_symbols, &data)
-                    .map_err(|e| e.to_string())?;
+                let (name, w) = self.strategy_targets(&SleeveSpec::new(&s.id, &[], &[], 1.0))?;
                 Ok((
-                    info.name,
-                    info.required_symbols
-                        .iter()
-                        .map(|sym| {
-                            (
-                                sym.clone(),
-                                Some(rec.weights.get(sym).copied().unwrap_or(0.0)),
-                            )
-                        })
-                        .collect(),
+                    name,
+                    w.into_iter().map(|(k, x)| (k, Some(x))).collect(),
+                    None,
                 ))
             }
         }
@@ -445,13 +759,23 @@ impl AppService {
         let mut notes = Vec::new();
         let mut updated = sleeves.clone();
         for (k, s) in sleeves.iter().enumerate() {
-            let (name, targets) = match self.sleeve_targets(s) {
+            let (name, targets, options) = match self.sleeve_targets(s) {
                 Ok(t) => t,
                 Err(e) => {
                     notes.push(format!("{}: {e}", s.id));
                     continue;
                 }
             };
+            if let Some(opts) = options {
+                for o in &opts {
+                    notes.push(format!(
+                        "{name}: option sleeve {} gets {:.1}% of the pool; the pool's agents place it through the risk engine",
+                        o.label(),
+                        o.weight * 100.0
+                    ));
+                }
+                updated[k].options = (!opts.is_empty()).then_some(opts);
+            }
             let budget = acct.equity * s.pct / 100.0;
             let syms: Vec<Instrument> = targets
                 .iter()
@@ -545,6 +869,7 @@ impl AppService {
                 for c in cur.iter_mut() {
                     if let Some(u) = updated.iter().find(|u| u.kind == c.kind && u.id == c.id) {
                         c.held = u.held.clone();
+                        c.options = u.options.clone();
                     }
                 }
             }
@@ -571,7 +896,8 @@ impl AppService {
             let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
             load_mixes(&self.home).remove(&p.account)?
         };
-        let share = agents_pct(&sleeves);
+        // Option sleeves of allocating blends are the agents' to place.
+        let share = (agents_pct(&sleeves) + options_pct(&sleeves)).min(100.0);
         let acct = self
             .broker()
             .accounts()
@@ -625,7 +951,24 @@ impl AppService {
     }
 }
 
+/// Option sleeves of an allocation, each weight turned into a share of the pool (`pct` of it).
+fn scale_options(opts: &[SleeveSpec], pct: f64) -> Vec<SleeveSpec> {
+    rescale(opts, pct / 100.0)
+}
+
+fn rescale(opts: &[SleeveSpec], k: f64) -> Vec<SleeveSpec> {
+    opts.iter()
+        .map(|o| SleeveSpec {
+            weight: o.weight * k,
+            ..o.clone()
+        })
+        .collect()
+}
+
 fn decision_text(t: &Trace) -> String {
+    if let Some(a) = &t.alloc {
+        return bm_blend::alloc_text(a);
+    }
     match (t.act, t.target) {
         (Some(bm_blend::Act::Buy), Some(w)) => format!("BUY to {:.1}% weight", w * 100.0),
         (Some(bm_blend::Act::Sell), _) => "SELL to flat".into(),
@@ -634,8 +977,49 @@ fn decision_text(t: &Trace) -> String {
     }
 }
 
-/// Traces of every symbol on the latest bars in `data`.
+/// Dividend/split-adjusted (high, low, close) of `bars`, as an allocating blend's backtest
+/// reads its regime symbol (`bm_blend::alloc`).
+fn adjusted(bars: &[Bar]) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+    let mut v: Vec<&Bar> = bars
+        .iter()
+        .filter(|b| {
+            [b.high, b.low, b.close, b.adj_close]
+                .iter()
+                .all(|x| x.is_finite() && *x > 0.0)
+        })
+        .collect();
+    v.sort_by_key(|b| b.t);
+    v.dedup_by_key(|b| b.t);
+    let f = |b: &Bar| b.adj_close / b.close;
+    (
+        v.iter().map(|b| b.high * f(b)).collect(),
+        v.iter().map(|b| b.low * f(b)).collect(),
+        v.iter().map(|b| b.adj_close).collect(),
+    )
+}
+
+/// Traces of every symbol on the latest bars in `data`; an allocating blend walks once, on its
+/// regime symbol's adjusted closes.
 fn live_traces(b: &Blend, data: &HashMap<String, Vec<Bar>>) -> Vec<Trace> {
+    if b.is_allocator() {
+        let Some(regime) = b.symbols.first() else {
+            return Vec::new();
+        };
+        let (h, l, c) = adjusted(data.get(regime).map(Vec::as_slice).unwrap_or_default());
+        let (_, _, vix) = adjusted(data.get("^VIX").map(Vec::as_slice).unwrap_or_default());
+        let mut t = bm_blend::evaluate(
+            &b.nodes,
+            &Inputs {
+                high: &h,
+                low: &l,
+                close: &c,
+                vix: &vix,
+            },
+            1,
+        );
+        t.symbol = regime.clone();
+        return vec![t];
+    }
     let vix: Vec<f64> = data
         .get("^VIX")
         .map(|v| v.iter().map(|x| x.close).collect())
@@ -697,6 +1081,7 @@ mod tests {
             id: "buy_hold".into(),
             pct: 100.0,
             held: BTreeMap::new(),
+            options: None,
         }];
         app.set_pool_mix("agent-1", full).unwrap();
         let why = app.mix_hold(&order("agent-1", Side::Buy, 1.0)).unwrap();
@@ -707,6 +1092,7 @@ mod tests {
             id: "buy_hold".into(),
             pct: 50.0,
             held: BTreeMap::new(),
+            options: None,
         }];
         app.set_pool_mix("agent-1", half).unwrap();
         {
@@ -724,6 +1110,7 @@ mod tests {
             id: "buy_hold".into(),
             pct: 40.0,
             held: BTreeMap::new(),
+            options: None,
         }];
         let m = app.set_pool_mix("agent-1", again).unwrap();
         assert_eq!(m.sleeves[0].held.get("SPY"), Some(&3.0));
@@ -752,5 +1139,269 @@ mod tests {
             )
             .unwrap_err();
         assert!(e.contains("no parameters"), "{e}");
+    }
+
+    fn bars(c: &[f64], adj: &[f64]) -> Vec<Bar> {
+        c.iter()
+            .zip(adj)
+            .enumerate()
+            .map(|(k, (&p, &a))| Bar {
+                t: 1_600_000_000 + k as i64 * 86_400,
+                open: p,
+                high: p * 1.005,
+                low: p * 0.995,
+                close: p,
+                adj_close: a,
+                volume: 1e6,
+            })
+            .collect()
+    }
+
+    /// Rise, crash, recover, with a wiggle; `phase` shifts the wiggle per symbol.
+    fn wave(n: usize, scale: f64, phase: f64) -> Vec<f64> {
+        (0..n)
+            .map(|k| {
+                let x = k as f64 / n as f64;
+                let base = if x < 0.5 {
+                    100.0 + 240.0 * x
+                } else if x < 0.75 {
+                    220.0 - 400.0 * (x - 0.5)
+                } else {
+                    120.0 + 560.0 * (x - 0.75)
+                };
+                scale * base * (1.0 + 0.015 * (k as f64 * 0.7 + phase).sin())
+            })
+            .collect()
+    }
+
+    /// Synthetic history for every symbol a blend backtest loads (`^IRX` left out).
+    fn synthetic(symbols: &[String], n: usize) -> HashMap<String, Vec<Bar>> {
+        symbols
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.as_str() != "^IRX")
+            .map(|(i, s)| {
+                let c = if s == "^VIX" {
+                    (0..n)
+                        .map(|k| 18.0 + 4.0 * (k as f64 * 0.05).sin())
+                        .collect()
+                } else {
+                    wave(n, 1.0 + 0.1 * i as f64, i as f64)
+                };
+                (s.clone(), bars(&c, &c))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn allocator_templates_validate_hold_no_puts_and_backtest_on_every_symbol_they_load() {
+        let t = allocator_templates();
+        let names: Vec<&str> = t.iter().map(|b| b.name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["Levered trend rider", "Call overwriter", "Momentum basket"]
+        );
+        for b in &t {
+            let mut v = b.clone();
+            v.validate().unwrap();
+            assert!(v.is_allocator() && !v.uses_puts(), "{}", v.name);
+            assert_eq!(v.symbols, ["SPY"]);
+            let (all, required) = backtest_symbols(&v, "SPY");
+            for s in ["SPY", "^VIX", "^IRX"] {
+                assert!(all.iter().any(|x| x == s), "{}: {all:?}", v.name);
+            }
+            assert!(required.iter().all(|s| !s.starts_with('^')), "{required:?}");
+            for sl in v.sleeves() {
+                let syms = if sl.symbols.is_empty() {
+                    bm_backtest::catalog()
+                        .into_iter()
+                        .find(|c| c.id == sl.strategy)
+                        .unwrap()
+                        .required_symbols
+                } else {
+                    sl.symbols.clone()
+                };
+                for s in syms {
+                    assert!(required.contains(&s), "{}: {s} in {required:?}", v.name);
+                }
+            }
+            v.id = "tpl".into();
+            let data = synthetic(&all, 700);
+            let req = BacktestRequest {
+                initial_cash: 100_000.0,
+                ..Default::default()
+            };
+            let r = bm_blend::backtest(&v, &req, &data).unwrap();
+            assert_eq!(r.equity.len(), r.t.len());
+            assert!(
+                r.equity.iter().all(|e| e.is_finite() && *e > 0.0),
+                "{}",
+                v.name
+            );
+        }
+        let app_home = std::env::temp_dir().join(format!("bm-tpl-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&app_home);
+        let app = AppService::open(&app_home).unwrap();
+        let v = app.dispatch("blend_templates", json!({})).unwrap();
+        assert_eq!(v["templates"].as_array().map(Vec::len), Some(3));
+        assert!(v["puts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p == "cash_secured_put"));
+    }
+
+    #[test]
+    fn allocating_blend_walks_once_on_adjusted_closes_and_says_allocate() {
+        let b = RegimeSpec {
+            name: "Adj".into(),
+            regime: "spy".into(),
+            sma: 50,
+            vix_max: 0.0,
+            risk_on: vec![SleeveSpec::new("buy_hold", &["QQQ"], &[], 0.6)],
+            risk_off: vec![],
+            ..Default::default()
+        }
+        .blend()
+        .unwrap();
+        // Raw closes are flat (price = SMA: no), adjusted closes climb (dividends): yes.
+        let flat = vec![100.0; 120];
+        let adj: Vec<f64> = (0..120).map(|k| 80.0 + k as f64 * 0.2).collect();
+        let mut data = HashMap::from([
+            ("SPY".to_string(), bars(&flat, &adj)),
+            ("QQQ".to_string(), bars(&flat, &flat)),
+        ]);
+        let t = live_traces(&b, &data);
+        assert_eq!(t.len(), 1, "one walk on the regime symbol");
+        assert_eq!(t[0].symbol, "SPY");
+        assert_eq!(t[0].action.as_deref(), Some("on"), "{t:?}");
+        let text = decision_text(&t[0]);
+        assert!(text.starts_with("ALLOCATE 60% buy_hold on QQQ"), "{text}");
+        assert!(text.contains("40% cash"), "{text}");
+        // Falling adjusted closes: the downtrend branch allocates nothing.
+        let down: Vec<f64> = adj.iter().rev().copied().collect();
+        data.insert("SPY".into(), bars(&flat, &down));
+        let t = live_traces(&b, &data);
+        assert_eq!(t[0].action.as_deref(), Some("off"));
+        assert_eq!(decision_text(&t[0]), "ALLOCATE 100% cash");
+        let (stock, options) = split_plan(&t[0]).unwrap();
+        assert!(stock.is_empty() && options.is_empty());
+    }
+
+    #[test]
+    fn pool_sleeves_split_stock_from_option_strategies_and_sum_weights() {
+        let t = Trace {
+            alloc: Some(vec![
+                SleeveSpec::new("covered_call", &["QQQ"], &[("delta", 0.3)], 0.4),
+                SleeveSpec::new("levered_trend", &[], &[], 0.6),
+            ]),
+            ..Default::default()
+        };
+        let (stock, options) = split_plan(&t).unwrap();
+        assert_eq!(stock.len(), 1);
+        assert_eq!(stock[0].strategy, "levered_trend");
+        assert_eq!(options[0].strategy, "covered_call");
+        let sell = Trace {
+            act: Some(bm_blend::Act::Sell),
+            ..Default::default()
+        };
+        assert_eq!(split_plan(&sell), Some((vec![], vec![])));
+        let hold = Trace {
+            act: Some(bm_blend::Act::Hold),
+            ..Default::default()
+        };
+        assert_eq!(split_plan(&hold), None, "hold keeps the split");
+
+        let parts = vec![
+            (
+                0.6,
+                vec![("QQQ".to_string(), 0.0), ("TQQQ".to_string(), 1.0)],
+            ),
+            (0.4, vec![("TQQQ".to_string(), 0.5)]),
+        ];
+        let held = BTreeMap::from([("AAPL".to_string(), 3.0)]);
+        let w: HashMap<String, Option<f64>> = alloc_weights(&parts, &held).into_iter().collect();
+        assert!((w["TQQQ"].unwrap() - 0.8).abs() < 1e-12, "{w:?}");
+        assert_eq!(w["QQQ"], Some(0.0));
+        assert_eq!(w["AAPL"], Some(0.0), "a symbol no strategy wants is sold");
+
+        // A sleeve's own symbols and parameters drive the strategy's current weights.
+        let up: Vec<f64> = (0..400).map(|k| 100.0 + k as f64 * 0.3).collect();
+        let data = HashMap::from([
+            ("QQQ".to_string(), bars(&up, &up)),
+            ("SPY".to_string(), bars(&up, &up)),
+        ]);
+        let end = 1_600_000_000 + 399 * 86_400;
+        let (_, w) = strategy_weights(
+            &SleeveSpec::new("buy_hold", &["QQQ"], &[], 1.0),
+            &data,
+            1_600_000_000 + 100 * 86_400,
+            end,
+        )
+        .unwrap();
+        assert_eq!(w.len(), 1);
+        assert_eq!(w[0].0, "QQQ");
+        assert!(w[0].1 > 0.5, "{w:?}");
+        let e = strategy_weights(
+            &SleeveSpec::new("buy_hold", &["QQQ"], &[("nope", 1.0)], 1.0),
+            &data,
+            1_600_000_000,
+            end,
+        )
+        .unwrap_err();
+        assert!(e.contains("nope"), "{e}");
+    }
+
+    #[test]
+    fn option_sleeves_add_to_the_agents_share_and_rescale_with_the_mix() {
+        let home = std::env::temp_dir().join(format!("bm-mix-opt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let app = AppService::open(&home).unwrap();
+        let tpl = allocator_templates()
+            .into_iter()
+            .find(|b| b.name == "Call overwriter")
+            .unwrap();
+        let b = app.save_blend(tpl).unwrap();
+        let mix = |pct| {
+            vec![Sleeve {
+                kind: SleeveKind::Blend,
+                id: b.id.clone(),
+                pct,
+                held: BTreeMap::new(),
+                options: None,
+            }]
+        };
+        app.set_pool_mix("agent-1", mix(50.0)).unwrap();
+        // As a live check would record it: covered calls get 40% of the blend's 50%.
+        let opts = scale_options(
+            &[SleeveSpec::new(
+                "covered_call",
+                &["QQQ"],
+                &[("delta", 0.3)],
+                0.4,
+            )],
+            50.0,
+        );
+        app.store_options("agent-1", &HashMap::from([(b.id.clone(), opts)]));
+        let m = load_mixes(&home);
+        assert!((options_pct(&m["agent-1"]) - 20.0).abs() < 1e-9);
+        // Halving the blend's share halves its option sleeve.
+        let m = app.set_pool_mix("agent-1", mix(25.0)).unwrap();
+        assert!((options_pct(&m.sleeves) - 10.0).abs() < 1e-9);
+        assert_eq!(m.agents_pct, 75.0);
+        // An options catalog strategy still cannot hold a pool share directly.
+        let e = app
+            .set_pool_mix(
+                "agent-1",
+                vec![Sleeve {
+                    kind: SleeveKind::Strategy,
+                    id: "covered_call".into(),
+                    pct: 10.0,
+                    held: BTreeMap::new(),
+                    options: None,
+                }],
+            )
+            .unwrap_err();
+        assert!(e.contains("trades options"), "{e}");
     }
 }

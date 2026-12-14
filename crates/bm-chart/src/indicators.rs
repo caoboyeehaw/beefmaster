@@ -793,6 +793,7 @@ fn psar(k: &Cols, step: f64, max: f64) -> S {
     let mut ep = if up { k.h[0] } else { k.l[0] };
     let mut af = step;
     out[0] = Some(sar);
+    #[allow(clippy::needless_range_loop)] // reads i-1 and i-2 alongside out[i]
     for i in 1..n {
         let mut s = sar + af * (ep - sar);
         if up {
