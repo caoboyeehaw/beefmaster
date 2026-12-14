@@ -2,7 +2,7 @@
 
 **SYNTHETIC scenarios, not market data.** Every number here comes from generated price paths (the `bm-lab stress` scenarios, the `unseen` shapes and chained regimes); none has been checked on real bars. Paper backtests only.
 
-Command: `bm-lab generate --costs` (165 s). Rows: buy-and-hold SPY and QQQ, 50 survivors, 7 survivor blends, 19 allocator templates.
+Command: `bm-lab generate --costs` (162 s). Rows: buy-and-hold SPY and QQQ, 50 survivors, 12 survivor blends, 19 allocator templates.
 
 ## How
 
@@ -14,7 +14,7 @@ Command: `bm-lab generate --costs` (165 s). Rows: buy-and-hold SPY and QQQ, 50 s
 ## Reproduction check (+0 bps, on time)
 
 - `survivors.csv` `full_oos_sharpe`: 50 survivors compared, largest difference 0.0000
-- `blends.csv` `oos_sharpe` (SPY, QQQ, the best survivor, the crash-aware template, the blends): 11 rows compared, largest difference 0.0000
+- `blends.csv` `oos_sharpe` (SPY, QQQ, the best survivor, the crash-aware template, the blends): 16 rows compared, largest difference 0.0000
 
 ## Screening paths (out-of-sample halves, mean Sharpe)
 
@@ -25,7 +25,7 @@ Group medians: Sharpe at each added cost (on time), Sharpe lost to a 1- and 2-da
 | SPY, QQQ | 2 | 0.42 | 0.42 | 0.42 | 0.42 | 0.42 | 0.00 | 0.00 | 35% | - |
 | top 5 survivors (screen) | 5 | 0.72 | 0.70 | 0.68 | 0.58 | 0.40 | 0.01 | 0.00 | 884% | 48 |
 | all survivors | 50 | 0.62 | 0.59 | 0.57 | 0.51 | 0.40 | 0.00 | 0.00 | 450% | 48 |
-| survivor blends | 7 | 0.78 | 0.75 | 0.72 | 0.62 | 0.45 | 0.00 | 0.01 | 733% | 57 |
+| survivor blends | 12 | 0.75 | 0.70 | 0.66 | 0.53 | 0.32 | -0.00 | 0.00 | 1176% | 43 |
 | allocator templates | 19 | 0.23 | 0.12 | 0.04 | -0.26 | -0.73 | 0.01 | 0.01 | 3082% | 0 |
 
 Every row (Sharpe; `Nd late` at +0 bps):
@@ -88,7 +88,12 @@ Every row (Sharpe; `Nd late` at +0 bps):
 | gen-top-5 | blend | 0.79 | 0.76 | 0.73 | 0.62 | 0.45 | 0.78 | 0.77 | 733% | ~57 | Survivors top 5, equal weight |
 | gen-top-10 | blend | 0.78 | 0.75 | 0.72 | 0.63 | 0.47 | 0.77 | 0.77 | 635% | ~60 | Survivors top 10, equal weight |
 | gen-top-20 | blend | 0.78 | 0.75 | 0.72 | 0.63 | 0.47 | 0.77 | 0.77 | 524% | ~61 | Survivors top 20, equal weight |
+| gen-shares | blend | 0.77 | 0.73 | 0.69 | 0.56 | 0.35 | 0.77 | 0.76 | 776% | 43 | Survivors (shares) at 1x |
 | gen-decorrelated | blend | 0.77 | 0.73 | 0.69 | 0.56 | 0.36 | 0.77 | 0.77 | 599% | 44 | Survivors decorrelated |
+| gen-lev2 | blend | 0.72 | 0.68 | 0.63 | 0.50 | 0.29 | 0.77 | 0.77 | 1577% | 36 | Survivors (shares) at 2x |
+| gen-vol20 | blend | 0.72 | 0.67 | 0.63 | 0.49 | 0.27 | 0.77 | 0.76 | 1580% | 35 | Survivors (shares), vol target 20% |
+| gen-vol25-brake | blend | 0.69 | 0.64 | 0.60 | 0.44 | 0.23 | 0.74 | 0.74 | 1581% | 29 | Survivors (shares), vol target 25%, braked |
+| gen-lev2-brake | blend | 0.68 | 0.64 | 0.60 | 0.44 | 0.23 | 0.73 | 0.73 | 1585% | 29 | Survivors (shares) at 2x, braked |
 | gen-core-satellite | blend | 0.22 | 0.12 | 0.02 | -0.29 | -0.77 | 0.23 | 0.23 | 1691% | below | Generated survivors core and satellite (60/40) |
 | gen-risk-off | blend | 0.19 | 0.01 | -0.16 | -0.66 | -1.37 | 0.21 | 0.19 | 2653% | below | Survivors with diversified risk-off |
 | levered-trend-rider | template | 0.36 | 0.25 | 0.14 | -0.18 | -0.66 | 0.37 | 0.35 | 8323% | below | Levered trend rider |
@@ -120,7 +125,7 @@ Group medians: Sharpe at each added cost (on time), Sharpe lost to a 1- and 2-da
 | SPY, QQQ | 2 | 0.02 | 0.02 | 0.02 | 0.02 | 0.02 | 0.00 | 0.00 | 5% | - |
 | top 5 survivors (screen) | 5 | 0.27 | 0.25 | 0.22 | 0.09 | -0.08 | 0.01 | 0.01 | 835% | 35 |
 | all survivors | 50 | 0.26 | 0.23 | 0.20 | 0.13 | 0.02 | 0.01 | 0.04 | 431% | 50 |
-| survivor blends | 7 | 0.31 | 0.27 | 0.23 | 0.13 | -0.05 | 0.01 | 0.03 | 721% | 40 |
+| survivor blends | 12 | 0.27 | 0.23 | 0.19 | 0.06 | -0.16 | -0.00 | 0.02 | 1166% | 33 |
 | allocator templates | 19 | 0.04 | -0.05 | -0.14 | -0.45 | -0.87 | 0.00 | 0.03 | 3067% | 1 |
 
 Every row (Sharpe; `Nd late` at +0 bps):
@@ -180,10 +185,15 @@ Every row (Sharpe; `Nd late` at +0 bps):
 | gen_5197 | survivor | 0.06 | 0.02 | -0.03 | -0.15 | -0.37 | - | - | 529% | 5 | Kaufman AMA 10/2/30 trend · HYG/IEF above 50d SMA · vol target 10% · … |
 | gen_4249 | survivor | 0.04 | 0.00 | -0.03 | -0.14 | -0.33 | - | - | 685% | 2 | Bollinger 20/2 breakout · VIX below VIX3M · vol target 20% · profit-t… |
 | gen-top-10 | blend | 0.34 | 0.30 | 0.27 | 0.17 | -0.01 | 0.30 | 0.30 | 623% | 46 | Survivors top 10, equal weight |
+| gen-shares | blend | 0.33 | 0.28 | 0.24 | 0.11 | -0.12 | 0.29 | 0.30 | 769% | 34 | Survivors (shares) at 1x |
 | gen-top-5 | blend | 0.32 | 0.29 | 0.25 | 0.15 | -0.02 | 0.33 | 0.31 | 721% | 44 | Survivors top 5, equal weight |
 | gen-top-20 | blend | 0.32 | 0.28 | 0.25 | 0.16 | 0.01 | 0.29 | 0.29 | 512% | 48 | Survivors top 20, equal weight |
 | gen-family | blend | 0.31 | 0.27 | 0.23 | 0.13 | -0.05 | 0.27 | 0.28 | 747% | 40 | Survivors family-balanced |
 | gen-decorrelated | blend | 0.28 | 0.24 | 0.20 | 0.08 | -0.12 | 0.27 | 0.26 | 595% | 33 | Survivors decorrelated |
+| gen-lev2 | blend | 0.26 | 0.22 | 0.17 | 0.04 | -0.19 | 0.28 | 0.30 | 1564% | 27 | Survivors (shares) at 2x |
+| gen-vol20 | blend | 0.25 | 0.21 | 0.16 | 0.02 | -0.21 | 0.27 | 0.28 | 1573% | 25 | Survivors (shares), vol target 20% |
+| gen-vol25-brake | blend | 0.25 | 0.20 | 0.15 | 0.01 | -0.20 | 0.28 | 0.28 | 1578% | 24 | Survivors (shares), vol target 25%, braked |
+| gen-lev2-brake | blend | 0.24 | 0.20 | 0.15 | 0.01 | -0.21 | 0.28 | 0.28 | 1576% | 24 | Survivors (shares) at 2x, braked |
 | gen-risk-off | blend | 0.11 | -0.09 | -0.31 | -0.85 | -1.66 | 0.15 | 0.06 | 2938% | 2 | Survivors with diversified risk-off |
 | gen-core-satellite | blend | 0.04 | -0.05 | -0.16 | -0.47 | -0.98 | 0.04 | 0.03 | 1644% | 1 | Generated survivors core and satellite (60/40) |
 | guarded-core-and-satellite-60-40 | template | 0.12 | 0.02 | -0.07 | -0.38 | -0.87 | 0.13 | 0.06 | 3415% | 5 | Guarded core and satellite (60/40) |
@@ -216,7 +226,12 @@ Turnover per year of each row with an allocator, split by where it comes from: `
 | gen-top-5 | 733% | 720% | 0% | 0% | 0% | 14% | 0% | 98% |
 | gen-top-10 | 635% | 621% | 0% | 0% | 0% | 15% | 0% | 98% |
 | gen-top-20 | 524% | 509% | 0% | 0% | 0% | 14% | 0% | 97% |
+| gen-shares | 776% | 760% | 0% | 0% | 0% | 16% | 0% | 98% |
 | gen-decorrelated | 599% | 584% | 0% | 0% | 0% | 15% | 0% | 97% |
+| gen-lev2 | 1577% | 1521% | 0% | 0% | 0% | 56% | 0% | 96% |
+| gen-vol20 | 1580% | 1435% | 0% | 0% | 0% | 145% | 0% | 91% |
+| gen-vol25-brake | 1581% | 1445% | 0% | 0% | 0% | 93% | 43% | 91% |
+| gen-lev2-brake | 1585% | 1485% | 0% | 0% | 0% | 53% | 47% | 94% |
 | gen-core-satellite | 1691% | 904% | 768% | 0% | 0% | 19% | 0% | 53% |
 | gen-risk-off | 2653% | 668% | 1459% | 442% | 0% | 84% | 0% | 25% |
 | levered-trend-rider | 8323% | 6435% | 1454% | 434% | 0% | 0% | 0% | 77% |
@@ -243,4 +258,4 @@ Turnover per year of each row with an allocator, split by where it comes from: `
 
 - **screen** (hold SPY 0.41): top-5 survivors (picked on the screen) median Sharpe 0.72 at +0, 0.68 at +10, 0.58 at +25 bps, 0.71 one day late; best blend gen-family 0.81 / 0.75 / 0.64 / 0.81; best template levered-trend-rider 0.36 / 0.14 / -0.18 / 0.37. Above SPY: survivors 50 of 50 at +0, 49 at +10, 44 at +25; templates 0 of 19 at +0, 0 at +10.
 - **chained** (hold SPY 0.02): top-5 survivors (picked on the screen) median Sharpe 0.27 at +0, 0.22 at +10, 0.09 at +25 bps, 0.28 one day late; best blend gen-family 0.31 / 0.23 / 0.13 / 0.27; best template levered-trend-rider 0.11 / -0.12 / -0.47 / 0.18. Above SPY: survivors 50 of 50 at +0, 48 at +10, 43 at +25; templates 11 of 19 at +0, 1 at +10.
-- Break-even on the screen (added bps per side where Sharpe meets hold SPY's): survivors median 48 (range 8 to ~151). Turnover medians: survivors 450%, blends 733%, templates 3082% a year. Cost drag is about turnover x total bps per side.
+- Break-even on the screen (added bps per side where Sharpe meets hold SPY's): survivors median 48 (range 8 to ~151). Turnover medians: survivors 450%, blends 1176%, templates 3082% a year. Cost drag is about turnover x total bps per side.
