@@ -29,6 +29,12 @@
 - golden_cross beat holding on Sharpe on 7 of 37 symbols; donchian on 2 of 37.
 - Top-mover momentum and breakouts across 9,614 configs never averaged 5% a day out of sample.
 
+## Tools and new strategies
+- New trend rules not yet run on real data: `lev_rotation`, `lev_dual_momentum`, `high52_breakout_atr`, `sector_momentum_crash`, `accel_momentum`, `lev_tsmom_vol`, `atr_trail_reentry`, `vol_scaled_momentum`, `chandelier_breakout`, `managed_futures_trend`.
+- `guard` (0 off by default, 1 trend/VIX/vol gate, 2 adds a 25% drawdown stop) exists on nine crash-prone rules: `daily_momentum`, `daily_reversal`, `breakout_runner`, `gap_go`, `momentum_calls`, `iv_rank_covered_call`, `high52_momentum`, `lev_rotation`, `lev_dual_momentum`; I try 1 or 2 before dropping one.
+- `sweep` runs up to 6 named strategies, 6 grid points each, on rolling 3y/1y walk-forward folds; this machine may lack data for a symbol, so I read the skipped list before calling a strategy weak.
+- `stress` with `"backtest": k` crash-tests my own blend request k on synthetic scenarios (not market data); a blow-up (a seed losing 75% or more) ranks that blend below every blend without one.
+
 ## Pitfalls I avoid
 - Reporting CAGR without the drawdown.
 - Treating a trend gate as safe on 3x funds.

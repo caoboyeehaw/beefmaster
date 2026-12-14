@@ -273,12 +273,53 @@ fn rules_of(spec: &SearchSpec) -> Vec<Rule> {
 /// Most risk-on strategy sets a search tries (see the module notes on sampling).
 pub const MAX_SETS: usize = 4_096;
 
+/// Strategies of the pool that take the round-8 crash guard (`guard` param, see
+/// `bm_backtest`'s `strategies/guard.rs`): they hold leveraged funds or concentrated baskets
+/// outright and lost 75% or more in most synthetic crashes unguarded.
+pub const GUARDED: [&str; 7] = [
+    "daily_momentum",
+    "breakout_runner",
+    "high52_momentum",
+    "momentum_calls",
+    "lev_rotation",
+    "lev_dual_momentum",
+    "iv_rank_covered_call",
+];
+
 /// Aggressive building blocks with no puts: leveraged-ETF trend and momentum, breakouts,
 /// concentrated trend followers, cross-sectional momentum, covered calls and long calls, and
 /// the round-3 no-put strategies (leveraged rotation, dual momentum and dip buying, ATR
 /// breakouts, crash-filtered sector momentum, accelerating momentum, leveraged seasonality,
 /// IV-rank and momentum-faded covered calls, a trend call overlay), each on its defaults.
+///
+/// Round 9: each of the [`GUARDED`] strategies is in the pool twice, unguarded (its defaults,
+/// in its old place) and with the crash guard on (`guard` = 1, market signals only), appended
+/// after the 28 old entries. Both stay because the guard costs return in calm markets: the
+/// in-sample ranking decides, and `SearchSpec::max_stress_dd` (the app's crash filter) then
+/// drops the candidates that blow up in synthetic crashes. Appending keeps the old entries'
+/// order (callers that take the first few get the same strategies). The wider pool (35) is
+/// sampled past [`MAX_SETS`] like any other: three at a time it makes 7,175 sets, so every
+/// set of one or two is kept and the threes are sampled evenly to 4,096 in all; the
+/// (set, risk-off side) pairs stay capped at [`MAX_PAIRS`], so a default search tries at most
+/// 4,096 sets (3,682 before, all of them) plus seven more single-strategy backtests. A set may
+/// hold a strategy and its guarded twin; the ranking sorts that out like any overlap.
 pub fn aggressive_pool() -> Vec<SleeveSpec> {
+    let mut pool = unguarded_pool();
+    let guarded: Vec<SleeveSpec> = pool
+        .iter()
+        .filter(|s| GUARDED.contains(&s.strategy.as_str()))
+        .map(|s| {
+            let mut g = s.clone();
+            g.params.insert("guard".into(), 1.0);
+            g
+        })
+        .collect();
+    pool.extend(guarded);
+    pool
+}
+
+/// The round-3 to round-8 pool, before the guarded variants.
+fn unguarded_pool() -> Vec<SleeveSpec> {
     let s = SleeveSpec::new;
     vec![
         s("levered_trend", &[], &[], 1.0),
@@ -1366,6 +1407,13 @@ fn pool_notes(spec: &SearchSpec, pool: &Pool) -> Vec<String> {
     }
     if !spec.allow_puts {
         notes.push("Strategies that buy or sell puts were left out.".into());
+    }
+    if pool
+        .all
+        .iter()
+        .any(|x| x.stat.sleeve.params.get("guard").is_some_and(|g| *g > 0.0))
+    {
+        notes.push("Strategies marked guard=1 run with their crash guard on (scaled down or in cash below their index's 200-day average, in a top-decile vol spike or with the VIX above 35 or VIX3M); untested on real data. Use the crash filter to prefer them.".into());
     }
     if pool
         .rules

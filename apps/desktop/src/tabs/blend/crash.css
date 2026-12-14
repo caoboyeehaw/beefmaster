@@ -1,0 +1,6 @@
+/* Crash protection controls: the guard toggle on an ALLOCATE strategy row and the Search panel's
+   crash filter preset. Flat and square; colors from the theme's variables. */
+.gd-toggle { height: 22px; padding: 0 6px; font-size: var(--fs-xs); font-weight: 700; letter-spacing: 0.04em; border: 1px solid var(--line); background: transparent; color: var(--dim); }
+.gd-toggle:hover { background: var(--panel-3); }
+.gd-toggle.on { border-color: var(--green); color: var(--green); }
+.bl-preset.sel { border-color: var(--coral); color: var(--coral); }

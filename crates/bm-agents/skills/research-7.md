@@ -28,6 +28,12 @@
 - Untuned 15-delta defaults beat the walk-forward tuned pick in about two of three funds.
 - TLT and GLD put results are model artifacts: the model gives bonds and gold an equity-style put skew.
 
+## Tools and new strategies
+- Newest 30 by family (none run on real data): aggressive (`lev_rotation`, `lev_dual_momentum`, `high52_breakout_atr`, `sector_momentum_crash`, `accel_momentum`, ...), risk-managed (`lev_tsmom_vol`, `drawdown_floor_trend`, `multi_tsmom_vol`, `vol_scaled_momentum`, `vol_regime_leverage`, ...) and diversifying (`bond_trend_rotation`, `gold_commodity_trend`, `managed_futures_trend`, `credit_curve_switch`, `vaa_breadth`, ...): sweep a family, then blend its survivors.
+- `guard` (0 off by default, 1 trend/VIX/vol gate, 2 adds a 25% drawdown stop) exists on nine crash-prone rules: `daily_momentum`, `daily_reversal`, `breakout_runner`, `gap_go`, `momentum_calls`, `iv_rank_covered_call`, `high52_momentum`, `lev_rotation`, `lev_dual_momentum`; I try 1 or 2 before dropping one.
+- `sweep` runs up to 6 named strategies, 6 grid points each, on rolling 3y/1y walk-forward folds; this machine may lack data for a symbol, so I read the skipped list before calling a strategy weak.
+- `stress` with `"backtest": k` crash-tests my own blend request k on synthetic scenarios (not market data); a blow-up (a seed losing 75% or more) ranks that blend below every blend without one.
+
 ## Pitfalls I avoid
 - Trusting one ticker or one five-year window.
 - Reading model-priced option results as real fills.

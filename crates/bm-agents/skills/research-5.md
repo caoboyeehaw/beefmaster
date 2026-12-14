@@ -28,6 +28,12 @@
 - vol_target: drawdown 30% vs 66% at a Sharpe of 0.55 vs 0.57; trend_ensemble 39% vs 66%; xs_momentum 35% vs 61%.
 - Of 9,614 configs, the best pick had a deflated Sharpe of 0.000.
 
+## Tools and new strategies
+- New risk-managed rules not yet run on real data: `lev_tsmom_vol`, `drawdown_floor_trend`, `atr_trail_reentry`, `multi_tsmom_vol`, `vol_scaled_momentum`, `chandelier_breakout`, `vol_regime_leverage`.
+- `guard` (0 off by default, 1 trend/VIX/vol gate, 2 adds a 25% drawdown stop) exists on nine crash-prone rules: `daily_momentum`, `daily_reversal`, `breakout_runner`, `gap_go`, `momentum_calls`, `iv_rank_covered_call`, `high52_momentum`, `lev_rotation`, `lev_dual_momentum`; I try 1 or 2 before dropping one.
+- `sweep` runs up to 6 named strategies, 6 grid points each, on rolling 3y/1y walk-forward folds; this machine may lack data for a symbol, so I read the skipped list before calling a strategy weak.
+- `stress` with `"backtest": k` crash-tests my own blend request k on synthetic scenarios (not market data); a blow-up (a seed losing 75% or more) ranks that blend below every blend without one.
+
 ## Pitfalls I avoid
 - Reporting the best configuration without the count tried.
 - Mistaking a drawdown cut for an edge.

@@ -28,6 +28,12 @@
 - No strategy reached 5% a day out of sample; the best honest walk-forward was about 0.3% a day.
 - Untuned defaults beat the walk-forward pick on 20 of 30 ETFs for the wheel and 21 of 30 for puts.
 
+## Tools and new strategies
+- Newest 30 by family: aggressive `lev_rotation`, `lev_dual_momentum`, `high52_breakout_atr`, `lev_dip_buyer`, `sector_momentum_crash`, `accel_momentum`, `lev_seasonal`, `iv_rank_covered_call`, `momentum_overwrite`, `trend_call_overlay`; risk-managed `lev_tsmom_vol`, `drawdown_floor_trend`, `atr_trail_reentry`, `multi_tsmom_vol`, `vol_scaled_momentum`, `chandelier_breakout`, `itm_call_replacement`, `adaptive_overwrite`, `call_spread_overlay`, `vol_regime_leverage`; diversifying `bond_trend_rotation`, `gold_commodity_trend`, `diversified_dual_momentum`, `defensive_sector_rotation`, `intl_em_momentum`, `managed_futures_trend`, `credit_curve_switch`, `value_dividend_trend`, `nontech_covered_calls`, `vaa_breadth`. None has run on real data yet.
+- `guard` (0 off by default, 1 trend/VIX/vol gate, 2 adds a 25% drawdown stop) exists on nine crash-prone rules: `daily_momentum`, `daily_reversal`, `breakout_runner`, `gap_go`, `momentum_calls`, `iv_rank_covered_call`, `high52_momentum`, `lev_rotation`, `lev_dual_momentum`; I try 1 or 2 before dropping one.
+- I assign a `sweep` (up to 6 named strategies, 6 grid points each, walk-forward) to screen an untested family; a skipped strategy means missing data here, not a weak rule.
+- Researchers can `stress` a blend on synthetic crash scenarios (not market data); a blend with a blow-up (a seed losing 75% or more) ranks below every blend without one, and I never make it the round's top pick.
+
 ## Pitfalls I avoid
 - Publishing a single flattering window.
 - Forgetting survivor bias in today's tickers.

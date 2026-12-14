@@ -53,7 +53,11 @@ fn by_family(fam: &[&'static str], w: &[f64]) -> Vec<(&'static str, f64)> {
 #[test]
 fn aggressive_pool_has_the_round_3_no_put_strategies_and_no_puts() {
     let pool = aggressive_pool();
-    assert_eq!(pool.len(), 28, "18 before round 5, plus 10");
+    assert_eq!(
+        pool.len(),
+        35,
+        "18 before round 5, plus 10, plus 7 guarded twins"
+    );
     let cat = bm_backtest::catalog();
     let mut keys = std::collections::HashSet::new();
     for s in &pool {
@@ -90,13 +94,55 @@ fn aggressive_pool_has_the_round_3_no_put_strategies_and_no_puts() {
 }
 
 #[test]
+fn aggressive_pool_holds_a_guarded_twin_of_every_guardable_member_after_the_old_entries() {
+    let pool = aggressive_pool();
+    let cat = bm_backtest::catalog();
+    let has_guard = |id: &str| {
+        cat.iter()
+            .find(|i| i.id == id)
+            .is_some_and(|i| i.params.iter().any(|p| p.key == "guard"))
+    };
+    let (old, twins) = pool.split_at(28);
+    // The old 28 keep their order and defaults: nothing guarded among them.
+    assert_eq!(old[0].strategy, "levered_trend");
+    assert_eq!(old[27].strategy, "trend_call_overlay");
+    assert!(old.iter().all(|s| !s.params.contains_key("guard")));
+    // Every old member whose catalog entry takes `guard` has a twin at guard 1, and only those.
+    let want: Vec<&SleeveSpec> = old.iter().filter(|s| has_guard(&s.strategy)).collect();
+    assert_eq!(want.len(), GUARDED.len(), "{want:?}");
+    assert_eq!(twins.len(), want.len());
+    for (t, o) in twins.iter().zip(&want) {
+        assert!(GUARDED.contains(&t.strategy.as_str()));
+        assert_eq!(t.params.get("guard"), Some(&1.0), "{}", t.label());
+        let mut plain = t.clone();
+        plain.params.remove("guard");
+        assert_eq!(plain.key(), o.key(), "a twin differs only in its guard");
+        assert!(t.label().contains("guard=1"), "{}", t.label());
+    }
+    // Daily reversal and gap-and-go take the guard too but are not in the pool.
+    for id in ["daily_reversal", "gap_go"] {
+        assert!(has_guard(id) && !pool.iter().any(|s| s.strategy == id));
+    }
+    // Three at a time the wider pool is sampled to the cap, singles and pairs kept.
+    assert_eq!(n_subsets(35, 3), 7_175);
+    let sets = capped_subsets(35, 3, MAX_SETS);
+    assert_eq!(sets.len(), MAX_SETS);
+    assert_eq!(sets.iter().filter(|s| s.len() == 1).count(), 35);
+    assert_eq!(sets.iter().filter(|s| s.len() == 2).count(), 595);
+    // Every guarded twin appears in some sampled set of three.
+    for k in 28..35 {
+        assert!(sets.iter().any(|s| s.len() == 3 && s.contains(&k)), "{k}");
+    }
+}
+
+#[test]
 fn strategy_sets_are_capped_deterministically_and_keep_every_single_and_pair() {
     for (n, k) in [(5, 3), (18, 3), (18, 4), (10, 1)] {
         assert_eq!(n_subsets(n, k), subsets(n, k).len(), "{n} choose 1..={k}");
     }
     // The old 18-strategy pool fits under the cap even four at a time: nothing changes for it.
     assert_eq!(capped_subsets(18, 4, MAX_SETS), subsets(18, 4));
-    // 28 three at a time (the default) still fits; four at a time is sampled.
+    // The round-5 pool of 28 three at a time fits; four at a time is sampled.
     assert_eq!(n_subsets(28, 3), 3_682);
     assert!(n_subsets(28, 3) <= MAX_SETS);
     assert_eq!(n_subsets(28, 4), 24_157);
@@ -321,8 +367,9 @@ fn risk_off_sides_and_set_side_pairs_stay_under_the_cap_deterministically() {
     let off_lens: Vec<usize> = std::iter::once(0)
         .chain(sides.iter().map(|x| x.set.len()))
         .collect();
-    // The default pool, three at a time, against cash and 249 sides: 920,500 pairs.
-    let sets = capped_subsets(28, 3, MAX_SETS);
+    // The default pool (35 with the guarded twins), three at a time and sampled to 4,096 sets,
+    // against cash and 249 sides: 1,024,000 pairs.
+    let sets = capped_subsets(35, 3, MAX_SETS);
     let set_lens: Vec<usize> = sets.iter().map(Vec::len).collect();
     let kept = capped_pairs(&set_lens, &off_lens, MAX_PAIRS);
     let total: usize = kept.iter().map(Vec::len).sum();

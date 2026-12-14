@@ -13,6 +13,8 @@ import { LineChart } from "../components/SvgCharts";
 import { BlendHistory } from "./BlendHistory";
 import { BlendZoo } from "./BlendZoo";
 import { AllocateOptions } from "./blend/AllocateOptions";
+import { GuardToggle } from "./blend/GuardToggle";
+import "./blend/crash.css";
 import { WalkForward } from "./blend/WalkForward";
 import { call } from "../lib/backend";
 import { dateStr, dayTs, num, pct, pnlClass, usd } from "../lib/fmt";
@@ -336,6 +338,7 @@ export function BlendTab() {
           onChange={(e) => { const v = e.currentTarget.value.split(/[\s,]+/).map((x) => x.trim().toUpperCase()).filter(Boolean); set((s) => { s.symbols = v; }); }} />
         <input class="bl-sparams" placeholder="params key=value" value={paramText(p.s.params)} classList={{ bad: bad() }} data-tip={`Parameter overrides, key=value${info()?.params.length ? ` (${info()!.params.map((x) => x.key).join(", ")})` : ""}`} data-testid={`${tid}-params`}
           onChange={(e) => { const v = parseParams(e.currentTarget.value); setBad(!v); if (v) set((s) => { s.params = v; }); }} />
+        <GuardToggle strategy={p.s.strategy} params={p.s.params} tid={tid} set={(v) => { setBad(false); set((s) => { s.params = v; }); }} />
         <input type="number" min={1} max={100} step={5} class="bl-num" value={Math.round(p.s.weight * 100)} data-tip="Share of the blend's capital" data-testid={`${tid}-weight`}
           onInput={(e) => { const v = Number(e.currentTarget.value); if (v > 0 && v <= 100) set((s) => { s.weight = v / 100; }); }} />
         <span class="dim">%</span>
@@ -486,7 +489,8 @@ export function BlendTab() {
               <For each={[[1, "1 diversifier"], [2, "up to 2"], [3, "up to 3"]] as const}>{([v, l]) => <option value={v} selected={v === srDefensive()}>{l}</option>}</For>
             </select></label>
             <label class="bl-check" title="Also try core plus satellite: 50%, 60% or 70% in a diversifying core (up to eight defensive strategies, equal money per family) held in every state, the rest in the risk-on strategies; risk off moves the rest to cash or into the core; traded back monthly (adds up to six blends per strategy set and rule)"><span><input type="checkbox" checked={srCore()} data-testid="search-core" onChange={(e) => setSrCore(e.currentTarget.checked)} /> try core and satellite</span></label>
-            <label title="Crash filter: run the top 20 candidates through six synthetic stress scenarios (generated prices, not market data; 3 seeds each) and drop those whose worst scenario's median max drawdown is deeper than this. Empty or 0 = off. Plain search only">Crash filter max DD % <input type="number" min={0} max={100} step={5} value={srStressDd() || ""} placeholder="off" data-testid="search-stress-dd" onInput={(e) => { const v = Number(e.currentTarget.value); if (Number.isFinite(v) && v >= 0 && v <= 100) setSrStressDd(v); }} /></label>
+            <label title="Crash filter: run the top 20 candidates through six synthetic stress scenarios (generated prices, not market data; 3 seeds each) and drop those whose worst scenario's median max drawdown is deeper than this. Empty or 0 = off. Plain search only">Crash filter max DD % <input type="number" min={0} max={100} step={5} value={srStressDd() || ""} placeholder="off (try 50)" data-testid="search-stress-dd" onInput={(e) => { const v = Number(e.currentTarget.value); if (Number.isFinite(v) && v >= 0 && v <= 100) setSrStressDd(v); }} /></label>
+            <button class="btn bl-preset" classList={{ sel: srStressDd() === 50 }} aria-pressed={srStressDd() === 50} data-testid="search-stress-preset" data-tip="Crash filter preset: drop top candidates that lose more than half (median) in their worst synthetic crash scenario. The pool's guarded strategies (guard=1) usually pass more often. Press again to turn it off" onClick={() => setSrStressDd(srStressDd() === 50 ? 0 : 50)}>Crash-safe 50%</button>
             <label class="bl-check" title="Re-pick the blend on rolling training windows and stitch the test windows into one out-of-sample curve"><span><input type="checkbox" checked={srWf()} data-testid="search-wf" onChange={(e) => setSrWf(e.currentTarget.checked)} /> walk-forward</span></label>
             <Show when={!srWf()}>
               <button class="btn primary" data-testid="search-run" disabled={srBusy()} onClick={() => void search()}>{srBusy() ? "Searching… (every strategy runs; can take a minute)" : "Run search"}</button>

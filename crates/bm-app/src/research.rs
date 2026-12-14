@@ -1,7 +1,13 @@
 //! App side of the research crew: dispatch commands, the backtest tool the researchers call,
 //! and PDF delivery. Research is backtest-only: nothing here touches the broker.
+//!
+//! Besides backtests, blends and blend searches the crew may ask for a crash test (`stress`:
+//! a proposed or saved blend through `bm-lab`'s synthetic scenarios, saved in the blend's
+//! history like `blend_stress`) and a small catalog sweep (`sweep`: a few named strategies
+//! through [`crate::sweep`], saved like `catalog_sweep`). The crew caps both per round.
 
 use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
 
 use bm_agents::{AgentPatch, ResearchCrew, ResearchTools};
 use bm_backtest::{BacktestRequest, BacktestResult};
@@ -482,7 +488,12 @@ pub(crate) fn request_trades_puts(req: &Value) -> bool {
             .any(|s| s["strategy"].as_str().is_some_and(bm_blend::uses_puts))
     };
     match req["strategy"].as_str().unwrap_or_default().trim() {
-        bm_agents::BLEND => {
+        bm_agents::SWEEP => req["strategies"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|s| s.as_str().is_some_and(|x| bm_blend::uses_puts(x.trim()))),
+        bm_agents::BLEND | bm_agents::STRESS => {
             any(&req["blend"]["risk_on"])
                 || any(&req["blend"]["risk_off"])
                 || any(&req["blend"]["three_state"]["neutral"])
@@ -497,6 +508,16 @@ pub(crate) fn request_trades_puts(req: &Value) -> bool {
 
 impl ResearchApp<'_> {
     fn run(&self, req: &Value) -> Result<Value, String> {
+        match req["strategy"].as_str().unwrap_or_default().trim() {
+            bm_agents::STRESS => return self.run_stress(req),
+            bm_agents::SWEEP => {
+                let load = |s: &[String], r: &[String], from: i64, end: i64| {
+                    self.app.load_history(s, r, from, end)
+                };
+                return sweep_request(&self.app.home, req, &load, now());
+            }
+            _ => {}
+        }
         let (start, end) = window(req, now())?;
         match req["strategy"].as_str().unwrap_or_default().trim() {
             bm_agents::BLEND => {
@@ -514,12 +535,35 @@ impl ResearchApp<'_> {
         }
     }
 
+    /// A crash test of a saved blend (`blend_id`, as `blend_stress`) or of a proposed one
+    /// (`blend`, a RegimeSpec; see [`stress_proposed`]).
+    fn run_stress(&self, req: &Value) -> Result<Value, String> {
+        let seeds = stress_seeds(req);
+        match req["blend_id"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            Some(id) => {
+                let b = self.app.blend(id)?;
+                let rep = self.app.blend_stress(id, Some(seeds))?;
+                let spec = if b.is_allocator() {
+                    json!(regime_spec_of(&b))
+                } else {
+                    Value::Null
+                };
+                Ok(stress_json(&rep, spec, id))
+            }
+            None => stress_proposed(&self.app.home, &parse_regime(&req["blend"])?, seeds, now()),
+        }
+    }
+
     fn run_catalog(&self, req: &Value, start: i64, end: i64) -> Result<Value, String> {
         let strategy = req["strategy"].as_str().unwrap_or_default().to_string();
         let info = bm_backtest::catalog()
             .into_iter()
             .find(|s| s.id == strategy)
-            .ok_or_else(|| format!("unknown strategy `{strategy}`: use an id from the catalog, `blend`, `blend_search` or `blend_walk_forward`"))?;
+            .ok_or_else(|| format!("unknown strategy `{strategy}`: use an id from the catalog, `blend`, `blend_search`, `blend_walk_forward`, `stress` or `sweep`"))?;
         let symbols: Vec<String> =
             serde_json::from_value(req["symbols"].clone()).unwrap_or_default();
         let base = BacktestRequest {
@@ -739,6 +783,156 @@ fn walk_forward_result(
     Ok(out)
 }
 
+/// Seeds per scenario of a research crash test: 3 by default, at most
+/// [`bm_agents::MAX_STRESS_SEEDS`].
+pub(crate) fn stress_seeds(req: &Value) -> u32 {
+    req["seeds"]
+        .as_u64()
+        .unwrap_or(3)
+        .clamp(1, bm_agents::MAX_STRESS_SEEDS) as u32
+}
+
+/// Crash-test a blend the crew proposed (not saved): it runs every synthetic scenario and is
+/// recorded in the backtest history under its content key (`search-<name>-<hash>`, so saving
+/// the blend later keeps the run), with its per-scenario table beside it as `blend_stress` keeps
+/// one (`blend_stress_report {run_id}`).
+pub(crate) fn stress_proposed(
+    home: &Path,
+    spec: &RegimeSpec,
+    seeds: u32,
+    at: i64,
+) -> Result<Value, String> {
+    use crate::blend_history::{record, safe, search_key};
+    let mut b = spec.blend()?;
+    b.id = search_key(&b);
+    let mut rep = crate::blend_stress::stress_blend(&b, seeds)?;
+    rep.at = at;
+    let ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    rep.run_id = format!("{}-stress-{ms}", b.id);
+    let mut run = crate::blend_stress::as_run(&b, &rep);
+    run.notes.push(
+        "Crash-tested by the research crew: an unsaved blend, kept under its content until saved."
+            .into(),
+    );
+    record(home, &run)?;
+    let dir = home.join("blends").join("stress").join(safe(&b.id));
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join(format!("{}.json", safe(&rep.run_id)));
+    let j = serde_json::to_string_pretty(&rep).map_err(|e| e.to_string())?;
+    std::fs::write(&path, j).map_err(|e| format!("write {}: {e}", path.display()))?;
+    Ok(stress_json(&rep, json!(spec), ""))
+}
+
+/// A crash test as the crew reads it. `blend` is the tested RegimeSpec (the crew matches it to
+/// the blend's backtest); `blend_id` is the saved blend's id, empty for a proposed one.
+fn stress_json(
+    rep: &crate::blend_stress::BlendStressReport,
+    blend: Value,
+    blend_id: &str,
+) -> Value {
+    json!({
+        "strategy": bm_agents::STRESS,
+        "name": rep.blend_name,
+        "blend": blend,
+        "blend_id": blend_id,
+        "history_blend_id": rep.blend_id,
+        "run_id": rep.run_id,
+        "seeds": rep.seeds,
+        "label": rep.label,
+        "blowups": rep.blowups,
+        "blowup_dd": rep.blowup_dd,
+        "worst_dd": rep.worst_dd,
+        "worst_scenario": rep.worst_scenario,
+        "scenarios": rep.scenarios.iter().map(|s| json!({
+            "id": s.id, "title": s.title, "seeds": s.seeds,
+            "median_return": s.median_return, "median_dd": s.median_dd,
+            "worst_dd": s.worst_dd, "blowups": s.blowups,
+            "spy_return": s.spy_return, "spy_dd": s.spy_dd,
+        })).collect::<Vec<_>>(),
+        "notes": rep.notes.iter().take(2).collect::<Vec<_>>(),
+    })
+}
+
+/// The requested sweep: 1 to [`bm_agents::MAX_SWEEP_STRATEGIES`] named catalog strategies (no
+/// put strategy unless `allow_puts`), up to [`bm_agents::MAX_SWEEP_CONFIGS`] grid points each
+/// (6 by default), from `from` (default 2012-01-01).
+pub(crate) fn parse_sweep(req: &Value) -> Result<crate::sweep::CatalogSweepSpec, String> {
+    let mut ids: Vec<String> = Vec::new();
+    for v in req["strategies"].as_array().into_iter().flatten() {
+        let id = v
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or("sweep: `strategies` holds catalog ids")?;
+        if !ids.iter().any(|x| x == id) {
+            ids.push(id.to_string());
+        }
+    }
+    let max = bm_agents::MAX_SWEEP_STRATEGIES;
+    if ids.is_empty() || ids.len() > max {
+        return Err(format!(
+            "a research sweep names 1 to {max} catalog strategies"
+        ));
+    }
+    let cat = bm_backtest::catalog();
+    if let Some(id) = ids.iter().find(|id| !cat.iter().any(|s| &s.id == *id)) {
+        return Err(format!("sweep: unknown strategy `{id}`"));
+    }
+    if req["allow_puts"] != true {
+        if let Some(id) = ids.iter().find(|id| bm_blend::uses_puts(id)) {
+            return Err(format!(
+                "sweep: `{id}` trades puts, which this round does not allow"
+            ));
+        }
+    }
+    let from = req["from"]
+        .as_str()
+        .or(req["start"].as_str())
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    Ok(crate::sweep::CatalogSweepSpec {
+        from,
+        strategies: ids,
+        max_configs: req["max_configs"]
+            .as_u64()
+            .unwrap_or(bm_agents::MAX_SWEEP_CONFIGS)
+            .clamp(1, bm_agents::MAX_SWEEP_CONFIGS) as u32,
+    })
+}
+
+/// Run a research sweep over `load`'s data and save it like `catalog_sweep` (one sweep per home
+/// at a time; the Zoo leaderboard shows its rows). A strategy without data is skipped with the
+/// reason.
+pub(crate) fn sweep_request(
+    home: &Path,
+    req: &Value,
+    load: &crate::blend_track::Loader,
+    t_now: i64,
+) -> Result<Value, String> {
+    let spec = parse_sweep(req)?;
+    let s = crate::sweep::run_tracked(home, &spec, load, t_now)?;
+    Ok(json!({
+        "strategy": bm_agents::SWEEP,
+        "name": format!("Catalog sweep of {} strateg{}", spec.strategies.len(), if spec.strategies.len() == 1 { "y" } else { "ies" }),
+        "id": s.id,
+        "source": s.source,
+        "from": s.spec.from,
+        "max_configs": s.spec.max_configs,
+        "backtests": s.backtests,
+        "rows": s.rows.iter().map(|r| json!({
+            "strategy": r.strategy, "symbols": r.symbols, "ranked": r.ranked,
+            "sharpe": r.sharpe, "cagr": r.cagr, "max_dd": r.max_dd, "bh_cagr": r.bh_cagr,
+            "hit_rate": r.hit_rate, "full_folds": r.full_folds, "dsr": r.dsr,
+            "survives": r.survives, "puts": r.puts, "cfg": r.last_cfg,
+        })).collect::<Vec<_>>(),
+        "skipped": s.skipped,
+        "notes": s.notes.iter().take(2).collect::<Vec<_>>(),
+    }))
+}
+
 /// The fields every research result shares.
 fn result_json(r: &BacktestResult, start: i64, end: i64, params: Value) -> Value {
     let (first, last) = (
@@ -774,6 +968,11 @@ impl ResearchTools for ResearchApp<'_> {
     }
 
     fn trades_puts(&self, req: &Value) -> bool {
+        if req["strategy"] == bm_agents::STRESS {
+            if let Some(id) = req["blend_id"].as_str().filter(|s| !s.trim().is_empty()) {
+                return self.app.blend(id.trim()).is_ok_and(|b| b.uses_puts());
+            }
+        }
         request_trades_puts(req)
     }
 }
@@ -1269,5 +1468,189 @@ mod tests {
         a.sched().on = true;
         let goal = a.claim_auto_research(t + 1_800).expect("due again");
         assert!(goal.starts_with(bm_agents::auto_goal(1)), "{goal}");
+    }
+
+    /// Weekday bars from 2011-01-03 to `last` (days since epoch): a drifting wave per symbol;
+    /// `^VIX` near 18, `^IRX` at 2%.
+    fn series(sym: &str, last: i64) -> Vec<bm_core::Bar> {
+        let seed = sym.bytes().map(u64::from).sum::<u64>() % 97;
+        let first = clock::days_from_civil(2011, 1, 3);
+        (first..=last)
+            .filter(|d| (1..=5).contains(&(d + 4).rem_euclid(7)))
+            .enumerate()
+            .map(|(k, d)| {
+                let x = k as f64;
+                let p = match sym {
+                    "^VIX" => 18.0 + 5.0 * (x * 0.03 + seed as f64).sin(),
+                    "^IRX" => 2.0,
+                    _ => {
+                        (50.0 + seed as f64)
+                            * (1.0 + 0.0003 * x)
+                            * (1.0 + 0.08 * (x * 0.021 + seed as f64).sin())
+                    }
+                };
+                bm_core::Bar {
+                    t: d * 86_400 + 14 * 3600 + 30 * 60,
+                    open: p,
+                    high: p * 1.01,
+                    low: p * 0.99,
+                    close: p,
+                    adj_close: p,
+                    volume: 1e6,
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn research_sweeps_are_small_skip_missing_data_and_are_saved() {
+        let sweep = |v: Value| parse_sweep(&v);
+        assert!(sweep(json!({})).unwrap_err().contains("1 to 6"));
+        assert!(
+            sweep(json!({"strategies": ["a", "b", "c", "d", "e", "f", "g"]}))
+                .unwrap_err()
+                .contains("1 to 6")
+        );
+        assert!(sweep(json!({"strategies": ["nope"]}))
+            .unwrap_err()
+            .contains("unknown strategy"));
+        assert!(sweep(json!({"strategies": ["cash_secured_put"]}))
+            .unwrap_err()
+            .contains("puts"));
+        assert!(sweep(json!({"strategies": ["cash_secured_put"], "allow_puts": true})).is_ok());
+        let s = sweep(json!({"strategies": ["golden_cross", " golden_cross"], "max_configs": 50}))
+            .unwrap();
+        assert_eq!(
+            (s.strategies.len(), s.max_configs, s.from.as_str()),
+            (1, 6, "")
+        );
+        assert!(request_trades_puts(
+            &json!({"strategy": "sweep", "strategies": ["rsi2", "wheel"]})
+        ));
+        assert!(!request_trades_puts(
+            &json!({"strategy": "sweep", "strategies": ["rsi2"]})
+        ));
+
+        // A strategy whose default symbols this machine has no data for is skipped with why.
+        let cat = bm_backtest::catalog();
+        let stock = cat.iter().find(|i| i.id == "golden_cross").unwrap();
+        let used: Vec<String> = stock
+            .required_symbols
+            .iter()
+            .cloned()
+            .chain(["SPY".into(), "^IRX".into(), "^VIX".into()])
+            .collect();
+        let gone = cat
+            .iter()
+            .find(|i| {
+                !bm_blend::uses_puts(&i.id)
+                    && !i.required_symbols.is_empty()
+                    && i.required_symbols.iter().all(|s| !used.contains(s))
+            })
+            .expect("a strategy on other symbols");
+        let missing = gone.required_symbols[0].clone();
+        let last = clock::days_from_civil(2024, 6, 28);
+        let load = |syms: &[String], required: &[String], _: i64, _: i64| {
+            let mut out = HashMap::new();
+            for s in syms {
+                if *s == missing {
+                    if required.contains(s) {
+                        return Err(format!("no history for {s}"));
+                    }
+                    continue;
+                }
+                out.insert(s.clone(), series(s, last));
+            }
+            Ok(out)
+        };
+        let a = app("sweep");
+        let req = json!({"strategy": "sweep", "strategies": [stock.id, gone.id],
+                         "max_configs": 2, "from": "2012-01-03", "allow_puts": false});
+        let r = sweep_request(&a.home, &req, &load, last * 86_400 + 22 * 3600).unwrap();
+        assert_eq!(r["strategy"], bm_agents::SWEEP);
+        assert_eq!(r["max_configs"], 2);
+        let rows = r["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 1, "{r}");
+        assert_eq!(rows[0]["strategy"], "golden_cross");
+        assert!(rows[0]["sharpe"].as_f64().unwrap().is_finite());
+        assert!(rows[0]["cagr"].as_f64().unwrap().is_finite());
+        assert_eq!(rows[0]["puts"], false);
+        assert_eq!(r["skipped"][0]["strategy"], gone.id.as_str());
+        assert!(r["skipped"][0]["reason"]
+            .as_str()
+            .unwrap()
+            .contains(&missing));
+        // Saved like a catalog sweep: the Zoo view's newest sweep.
+        assert_eq!(crate::sweep::latest(&a.home).unwrap().id, r["id"]);
+        // Too many strategies never reach the sweep.
+        let big = json!({"strategy": "sweep", "strategies": ["golden_cross", "rsi2", "macd", "sma_cross", "buy_hold", "dual_momentum", "vol_target"]});
+        assert!(sweep_request(&a.home, &big, &load, last * 86_400)
+            .unwrap_err()
+            .contains("1 to 6"));
+    }
+
+    #[test]
+    fn research_crash_tests_record_a_proposed_blend_and_read_a_saved_one() {
+        assert_eq!(stress_seeds(&json!({})), 3);
+        assert_eq!(stress_seeds(&json!({"seeds": 40})), 5);
+        assert_eq!(stress_seeds(&json!({"seeds": 0})), 1);
+        let wheel = json!({"strategy": "stress", "blend": {"risk_on": [{"strategy": "wheel"}]}});
+        assert!(request_trades_puts(&wheel));
+
+        let a = app("stress");
+        let tools = ResearchApp { app: &a };
+        // The crew sends back the blend its backtest returned: parsing it again changes nothing,
+        // so the crash test's blend matches the backtest's.
+        let once = json!(parse_regime(&json!({"name": "All in UPRO",
+            "risk_on": [{"strategy": "buy_hold", "symbols": ["UPRO"]}]}))
+        .unwrap());
+        assert_eq!(json!(parse_regime(&once).unwrap()), once);
+        let r = tools.backtest(&json!({"strategy": "stress", "seeds": 1, "blend": once}));
+        assert!(r.get("error").is_none(), "{r}");
+        assert_eq!(r["strategy"], bm_agents::STRESS);
+        assert_eq!(r["blend"], once);
+        assert_eq!(
+            (r["seeds"].as_u64(), r["blend_id"].as_str()),
+            (Some(1), Some(""))
+        );
+        assert_eq!(
+            r["scenarios"].as_array().unwrap().len(),
+            bm_lab::stress::scenarios().len()
+        );
+        assert!(
+            r["blowups"].as_u64().unwrap() > 0,
+            "a 3x fund blows up: {r}"
+        );
+        assert!(r["label"].as_str().unwrap().contains("not market data"));
+        // Recorded in the history under the blend's content key, with its table.
+        let hid = r["history_blend_id"].as_str().unwrap();
+        assert!(hid.starts_with("search-"), "{hid}");
+        let run_id = r["run_id"].as_str().unwrap();
+        let hist = a.blend_history(Some(hid));
+        let run = hist.runs.iter().find(|x| x.id == run_id).expect("a run");
+        assert_eq!(run.source, bm_blend::history::RunSource::Stress);
+        let table = a.blend_stress_report(run_id).unwrap();
+        assert_eq!(table.blowups as u64, r["blowups"].as_u64().unwrap());
+
+        // A saved blend by id, recorded under its own id.
+        let spec = parse_regime(&json!({"name": "Hold SPY",
+            "risk_on": [{"strategy": "buy_hold", "symbols": ["SPY"]}]}))
+        .unwrap();
+        let saved = a.save_blend(spec.blend().unwrap()).unwrap();
+        let req = json!({"strategy": "stress", "blend_id": saved.id, "seeds": 1});
+        assert!(!tools.trades_puts(&req));
+        let r = tools.backtest(&req);
+        assert!(r.get("error").is_none(), "{r}");
+        assert_eq!(r["blend_id"], saved.id.as_str());
+        assert_eq!(r["blend"]["name"], "Hold SPY");
+        assert!(a
+            .blend_history(Some(&saved.id))
+            .runs
+            .iter()
+            .any(|x| x.id == r["run_id"]));
+        let none = tools.backtest(&json!({"strategy": "stress", "blend_id": "nope"}));
+        assert!(none["error"].is_string());
+        let empty = tools.backtest(&json!({"strategy": "stress"}));
+        assert!(empty["error"].is_string());
     }
 }

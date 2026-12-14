@@ -1096,3 +1096,10 @@ financing. It tests reactions to crash shapes, not returns; it has no gaps or fa
   shape), and the stock momentum baskets (`high52_momentum` -80%, `xs_momentum` -47%).
 - Equal weight of every no-put rule lost 35%, 27%, 23% and 22% over the four crash windows
   (SPY -65%, -41%, -36%; QQQ -44% in the tech crash).
+- **Crash guard** (round 9; the nine rules above with `guard` 1 and 2, same worlds; section at
+  the top of `stress.md`, `stress_guard.csv`): blow-ups fell from 245 of 540 runs to 27 and 18,
+  and the median crash-window loss from -39%..-85% to +1%..-13%. The price is the bull: six of
+  nine gave up over 5 points (`daily_momentum` +69% to +1%), `iv_rank_covered_call` (chop -9% to
+  -47%) and `lev_dual_momentum` pay only if a crash comes about every other run, and
+  `lev_rotation` still blew up in 7 of 10 chop seeds. The synthetic VIX and the lack of gaps
+  flatter the guard, so read this as an upper bound.

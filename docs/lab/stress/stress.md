@@ -2,6 +2,87 @@
 
 **Not market data.** Every price here comes from `bm-lab stress`, a seeded five-factor model (market, tech, rates, commodities, credit) shaped like past crashes. It shows how each rule reacts to a crash of a given shape, not what it would have earned. Real crashes have gaps, liquidity holes and correlation breaks this model does not have, and the shapes were chosen by hand. 10 seeds per scenario (seed 1 upward); numbers are medians across seeds unless marked worst. Default parameters, 2 bps slippage, trading from 126 bars before each scenario starts.
 
+## Crash guard
+
+9 strategies have an optional crash guard (`guard`, off by default; `crates/bm-backtest/src/strategies/guard.rs`): `high52_momentum`, `iv_rank_covered_call`, `daily_momentum`, `daily_reversal`, `breakout_runner`, `gap_go`, `momentum_calls`, `lev_rotation`, `lev_dual_momentum`. Each ran again at **guard 1** (market signals: to cash while an equal-weight index of its symbols is below its 200-bar SMA or ^VIX is above 35 or above ^VIX3M; scaled down while the index's 20-bar vol is above the 90th percentile of its past year) and **guard 2** (also an equity drawdown stop: 25% below the peak, then 21 bars in cash), through the same worlds and seeds as the default rows. The thresholds are the guard's round-number defaults, not fitted. Guard 0 was run, not copied: it reproduced the default row exactly in 540 of 540 strategy-scenario-seed runs. Two things flatter the guard here: the synthetic ^VIX is a function of the synthetic SPY's own volatility (a cleaner signal than the real one), and the model has no overnight gaps, so exits and the drawdown stop fill near the prices that triggered them. Read these as the most the guard could do, not what it will do.
+
+**Conclusions** (median of seeds unless counted)
+
+- **Blow-ups** (runs with a drawdown of 75% or more, of 60 per strategy across the 6 scenarios), unguarded / guard 1 / guard 2: all 9 together 245 / 27 / 18; `high52_momentum` 10 / 0 / 0, `iv_rank_covered_call` 24 / 0 / 0, `daily_momentum` 46 / 8 / 4, `daily_reversal` 41 / 1 / 2, `breakout_runner` 30 / 3 / 1, `gap_go` 16 / 0 / 0, `momentum_calls` 37 / 7 / 3, `lev_rotation` 21 / 8 / 8, `lev_dual_momentum` 20 / 0 / 0.
+- **Still blew up at guard 2**: `daily_momentum` (steady_bull 1/10, sideways_chop 3/10), `daily_reversal` (v_crash_2020 1/10, tech_crash 1/10), `breakout_runner` (sideways_chop 1/10), `momentum_calls` (steady_bull 1/10, sideways_chop 2/10), `lev_rotation` (v_crash_2020 1/10, sideways_chop 7/10).
+- **Crash-window loss** (median across the 4 crash shapes of the median return from the crash asset's peak to its trough), unguarded / guard 1 / guard 2: `high52_momentum` -48% / -6% / -6%, `iv_rank_covered_call` -75% / -9% / -8%, `daily_momentum` -85% / -13% / -10%, `daily_reversal` -82% / -3% / -3%, `breakout_runner` -49% / -9% / -5%, `gap_go` -56% / +1% / +1%, `momentum_calls` -61% / -8% / -10%, `lev_rotation` -40% / -9% / -4%, `lev_dual_momentum` -39% / -3% / -2%.
+- **Cost in the steady bull** (SPY +44%; whipsaw: return over the whole run), unguarded / guard 1 / guard 2: `high52_momentum` +18% / +11% / +11%, `iv_rank_covered_call` +80% / +42% / +43%, `daily_momentum` +69% / +1% / +6%, `daily_reversal` +10% / -11% / -3%, `breakout_runner` +34% / +15% / +18%, `gap_go` -6% / -2% / -2%, `momentum_calls` -59% / -45% / -44%, `lev_rotation` +21% / +35% / +51%, `lev_dual_momentum` +36% / +10% / +22%. Guard 1 gave up more than 5 points in 6 of 9.
+- **Cost in the sideways chop** (SPY +8%; whipsaw: return over the whole run), unguarded / guard 1 / guard 2: `high52_momentum` -62% / -36% / -32%, `iv_rank_covered_call` -9% / -47% / -41%, `daily_momentum` -66% / -59% / -45%, `daily_reversal` -39% / -35% / -39%, `breakout_runner` -53% / -55% / -57%, `gap_go` +7% / -8% / -6%, `momentum_calls` -81% / -66% / -60%, `lev_rotation` -74% / -69% / -72%, `lev_dual_momentum` -68% / -34% / -35%. Guard 1 gave up more than 5 points in 2 of 9.
+- **Where both guard levels lowered the median return by more than 5 points** (unguarded to guard 1 / guard 2, whole run): `high52_momentum` steady_bull +18% to +11% / +11%, `iv_rank_covered_call` steady_bull +80% to +42% / +43%, `iv_rank_covered_call` sideways_chop -9% to -47% / -41%, `daily_momentum` steady_bull +69% to +1% / +6%, `daily_reversal` steady_bull +10% to -11% / -3%, `breakout_runner` steady_bull +34% to +15% / +18%, `gap_go` sideways_chop +7% to -8% / -6%, `momentum_calls` v_crash_2020 +3% to -16% / -24%, `lev_rotation` v_crash_2020 +15% to +1% / -11%, `lev_dual_momentum` steady_bull +36% to +10% / +22%, `lev_dual_momentum` slow_crash_2008 +104% to +33% / +31%.
+- **Verdict per strategy**, from the log-wealth change of the median whole-run return: the mean over the crash scenarios against the costlier of the calm ones (the runs are 1.5 to 3 years long, so a break-even counts runs, not years; under 2 runs per crash is marked marginal, since crashes this deep are rarer than that):
+  - `high52_momentum`: guard 1 helps (crash run +0.59 log points, steady bull run -0.07: pays at one crash per 9.0 such runs); guard 2 helps (crash run +0.59 log points, steady bull run -0.07: pays at one crash per 9.0 such runs); but at guard 2 it still lost 32% in the sideways chop.
+  - `iv_rank_covered_call`: guard 1 marginal (crash run +0.71 log points, sideways chop run -0.54: pays only if a crash comes at least once per 1.3 such runs); guard 2 marginal (crash run +0.70 log points, sideways chop run -0.44: pays only if a crash comes at least once per 1.6 such runs); but at guard 2 it still lost 41% in the sideways chop.
+  - `daily_momentum`: guard 1 helps (crash run +1.34 log points, steady bull run -0.51: pays at one crash per 2.6 such runs); guard 2 helps (crash run +1.43 log points, steady bull run -0.46: pays at one crash per 3.1 such runs); but at guard 2 it still blew up in 4 of 60 runs and lost 45% in the sideways chop.
+  - `daily_reversal`: guard 1 helps (crash run +1.37 log points, steady bull run -0.22: pays at one crash per 6.2 such runs); guard 2 helps (crash run +1.29 log points, steady bull run -0.12: pays at one crash per 10.5 such runs); but at guard 2 it still blew up in 2 of 60 runs, lost 3% in the steady bull and lost 39% in the sideways chop.
+  - `breakout_runner`: guard 1 helps (crash run +0.59 log points, steady bull run -0.15: pays at one crash per 3.9 such runs); guard 2 helps (crash run +0.59 log points, steady bull run -0.12: pays at one crash per 4.8 such runs); but at guard 2 it still blew up in 1 of 60 runs and lost 57% in the sideways chop.
+  - `gap_go`: guard 1 helps (crash run +0.68 log points, sideways chop run -0.15: pays at one crash per 4.6 such runs); guard 2 helps (crash run +0.67 log points, sideways chop run -0.13: pays at one crash per 5.2 such runs); but at guard 2 it still lost 2% in the steady bull and lost 6% in the sideways chop.
+  - `momentum_calls`: guard 1 helps at no cost in the calm runs (crash run +0.59 log points); guard 2 helps at no cost in the calm runs (crash run +0.54 log points); but at guard 2 it still blew up in 3 of 60 runs, lost 44% in the steady bull and lost 60% in the sideways chop.
+  - `lev_rotation`: guard 1 helps at no cost in the calm runs (crash run +0.16 log points); guard 2 helps at no cost in the calm runs (crash run +0.13 log points); but at guard 2 it still blew up in 8 of 60 runs and lost 72% in the sideways chop.
+  - `lev_dual_momentum`: guard 1 marginal (crash run +0.26 log points, steady bull run -0.21: pays only if a crash comes at least once per 1.3 such runs); guard 2 marginal (crash run +0.20 log points, steady bull run -0.11: pays only if a crash comes at least once per 1.8 such runs); but at guard 2 it still lost 35% in the sideways chop.
+
+**Blow-up seeds** (of 10; drawdown of 75% or more), unguarded / guard 1 / guard 2
+
+| strategy | steady_bull | slow_crash_2008 | v_crash_2020 | rates_2022 | sideways_chop | tech_crash | total |
+|---|---|---|---|---|---|---|---|
+| `high52_momentum` | 0 / 0 / 0 | 10 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 10 / 0 / 0 |
+| `iv_rank_covered_call` | 0 / 0 / 0 | 10 / 0 / 0 | 2 / 0 / 0 | 6 / 0 / 0 | 0 / 0 / 0 | 6 / 0 / 0 | 24 / 0 / 0 |
+| `daily_momentum` | 0 / 1 / 1 | 10 / 0 / 0 | 8 / 0 / 0 | 9 / 0 / 0 | 9 / 5 / 3 | 10 / 2 / 0 | 46 / 8 / 4 |
+| `daily_reversal` | 0 / 0 / 0 | 10 / 0 / 0 | 10 / 1 / 1 | 8 / 0 / 0 | 4 / 0 / 0 | 9 / 0 / 1 | 41 / 1 / 2 |
+| `breakout_runner` | 1 / 0 / 0 | 9 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 6 / 3 / 1 | 6 / 0 / 0 | 30 / 3 / 1 |
+| `gap_go` | 0 / 0 / 0 | 8 / 0 / 0 | 3 / 0 / 0 | 1 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 16 / 0 / 0 |
+| `momentum_calls` | 4 / 0 / 1 | 8 / 0 / 0 | 1 / 0 / 0 | 6 / 0 / 0 | 9 / 4 / 2 | 9 / 3 / 0 | 37 / 7 / 3 |
+| `lev_rotation` | 1 / 0 / 0 | 4 / 0 / 0 | 1 / 0 / 1 | 1 / 0 / 0 | 9 / 7 / 7 | 5 / 1 / 0 | 21 / 8 / 8 |
+| `lev_dual_momentum` | 0 / 0 / 0 | 2 / 0 / 0 | 8 / 0 / 0 | 0 / 0 / 0 | 10 / 0 / 0 | 0 / 0 / 0 | 20 / 0 / 0 |
+
+**Crash-window return** (crash asset's peak to trough), unguarded / guard 1 / guard 2
+
+| strategy | slow_crash_2008 | v_crash_2020 | rates_2022 | tech_crash |
+|---|---|---|---|---|
+| crash asset | SPY -65% | SPY -41% | SPY -36% | QQQ -44% |
+| `high52_momentum` | -80% / -6% / -6% | -43% / -1% / -1% | -52% / -7% / -7% | -44% / -5% / -5% |
+| `iv_rank_covered_call` | -96% / -14% / -14% | -71% / -0% / -0% | -73% / -10% / -10% | -76% / -9% / -7% |
+| `daily_momentum` | -99% / -26% / -19% | -84% / +0% / +0% | -79% / -12% / -7% | -85% / -15% / -14% |
+| `daily_reversal` | -95% / -3% / -3% | -80% / +0% / +0% | -84% / -3% / -3% | -75% / -6% / -12% |
+| `breakout_runner` | -78% / -10% / -10% | -39% / +0% / +0% | -59% / -8% / -8% | -33% / -14% / -3% |
+| `gap_go` | -75% / -0% / -0% | -61% / +0% / +0% | -37% / +2% / +2% | -51% / +1% / +1% |
+| `momentum_calls` | -73% / -15% / -13% | -15% / +0% / +0% | -60% / -11% / -11% | -62% / -6% / -9% |
+| `lev_rotation` | -40% / -22% / -21% | -7% / -2% / +0% | -40% / -11% / -4% | -43% / -7% / -3% |
+| `lev_dual_momentum` | +3% / -9% / -9% | -76% / +0% / +0% | -34% / -3% / -3% | -44% / -4% / -1% |
+
+**Return over the whole run**, unguarded / guard 1 / guard 2
+
+| strategy | steady_bull | slow_crash_2008 | v_crash_2020 | rates_2022 | sideways_chop | tech_crash |
+|---|---|---|---|---|---|---|
+| hold SPY | +44% | -32% | +39% | -9% | +8% | +13% |
+| `high52_momentum` | +18% / +11% / +11% | -69% / +1% / +1% | -19% / +7% / +7% | -48% / -10% / -10% | -62% / -36% / -32% | -35% / -4% / -4% |
+| `iv_rank_covered_call` | +80% / +42% / +43% | -75% / +40% / +40% | +75% / +134% / +98% | -39% / +27% / +29% | -9% / -47% / -41% | -17% / -7% / +1% |
+| `daily_momentum` | +69% / +1% / +6% | -95% / -1% / +3% | +95% / +134% / +109% | -69% / +2% / +6% | -66% / -59% / -45% | -79% / -46% / -18% |
+| `daily_reversal` | +10% / -11% / -3% | -89% / -1% / -5% | -24% / +77% / +83% | -70% / +23% / +4% | -39% / -35% / -39% | -64% / -2% / -14% |
+| `breakout_runner` | +34% / +15% / +18% | -66% / +21% / +8% | -2% / +20% / +3% | -35% / +7% / +3% | -53% / -55% / -57% | -54% / -31% / -6% |
+| `gap_go` | -6% / -2% / -2% | -72% / +13% / -3% | -7% / +18% / +18% | -46% / -0% / -0% | +7% / -8% / -6% | -47% / -16% / -7% |
+| `momentum_calls` | -59% / -45% / -44% | -75% / -28% / -24% | +3% / -16% / -24% | -54% / -15% / -14% | -81% / -66% / -60% | -76% / -43% / -52% |
+| `lev_rotation` | +21% / +35% / +51% | -4% / -10% / +15% | +15% / +1% / -11% | +1% / +40% / +17% | -74% / -69% / -72% | -56% / -26% / -31% |
+| `lev_dual_momentum` | +36% / +10% / +22% | +104% / +33% / +31% | -28% / +92% / +53% | -21% / +13% / +17% | -68% / -34% / -35% | -1% / +12% / +8% |
+
+**Max drawdown**, unguarded / guard 1 / guard 2 (time in market in steady_bull in brackets)
+
+| strategy | steady_bull | slow_crash_2008 | v_crash_2020 | rates_2022 | sideways_chop | tech_crash |
+|---|---|---|---|---|---|---|
+| `high52_momentum` | -24% / -20% / -20% (100% / 68% / 67%) | -81% / -20% / -20% | -45% / -19% / -19% | -56% / -19% / -19% | -66% / -44% / -44% | -50% / -22% / -22% |
+| `iv_rank_covered_call` | -36% / -31% / -33% (100% / 64% / 62%) | -96% / -40% / -39% | -71% / -29% / -32% | -76% / -29% / -27% | -52% / -61% / -56% | -77% / -39% / -35% |
+| `daily_momentum` | -67% / -60% / -57% (77% / 50% / 42%) | -99% / -46% / -43% | -86% / -45% / -46% | -85% / -40% / -36% | -84% / -75% / -68% | -90% / -66% / -53% |
+| `daily_reversal` | -55% / -47% / -41% (36% / 22% / 21%) | -97% / -43% / -46% | -85% / -36% / -32% | -87% / -33% / -29% | -68% / -53% / -50% | -91% / -50% / -49% |
+| `breakout_runner` | -53% / -47% / -44% (50% / 37% / 35%) | -88% / -46% / -42% | -75% / -51% / -51% | -70% / -33% / -33% | -76% / -69% / -65% | -76% / -59% / -47% |
+| `gap_go` | -32% / -26% / -26% (8% / 6% / 5%) | -86% / -26% / -26% | -72% / -23% / -23% | -53% / -15% / -15% | -42% / -31% / -30% | -64% / -31% / -30% |
+| `momentum_calls` | -72% / -64% / -61% (75% / 52% / 44%) | -86% / -50% / -46% | -61% / -53% / -49% | -77% / -46% / -43% | -86% / -73% / -69% | -87% / -60% / -65% |
+| `lev_rotation` | -57% / -54% / -51% (66% / 51% / 45%) | -68% / -50% / -45% | -51% / -50% / -56% | -59% / -38% / -38% | -86% / -79% / -77% | -75% / -60% / -55% |
+| `lev_dual_momentum` | -44% / -42% / -40% (81% / 53% / 49%) | -57% / -32% / -29% | -81% / -33% / -32% | -59% / -31% / -29% | -81% / -52% / -47% | -58% / -38% / -36% |
+
 ## Blends
 
 22 allocating blends through the same worlds: the app's 10 allocator templates (same specs as `bm-app`'s `allocator_templates`, rebuilt from `bm-blend` types), the zoo's 10 exported blends (each published zoo construction and fold-blend proof recipe as an always-on blend of its last-year picks, `docs/lab/zoo/blends`) and 2 family-balanced sets standing in for the study's method (no daily export: the top two no-put rows by CAGR in each family of the zoo leaderboard, equal money per family, uncapped and capped). Each runs with the app's allocating-blend engine (`bm_blend::alloc::run`); its members are its own sleeves run alone on the same world. A blend **protected** in a crash when its median crash-window loss was under half of the crash asset's; it **blew up** when a seed's drawdown reached 75%. Single stocks outside the profile table (most zoo and study picks) get the generic high-beta stock profile, so those blends are tested on stand-ins, not their names.

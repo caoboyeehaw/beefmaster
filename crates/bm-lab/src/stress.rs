@@ -896,20 +896,23 @@ pub(crate) fn on_calendar(
 
 // ------------------------------------------------------------------ the run
 
-/// One row of the report: a catalog strategy, a buy-and-hold reference or the blend.
+/// One row of the report: a catalog strategy, a buy-and-hold reference or the blend (or, in
+/// `stress_guard`, a guarded strategy, kind "guarded").
 #[derive(Debug, Clone)]
-struct RowDef {
-    id: String,
-    kind: &'static str,
-    strategy: String,
-    symbols: Vec<String>,
-    family: &'static str,
-    levered: bool,
+pub(crate) struct RowDef {
+    pub(crate) id: String,
+    pub(crate) kind: &'static str,
+    pub(crate) strategy: String,
+    pub(crate) symbols: Vec<String>,
+    pub(crate) family: &'static str,
+    pub(crate) levered: bool,
+    /// Parameter overrides (empty: the catalog defaults).
+    pub(crate) params: Vec<(String, f64)>,
 }
 
 const BLEND: &str = "zoo_equal_weight";
 
-fn rows(only: Option<&[String]>) -> Vec<RowDef> {
+pub(crate) fn rows(only: Option<&[String]>) -> Vec<RowDef> {
     let lev = |s: &[String]| s.iter().any(|x| LEVERED.iter().any(|l| l.0 == x.as_str()));
     let mut v: Vec<RowDef> = catalog()
         .into_iter()
@@ -922,6 +925,7 @@ fn rows(only: Option<&[String]>) -> Vec<RowDef> {
             kind: "strategy",
             strategy: i.id,
             symbols: Vec::new(),
+            params: Vec::new(),
         })
         .collect();
     for s in REFERENCE.iter().chain(&MORE_REFERENCE) {
@@ -933,6 +937,7 @@ fn rows(only: Option<&[String]>) -> Vec<RowDef> {
             levered: lev(&symbols),
             symbols,
             family: "buy and hold",
+            params: Vec::new(),
         });
     }
     v
@@ -948,15 +953,18 @@ struct Opts {
     /// The zoo's output folder (`blends/*.json`, `leaderboard.csv`) for the blend section.
     zoo: PathBuf,
     blends: bool,
+    /// Also run each guarded strategy at guard 0, 1 and 2 (`stress_guard`).
+    guard: bool,
 }
 
 const USAGE: &str = "usage: bm-lab stress [--out docs/lab/stress] [--seeds 10] [--seed 1] \
 [--threads N] [--strategies a,b] [--scenarios steady_bull,slow_crash_2008,...] \
-[--zoo docs/lab/zoo] [--no-blends]
+[--zoo docs/lab/zoo] [--no-blends] [--no-guard]
 Runs every no-put catalog strategy (default parameters) through six SYNTHETIC crash scenarios
-(generated prices, not market data) and writes stress.md and stress.csv; then the app's
-allocator templates, the zoo's exported blends and family-balanced sets from the zoo
-leaderboard (stress_blends.csv and a Blends section at the top of stress.md).";
+(generated prices, not market data) and writes stress.md and stress.csv; then each strategy with
+a crash guard at guard 0, 1 and 2 (stress_guard.csv and a Crash guard section near the top of
+stress.md), and the app's allocator templates, the zoo's exported blends and family-balanced
+sets from the zoo leaderboard (stress_blends.csv and a Blends section).";
 
 fn parse(args: &[String]) -> Result<Opts, String> {
     let mut o = Opts {
@@ -968,6 +976,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
         scenarios: None,
         zoo: PathBuf::from("docs/lab/zoo"),
         blends: true,
+        guard: true,
     };
     let list = |v: &str| v.split(',').map(|x| x.trim().to_string()).collect();
     let mut it = args.iter();
@@ -982,6 +991,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "--scenarios" => o.scenarios = Some(list(val()?)),
             "--zoo" => o.zoo = PathBuf::from(val()?),
             "--no-blends" => o.blends = false,
+            "--no-guard" => o.guard = false,
             "-h" | "--help" => return Err(String::new()),
             x => return Err(format!("unknown argument '{x}'")),
         }
@@ -1001,6 +1011,14 @@ pub fn main(args: &[String]) -> Result<(), String> {
         x => x?,
     };
     let defs = rows(o.only.as_deref());
+    let gdefs = if o.guard {
+        crate::stress_guard::rows(o.only.as_deref())
+    } else {
+        Vec::new()
+    };
+    // Guarded rows run alongside the others (their ids differ, and the equal-weight blend
+    // takes only kind "strategy"), so the main report and CSV are unchanged by them.
+    let all: Vec<RowDef> = defs.iter().chain(&gdefs).cloned().collect();
     let mut need: Vec<String> = Vec::new();
     for i in catalog() {
         for s in i.required_symbols.iter().chain(&i.optional_symbols) {
@@ -1051,7 +1069,7 @@ pub fn main(args: &[String]) -> Result<(), String> {
             let seed = o.seed.wrapping_add(k);
             let w = generate(sc, seed, &need);
             res.fallback.clone_from(&w.fallback);
-            let one = run_world(sc, &w, &defs, o.threads);
+            let one = run_world(sc, &w, &all, o.threads);
             for (id, r) in one.0 {
                 match r {
                     Ok(s) => res.stats.entry(id).or_default().push(s),
@@ -1078,10 +1096,19 @@ pub fn main(args: &[String]) -> Result<(), String> {
         )?;
         crate::stress_blends::markdown(&scs, &bdefs, &blend_results, &bnotes)
     };
+    let guard_md = if gdefs.is_empty() {
+        String::new()
+    } else {
+        write(
+            &o.out.join("stress_guard.csv"),
+            &crate::stress_guard::csv(&scs, &gdefs, &results),
+        )?;
+        crate::stress_guard::markdown(&scs, &gdefs, &results)
+    };
     write(&o.out.join("stress.csv"), &csv(&scs, &defs, &results))?;
     write(
         &o.out.join("stress.md"),
-        &markdown(&scs, &defs, &results, &o, &blends_md),
+        &markdown(&scs, &defs, &results, &o, &guard_md, &blends_md),
     )?;
     eprintln!("wrote {}", o.out.join("stress.md").display());
     Ok(())
@@ -1090,23 +1117,24 @@ pub fn main(args: &[String]) -> Result<(), String> {
 /// Shape of one world: the crash asset's peak-to-trough, the ^VIX peak and ^TNX at the first
 /// and last trading bar.
 #[derive(Debug, Clone, Default)]
-struct Shape {
+pub(crate) struct Shape {
     crash: Option<f64>,
     vix_max: f64,
     tnx: (f64, f64),
 }
 
-struct ScenarioResult {
-    id: &'static str,
-    stats: HashMap<String, Vec<RunStats>>,
-    errors: HashMap<String, String>,
+pub(crate) struct ScenarioResult {
+    pub(crate) id: &'static str,
+    /// Per row id, one entry per seed that ran, in seed order.
+    pub(crate) stats: HashMap<String, Vec<RunStats>>,
+    pub(crate) errors: HashMap<String, String>,
     shape: Vec<Shape>,
     fallback: Vec<String>,
 }
 
 type WorldRun = (Vec<(String, Result<RunStats, String>)>, Shape);
 
-fn run_world(sc: &Scenario, w: &World, defs: &[RowDef], threads: usize) -> WorldRun {
+pub(crate) fn run_world(sc: &Scenario, w: &World, defs: &[RowDef], threads: usize) -> WorldRun {
     let index: HashMap<i64, usize> = w.t.iter().enumerate().map(|(i, t)| (*t, i)).collect();
     let crash = sc.crash.and_then(|a| crash_window(w, a).map(|c| (a, c)));
     let next = AtomicUsize::new(0);
@@ -1119,6 +1147,7 @@ fn run_world(sc: &Scenario, w: &World, defs: &[RowDef], threads: usize) -> World
                 let req = BacktestRequest {
                     strategy: def.strategy.clone(),
                     symbols: def.symbols.clone(),
+                    params: def.params.iter().cloned().collect(),
                     start: Some(w.t[w.start]),
                     ..BacktestRequest::default()
                 };
@@ -1418,6 +1447,7 @@ fn markdown(
     defs: &[RowDef],
     res: &[ScenarioResult],
     o: &Opts,
+    guard: &str,
     blends: &str,
 ) -> String {
     let ids = row_ids(defs);
@@ -1436,6 +1466,7 @@ fn markdown(
         o.seeds, o.seed, LEAD
     );
 
+    md.push_str(guard);
     md.push_str(blends);
 
     // ---- conclusions

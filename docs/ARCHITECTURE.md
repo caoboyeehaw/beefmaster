@@ -200,6 +200,10 @@ it in `<home>/blends/stress/<blend id>/<run id>.json` (`blend_stress_report {run
 `SearchSpec.max_stress_dd` (off by default; `bm-blend` ignores it) makes `blend_search` crash-test its top
 20 candidates (3 seeds) and drop those whose worst scenario's median drawdown is deeper, with a note.
 The History view's Crash test button shows the table; the Search panel has the filter field.
+Round 9: `aggressive_pool()` appends a `guard` = 1 twin of each of its seven crash-guardable members
+(`search::GUARDED`, 35 strategies, sampled to `MAX_SETS` three at a time), the templates add "Guarded
+aggressive" and "Guarded core and satellite (60/40)", and the Blend tab has a "Crash-safe 50%" filter
+preset and a guard toggle on every ALLOCATE strategy whose catalog params include `guard`.
 
 Forward paper tracks (`bm-app/src/blend_track.rs`, `<home>/blends/track/<blend id>.jsonl`): every saved
 blend (on by default, `set_blend_track {blend_id, on}`) gets an append-only ledger that starts when it is
@@ -277,7 +281,12 @@ findings -> lead reviews and publishes. Requests are catalog ids, `{"strategy":"
 allocating blends, `{"strategy":"blend_search","search":SearchSpec}` (two per round) or
 `{"strategy":"blend_walk_forward","search":SearchSpec,"wf":WfSpec}` (one per round), each reported
 in-sample (first 70%) vs out-of-sample (last 30%); the lead ranks findings by out-of-sample score and
-every round sees the Library's best out-of-sample results so far. Put strategies
+every round sees the Library's best out-of-sample results so far. Two more requests feed context, never
+findings: `{"strategy":"stress","backtest":k | "blend":RegimeSpec | "blend_id"}` (two per round; a crash test
+through `blend_stress`, recorded in the blend history, a proposed blend under its content key) and
+`{"strategy":"sweep","strategies":[..]}` (one per round, at most 6 strategies x 6 configs, saved like
+`catalog_sweep`, skipped symbols reported); a blend with a crash blow-up ranks below every finding without one,
+and `<research>/tool_memory.json` carries the best sweep rows and the crash tests into later rounds' prompts. Put strategies
 (`bm_blend::uses_puts`) are dropped unless the goal asks for puts. Runs on demand, or from the
 scheduler's `research` feed ("Auto research": off by default, every 3 h, 30 min to 1 day, at most
 `AUTO_ROUNDS_PER_DAY` = 6 rounds a New York day, rotating `bm_agents::AUTO_GOALS`, in its own thread);

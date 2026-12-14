@@ -320,8 +320,51 @@ pub fn allocator_templates() -> Vec<Blend> {
         capped_family_balanced(),
         core_and_satellite(),
         diversified_risk_off(),
+        guarded_aggressive(),
+        guarded_core_and_satellite(),
     ];
     specs.iter().filter_map(|r| r.blend().ok()).collect()
+}
+
+/// `id` on its defaults with the crash guard on (`guard` = 1: market signals, no drawdown stop).
+fn guarded(id: &str, weight: f64) -> SleeveSpec {
+    SleeveSpec::new(id, &[], &[("guard", 1.0)], weight)
+}
+
+/// Leveraged rotation, daily momentum, breakouts and 52-week-high momentum, each with its own
+/// crash guard on (the round-8 synthetic crash test found them losing 75% or more unguarded),
+/// behind the SPY trend and VIX switch, with [`diversified_risk_off`]'s risk-off side.
+fn guarded_aggressive() -> RegimeSpec {
+    RegimeSpec {
+        name: "Guarded aggressive".into(),
+        description: "While SPY is above its 200-day average and the VIX is under 30, split between leveraged rotation, daily leveraged momentum, breakout runners and 52-week-high momentum, each with its crash guard on: it scales down or moves to cash when its own symbols fall below their 200-day average, their volatility spikes into the top decile of the past year or the VIX tops 35 or VIX3M. Otherwise managed futures, bond trend rotation and gold/commodity trend by inverse volatility, rebalanced monthly. The guards are round numbers, untested on real data. No puts.".into(),
+        risk_on: vec![
+            guarded("lev_rotation", 0.25),
+            guarded("daily_momentum", 0.25),
+            guarded("breakout_runner", 0.25),
+            guarded("high52_momentum", 0.25),
+        ],
+        ..diversified_risk_off()
+    }
+}
+
+/// [`core_and_satellite`] with a guarded satellite: leveraged rotation, daily momentum and
+/// leveraged dual momentum, each with its crash guard on, instead of the unguardable trend
+/// riders.
+fn guarded_core_and_satellite() -> RegimeSpec {
+    let pool = bm_blend::search::defensive_pool();
+    let mut risk_on = vec![
+        guarded("lev_rotation", 0.1333),
+        guarded("daily_momentum", 0.1333),
+        guarded("lev_dual_momentum", 0.1334),
+    ];
+    risk_on.extend(bm_blend::search::core_sleeves(&pool, 0.6));
+    RegimeSpec {
+        name: "Guarded core and satellite (60/40)".into(),
+        description: "60% sits in the same diversifying core as Core and satellite in every state (eight defensive strategies, equal money per family). 40% rides leveraged rotation, daily leveraged momentum and leveraged dual momentum while SPY is above its 200-day average, each with its crash guard on (scaled down or in cash on its own trend, volatility and VIX signals); below the average that 40% moves into the core. Traded back monthly. The guards are untested on real data. No puts.".into(),
+        risk_on,
+        ..core_and_satellite()
+    }
 }
 
 /// One or two strategies from each of six no-put families (trend, momentum, mean reversion,
@@ -1465,7 +1508,9 @@ mod tests {
                 "Family-balanced aggressive",
                 "Capped family-balanced",
                 "Core and satellite (60/40)",
-                "Aggressive with diversified risk-off"
+                "Aggressive with diversified risk-off",
+                "Guarded aggressive",
+                "Guarded core and satellite (60/40)"
             ]
         );
         // The market-signal templates declare their signal data (optional) and say what it means.
@@ -1604,6 +1649,62 @@ mod tests {
             assert!(fams.len() >= 2, "{fams:?}");
             assert_eq!(w.as_ref().map(|w| w.mode), Some(WeightMode::InverseVol));
         }
+        // Guarded aggressive: the diversified risk-off side, risk-on sleeves at guard 1, each a
+        // strategy whose catalog entry takes the guard. Guarded core and satellite: the same
+        // core, its satellite guarded.
+        let takes_guard = |id: &str| {
+            bm_backtest::catalog()
+                .into_iter()
+                .find(|c| c.id == id)
+                .is_some_and(|c| c.params.iter().any(|p| p.key == "guard"))
+        };
+        let ga = allocs(&t[10]);
+        assert_eq!(ga.len(), dv.len());
+        for ((id, sleeves, w), (id2, sleeves2, w2)) in ga.iter().zip(&dv) {
+            assert_eq!(id, id2);
+            if id.starts_with("off") {
+                assert_eq!((sleeves, w), (sleeves2, w2), "the same risk-off side");
+            } else {
+                assert_eq!(sleeves.len(), 4);
+                for x in sleeves {
+                    assert!(takes_guard(&x.strategy), "{}", x.strategy);
+                    assert_eq!(x.params.get("guard"), Some(&1.0), "{}", x.label());
+                }
+            }
+        }
+        let gc = allocs(&t[11]);
+        assert_eq!(gc.len(), cs.len());
+        for ((id, sleeves, w), (_, sleeves2, w2)) in gc.iter().zip(&cs) {
+            assert_eq!(w, w2);
+            let core = |v: &[SleeveSpec]| -> Vec<SleeveSpec> {
+                v.iter()
+                    .filter(|x| core_ids.contains(&x.strategy))
+                    .cloned()
+                    .collect()
+            };
+            assert_eq!(core(sleeves), core(sleeves2), "{id}: the same core");
+            let sat: Vec<&SleeveSpec> = sleeves
+                .iter()
+                .filter(|x| !core_ids.contains(&x.strategy))
+                .collect();
+            if id == "on" {
+                assert_eq!(sat.len(), 3);
+                assert!((sat.iter().map(|x| x.weight).sum::<f64>() - 0.4).abs() < 1e-9);
+            }
+            for x in sat {
+                assert!(takes_guard(&x.strategy), "{}", x.strategy);
+                assert_eq!(x.params.get("guard"), Some(&1.0), "{}", x.label());
+            }
+        }
+        assert!(t[11].sleeves().len() <= bm_blend::MAX_SLEEVES);
+        // The ten older templates have no guard param anywhere.
+        for b in &t[..10] {
+            assert!(
+                b.sleeves().iter().all(|x| !x.params.contains_key("guard")),
+                "{}",
+                b.name
+            );
+        }
         for b in &t {
             let mut v = b.clone();
             v.validate().unwrap();
@@ -1646,7 +1747,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&app_home);
         let app = AppService::open(&app_home).unwrap();
         let v = app.dispatch("blend_templates", json!({})).unwrap();
-        assert_eq!(v["templates"].as_array().map(Vec::len), Some(10));
+        assert_eq!(v["templates"].as_array().map(Vec::len), Some(12));
         assert!(v["puts"]
             .as_array()
             .unwrap()
@@ -1806,5 +1907,86 @@ mod tests {
             )
             .unwrap_err();
         assert!(e.contains("trades options"), "{e}");
+    }
+
+    /// Every sleeve of `nodes` with `f` applied.
+    fn each_sleeve(nodes: &mut [bm_blend::Node], f: &impl Fn(&mut SleeveSpec)) {
+        for n in nodes {
+            match n {
+                bm_blend::Node::Allocate { sleeves, .. } => sleeves.iter_mut().for_each(f),
+                bm_blend::Node::If {
+                    then, otherwise, ..
+                } => {
+                    each_sleeve(then, f);
+                    each_sleeve(otherwise, f);
+                }
+                bm_blend::Node::Prompt { children, .. } => each_sleeve(children, f),
+                bm_blend::Node::Action { .. } => {}
+            }
+        }
+    }
+
+    /// The two guarded templates against themselves with every `guard` param removed, through
+    /// the app's `blend_stress` (3 seeds, deterministic): the guards cut blow-ups and the median
+    /// drawdown of every scenario but the steady bull. Synthetic scenarios, not market data.
+    #[test]
+    fn guarded_templates_blow_up_less_in_the_crash_test_than_unguarded() {
+        let h = std::env::temp_dir().join(format!("bm-tpl-guard-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&h);
+        let app = AppService::open(&h).unwrap();
+        let t = allocator_templates();
+        for name in ["Guarded aggressive", "Guarded core and satellite (60/40)"] {
+            let g = t.iter().find(|b| b.name == name).unwrap().clone();
+            let guards = g
+                .sleeves()
+                .iter()
+                .filter(|x| x.params.get("guard") == Some(&1.0))
+                .count();
+            assert!(guards >= 3, "{name}: {guards} guarded sleeves");
+            let mut plain = g.clone();
+            plain.name = format!("{name} unguarded");
+            each_sleeve(&mut plain.nodes, &|x| {
+                x.params.remove("guard");
+            });
+            assert!(plain
+                .sleeves()
+                .iter()
+                .all(|x| !x.params.contains_key("guard")));
+            let g = app.save_blend(g).unwrap();
+            let plain = app.save_blend(plain).unwrap();
+            let rg = app
+                .dispatch("blend_stress", json!({"id": g.id, "seeds": 3}))
+                .unwrap();
+            let rg: crate::blend_stress::BlendStressReport = serde_json::from_value(rg).unwrap();
+            let rp = app.blend_stress(&plain.id, Some(3)).unwrap();
+            assert_eq!(rg.scenarios.len(), rp.scenarios.len());
+            assert!(
+                rg.blowups <= rp.blowups && rg.worst_dd < rp.worst_dd,
+                "{name}: guarded {} blow-ups / {:.3}, unguarded {} / {:.3}",
+                rg.blowups,
+                rg.worst_dd,
+                rp.blowups,
+                rp.worst_dd
+            );
+            for (a, b) in rg.scenarios.iter().zip(&rp.scenarios) {
+                assert_eq!(a.id, b.id);
+                assert_eq!((a.seeds, b.seeds), (3, 3), "{name} {}", a.id);
+                if a.id != "steady_bull" {
+                    assert!(
+                        a.median_dd < b.median_dd,
+                        "{name} {}: guarded {:.3}, unguarded {:.3}",
+                        a.id,
+                        a.median_dd,
+                        b.median_dd
+                    );
+                }
+            }
+            if name == "Guarded aggressive" {
+                // Unguarded, the leveraged sleeves blow up in sideways chop; guarded, fewer.
+                assert!(rp.blowups > 0, "{rp:?}");
+                assert!(rg.blowups < rp.blowups, "{} vs {}", rg.blowups, rp.blowups);
+            }
+        }
+        let _ = std::fs::remove_dir_all(&h);
     }
 }
