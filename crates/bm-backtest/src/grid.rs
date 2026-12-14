@@ -25,6 +25,14 @@ fn width_axis(median_price: f64) -> Vec<f64> {
     v
 }
 
+/// Slot counts that leave at least one symbol out of `n` (the safe asset, or room to choose).
+fn slots(vals: &[f64], n: usize) -> Vec<f64> {
+    vals.iter()
+        .copied()
+        .filter(|v| (*v as usize) < n.max(2))
+        .collect()
+}
+
 pub fn axes(id: &str, ctx: GridCtx) -> Axes {
     let w = width_axis(ctx.median_price);
     match id {
@@ -393,6 +401,61 @@ pub fn axes(id: &str, ctx: GridCtx) -> Axes {
             ("hi_vol", vec![0.2, 0.25, 0.35]),
             ("vol_window", vec![10.0, 21.0, 63.0]),
             ("trend", vec![0.0, 200.0]),
+        ],
+        // Round six (S89-S98): diversifiers away from tech. Sizing knobs (`max_gross`, `band`)
+        // stay at their defaults.
+        "bond_trend_rotation" => vec![
+            ("l_short", vec![21.0, 42.0, 63.0]),
+            ("l_long", vec![126.0, 252.0]),
+            ("top_n", slots(&[1.0, 2.0], ctx.n_symbols)),
+            ("abs", vec![0.0, 1.0]),
+        ],
+        "gold_commodity_trend" => vec![
+            ("trend", vec![100.0, 150.0, 200.0]),
+            ("mom", vec![0.0, 126.0, 252.0]),
+            ("target_vol", vec![0.0, 0.15]),
+            ("stop_buffer", vec![0.0, 0.03]),
+        ],
+        "diversified_dual_momentum" => vec![
+            ("lookback", vec![126.0, 189.0, 252.0]),
+            ("skip", vec![0.0, 21.0]),
+            ("top_n", slots(&[1.0, 2.0, 3.0], ctx.n_symbols)),
+        ],
+        "defensive_sector_rotation" => vec![
+            ("lookback", vec![63.0, 126.0, 252.0]),
+            ("top_n", slots(&[1.0, 2.0, 3.0], ctx.n_symbols + 1)),
+            ("trend", vec![0.0, 100.0, 200.0]),
+        ],
+        "intl_em_momentum" => vec![
+            ("top_n", slots(&[1.0, 2.0], ctx.n_symbols)),
+            ("target_vol", vec![0.0, 0.12, 0.18]),
+            ("vol_window", vec![63.0, 126.0]),
+            ("trend", vec![0.0, 200.0]),
+        ],
+        "managed_futures_trend" => vec![
+            ("fast", vec![4.0, 8.0, 16.0]),
+            ("target_vol", vec![0.08, 0.12, 0.16]),
+            ("vol_window", vec![42.0, 126.0]),
+        ],
+        "credit_curve_switch" => vec![
+            ("credit_sma", vec![20.0, 50.0, 100.0]),
+            ("trend", vec![100.0, 200.0]),
+            ("curve_min", vec![-0.5, 0.0]),
+            ("need", vec![2.0, 3.0]),
+        ],
+        "value_dividend_trend" => vec![
+            ("trend", vec![100.0, 150.0, 200.0]),
+            ("buffer", vec![0.0, 0.01, 0.03]),
+            ("mom", vec![0.0, 126.0, 252.0]),
+        ],
+        "nontech_covered_calls" => vec![
+            ("delta", vec![0.2, 0.3, 0.4]),
+            ("dte", vec![14.0, 30.0, 45.0]),
+            ("profit_take", vec![0.5, 0.8]),
+        ],
+        "vaa_breadth" => vec![
+            ("top_n", slots(&[1.0, 2.0, 3.0, 5.0], ctx.n_symbols)),
+            ("breadth", vec![1.0, 2.0, 3.0, 4.0]),
         ],
         "bull_put_spread" => vec![
             ("delta", vec![0.2, 0.3, 0.4]),

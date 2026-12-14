@@ -16,10 +16,12 @@
 //! calls, spreads, ...), the rest in cash. [`search`] builds and ranks such blends.
 
 pub mod alloc;
+pub mod caps;
 pub mod history;
 pub mod search;
 pub mod signals;
 
+pub use caps::Caps;
 pub use signals::Aux;
 
 use bm_backtest::indicators as ind;
@@ -86,7 +88,10 @@ pub fn family(strategy: &str) -> &'static str {
         | "high52_breakout_atr"
         | "atr_trail_reentry"
         | "chandelier_breakout"
-        | "multi_tsmom_vol" => "trend",
+        | "multi_tsmom_vol"
+        | "gold_commodity_trend"
+        | "managed_futures_trend"
+        | "value_dividend_trend" => "trend",
         "xs_momentum"
         | "high52_momentum"
         | "sector_rotation"
@@ -95,7 +100,11 @@ pub fn family(strategy: &str) -> &'static str {
         | "sector_momentum_crash"
         | "accel_momentum"
         | "vol_scaled_momentum"
-        | "gap_go" => "momentum",
+        | "gap_go"
+        | "bond_trend_rotation"
+        | "diversified_dual_momentum"
+        | "defensive_sector_rotation"
+        | "intl_em_momentum" => "momentum",
         "rsi2"
         | "bollinger"
         | "ibs_reversion"
@@ -113,8 +122,11 @@ pub fn family(strategy: &str) -> &'static str {
         | "vix_term_structure"
         | "lev_tsmom_vol"
         | "drawdown_floor_trend"
-        | "vol_regime_leverage" => "risk-managed",
-        "equal_weight" | "sixty_forty" | "permanent_portfolio" | "buy_hold" => "allocation",
+        | "vol_regime_leverage"
+        | "credit_curve_switch" => "risk-managed",
+        "equal_weight" | "sixty_forty" | "permanent_portfolio" | "buy_hold" | "vaa_breadth" => {
+            "allocation"
+        }
         "covered_call"
         | "pmcc"
         | "momentum_calls"
@@ -126,6 +138,7 @@ pub fn family(strategy: &str) -> &'static str {
         | "itm_call_replacement"
         | "adaptive_overwrite"
         | "call_spread_overlay"
+        | "nontech_covered_calls"
         | "momentum_overwrite"
         | "trend_call_overlay" => "calls",
         _ => "other",
@@ -198,6 +211,11 @@ pub enum Node {
         #[serde(default)]
         #[ts(optional = nullable)]
         guard: Option<Guard>,
+        /// Concentration caps per underlying symbol and per sector, applied after the
+        /// weighting each time the split is set (absent = no caps).
+        #[serde(default)]
+        #[ts(optional = nullable)]
+        caps: Option<Caps>,
     },
 }
 
@@ -1062,12 +1080,15 @@ impl Blend {
         (req, opt)
     }
 
-    /// True when an ALLOCATE re-weights its strategies over time or has a drawdown guard: its
-    /// current split then depends on the strategies' recent equity, not just today's walk.
+    /// True when an ALLOCATE re-weights its strategies over time, has a drawdown guard or
+    /// concentration caps: its current split then depends on the strategies' recent equity (or
+    /// the caps), not just today's walk.
     pub fn is_dynamic(&self) -> bool {
         self.all_nodes().iter().any(|n| {
-            matches!(n, Node::Allocate { weighting, guard, .. }
-                if guard.is_some() || weighting.as_ref().is_some_and(Weighting::is_dynamic))
+            matches!(n, Node::Allocate { weighting, guard, caps, .. }
+                if guard.is_some()
+                    || caps.is_some_and(|c| c.is_on())
+                    || weighting.as_ref().is_some_and(Weighting::is_dynamic))
         })
     }
 
@@ -1136,6 +1157,7 @@ impl Blend {
                     id,
                     weighting,
                     guard,
+                    caps,
                     ..
                 } = n
                 {
@@ -1144,6 +1166,9 @@ impl Blend {
                     }
                     if let Some(g) = guard {
                         g.check(id, &allocs)?;
+                    }
+                    if let Some(c) = caps {
+                        c.check()?;
                     }
                 }
             }
@@ -1282,8 +1307,8 @@ pub fn render(b: &Blend) -> String {
     if b.is_dynamic() {
         out.push_str(
             "Bracketed rules on an ALLOCATE re-weight its strategies from their own recent equity \
-             on a schedule and guard the blend's drawdown; the split shown for TODAY already \
-             applies them.\n",
+             on a schedule, guard the blend's drawdown and cap its money per symbol and sector; \
+             the split shown for TODAY already applies them.\n",
         );
     }
     if !b.description.trim().is_empty() {
@@ -1348,10 +1373,11 @@ fn lines(nodes: &[Node], prefix: &str, depth: usize, out: &mut String) {
                 note,
                 weighting,
                 guard,
+                caps,
             } => {
                 out.push_str(&format!(
                     "{pad}{num}. [{id}] {}",
-                    alloc_rules_text(sleeves, weighting.as_ref(), guard.as_ref())
+                    alloc_rules_text(sleeves, weighting.as_ref(), guard.as_ref(), caps.as_ref())
                 ));
                 if !note.trim().is_empty() {
                     out.push_str(&format!(" ({})", note.trim()));
@@ -1379,12 +1405,14 @@ pub fn alloc_text(sleeves: &[SleeveSpec]) -> String {
     }
 }
 
-/// [`alloc_text`] plus the node's weighting and drawdown guard, when set:
-/// `ALLOCATE 50% a; 50% b [inverse-vol over 63 days, rebalanced monthly] [guard: ...]`.
+/// [`alloc_text`] plus the node's weighting, drawdown guard and caps, when set:
+/// `ALLOCATE 50% a; 50% b [inverse-vol over 63 days, rebalanced monthly] [guard: ...]
+/// [caps: 25% per symbol, 40% per sector]`.
 pub fn alloc_rules_text(
     sleeves: &[SleeveSpec],
     weighting: Option<&Weighting>,
     guard: Option<&Guard>,
+    caps: Option<&Caps>,
 ) -> String {
     let mut s = alloc_text(sleeves);
     if let Some(w) = weighting.filter(|w| w.is_dynamic()) {
@@ -1392,6 +1420,9 @@ pub fn alloc_rules_text(
     }
     if let Some(g) = guard {
         s.push_str(&format!(" [{}]", g.text()));
+    }
+    if let Some(c) = caps.filter(|c| c.is_on()) {
+        s.push_str(&format!(" [{}]", c.text()));
     }
     s
 }

@@ -35,7 +35,7 @@ These come up repeatedly in the catalog. Each needs an explicit owner decision r
 
 ---
 
-## 1. Strategy catalog (36 strategies, plus 15 added in section G, 11 in section H and 20 in section I)
+## 1. Strategy catalog (36 strategies, plus 15 added in section G, 11 in section H and 30 in section I)
 
 Legend for each entry: **Src** = origin and citation. **Rules** = entry, exit and sizing. **Data** = data required.
 **YD** = Yahoo daily OHLCV is enough. **Pit** = known pitfalls. **LLM** = overlay suitability.
@@ -545,11 +545,13 @@ Summary: 36 entries in sections A-F; section G adds 15 more (S36-S50) and sectio
 S27-S35 (9) are synthetic-only. S25, S26 and S36 are not backtestable with free data.
 The best LLM-overlay candidates are S13-S19, S25, S26 and S30-S32.
 
-### 1.I Aggressive and risk-managed additions, no puts (S69-S88)
+### 1.I Aggressive, risk-managed and diversifying additions, no puts (S69-S98)
 
 Added for the user's request for the most aggressive, highest-return rules the engine can run without puts: leveraged ETFs, concentrated momentum, covered calls and small long-call overlays. Long only, no margin, short calls only against shares. None of these has been through the walk-forward lab yet (no market data where they were written): the only evidence so far is the cited work and unit tests on synthetic bars. Leveraged ETFs reset daily, so they decay in sideways markets and can lose most of their value in a crash week (Cheng & Madhavan 2009); every result on them is also survivor-biased (today's surviving 3x funds).
 
 S79-S88 (round five) follow a holdout study in which three families kept their edge beyond what luck explains: risk-managed rules (volatility targeting, drawdown control), trend rules, and call-only option overlays. They stay inside the same limits: long only, no margin, no puts in any form (no put buying or selling, no collars, no spreads with a put leg); a short call is written only against shares or as the upper leg of a bull call spread whose long call covers it. Code: `crates/bm-backtest/src/strategies/riskmanaged.rs`. Like S69-S78, none has been run on real data yet.
+
+S89-S98 (round six) answer a finding from the blend studies: the catalog's best blends leaned on technology and semiconductors, so a tech selloff would hit most of them at once. These rules trade the other asset classes instead (Treasury duration, gold and commodities, international and emerging markets, defensive sectors, value and dividend funds, credit and the yield curve) and none has QQQ, XLK, a semiconductor fund or a single stock among its default symbols. Same limits: long only, no margin, no puts in any form; the one option rule writes calls only against shares it holds. `credit_curve_switch` reads `^TNX` as an optional series (the backtest engine now loads it beside `^VIX`, `^VIX3M` and `^IRX`); without it the curve vote counts as on. Code: `crates/bm-backtest/src/strategies/diversifiers.rs`. None has been run on real data yet: the only evidence is the cited work and unit tests on synthetic bars. Diversifying assets earn less than equities in long bull markets, so expect lower standalone returns and judge them by what they add to a blend (correlation to the tech-heavy blends, drawdown overlap).
 
 **S69 Leveraged-ETF rotation with trend and VIX filters (`lev_rotation`)** - evidence B for the momentum and trend parts, C for the combination
 - Idea: hold the strongest 3x ETF by trailing return, only while it is above its own SMA and the VIX is below a cap; a broken trend or a VIX spike sends it to cash before the next re-rank. Code: `crates/bm-backtest/src/strategies/aggressive.rs`.
@@ -660,6 +662,66 @@ S79-S88 (round five) follow a holdout study in which three families kept their e
 - Rules: the regime must read the same on 3 straight closes before the holding changes; all-in on the chosen asset, filled at the next open. Default pair SPY and UPRO.
 - Src: Moreira & Muir (2017), J. Finance 72(4); Avellaneda & Zhang (2010), Path-Dependence of Leveraged ETF Returns, SIAM J. Financial Mathematics 1(1); Cheng & Madhavan (2009), J. Investment Management 7(4).
 - Not yet run on real data; unit tests on synthetic bars only.
+
+**S89 Treasury duration rotation by momentum (`bond_trend_rotation`)** - evidence B
+- Hypothesis: bond returns trend with rates, so holding the long fund while it beats cash and stepping down to intermediate or short funds when rates rise keeps most of the long-duration gain without the 2022-style loss.
+- Rules: at month end score TLT, IEF and SHY by the average of their 63- and 126-bar returns over cash; hold the best one (`top_n` = 1) if it beats cash; an empty slot goes to the last (shortest) fund if it beats cash, else cash.
+- Src: Asness, Moskowitz & Pedersen (2013), Value and Momentum Everywhere, J. Finance 68(3); Moskowitz, Ooi & Pedersen (2012), Time Series Momentum, J. Financial Economics 104(2); Ilmanen (2011), Expected Returns, Wiley.
+- Not yet run on real data; unit tests on synthetic bars only.
+
+**S90 Gold and commodity trend with vol sizing (`gold_commodity_trend`)** - evidence B
+- Hypothesis: gold and broad commodities move apart from stocks and trend over months, but also fall for years at a time (DBC lost more than half from 2008 to 2020), so a trend and momentum gate matters more than the asset.
+- Rules: at month end hold each of GLD and DBC at 1/2 x min(1, 15% / 63-bar vol) while the close is above its 200-day SMA and the 126-bar return beats cash; between month ends sell a holding that closes more than 2% below its SMA.
+- Src: Erb & Harvey (2006), The Strategic and Tactical Value of Commodity Futures, Financial Analysts J. 62(2); Miffre & Rallis (2007), Momentum Strategies in Commodity Futures Markets, J. Banking & Finance 31(6); Faber (2007), J. Wealth Management 9(4).
+- Not yet run on real data; unit tests on synthetic bars only. DBC holds futures and suffers roll costs in contango.
+
+**S91 Multi-asset dual momentum without tech-heavy funds (`diversified_dual_momentum`)** - evidence A for the momentum effects, C for this universe
+- Hypothesis: Antonacci's relative plus absolute momentum works across asset classes, so a universe of US value, small caps, developed and emerging markets, REITs, gold and commodities, with IEF as the safe asset, should keep the trend premium while staying out of the tech concentration.
+- Rules: at month end rank VTV, IWM, EFA, EEM, VNQ, GLD and DBC by 12-month return; hold the top 2 that beat cash, half each; each empty slot goes to IEF if its 12-month return beats cash, else cash.
+- Src: Antonacci (2014), Dual Momentum Investing, McGraw-Hill; Asness, Moskowitz & Pedersen (2013), J. Finance 68(3); Faber (2007), J. Wealth Management 9(4).
+- Not yet run on real data; unit tests on synthetic bars only.
+
+**S92 Defensive sector rotation by risk-adjusted momentum (`defensive_sector_rotation`)** - evidence B for industry momentum, C for the sector list
+- Hypothesis: within the low-beta sectors (utilities, staples, health care) plus energy and financials, momentum measured per unit of volatility picks steady leaders and avoids the whipsaw of raw-return ranking; leaving out technology and discretionary lowers the overlap with the tech-heavy blends.
+- Rules: at month end score XLU, XLP, XLV, XLE and XLF by 126-bar excess return / 126-bar vol; hold the top 2 with a positive excess return that close above their 200-day SMA, half each; else cash.
+- Src: Moskowitz & Grinblatt (1999), Do Industries Explain Momentum?, J. Finance 54(4); Baker, Bradley & Wurgler (2011), Benchmarks as Limits to Arbitrage: Understanding the Low-Volatility Anomaly, Financial Analysts J. 67(1); Barroso & Santa-Clara (2015), Momentum Has Its Moments, J. Financial Economics 116(1).
+- Not yet run on real data; unit tests on synthetic bars only.
+
+**S93 International and emerging-market momentum with a vol target (`intl_em_momentum`)** - evidence B
+- Hypothesis: country and regional equity indices show momentum, and scaling the chosen basket to a vol target cuts exposure in the emerging-market crashes that do most of the damage.
+- Rules: at month end score EFA, EEM, VWO, EWA and EWC by 13612W momentum (12 x 1-month + 4 x 3-month + 2 x 6-month + 12-month return); hold the top 2 with a positive score, scaled by min(1, 15% / basket vol over 63 bars); each empty slot goes to IEF if its own score is positive.
+- Src: Rouwenhorst (1998), International Momentum Strategies, J. Finance 53(1); Keller & Keuning (2016), Protective Asset Allocation (PAA), SSRN working paper; Moreira & Muir (2017), Volatility-Managed Portfolios, J. Finance 72(4).
+- Not yet run on real data; unit tests on synthetic bars only. EEM and VWO track nearly the same market, so they often rank together.
+
+**S94 Managed-futures-style trend across asset classes (`managed_futures_trend`)** - evidence A for trend following, C for the long-only ETF version
+- Hypothesis: the CTA recipe (EMA crossover signals at three speeds, inverse-vol weights, a portfolio-level vol target that counts correlations) on asset-class ETFs keeps much of the trend premium; long only, it cannot profit from falling markets but steps aside from them.
+- Rules: every 5 bars, per asset signal = share of the 8/24, 16/48 and 32/96 EMA pairs pointing up; raw weight = signal / 63-bar vol; scale the book so the portfolio's realised vol is 10%, capped at 100% invested. Default list IWM, EFA, EEM, TLT, IEF, GLD, DBC, VNQ. Differs from `multi_tsmom_vol` (S82) in its signals, its rebalance speed and its portfolio-level (not per-asset) vol target.
+- Src: Hurst, Ooi & Pedersen (2013), Demystifying Managed Futures, J. Investment Management 11(3); Baz, Granger, Harvey, Le Roux & Rattray (2015), Dissecting Investment Strategies in the Cross Section and Time Series, SSRN working paper; Hurst, Ooi & Pedersen (2017), J. Portfolio Management 44(1).
+- Not yet run on real data; unit tests on synthetic bars only.
+
+**S95 Credit- and yield-curve-timed equity/bond switch (`credit_curve_switch`)** - evidence B for credit spreads and the curve as recession signals, C for the switch
+- Hypothesis: high-yield bonds lagging Treasuries and an inverted yield curve both warn of a downturn; with the equity trend as a third vote, holding equities only when two of three agree avoids part of the bear markets that credit leads.
+- Rules: daily votes: HYG / IEF above its 50-bar average, VTV above its 200-day SMA, ^TNX - ^IRX above 0 (counted as on without ^TNX); two or more votes hold VTV, else IEF (optionally cash when IEF is below its own SMA). HYG is a signal only. The signals match the blend engine's credit and curve signals (`bm-blend` signals.rs).
+- Src: Gilchrist & Zakrajsek (2012), Credit Spreads and Business Cycle Fluctuations, American Economic Review 102(4); Estrella & Mishkin (1998), Predicting U.S. Recessions: Financial Variables as Leading Indicators, Rev. Economics and Statistics 80(1); Faber (2007), J. Wealth Management 9(4).
+- Not yet run on real data; unit tests on synthetic bars only. The curve inverted in 2022 well before any equity loss of note, so the curve vote may cost more than it saves; the grid tests `need` = 3 against 2.
+
+**S96 Value and dividend ETF trend with a hysteresis band (`value_dividend_trend`)** - evidence A for value and trend separately, C for the combination
+- Hypothesis: value and dividend funds hold little technology and earn the value premium; a 200-day trend filter with a band around the SMA keeps them out of the deep bear markets with fewer whipsaws than a plain crossover.
+- Rules: per fund (VTV, SCHD, DVY) every bar: buy at 1/3 (or less if the others have grown) when the close is more than 1% above its 200-day SMA, sell when more than 1% below; trim back to equal weight at month ends when a weight drifts by more than 0.1.
+- Src: Fama & French (1992), The Cross-Section of Expected Stock Returns, J. Finance 47(2); Asness, Moskowitz & Pedersen (2013), J. Finance 68(3); Faber (2007), J. Wealth Management 9(4).
+- Not yet run on real data; unit tests on synthetic bars only. SCHD starts in late 2011, which shortens any backtest that includes it.
+
+**S97 Covered calls on a non-tech ETF basket (`nontech_covered_calls`)** - evidence B for buy-writes, C for this basket, †
+- Hypothesis: the buy-write premium found on the S&P 500 and the Russell 2000 also exists on energy and financials, whose implied vol runs higher; an equal-weight basket of XLE, XLF and IWM writes calls on markets that move apart from tech.
+- Rules: hold a third in each fund (rebalanced at month ends past a 0.1 drift, closing a fund's calls before its shares are trimmed); write one 30-delta call per 100 shares 30 days out; buy back at 70% of the credit kept, else hold to expiry. Calls only, always covered.
+- Src: Whaley (2002), Return and Risk of CBOE Buy Write Monthly Index, J. Derivatives 10(2); Kapadia & Szado (2007), The Risk and Return Characteristics of the Buy-Write Strategy on the Russell 2000 Index, J. Alternative Investments 9(4); Israelov & Nielsen (2014), Covered Call Strategies: One Fact and Eight Myths, Financial Analysts J. 70(6).
+- Not yet run on real data; unit tests on synthetic bars only. Synthetic option prices (model vol 1.1 x 20-day realised vol on non-SPY funds, fixed skew).
+
+**S98 Breadth-momentum asset allocation, VAA style (`vaa_breadth`)** - evidence C (practitioner papers, out-of-sample record short)
+- Hypothesis: the number of risk assets with negative momentum (breadth) is an early crash signal; moving to defence as soon as a few markets weaken avoids most bear markets at the cost of some false alarms.
+- Rules: at month end score VTV, IWM, EFA, EEM, VNQ, GLD, DBC and TLT, and the defensive SHY and IEF, by 13612W; defence share = min(1, bad / 2), where bad counts risk assets with a score at or below zero; the rest goes to the top 3 risk assets with a positive score; the defence to the best defensive fund with a positive score, else cash.
+- Src: Keller & Keuning (2017), Breadth Momentum and Vigilant Asset Allocation (VAA): Winning More by Losing Less, SSRN working paper; Keller & Keuning (2018), Breadth Momentum and the Canary Universe: Defensive Asset Allocation (DAA), SSRN working paper.
+- Not yet run on real data; unit tests on synthetic bars only. The original VAA universe includes SPY and QQQ-like growth funds; this one leaves them out by design.
 
 ---
 

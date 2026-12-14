@@ -723,7 +723,7 @@ pub fn main(args: &[String]) -> Result<(), String> {
         println!("{USAGE}");
         return Ok(());
     };
-    let mut need: BTreeSet<String> = ["SPY", "^IRX", "^VIX", "^VIX3M", "AGG"]
+    let mut need: BTreeSet<String> = ["SPY", "^IRX", "^TNX", "^VIX", "^VIX3M", "AGG"]
         .iter()
         .map(|s| s.to_string())
         .collect();

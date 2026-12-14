@@ -8,7 +8,7 @@ use bm_backtest::{
 };
 use bm_blend::alloc::{RegimeFilter, RegimeSpec, ThreeState};
 use bm_blend::search::{SearchResult, SearchSpec};
-use bm_blend::{Blend, Cadence, Guard, Inputs, SleeveSpec, Trace, WeightMode, Weighting};
+use bm_blend::{Blend, Cadence, Caps, Guard, Inputs, SleeveSpec, Trace, WeightMode, Weighting};
 use bm_core::{Bar, Instrument, OrderLeg, OrderRequest, OrderStatus, Side};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -317,6 +317,7 @@ pub fn allocator_templates() -> Vec<Blend> {
             ..Default::default()
         },
         family_balanced(),
+        capped_family_balanced(),
     ];
     specs.iter().filter_map(|r| r.blend().ok()).collect()
 }
@@ -364,6 +365,21 @@ fn family_balanced() -> RegimeSpec {
             tilt: 0.0,
         }),
         ..Default::default()
+    }
+}
+
+/// [`family_balanced`] with concentration caps: at most 25% of the money in one underlying
+/// (QQQ and its leveraged ETFs count as one) and 40% in one sector, trimmed after the family
+/// weighting at each monthly rebalance; what no strategy can take stays in cash.
+fn capped_family_balanced() -> RegimeSpec {
+    RegimeSpec {
+        name: "Capped family-balanced".into(),
+        description: "Family-balanced aggressive with concentration caps: each no-put strategy family gets the same money while SPY is above its 200-day average, but no underlying (QQQ and TQQQ count as one) may hold more than 25% of the blend and no sector (semis, tech, broad index, bonds, commodities) more than 40%. Excess goes pro rata to strategies with room, else cash; rebalanced monthly. Otherwise dual momentum.".into(),
+        caps: Some(Caps {
+            max_per_symbol: 0.25,
+            max_per_sector: 0.40,
+        }),
+        ..family_balanced()
     }
 }
 
@@ -1369,7 +1385,8 @@ mod tests {
                 "Risk-balanced momentum",
                 "Three-state market regime",
                 "Credit-confirmed trend",
-                "Family-balanced aggressive"
+                "Family-balanced aggressive",
+                "Capped family-balanced"
             ]
         );
         // The market-signal templates declare their signal data (optional) and say what it means.
@@ -1413,6 +1430,28 @@ mod tests {
         );
         assert!(bm_blend::render(fam).contains("equal per strategy family"));
         assert!(fam.sleeves().len() <= bm_blend::MAX_SLEEVES);
+        // Capped family-balanced: the same sleeves and weighting, caps on the risk-on ALLOCATE.
+        let capped = &t[7];
+        assert_eq!(capped.sleeves(), fam.sleeves());
+        match first_alloc(&capped.nodes) {
+            Some(bm_blend::Node::Allocate {
+                weighting, caps, ..
+            }) => {
+                assert_eq!(weighting.as_ref().map(|w| w.mode), Some(WeightMode::Family));
+                assert_eq!(
+                    *caps,
+                    Some(Caps {
+                        max_per_symbol: 0.25,
+                        max_per_sector: 0.40
+                    })
+                );
+            }
+            _ => panic!("an ALLOCATE"),
+        }
+        assert!(capped.is_dynamic());
+        assert!(bm_blend::render(capped).contains("[caps: 25% per symbol, 40% per sector]"));
+        assert!(first_alloc(&fam.nodes)
+            .is_some_and(|n| matches!(n, bm_blend::Node::Allocate { caps: None, .. })));
         for b in &t {
             let mut v = b.clone();
             v.validate().unwrap();
@@ -1455,7 +1494,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&app_home);
         let app = AppService::open(&app_home).unwrap();
         let v = app.dispatch("blend_templates", json!({})).unwrap();
-        assert_eq!(v["templates"].as_array().map(Vec::len), Some(7));
+        assert_eq!(v["templates"].as_array().map(Vec::len), Some(8));
         assert!(v["puts"]
             .as_array()
             .unwrap()

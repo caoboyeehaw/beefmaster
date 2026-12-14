@@ -359,7 +359,7 @@ fn real_main(args: &[String]) -> Result<(), String> {
 
     // ---- symbols to fetch
     let want_hv = o.universes.iter().any(|u| u == "highvol");
-    let mut need: BTreeSet<String> = ["^VIX", "^VIX3M", "^IRX", "^PUT", "SPY", "AGG"]
+    let mut need: BTreeSet<String> = ["^VIX", "^VIX3M", "^IRX", "^TNX", "^PUT", "SPY", "AGG"]
         .iter()
         .map(|s| s.to_string())
         .collect();

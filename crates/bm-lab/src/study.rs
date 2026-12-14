@@ -162,6 +162,28 @@ pub enum Kind {
     /// Equal money across the no-put strategy families; inside each family the method's own
     /// rule (top `top` rows by its rank) picks the rows.
     Family(Method),
+    /// The inner method under concentration caps (see `caps`).
+    Capped {
+        inner: Box<Kind>,
+        caps: crate::caps::Caps,
+    },
+}
+
+impl Kind {
+    pub fn rank(&self) -> Rank {
+        match self {
+            Kind::Zoo(m) | Kind::Family(m) => m.rank,
+            Kind::Proof(v) => v.rank,
+            Kind::Capped { inner, .. } => inner.rank(),
+        }
+    }
+    pub fn is_family(&self) -> bool {
+        match self {
+            Kind::Family(_) => true,
+            Kind::Capped { inner, .. } => inner.is_family(),
+            _ => false,
+        }
+    }
 }
 
 /// One method at one setting.
@@ -183,7 +205,7 @@ impl Config {
     pub fn settings(&self) -> String {
         if self.baseline {
             format!("every row, lookback {}", self.lookback)
-        } else if matches!(self.kind, Kind::Family(_)) {
+        } else if self.kind.is_family() {
             format!("top {} per family, lookback {}", self.top, self.lookback)
         } else {
             format!("top {}, lookback {}", self.top, self.lookback)
@@ -417,7 +439,7 @@ pub fn family_picks(
         .collect()
 }
 
-fn proof_pick(p: &foldblend::Pick) -> ZPick {
+pub(crate) fn proof_pick(p: &foldblend::Pick) -> ZPick {
     ZPick {
         key: p.rec.key(),
         strategy: p.rec.strategy.clone(),
@@ -453,6 +475,7 @@ pub fn picks_in(cfg: &Config, inp: &Inputs, y: i64) -> Vec<ZPick> {
             .map(proof_pick)
             .collect(),
         Kind::Family(m) => family_picks(m, y, ys, &inp.fam_rows, &inp.pool),
+        Kind::Capped { inner, caps } => crate::caps::capped_picks(inner, caps, y, inp),
     }
 }
 
@@ -661,6 +684,37 @@ fn dev_dsr(inp: &Inputs) -> (usize, usize) {
     (rows.len(), pass)
 }
 
+/// One config's picks for `ys`, costed and split at the holdout.
+pub fn score_picks(
+    cfg: Config,
+    picks: Vec<Vec<ZPick>>,
+    ys: &[i64],
+    inp: &Inputs,
+    cost: f64,
+) -> Scored {
+    let years = zoo::costed(ys, picks, &inp.spy, cost);
+    let dev = stats_of(
+        &years
+            .iter()
+            .filter(|y| y.year <= DEV_LAST)
+            .collect::<Vec<_>>(),
+        false,
+    );
+    let hold = stats_of(
+        &years
+            .iter()
+            .filter(|y| y.year >= HOLD_FIRST)
+            .collect::<Vec<_>>(),
+        false,
+    );
+    Scored {
+        cfg,
+        years,
+        dev,
+        hold,
+    }
+}
+
 /// Run the whole grid from the first year every published config can pick, split at 2020,
 /// and make the pre-declared choices.
 pub fn holdout(inp: &Inputs, cost: f64) -> Result<Holdout, String> {
@@ -682,29 +736,7 @@ pub fn holdout(inp: &Inputs, cost: f64) -> Result<Holdout, String> {
     let scored: Vec<Scored> = cfgs
         .into_iter()
         .zip(all)
-        .map(|(cfg, p)| {
-            let years = zoo::costed(ys, p.into_iter().skip(first).collect(), &inp.spy, cost);
-            let dev = stats_of(
-                &years
-                    .iter()
-                    .filter(|y| y.year <= DEV_LAST)
-                    .collect::<Vec<_>>(),
-                false,
-            );
-            let hold = stats_of(
-                &years
-                    .iter()
-                    .filter(|y| y.year >= HOLD_FIRST)
-                    .collect::<Vec<_>>(),
-                false,
-            );
-            Scored {
-                cfg,
-                years,
-                dev,
-                hold,
-            }
-        })
+        .map(|(cfg, p)| score_picks(cfg, p.into_iter().skip(first).collect(), ys, inp, cost))
         .collect();
     let s0 = &scored[0];
     let spy_dev = stats_of(&s0.dev_years(), true);
@@ -1325,7 +1357,8 @@ fn fmt_rank(r: f64) -> String {
 
 /// The holdout's headline table: every published method, ranked on 2008-2020 and on
 /// 2021-2026 by Sharpe, next to SPY.
-pub fn holdout_table(h: &Holdout) -> String {
+/// `extra` rows (the capped published methods) follow, unranked.
+pub fn holdout_table(h: &Holdout, extra: &[&Scored]) -> String {
     let pubs = h.published();
     let dr = ranks_desc(&pubs.iter().map(|s| s.dev.sharpe).collect::<Vec<_>>());
     let hr = ranks_desc(&pubs.iter().map(|s| s.hold.sharpe).collect::<Vec<_>>());
@@ -1346,6 +1379,9 @@ pub fn holdout_table(h: &Holdout) -> String {
             &h.spy_hold,
         ));
     }
+    for s in extra {
+        md.push_str(&hold_row(s, "-", "-", &h.spy_hold));
+    }
     let _ = writeln!(
         md,
         "| SPY buy-and-hold | | {} | {} | | {} | {} | | {} | |",
@@ -1355,6 +1391,9 @@ pub fn holdout_table(h: &Holdout) -> String {
         num(h.spy_hold.sharpe),
         pct(h.spy_hold.max_dd)
     );
+    if !extra.is_empty() {
+        md.push_str("\nRows marked capped are the published methods under concentration caps (unranked; see \"Concentration caps\" below).\n");
+    }
     md
 }
 
@@ -1488,6 +1527,7 @@ pub struct Study {
     pub lb_ci: Vec<(CiMethod, usize, f64, f64, usize, usize)>,
     pub method_ci: Vec<(String, Vec<(CiMethod, zoo::MethodLuck)>)>,
     pub robust: robust::Robust,
+    pub caps: crate::caps::CapStudy,
 }
 
 fn wf_row(name: &str, ys: &[&WfYear], spy: &PeriodStats) -> String {
@@ -1656,10 +1696,7 @@ pub fn study_md(st: &Study, command: &str, zoo_rows: usize) -> String {
         h.scored[0].hold_years().iter().filter(|y| !y.partial).count(),
         h.last
     );
-    let rank_of = |s: &Scored| match &s.cfg.kind {
-        Kind::Zoo(m) | Kind::Family(m) => m.rank,
-        Kind::Proof(v) => v.rank,
-    };
+    let rank_of = |s: &Scored| s.cfg.kind.rank();
     let group = |r: Rank| -> Vec<&Scored> {
         pubs.iter()
             .copied()
@@ -1710,6 +1747,11 @@ pub fn study_md(st: &Study, command: &str, zoo_rows: usize) -> String {
     let tb = robust::trust_bullet(&st.robust, h);
     if !tb.is_empty() {
         md.push_str(&tb);
+        md.push('\n');
+    }
+    let cb = crate::caps::trust_bullet(&st.caps, h);
+    if !cb.is_empty() {
+        md.push_str(&cb);
         md.push('\n');
     }
     let ov = |pop: &str, m: Metric| -> Option<Hit> {
@@ -1874,7 +1916,14 @@ pub fn study_md(st: &Study, command: &str, zoo_rows: usize) -> String {
         y5 = h.last - 1,
         n = pubs.len()
     );
-    md.push_str(&holdout_table(h));
+    let capped_pubs: Vec<&Scored> = st
+        .caps
+        .h
+        .scored
+        .iter()
+        .filter(|s| s.cfg.published)
+        .collect();
+    md.push_str(&holdout_table(h, &capped_pubs));
     let _ = writeln!(
         md,
         "\nRank correlation (Spearman) between the {f}-{d} and {hf}-{l} rankings of these {n} methods: Sharpe {a}, CAGR {b} (chance alone exceeds about {band:.2} one time in twenty with {n} methods). Over all {g} grid settings (not counting the two baselines): Sharpe {c}, CAGR {e} (chance about {gband:.2}, but the settings of one method move together, so the real bar is higher).\n",
@@ -1968,6 +2017,7 @@ pub fn study_md(st: &Study, command: &str, zoo_rows: usize) -> String {
     );
 
     md.push_str(&robust::robust_md(&st.robust, h));
+    md.push_str(&crate::caps::caps_md(&st.caps, h, &st.robust));
 
     // ---------- 2. persistence
     md.push_str("## Persistence: does a top-fifth five-year block predict the next?\n\n");
@@ -2284,6 +2334,16 @@ pub fn study_md(st: &Study, command: &str, zoo_rows: usize) -> String {
         REGIME_K,
         REGIME_MIN_PAST,
         REGIME_MIN_MATCH
+    );
+    let _ = writeln!(
+        md,
+        "- Concentration caps: {}; each cap set applied to every ranked holdout config (no baselines); a capped method holds at least {} rows and walks its own ranked list past rows that break a cap; money over a cap after weighting goes to rows with room, else cash; sectors from the explicit map in `caps.rs`; leave-out cuts no MU, no MU and NVDA, the uncapped config's own top three, no semiconductors.",
+        crate::caps::CAP_SETS
+            .iter()
+            .map(|c| format!("{} = {}", c.id, c.label()))
+            .collect::<Vec<_>>()
+            .join("; "),
+        crate::caps::CAP_SETS[0].min_rows()
     );
     let _ = writeln!(
         md,
@@ -2609,6 +2669,7 @@ pub fn run_all(
         robust::LUCK_DRAWS
     };
     let robust = robust::run(&inp, &holdout, cost, draws);
+    let caps = crate::caps::run(&inp, &holdout, &robust, cost);
     let persist = persistence(&all, "all rows, interpolated");
     let persist_strict = persistence(&strict, "calendar-aligned rows");
     let fy = family_years(&strict);
@@ -2652,6 +2713,7 @@ pub fn run_all(
         lb_ci,
         method_ci,
         robust,
+        caps,
     })
 }
 
@@ -2716,6 +2778,19 @@ pub fn main(args: &[String]) -> Result<(), String> {
         "robust_luck.csv",
         &robust::luck_csv(&st.robust, &st.holdout),
     )?;
+    w(
+        "caps_configs.csv",
+        &crate::caps::configs_csv(&st.caps, &st.holdout),
+    )?;
+    w(
+        "caps_leaveout.csv",
+        &crate::caps::leaveout_csv(&st.caps, &st.holdout),
+    )?;
+    w(
+        "caps_sectors.csv",
+        &crate::caps::sectors_csv(&st.caps, &st.holdout),
+    )?;
+    println!("{}", crate::caps::coverage_line(&st.caps));
     let h = &st.holdout;
     for c in &h.choices {
         let s = &h.scored[c.idx];
@@ -2864,7 +2939,7 @@ mod tests {
             }
         }
         // The report and its files carry the table.
-        let md = holdout_table(&h);
+        let md = holdout_table(&h, &[]);
         assert!(md.contains("SPY buy-and-hold") && md.contains("Rank 2021-2026"));
         assert_eq!(holdout_configs_csv(&h).lines().count(), h.scored.len() + 1);
         assert_eq!(
@@ -2930,6 +3005,80 @@ mod tests {
             1 + robust::COSTS_BPS.len() * h.scored.len()
         );
         assert!(robust::luck_csv(&r, &h).contains("SPY buy-and-hold"));
+    }
+
+    #[test]
+    fn caps_off_reproduce_every_method_and_caps_on_hold() {
+        use crate::caps::{self, Caps, CAP_SETS};
+        let base = recs();
+        let inp = Inputs::new(&base, &base);
+        let off = Caps {
+            id: "off",
+            rows_per_symbol: usize::MAX,
+            symbol_money: 1.0,
+            sector_money: 1.0,
+        };
+        for cfg in grid().into_iter().filter(|c| !c.baseline) {
+            for y in inp.spy.keys() {
+                let plain = picks_in(&cfg, &inp, *y);
+                let capped = caps::capped_picks(&cfg.kind, &off, *y, &inp);
+                let k = |v: &[ZPick]| -> Vec<(String, String)> {
+                    v.iter()
+                        .map(|p| (p.key.clone(), format!("{:.12}", p.weight)))
+                        .collect()
+                };
+                assert_eq!(k(&plain), k(&capped), "{} {y}", cfg.id);
+            }
+        }
+        let h = holdout(&inp, 10.0).unwrap();
+        let r = robust::run(&inp, &h, 10.0, 50);
+        let c = caps::run(&inp, &h, &r, 10.0);
+        assert_eq!(c.h.scored.len(), CAP_SETS.len() * (h.scored.len() - 2));
+        assert_eq!(c.h.choices.len(), 3);
+        assert_eq!(c.combined.len(), 3);
+        for s in &c.h.scored {
+            let k = match &s.cfg.kind {
+                Kind::Capped { caps, .. } => *caps,
+                _ => panic!("uncapped config in the capped grid"),
+            };
+            for y in &s.years {
+                let sh = caps::sector_shares(&y.picks);
+                assert!(
+                    sh[..10].iter().all(|x| *x <= k.sector_money + 1e-6),
+                    "{} {}",
+                    s.cfg.id,
+                    y.year
+                );
+                assert!(sh[10] >= -1e-9 && sh[10] <= 1.0);
+                let mut sym: BTreeMap<&str, f64> = BTreeMap::new();
+                for p in &y.picks {
+                    let n: Vec<&str> = p.symbols.split('+').collect();
+                    for x in &n {
+                        *sym.entry(x).or_default() += p.weight / n.len() as f64;
+                    }
+                }
+                assert!(
+                    sym.values().all(|w| *w <= k.symbol_money + 1e-6),
+                    "{} {}",
+                    s.cfg.id,
+                    y.year
+                );
+            }
+        }
+        // Every group compares an uncapped config with both capped twins under four cuts.
+        assert!(!c.groups.is_empty());
+        for g in &c.groups {
+            assert_eq!(g.rows.len(), 1 + CAP_SETS.len());
+            assert!(g.rows.iter().all(|x| x.cuts.len() == 4));
+        }
+        let md = caps::caps_md(&c, &h, &r);
+        assert!(md.contains("### The 2020 rules with caps") && md.contains("**Verdict.**"));
+        assert!(caps::sectors_csv(&c, &h).lines().count() > 1);
+        assert_eq!(
+            caps::configs_csv(&c, &h).lines().count(),
+            1 + c.h.scored.len()
+        );
+        assert!(caps::leaveout_csv(&c, &h).lines().count() > c.groups.len());
     }
 
     #[test]
@@ -3149,6 +3298,8 @@ mod tests {
             "## Headline: the 2020 holdout",
             "## Robustness: does the return result survive?",
             "### Luck baseline",
+            "## Concentration caps",
+            "### Leave-out, capped next to uncapped",
             "## Persistence",
             "## Regimes",
             "## Intervals",

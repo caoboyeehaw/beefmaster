@@ -1041,5 +1041,19 @@ not:
   a year (20% and 16% beat SPY's return). The return choice is at the 99th percentile on
   return and the 58th on Sharpe: the rule concentrated money in the few survivors that rose
   most, which is the survivor bias, not a robust edge.
+- **Concentration caps** (`caps.rs`; at most 1 or 2 rows per symbol, 25% of the money per
+  symbol, 40% per sector from a small explicit sector map; every ranked method at every grid
+  setting; `caps_*.csv`): caps changed the holdout return by -0.8% a year on average (from
+  -15.3% to +16.1% for single configs, as the next row in line is close to a coin toss). They
+  softened the MU/NVDA dependence (without both, 6 of 10 configs beat SPY under either cap set
+  vs 3 of 10 uncapped) but not the semiconductor one (without semis: 5 and 7 of 10 vs 6
+  uncapped), and beat SPY's Sharpe less often (3 and 2 of 10 vs 4). The return choice capped:
+  26.6%, 14.1% without MU and NVDA (Sharpe 0.35), 20.1% without semis. The capped
+  family-balanced 2020 choice: 14.2% (uncapped 18.4%), 4.9% without semis (uncapped 5.8%).
+  The 2020 rules prefer capped variants (best CAGR: stock-only aggressive, capped, 25.2%,
+  Sharpe 0.58). Semis held 40-80% of the return choice's money each year after 2020 and
+  56-68% of the published family-balanced method's; the eligible pool itself is about 24%
+  semis.
 
-Treat trailing-CAGR ranking as a bet on a few of today's winners staying in the pool.
+Treat trailing-CAGR ranking as a bet on a few of today's winners staying in the pool. Caps
+cost return without fixing the dependence on semiconductors.
