@@ -10,6 +10,7 @@ import { createStore, produce, reconcile } from "solid-js/store";
 import { AgentSprite } from "../components/AgentSprite";
 import { ask } from "../components/Confirm";
 import { LineChart } from "../components/SvgCharts";
+import { BlendBoard } from "./BlendBoard";
 import { BlendHistory } from "./BlendHistory";
 import { BlendZoo } from "./BlendZoo";
 import { AllocateOptions } from "./blend/AllocateOptions";
@@ -133,7 +134,7 @@ export function BlendTab() {
   // Allocating blends: templates, put-strategy tags and the blend search.
   const [templates, setTemplates] = createSignal<Blend[]>([]);
   const [puts, setPuts] = createSignal<string[]>([]);
-  const [view, setView] = createSignal<"tree" | "search" | "history" | "zoo">("tree");
+  const [view, setView] = createSignal<"tree" | "search" | "history" | "zoo" | "board">("tree");
   // Backtest history: runs per blend id, and the blend the History view opens on.
   const [runCount, setRunCount] = createSignal<Record<string, number>>({});
   const [histFocus, setHistFocus] = createSignal<string | null>(null);
@@ -442,6 +443,7 @@ export function BlendTab() {
           <button class="btn" classList={{ sel: view() === "search" }} data-testid="blend-search-open" data-tip="Build and rank allocating blends out of catalog strategies" onClick={() => setView(view() === "search" ? "tree" : "search")}>Search</button>
           <button class="btn" classList={{ sel: view() === "history" }} data-testid="blend-history-open" data-tip="Every backtest of every blend, deleted ones included" onClick={() => (view() === "history" ? setView("tree") : openHistory(draft.id || null))}>History</button>
           <button class="btn" classList={{ sel: view() === "zoo" }} data-testid="blend-zoo-open" data-tip="The lab's leaderboard of every strategy it tested: pick rows and build a blend" onClick={() => setView(view() === "zoo" ? "tree" : "zoo")}>Zoo</button>
+          <button class="btn" classList={{ sel: view() === "board" }} data-testid="blend-board-open" data-tip="Every saved blend side by side: backtest, out-of-sample Sharpe, crash test, forward track, flags and verdict" onClick={() => setView(view() === "board" ? "tree" : "board")}>Leaderboard</button>
         </div>
         <div class="bl-items" data-testid="blend-list">
           <For each={blends()}>
@@ -546,6 +548,7 @@ export function BlendTab() {
           </Show>
         </section>
       </Show>
+      <Show when={view() === "board"}><BlendBoard onBack={() => setView("tree")} /></Show>
       <Show when={view() === "zoo"}><BlendZoo onBack={() => setView("tree")} onOpen={(b) => open(b, false)} /></Show>
       <Show when={view() === "history"}>
         <BlendHistory focus={histFocus()} onBack={() => { setView("tree"); void loadRunCounts(); }}
@@ -573,7 +576,7 @@ export function BlendTab() {
         </div>
       </section>
 
-      <section class="pane bl-right" classList={{ hidden: view() === "history" || view() === "zoo" }}>
+      <section class="pane bl-right" classList={{ hidden: view() === "history" || view() === "zoo" || view() === "board" }}>
         <h3>Today <div class="grow" /><button class="btn" data-testid="blend-check" disabled={checking()} onClick={() => void check()}>{checking() ? "Checking…" : "Check now"}</button></h3>
         <div class="bl-traces" data-testid="blend-traces">
           <For each={traces()} fallback={<div class="empty">walk the tree on the latest daily bars</div>}>

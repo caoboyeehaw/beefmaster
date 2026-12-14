@@ -9,6 +9,12 @@ Walk-forward research over the whole `bm-backtest` catalog: every single-symbol 
 - Today's tickers only: the universes are survivors and winners (NVDA, META, MSTR, MU...). B&H on them is flattered, and so is anything that stays long them.
 - Paper money only. Nothing in this lab has a real-money path.
 
+## Reports and progress
+
+Research progress and reports are posted as GitHub issues labelled `research report`
+(see the README). Each issue links the files here that hold the evidence; this document and
+`docs/lab/` stay the source of truth for the numbers.
+
 ## Headline findings
 
 Medians across all 37 single symbols (`docs/lab/summary.md` has the full table; per-universe tables follow below).
@@ -1036,7 +1042,9 @@ not:
   instead (20.7%).
 - **Family-balanced** (equal money per no-put family, top rows by trailing CAGR inside each,
   now a holdout method): the 2020 rules picked top 2 per family, lookback 3: 18.4%, Sharpe
-  0.87, ahead of SPY on both with a 14.8% drawdown, but 5.8% without semiconductors.
+  0.87, ahead of SPY on both with a 14.8% drawdown, but 5.8% without semiconductors. Rows in a
+  family get equal money (no momentum tilt, as in the app's templates; the stress report's
+  stand-in sets tilt 2, see below).
 - **Luck baseline.** Random 5- and 10-row sets from the same pool made a median 9.3% and 9.9%
   a year (20% and 16% beat SPY's return). The return choice is at the 99th percentile on
   return and the 58th on Sharpe: the rule concentrated money in the few survivors that rose
@@ -1103,3 +1111,16 @@ financing. It tests reactions to crash shapes, not returns; it has no gaps or fa
   -47%) and `lev_dual_momentum` pay only if a crash comes about every other run, and
   `lev_rotation` still blew up in 7 of 10 chop seeds. The synthetic VIX and the lack of gaps
   flatter the guard, so read this as an upper bound.
+- **Guard 3 and 4** (round 11; scaled exposure, and guard 1's exits with a fast re-entry above
+  the 20-bar SMA): cheaper in the bull (`daily_momentum` +34% and +25% vs +1% and +6% at guard
+  1 and 2) but weaker in the crash: 46 and 45 blow-ups of 540 (vs 27 and 18), median
+  crash-window loss -9%..-38% and -2%..-24%. Judged by one fixed rule (one crash run in four,
+  the other three at the costlier calm outcome; pays if the crash gain beats 3x the calm
+  cost): guard 3 for `daily_momentum` and `daily_reversal`, guard 2 for `breakout_runner` and
+  `gap_go`, guard 4 for `high52_momentum` and `lev_rotation`, guard 1 for `momentum_calls`
+  (several of these are ties within 0.02 log points a run), none for `iv_rank_covered_call`
+  and `lev_dual_momentum` (they need a crash every 2.6 and 3.3 runs).
+- **Tilt inside a family**: the stress report's two family-balanced sets use the weighting's
+  default tilt of 2 inside each family; the app's templates and the study's holdout split each
+  family evenly (tilt 0). Rerun at tilt 0 on the same worlds they moved by at most 4.7 points
+  (median return or drawdown); the published rows are unchanged.

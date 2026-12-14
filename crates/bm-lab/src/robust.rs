@@ -38,6 +38,15 @@ pub const SEMIS: [&str; 7] = ["NVDA", "AMD", "MU", "INTC", "AVGO", "QCOM", "TXN"
 pub const DROP_SHARE: f64 = 0.2;
 /// Top profit symbols removed, cumulatively.
 pub const TOP_OUT: usize = 3;
+/// How the family-balanced method weights inside a family, against the app and the stress
+/// report (round 11; a note, no result changed).
+const FAMILY_TILT_NOTE: &str = "**Weighting inside a family.** This method splits each \
+family's money evenly among its picked rows, re-picked each January: no momentum tilt, like the \
+app's family-balanced templates (`family` weighting, tilt 0). The stress report's \
+family-balanced sets (`docs/lab/stress/stress.md`, Blends) use the weighting's default tilt of \
+2 inside each family instead; its tilt note reruns them at tilt 0. No tilted holdout was run: \
+the holdout scores yearly fold returns and has no daily equity to tilt on, so a tilt-2 \
+sensitivity line here would need a new model, not a rerun.\n\n";
 /// Random sets: rows per set, draws, seed.
 pub const LUCK_KS: [usize; 2] = [5, 10];
 pub const LUCK_DRAWS: usize = 2_000;
@@ -1114,6 +1123,7 @@ pub fn robust_md(r: &Robust, h: &Holdout) -> String {
         num(h.spy_dev.sharpe),
         cell(spy)
     );
+    md.push_str(FAMILY_TILT_NOTE);
 
     // ---------- luck
     let _ = writeln!(

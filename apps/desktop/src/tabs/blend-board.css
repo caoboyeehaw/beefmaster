@@ -1,0 +1,15 @@
+/* Blend leaderboard (BlendBoard.tsx): one row per blend. Flat and square; colors from the
+   theme's variables so dark and light both work. Flag badges reuse .rp-flag (blend-report.css). */
+.bl-board { overflow: auto; }
+.bb-warn { margin: 0; color: var(--gold); }
+.bb-wrap { overflow-x: auto; }
+.bb-table { width: 100%; }
+.bb-table td { vertical-align: top; }
+.bb-table tbody tr { cursor: pointer; }
+.bb-table tbody tr:hover { background: var(--panel-2); }
+.bb-table tr.sel { background: color-mix(in srgb, var(--coral) 12%, transparent); }
+.bb-name { min-width: 180px; white-space: normal; }
+.bb-name .badge { margin-left: 6px; }
+.bb-flags { min-width: 140px; }
+.bb-flags .rp-flag { display: inline-block; margin: 0 3px 3px 0; line-height: 16px; }
+.bb-verdict { min-width: 220px; max-width: 360px; white-space: normal; color: var(--cream); }

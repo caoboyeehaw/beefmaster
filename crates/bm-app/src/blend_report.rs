@@ -994,11 +994,11 @@ pub fn markdown(r: &BlendReport) -> String {
 fn find_blend(
     home: &std::path::Path,
     id: &str,
-    saved: Vec<Blend>,
+    saved: &[Blend],
     runs: &[RunSummary],
 ) -> Result<(Blend, bool), String> {
-    if let Some(b) = saved.into_iter().find(|b| b.id == id) {
-        return Ok((b, true));
+    if let Some(b) = saved.iter().find(|b| b.id == id) {
+        return Ok((b.clone(), true));
     }
     let from_json = |json: &str, name: &str| -> Option<Blend> {
         let mut b: Blend = serde_json::from_str(json).ok()?;
@@ -1024,6 +1024,19 @@ fn find_blend(
     Err(format!("no blend `{id}`"))
 }
 
+/// Every walk-forward run in `runs` (all of the history, newest first) with the content hash
+/// of the blend it picked last. Read once and shared when many blends are reported at once.
+pub fn wf_pool(home: &std::path::Path, runs: &[RunSummary]) -> Vec<(String, BlendRun)> {
+    runs.iter()
+        .filter(|r| r.blend_id.starts_with(WF_PREFIX) && r.source != RunSource::Stress)
+        .filter_map(|r| blend_history::get(home, &r.id).ok())
+        .filter_map(|r| {
+            let b = serde_json::from_str::<Blend>(&r.blend_json).ok()?;
+            Some((blend_track::content_hash(&b), r))
+        })
+        .collect()
+}
+
 impl AppService {
     /// What `blend_report` reads: history, crash tables and the track. Read-only.
     pub fn blend_evidence(&self, id: &str) -> Result<Evidence, String> {
@@ -1031,9 +1044,21 @@ impl AppService {
         if id.is_empty() {
             return Err("argument `id`: a blend id is needed".into());
         }
+        let own = blend_history::list(&self.home, Some(id), &[]).runs;
+        self.evidence_from(id, &self.blends(), own, None)
+    }
+
+    /// [`Self::blend_evidence`] from what the caller already read: the saved blends, this
+    /// blend's history runs (newest first) and, optionally, [`wf_pool`] of the whole history.
+    pub fn evidence_from(
+        &self,
+        id: &str,
+        saved: &[Blend],
+        own: Vec<RunSummary>,
+        pool: Option<&[(String, BlendRun)]>,
+    ) -> Result<Evidence, String> {
         let home = &self.home;
-        let own = blend_history::list(home, Some(id), &[]).runs;
-        let (blend, saved) = find_blend(home, id, self.blends(), &own)?;
+        let (blend, saved) = find_blend(home, id, saved, &own)?;
         let backtests: Vec<RunSummary> = own.iter().filter(|r| is_backtest(r)).cloned().collect();
         let latest = latest_backtest(&backtests).and_then(|s| blend_history::get(home, &s.id).ok());
 
@@ -1046,15 +1071,17 @@ impl AppService {
                 .collect()
         } else {
             let key = blend_track::content_hash(&blend);
-            blend_history::list(home, None, &[])
-                .runs
-                .iter()
-                .filter(|r| r.blend_id.starts_with(WF_PREFIX) && r.source != RunSource::Stress)
-                .filter_map(|r| blend_history::get(home, &r.id).ok())
-                .filter(|r| {
-                    serde_json::from_str::<Blend>(&r.blend_json)
-                        .is_ok_and(|b| blend_track::content_hash(&b) == key)
-                })
+            let read;
+            let pool = match pool {
+                Some(p) => p,
+                None => {
+                    read = wf_pool(home, &blend_history::list(home, None, &[]).runs);
+                    &read
+                }
+            };
+            pool.iter()
+                .filter(|(k, _)| *k == key)
+                .map(|(_, r)| r.clone())
                 .collect()
         };
         let walk_forward = wf_runs

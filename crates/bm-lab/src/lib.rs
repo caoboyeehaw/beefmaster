@@ -8,7 +8,7 @@
 //! `bm-lab zoo` ranks and blends every strategy x symbol the lab has tested (see `zoo`,
 //! `zoo_daily`). `bm-lab stress` runs every no-put strategy through synthetic crash
 //! scenarios (see `stress`; generated prices, not market data), and the allocating blends
-//! with it (see `stress_blends`) and each crash-guarded strategy at guard 0, 1 and 2 (see
+//! with it (see `stress_blends`) and each crash-guarded strategy at guard 0 to 4 (see
 //! `stress_guard`).
 
 pub mod caps;

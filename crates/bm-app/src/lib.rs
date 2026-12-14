@@ -6,6 +6,7 @@
 //! an Alpaca *paper* account. No code path reaches real money.
 
 pub mod about;
+pub mod blend_board;
 pub mod blend_history;
 pub mod blend_report;
 pub mod blend_stress;
@@ -406,6 +407,11 @@ impl AppService {
             "blend_report" => to_value(self.blend_report(&arg::<String>(a, "id")?)?),
             "blend_report_markdown" => {
                 to_value(self.blend_report_markdown(&arg::<String>(a, "id")?)?)
+            }
+            "blend_board" => {
+                let sort: Option<blend_board::BoardSort> = opt_arg(a, "sort")?;
+                let deleted: Option<bool> = opt_arg(a, "include_deleted")?;
+                to_value(self.blend_board(sort.unwrap_or_default(), deleted.unwrap_or(false)))
             }
             "delete_blend_run" => self.delete_blend_run(&arg::<String>(a, "id")?),
             "delete_blend_history" => self.delete_blend_history(&arg::<String>(a, "blend_id")?),

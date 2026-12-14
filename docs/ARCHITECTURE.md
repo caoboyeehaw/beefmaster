@@ -236,6 +236,17 @@ one verdict sentence per section ("No forward record yet", "Crash test (syntheti
 chop"), no model calls. `blend_report_markdown {id}` returns the same as Markdown text. The History view's
 Report button shows it (`BlendReport.tsx`) with a Markdown view to select and copy.
 
+Blend leaderboard (`bm-app/src/blend_board.rs`, read-only): `blend_board {sort?, include_deleted?}` returns
+one typed `BoardRow` per saved blend, each cut from that blend's `blend_report::build` (so flags and the
+one-line verdict match the report): kind, strategies, latest backtest CAGR / Sharpe / max drawdown vs its
+benchmark, out-of-sample Sharpe, latest crash test (worst scenario's median drawdown, blow-ups, the synthetic
+label), forward track (closes, return, vs SPY). Missing evidence is `null`, never 0. The history and the
+walk-forward runs are read once for the whole board (`blend_report::wf_pool`, `evidence_from`); nothing is
+re-run. Sorts: `cagr`, `sharpe` (default), `oos_sharpe`, `crash_safety` (fewest blow-ups, then shallowest),
+`forward_return`, rows without that evidence last. Deleted blends (history or ledgers left behind; drafts,
+search candidates and walk-forwards never count) show only with `include_deleted`. The Blend tab's
+Leaderboard button shows it (`BlendBoard.tsx`); a row opens that blend's report.
+
 Strategy zoo (`bm-app/src/zoo.rs`): `zoo_leaderboard {dir?, filter?}` reads `docs/lab/zoo/leaderboard.csv`
 (found like `import_lab_blends`; rows with bootstrap intervals, PSR and the deflated Sharpe ratio that
 `bm-lab zoo` writes; text filter, sort, puts hidden by default) and `zoo_blend {rows, weighting?,

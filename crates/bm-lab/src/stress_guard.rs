@@ -1,11 +1,14 @@
 //! `bm-lab stress`, crash guard section: every catalog strategy with the optional crash guard
-//! (`crates/bm-backtest/src/strategies/guard.rs`) runs again at `guard` = 0, 1 and 2 through
-//! the same synthetic worlds and seeds as the default rows.
+//! (`crates/bm-backtest/src/strategies/guard.rs`) runs again at `guard` = 0 to 4 (off, market
+//! signals, plus a drawdown stop, scaled, fast re-entry) through the same synthetic worlds and
+//! seeds as the default rows.
 //!
 //! **Synthetic prices, not market data.** The question is narrow: in crashes of a known shape,
 //! does the guard stop the blow-ups, and what does it cost in a steady bull and in sideways
 //! chop (whipsaw)? Guard 0 is run explicitly, not copied, and checked against the default row
-//! run by run, so the "before" column is the unguarded strategy itself.
+//! run by run, so the "before" column is the unguarded strategy itself. Each mode is then
+//! judged by one fixed rule ([`per_run`]: one crash run in [`CRASH_EVERY`], the rest calm), the
+//! same for every strategy.
 
 use std::fmt::Write as _;
 
@@ -16,7 +19,14 @@ use crate::stress::{
 };
 
 /// Guard levels each guarded strategy runs at (0 = off, the default).
-pub const LEVELS: [u8; 3] = [0, 1, 2];
+pub const LEVELS: [u8; 5] = [0, 1, 2, 3, 4];
+/// Number of levels.
+const NL: usize = LEVELS.len();
+/// The guard-mode rule assumes one run in this many holds a crash (see [`per_run`]).
+pub const CRASH_EVERY: f64 = 4.0;
+/// Modes closer than this per run (log points) are reported as a tie (not a rule change: the
+/// best is still the one that pays most).
+const TIE: f64 = 0.02;
 
 fn is_guarded(i: &StrategyInfo) -> bool {
     i.params.iter().any(|p| p.key == "guard") && !bm_blend::uses_puts(&i.id)
@@ -139,14 +149,22 @@ pub(crate) fn csv(scs: &[Scenario], defs: &[RowDef], res: &[ScenarioResult]) -> 
 }
 
 /// Seed summaries of one strategy at each level in one scenario.
-fn levels(r: &ScenarioResult, strategy: &str) -> [Option<Agg>; 3] {
+fn levels(r: &ScenarioResult, strategy: &str) -> [Option<Agg>; NL] {
     LEVELS.map(|l| r.stats.get(&row_id(strategy, l)).map(|v| agg(v)))
 }
 
-/// `a / b / c` for the three levels.
-fn trio(v: &[Option<Agg>; 3], f: impl Fn(&Agg) -> String) -> String {
+/// `a / b / c / d / e` for the levels.
+fn trio(v: &[Option<Agg>; NL], f: impl Fn(&Agg) -> String) -> String {
     v.iter()
         .map(|g| g.as_ref().map_or("-".into(), &f))
+        .collect::<Vec<_>>()
+        .join(" / ")
+}
+
+/// The same for plain numbers, one per level.
+fn join<T: ToString>(v: &[T]) -> String {
+    v.iter()
+        .map(ToString::to_string)
         .collect::<Vec<_>>()
         .join(" / ")
 }
@@ -157,11 +175,18 @@ fn ln1(r: f64) -> f64 {
 }
 
 /// Effect of guard `l` against guard 0 for one strategy, in log wealth of the median
-/// full-run return: the mean gain over the crash scenarios, and the loss in each scenario
+/// full-run return: the mean gain over the crash scenarios, and the change in each scenario
 /// without a crash (title, loss, return before, return after).
-struct Net {
-    save: f64,
-    calm: Vec<(String, f64, f64, f64)>,
+pub(crate) struct Net {
+    pub(crate) save: f64,
+    pub(crate) calm: Vec<(String, f64, f64, f64)>,
+}
+
+impl Net {
+    /// The costlier calm scenario's loss in log points, 0 when the guard lost nothing in any.
+    pub(crate) fn cost(&self) -> f64 {
+        self.calm.iter().map(|c| c.1).fold(0.0, f64::max)
+    }
 }
 
 fn net(scs: &[Scenario], res: &[ScenarioResult], strategy: &str, l: usize) -> Option<Net> {
@@ -184,41 +209,51 @@ fn net(scs: &[Scenario], res: &[ScenarioResult], strategy: &str, l: usize) -> Op
     })
 }
 
-/// Plain verdict on guard `l` for one strategy.
-fn verdict(blow0: usize, blow: usize, crash0: f64, crash: f64, n: Option<&Net>) -> String {
-    let Some(n) = n else {
-        return "not enough scenarios to judge".into();
-    };
-    if blow >= blow0 && crash <= crash0 + 0.05 {
-        return "does not help (no fewer blow-ups, no smaller crash-window loss)".into();
-    }
-    if n.save <= 0.0 {
-        return "does not pay (smaller crash-window losses, but the crash runs end no richer)"
-            .into();
-    }
-    let Some(worst) = n
-        .calm
-        .iter()
-        .filter(|c| c.1 > 0.0)
-        .max_by(|a, b| a.1.total_cmp(&b.1))
-    else {
-        return format!(
-            "helps at no cost in the calm runs (crash run {:+.2} log points)",
-            n.save
-        );
-    };
-    let k = n.save / worst.1;
-    let terms = format!(
-        "crash run {:+.2} log points, {} run {:+.2}",
-        n.save, worst.0, -worst.1
-    );
-    if k < 1.0 {
-        format!("costs more than it saves ({terms})")
-    } else if k < 2.0 {
-        format!("marginal ({terms}: pays only if a crash comes at least once per {k:.1} such runs)")
+/// The fixed rule every mode of every strategy is judged by: one run in [`CRASH_EVERY`] has
+/// a crash (worth the mean crash-scenario gain), the others are calm at the costlier calm
+/// outcome. Returns the expected change in log wealth per run; the mode pays when it is
+/// above 0 and it adds no blow-ups.
+pub(crate) fn per_run(save: f64, cost: f64) -> f64 {
+    (save - (CRASH_EVERY - 1.0) * cost) / CRASH_EVERY
+}
+
+/// How often a crash has to come for the mode to break even: one crash per this many runs
+/// (infinite when it costs nothing in the calm runs, `None` when it loses in the crashes).
+pub(crate) fn break_even(save: f64, cost: f64) -> Option<f64> {
+    if save <= 0.0 {
+        None
+    } else if cost <= 0.0 {
+        Some(f64::INFINITY)
     } else {
-        format!("helps ({terms}: pays at one crash per {k:.1} such runs)")
+        Some(1.0 + save / cost)
     }
+}
+
+/// The break-even as a phrase.
+fn even_txt(k: Option<f64>) -> String {
+    match k {
+        None => "never breaks even".into(),
+        Some(k) if k.is_infinite() => "costs nothing in the calm runs".into(),
+        Some(k) => format!("breaks even at one crash in {k:.1} runs"),
+    }
+}
+
+fn runs_txt(k: Option<f64>) -> String {
+    match k {
+        None => "never".into(),
+        Some(k) if k.is_infinite() => "any rate".into(),
+        Some(k) => format!("1 in {k:.1}"),
+    }
+}
+
+/// One mode of one strategy, as judged by the rule.
+struct Judged {
+    level: u8,
+    blowups: usize,
+    save: f64,
+    cost: f64,
+    value: f64,
+    pays: bool,
 }
 
 pub(crate) fn markdown(scs: &[Scenario], defs: &[RowDef], res: &[ScenarioResult]) -> String {
@@ -255,6 +290,7 @@ pub(crate) fn markdown(scs: &[Scenario], defs: &[RowDef], res: &[ScenarioResult]
             .collect::<Vec<_>>()
             .join(", ")
     };
+    let modes = "unguarded / guard 1 / 2 / 3 / 4";
 
     let mut md = String::from("## Crash guard\n\n");
     let _ = write!(
@@ -263,9 +299,15 @@ pub(crate) fn markdown(scs: &[Scenario], defs: &[RowDef], res: &[ScenarioResult]
          `crates/bm-backtest/src/strategies/guard.rs`): {}. Each ran again at **guard 1** (market \
          signals: to cash while an equal-weight index of its symbols is below its 200-bar SMA or \
          ^VIX is above 35 or above ^VIX3M; scaled down while the index's 20-bar vol is above the \
-         90th percentile of its past year) and **guard 2** (also an equity drawdown stop: 25% \
-         below the peak, then 21 bars in cash), through the same worlds and seeds as the default \
-         rows. The thresholds are the guard's round-number defaults, not fitted. ",
+         90th percentile of its past year), **guard 2** (also an equity drawdown stop: 25% \
+         below the peak, then 21 bars in cash), **guard 3** (scaled, never all out: exposure is \
+         the product of a vol factor, 1.5 times the index's median 20-bar vol of the past year \
+         over the vol now, capped at 1; a trend factor, 1 at or above the 200-bar SMA falling to \
+         0.25 at 10% below it; and a VIX factor, halved above 35 and halved again above ^VIX3M) \
+         and **guard 4** (guard 1's exits, plus a fast re-entry: back in once the index closes \
+         above its 20-bar SMA with vol below its level on the exit bar and no VIX signal), \
+         through the same worlds and seeds as the default rows. The thresholds are the guard's \
+         round-number defaults, not fitted. ",
         strats.len(),
         ticks(&strats)
     );
@@ -281,6 +323,24 @@ pub(crate) fn markdown(scs: &[Scenario], defs: &[RowDef], res: &[ScenarioResult]
          SPY's own volatility (a cleaner signal than the real one), and the model has no \
          overnight gaps, so exits and the drawdown stop fill near the prices that triggered \
          them. Read these as the most the guard could do, not what it will do.\n\n",
+    );
+    let _ = write!(
+        md,
+        "**The rule for \"worth it\"** (fixed before the guard 3 and 4 runs, the same for every \
+         strategy and mode): take the change in log wealth of the median whole-run return \
+         against the unguarded rule; assume one run in {n:.0} holds a crash (worth the mean \
+         change over the {c} crash scenarios) and the other {m:.0} are calm at the costlier of \
+         the {k} calm scenarios (steady bull or sideways chop, whichever the mode hurts more). \
+         A mode pays when that expected change per run is above zero, that is when its crash \
+         gain is more than {m:.0} times its calm cost, and it has no more blow-ups than the \
+         unguarded rule; the mode worth using is the one that pays most. One in {n:.0}: \
+         drawdowns this deep in US stocks or the Nasdaq came about five times in 40 years \
+         (1987, 2000-02, 2008, 2020, 2022), and these runs are 1.5 to 3 years long. Medians and \
+         one crash rate are crude: blow-ups are counted beside the rule, not inside it.\n\n",
+        n = CRASH_EVERY,
+        m = CRASH_EVERY - 1.0,
+        c = crash_scs.len(),
+        k = calm_scs.len(),
     );
 
     // ---- conclusions
@@ -301,65 +361,88 @@ pub(crate) fn markdown(scs: &[Scenario], defs: &[RowDef], res: &[ScenarioResult]
             .collect();
         median(&mut v)
     };
-    let tot: Vec<usize> = (0..3)
+    let judged: Vec<Vec<Judged>> = strats
+        .iter()
+        .map(|s| {
+            let b0 = blowups(s, 0, &all_scs);
+            (1..NL)
+                .filter_map(|l| {
+                    let n = net(scs, res, s, l)?;
+                    let (save, cost) = (n.save, n.cost());
+                    let value = per_run(save, cost);
+                    let b = blowups(s, l, &all_scs);
+                    Some(Judged {
+                        level: LEVELS[l],
+                        blowups: b,
+                        save,
+                        cost,
+                        value,
+                        pays: value > 0.0 && b <= b0,
+                    })
+                })
+                .collect()
+        })
+        .collect();
+    let best = |j: &[Judged]| -> Option<usize> {
+        (0..j.len())
+            .filter(|&k| j[k].pays)
+            .max_by(|&a, &b| j[a].value.total_cmp(&j[b].value))
+    };
+    let tot: Vec<usize> = (0..NL)
         .map(|l| strats.iter().map(|s| blowups(s, l, &all_scs)).sum())
         .collect();
     let _ = writeln!(
         md,
         "- **Blow-ups** (runs with a drawdown of {:.0}% or more, of {runs} per strategy across \
-         the {} scenarios), unguarded / guard 1 / guard 2: all {} together {} / {} / {}; {}.",
+         the {} scenarios), {modes}: all {} together {}; {}.",
         100.0 * BLOWUP_DD,
         scs.len(),
         strats.len(),
-        tot[0],
-        tot[1],
-        tot[2],
+        join(&tot),
         strats
             .iter()
             .map(|s| format!(
-                "`{s}` {} / {} / {}",
-                blowups(s, 0, &all_scs),
-                blowups(s, 1, &all_scs),
-                blowups(s, 2, &all_scs)
+                "`{s}` {}",
+                join(&(0..NL).map(|l| blowups(s, l, &all_scs)).collect::<Vec<_>>())
             ))
             .collect::<Vec<_>>()
             .join(", ")
     );
-    let still: Vec<String> = strats
-        .iter()
-        .filter_map(|s| {
-            let w: Vec<String> = all_scs
-                .iter()
-                .filter_map(|(i, sc)| {
-                    let g = levels(&res[*i], s)[2].clone()?;
-                    (g.blowups > 0).then(|| format!("{} {}/{}", sc.id, g.blowups, g.n))
-                })
-                .collect();
-            (!w.is_empty()).then(|| format!("`{s}` ({})", w.join(", ")))
-        })
-        .collect();
-    let _ = writeln!(
-        md,
-        "- **Still blew up at guard 2**: {}.",
-        if still.is_empty() {
-            "none".to_string()
-        } else {
-            still.join(", ")
-        }
-    );
+    for (l, level) in LEVELS.iter().enumerate().skip(2) {
+        let still: Vec<String> = strats
+            .iter()
+            .filter_map(|s| {
+                let w: Vec<String> = all_scs
+                    .iter()
+                    .filter_map(|(i, sc)| {
+                        let g = levels(&res[*i], s)[l].clone()?;
+                        (g.blowups > 0).then(|| format!("{} {}/{}", sc.id, g.blowups, g.n))
+                    })
+                    .collect();
+                (!w.is_empty()).then(|| format!("`{s}` ({})", w.join(", ")))
+            })
+            .collect();
+        let _ = writeln!(
+            md,
+            "- **Still blew up at guard {level}**: {}.",
+            if still.is_empty() {
+                "none".to_string()
+            } else {
+                still.join(", ")
+            }
+        );
+    }
     if !crash_scs.is_empty() {
         let _ = writeln!(
             md,
             "- **Crash-window loss** (median across the {} crash shapes of the median return from \
-             the crash asset's peak to its trough), unguarded / guard 1 / guard 2: {}.",
+             the crash asset's peak to its trough), {modes}: {}.",
             crash_scs.len(),
             strats
                 .iter()
                 .map(|s| format!(
-                    "`{s}` {} / {} / {}",
-                    pct(crash_mid(s, 0)),
-                    pct(crash_mid(s, 1)),
-                    pct(crash_mid(s, 2))
+                    "`{s}` {}",
+                    join(&(0..NL).map(|l| pct(crash_mid(s, l))).collect::<Vec<_>>())
                 ))
                 .collect::<Vec<_>>()
                 .join(", ")
@@ -371,18 +454,21 @@ pub(crate) fn markdown(scs: &[Scenario], defs: &[RowDef], res: &[ScenarioResult]
             .get("hold SPY")
             .map_or("-".into(), |v| pct(agg(v).ret));
         let r = &res[*i];
-        let worse: Vec<&str> = strats
-            .iter()
-            .copied()
-            .filter(|s| {
-                let v = levels(r, s);
-                matches!((&v[0], &v[1]), (Some(b), Some(g)) if g.ret < b.ret - 0.05)
+        let worse: Vec<usize> = (1..NL)
+            .map(|l| {
+                strats
+                    .iter()
+                    .filter(|s| {
+                        let v = levels(r, s);
+                        matches!((&v[0], &v[l]), (Some(b), Some(g)) if g.ret < b.ret - 0.05)
+                    })
+                    .count()
             })
             .collect();
         let _ = writeln!(
             md,
-            "- **Cost in the {}** (SPY {spy}; whipsaw: return over the whole run), unguarded / \
-             guard 1 / guard 2: {}. Guard 1 gave up more than 5 points in {} of {}.",
+            "- **Cost in the {}** (SPY {spy}; whipsaw: return over the whole run), {modes}: {}. \
+             Strategies that gave up more than 5 points (of {}), guard 1 / 2 / 3 / 4: {}.",
             sc.title.to_lowercase(),
             strats
                 .iter()
@@ -392,88 +478,213 @@ pub(crate) fn markdown(scs: &[Scenario], defs: &[RowDef], res: &[ScenarioResult]
                 })
                 .collect::<Vec<_>>()
                 .join(", "),
-            worse.len(),
-            strats.len()
+            strats.len(),
+            join(&worse)
         );
     }
     let mut hurt: Vec<String> = Vec::new();
     for s in &strats {
         for (sc, r) in scs.iter().zip(res) {
             let v = levels(r, s);
-            let (Some(b), Some(g1), Some(g2)) = (&v[0], &v[1], &v[2]) else {
+            let Some(b) = &v[0] else {
                 continue;
             };
-            if g1.ret < b.ret - 0.05 && g2.ret < b.ret - 0.05 {
+            let g: Vec<&Agg> = v[1..].iter().flatten().collect();
+            if g.len() == NL - 1 && g.iter().all(|g| g.ret < b.ret - 0.05) {
                 hurt.push(format!(
-                    "`{s}` {} {} to {} / {}",
+                    "`{s}` {} {} to {}",
                     sc.id,
                     pct(b.ret),
-                    pct(g1.ret),
-                    pct(g2.ret)
+                    join(&g.iter().map(|g| pct(g.ret)).collect::<Vec<_>>())
                 ));
             }
         }
     }
     let _ = writeln!(
         md,
-        "- **Where both guard levels lowered the median return by more than 5 points** \
-         (unguarded to guard 1 / guard 2, whole run): {}.",
+        "- **Where every guard mode lowered the median return by more than 5 points** \
+         (unguarded to guard 1 / 2 / 3 / 4, whole run): {}.",
         if hurt.is_empty() {
             "none".to_string()
         } else {
             hurt.join(", ")
         }
     );
-    md.push_str(
-        "- **Verdict per strategy**, from the log-wealth change of the median whole-run return: \
-         the mean over the crash scenarios against the costlier of the calm ones (the runs are \
-         1.5 to 3 years long, so a break-even counts runs, not years; under 2 runs per crash is \
-         marked marginal, since crashes this deep are rarer than that):\n",
+    let n_pays: Vec<usize> = (1..NL)
+        .map(|l| {
+            judged
+                .iter()
+                .filter(|j| j.iter().any(|x| x.level == LEVELS[l] && x.pays))
+                .count()
+        })
+        .collect();
+    let n_best: Vec<usize> = (1..NL)
+        .map(|l| {
+            judged
+                .iter()
+                .filter(|j| best(j).is_some_and(|k| j[k].level == LEVELS[l]))
+                .count()
+        })
+        .collect();
+    let _ = writeln!(
+        md,
+        "- **Under the rule** (one crash run in {:.0}), strategies where the mode pays, guard \
+         1 / 2 / 3 / 4: {} of {}; where it is the best mode: {}; no mode pays: {}.",
+        CRASH_EVERY,
+        join(&n_pays),
+        strats.len(),
+        join(&n_best),
+        judged.iter().filter(|j| best(j).is_none()).count()
     );
-    for s in &strats {
-        let parts: Vec<String> = [1usize, 2]
-            .iter()
-            .map(|&l| {
-                let n = net(scs, res, s, l);
-                format!(
-                    "guard {l} {}",
-                    verdict(
-                        blowups(s, 0, &all_scs),
-                        blowups(s, l, &all_scs),
-                        crash_mid(s, 0),
-                        crash_mid(s, l),
-                        n.as_ref()
+    md.push_str("- **Mode worth using, per strategy** (by the rule above):\n");
+    for (s, j) in strats.iter().zip(&judged) {
+        let b0 = blowups(s, 0, &all_scs);
+        let calm_of = |l: usize| -> String {
+            calm_scs
+                .iter()
+                .map(|(i, sc)| {
+                    let v = levels(&res[*i], s);
+                    format!(
+                        "{} {} to {}",
+                        sc.title.to_lowercase(),
+                        v[0].as_ref().map_or("-".into(), |g| pct(g.ret)),
+                        v[l].as_ref().map_or("-".into(), |g| pct(g.ret))
                     )
-                )
-            })
-            .collect();
-        let mut but: Vec<String> = Vec::new();
-        let left = blowups(s, 2, &all_scs);
-        if left > 0 {
-            but.push(format!("blew up in {left} of {runs} runs"));
-        }
-        for (i, sc) in &calm_scs {
-            if let Some(g) = &levels(&res[*i], s)[2] {
-                if g.ret < 0.0 {
-                    but.push(format!(
-                        "lost {} in the {}",
-                        pct(g.ret).trim_start_matches('-'),
-                        sc.title.to_lowercase()
-                    ));
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let line = match best(j) {
+            Some(k) => {
+                let x = &j[k];
+                let l = LEVELS.iter().position(|&v| v == x.level).unwrap_or(0);
+                let others: Vec<String> = j
+                    .iter()
+                    .filter(|y| y.pays && y.level != x.level)
+                    .map(|y| format!("guard {} ({:+.2})", y.level, y.value))
+                    .collect();
+                let ties: Vec<String> = j
+                    .iter()
+                    .filter(|y| y.pays && y.level != x.level && x.value - y.value < TIE)
+                    .map(|y| format!("guard {}", y.level))
+                    .collect();
+                format!(
+                    "**guard {}**: {:+.2} log points a run (crash gain {:+.2}, calm cost {:.2}, \
+                     {}); blow-ups {b0} to {}, crash-window \
+                     loss {} to {}, {}{}",
+                    x.level,
+                    x.value,
+                    x.save,
+                    x.cost,
+                    even_txt(break_even(x.save, x.cost)),
+                    x.blowups,
+                    pct(crash_mid(s, 0)),
+                    pct(crash_mid(s, l)),
+                    calm_of(l),
+                    if others.is_empty() {
+                        ". No other mode pays".to_string()
+                    } else {
+                        format!(". Also pays: {}", others.join(", "))
+                    }
+                ) + &if ties.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        "; {} within {TIE} log points of it: no real difference at this precision",
+                        ties.join(", ")
+                    )
                 }
             }
-        }
-        let tail = if but.is_empty() {
-            String::new()
-        } else {
-            let last = but.pop().unwrap_or_default();
-            if but.is_empty() {
-                format!("; but at guard 2 it still {last}")
-            } else {
-                format!("; but at guard 2 it still {} and {last}", but.join(", "))
+            None => {
+                let near = j.iter().max_by(|a, b| a.value.total_cmp(&b.value));
+                match near {
+                    Some(x) => format!(
+                        "**none** pays at one crash in {:.0}; the closest is guard {} ({:+.2} \
+                         log points a run: crash gain {:+.2}, calm cost {:.2}, {}{})",
+                        CRASH_EVERY,
+                        x.level,
+                        x.value,
+                        x.save,
+                        x.cost,
+                        even_txt(break_even(x.save, x.cost)),
+                        if x.blowups > b0 {
+                            format!("; blow-ups {b0} to {}", x.blowups)
+                        } else {
+                            String::new()
+                        }
+                    ),
+                    None => "not enough scenarios to judge".into(),
+                }
             }
         };
-        let _ = writeln!(md, "  - `{s}`: {}{tail}.", parts.join("; "));
+        let _ = writeln!(md, "  - `{s}`: {line}.");
+    }
+    md.push('\n');
+
+    // ---- the cost table
+    let _ = writeln!(
+        md,
+        "**Guard modes by the rule** (log points of wealth against unguarded; crash gain = mean \
+         over the crash scenarios, calm cost = the costlier calm scenario, floored at 0; per run \
+         = (crash gain - {m:.0} x calm cost) / {n:.0}; blow-ups of {runs})\n",
+        m = CRASH_EVERY - 1.0,
+        n = CRASH_EVERY,
+    );
+    md.push_str("| strategy | mode | blow-ups | crash-window loss |");
+    for (_, sc) in &calm_scs {
+        let _ = write!(md, " {} |", sc.id);
+    }
+    md.push_str(" crash gain | calm cost | breaks even at | per run | pays |\n|---|---|---|---|");
+    for _ in &calm_scs {
+        md.push_str("---|");
+    }
+    md.push_str("---|---|---|---|---|\n");
+    for (s, j) in strats.iter().zip(&judged) {
+        let b = best(j).map(|k| j[k].level);
+        for (l, &level) in LEVELS.iter().enumerate() {
+            let x = j.iter().find(|x| x.level == level);
+            let _ = write!(
+                md,
+                "| {} | {} | {} | {} |",
+                if l == 0 {
+                    format!("`{s}`")
+                } else {
+                    String::new()
+                },
+                if l == 0 {
+                    "off".to_string()
+                } else if b == Some(level) {
+                    format!("**guard {level}**")
+                } else {
+                    format!("guard {level}")
+                },
+                blowups(s, l, &all_scs),
+                pct(crash_mid(s, l))
+            );
+            for (i, _) in &calm_scs {
+                let _ = write!(
+                    md,
+                    " {} |",
+                    levels(&res[*i], s)[l]
+                        .as_ref()
+                        .map_or("-".into(), |g| pct(g.ret))
+                );
+            }
+            match x {
+                Some(x) => {
+                    let _ = writeln!(
+                        md,
+                        " {:+.2} | {:.2} | {} | {:+.2} | {} |",
+                        x.save,
+                        x.cost,
+                        runs_txt(break_even(x.save, x.cost)),
+                        x.value,
+                        if x.pays { "yes" } else { "no" }
+                    );
+                }
+                None => md.push_str(" | | | | |\n"),
+            }
+        }
     }
     md.push('\n');
 
@@ -498,7 +709,7 @@ pub(crate) fn markdown(scs: &[Scenario], defs: &[RowDef], res: &[ScenarioResult]
     head(
         &mut md,
         &format!(
-            "**Blow-up seeds** (of {seeds}; drawdown of {:.0}% or more), unguarded / guard 1 / guard 2",
+            "**Blow-up seeds** (of {seeds}; drawdown of {:.0}% or more), {modes}",
             100.0 * BLOWUP_DD
         ),
         &all,
@@ -511,10 +722,8 @@ pub(crate) fn markdown(scs: &[Scenario], defs: &[RowDef], res: &[ScenarioResult]
         }
         let _ = writeln!(
             md,
-            " {} / {} / {} |",
-            blowups(s, 0, &all_scs),
-            blowups(s, 1, &all_scs),
-            blowups(s, 2, &all_scs)
+            " {} |",
+            join(&(0..NL).map(|l| blowups(s, l, &all_scs)).collect::<Vec<_>>())
         );
     }
     md.push('\n');
@@ -522,7 +731,7 @@ pub(crate) fn markdown(scs: &[Scenario], defs: &[RowDef], res: &[ScenarioResult]
         let cols: Vec<&Scenario> = crash_scs.iter().map(|x| x.1).collect();
         head(
             &mut md,
-            "**Crash-window return** (crash asset's peak to trough), unguarded / guard 1 / guard 2",
+            &format!("**Crash-window return** (crash asset's peak to trough), {modes}"),
             &cols,
             "",
         );
@@ -557,7 +766,7 @@ pub(crate) fn markdown(scs: &[Scenario], defs: &[RowDef], res: &[ScenarioResult]
     }
     head(
         &mut md,
-        "**Return over the whole run**, unguarded / guard 1 / guard 2",
+        &format!("**Return over the whole run**, {modes}"),
         &all,
         "",
     );
@@ -583,7 +792,7 @@ pub(crate) fn markdown(scs: &[Scenario], defs: &[RowDef], res: &[ScenarioResult]
     head(
         &mut md,
         &format!(
-            "**Max drawdown**, unguarded / guard 1 / guard 2 (time in market in {} in brackets)",
+            "**Max drawdown**, {modes} (time in market in {} in brackets)",
             scs[0].id
         ),
         &all,
@@ -641,9 +850,11 @@ mod tests {
             assert!(g.iter().any(|x| x == s), "{s} missing from {g:?}");
         }
         let r = rows(Some(&["lev_rotation".to_string()]));
-        assert_eq!(r.len(), 3);
+        assert_eq!(r.len(), 5);
         assert_eq!(r[2].id, "lev_rotation (guard 2)");
         assert_eq!(r[2].params, vec![("guard".to_string(), 2.0)]);
+        assert_eq!(r[4].id, "lev_rotation (guard 4)");
+        assert_eq!(r[4].params, vec![("guard".to_string(), 4.0)]);
         assert!(r.iter().all(|d| d.kind == "guarded"));
     }
 
@@ -719,5 +930,55 @@ mod tests {
             a.blowups
         );
         assert!(a.crash_ret.unwrap() > b.crash_ret.unwrap());
+    }
+
+    #[test]
+    fn guard_3_and_4_rows_are_deterministic_and_not_no_ops() {
+        let s = sc("slow_crash_2008");
+        let w = generate(&s, 2, &[]);
+        for strategy in ["daily_momentum", "lev_rotation"] {
+            let d = rows(Some(&[strategy.to_string()]));
+            let (a, _) = run_world(&s, &w, &d, 1);
+            let (b, _) = run_world(&s, &generate(&s, 2, &[]), &d, 3);
+            let get = |v: &[(String, Result<RunStats, String>)], l: u8| -> RunStats {
+                let id = row_id(strategy, l);
+                v.iter()
+                    .find(|x| x.0 == id)
+                    .unwrap_or_else(|| panic!("{id} missing"))
+                    .1
+                    .clone()
+                    .unwrap()
+            };
+            for l in [3, 4] {
+                assert!(
+                    same(&get(&a, l), &get(&b, l)),
+                    "{strategy} guard {l} differs between two runs"
+                );
+                assert!(
+                    !same(&get(&a, 0), &get(&a, l)),
+                    "{strategy} guard {l} changed nothing in the 2008 shape"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_rule_weighs_one_crash_against_three_calm_runs() {
+        assert_eq!(CRASH_EVERY, 4.0);
+        // Gain 0.9 in the crash, cost 0.3 in each calm run: exactly break-even.
+        assert!(per_run(0.9, 0.3).abs() < 1e-12);
+        assert!(per_run(1.0, 0.3) > 0.0 && per_run(0.8, 0.3) < 0.0);
+        assert!((break_even(0.9, 0.3).unwrap() - 4.0).abs() < 1e-12);
+        assert_eq!(break_even(0.5, 0.0), Some(f64::INFINITY));
+        assert_eq!(break_even(-0.1, 0.2), None);
+        let n = Net {
+            save: 0.5,
+            calm: vec![
+                ("steady bull".into(), -0.1, 0.0, 0.0),
+                ("sideways chop".into(), -0.2, 0.0, 0.0),
+            ],
+        };
+        // A guard that gained in both calm runs costs nothing (not a negative cost).
+        assert_eq!(n.cost(), 0.0);
     }
 }

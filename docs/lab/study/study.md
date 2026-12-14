@@ -162,6 +162,8 @@ Family-balanced: top 3 by trailing CAGR in each no-put family. Families: trend, 
 | Aggressive: best 2008-2020 CAGR with Sharpe at least SPY's | top 2 per family, lookback 3 | 14.1% / 0.74 | 18.4% / 0.87 / 14.8% | yes: CAGR and Sharpe |
 | SPY buy-and-hold | | 9.9% / 0.67 | 13.5% / 0.82 / 18.4% | |
 
+**Weighting inside a family.** This method splits each family's money evenly among its picked rows, re-picked each January: no momentum tilt, like the app's family-balanced templates (`family` weighting, tilt 0). The stress report's family-balanced sets (`docs/lab/stress/stress.md`, Blends) use the weighting's default tilt of 2 inside each family instead; its tilt note reruns them at tilt 0. No tilted holdout was run: the holdout scores yearly fold returns and has no daily equity to tilt on, so a tilt-2 sensitivity line here would need a new model, not a rerun.
+
 ### Luck baseline: random row sets, 2021-2026
 
 Each January a random rule draws k rows from the pool the zoo's trailing-CAGR rule ranks (258 eligible rows a year: no puts, runnable, no speculative names, 3 of the last 5 folds), with the same caps (2 per symbol, 3 per strategy), equal weight, 10 bps per unit traded; 2000 draws per k, seed 0x57d7202600000005.

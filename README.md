@@ -213,6 +213,16 @@ of sample, by arithmetic or compounded mean; the best honest walk-forward result
 cargo run --release -p bm-app --bin bm-lab -- target --window 126 --holdout 42 --target-daily 0.05
 ```
 
+### Research reports (GitHub issues)
+
+Reports and research progress live in this repo's [issues](https://github.com/caoboyeehaw/beefmaster/issues),
+labelled `research report`. Each research round, study or batch of strategies gets an issue (or a
+comment on the current one) that says what was tried, what worked, what didn't, the numbers behind
+it, and which PR holds the code. Use the "Research report" issue template. The raw evidence stays in
+the repo (`docs/lab/`, [docs/STRATEGY-LAB.md](docs/STRATEGY-LAB.md), [docs/RESEARCH.md](docs/RESEARCH.md));
+the issue is where progress is posted and discussed. Backtests, synthetic crash tests and paper
+results don't guarantee live returns, and every report says which kind of evidence it rests on.
+
 ### Research agents and the Library
 
 The **Lab** tab runs a second crew that only researches. Five agents in a hierarchy, each with an

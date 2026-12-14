@@ -489,6 +489,67 @@ pub fn axes(id: &str, ctx: GridCtx) -> Axes {
             ("put_pct", vec![0.90, 0.95, 0.98]),
             ("dte", vec![30.0, 60.0, 90.0]),
         ],
+        // Round 11 (S99-S105): crash control built in; position size left at the default
+        // except the vol targets, which are the rules' own risk knob.
+        "lev_sector_momentum" => vec![
+            ("lookback", vec![63.0, 126.0]),
+            (
+                "top_k",
+                [1.0, 2.0, 3.0]
+                    .into_iter()
+                    .filter(|n| (*n as usize) < ctx.n_symbols.max(2))
+                    .collect(),
+            ),
+            ("target_vol", vec![0.3, 0.6]),
+            ("term", vec![0.0, 1.0]),
+            ("dd_budget", vec![0.0, 0.4]),
+        ],
+        "lev_trend_atr" => vec![
+            ("trend", vec![100.0, 200.0]),
+            ("atr_mult", vec![2.0, 3.0, 4.0]),
+            ("breakout", vec![0.0, 10.0, 20.0]),
+            ("max_vol", vec![0.0, 0.35]),
+            ("target_vol", vec![0.5, 1.0]),
+        ],
+        "lev_dip_contango" => vec![
+            ("trend", vec![100.0, 200.0]),
+            ("entry", vec![5.0, 10.0, 20.0]),
+            ("exit_rsi", vec![60.0, 75.0]),
+            ("stop", vec![0.0, 0.05, 0.1]),
+            ("term", vec![0.0, 0.95]),
+        ],
+        "lev_dual_speed" => vec![
+            ("slow", vec![150.0, 200.0]),
+            ("fast", vec![10.0, 20.0, 50.0]),
+            ("confirm", vec![1.0, 3.0]),
+            ("mom", vec![63.0, 126.0]),
+            ("target_vol", vec![0.4, 0.8]),
+        ],
+        "lev_risk_parity" => vec![
+            ("target_vol", vec![0.15, 0.25, 0.35]),
+            ("vol_window", vec![63.0, 126.0]),
+            ("trend", vec![0.0, 200.0]),
+            ("max_corr", vec![0.0, 0.3, 1.0]),
+        ],
+        "beta_momentum_brake" => vec![
+            ("lookback", vec![63.0, 126.0, 252.0]),
+            (
+                "top_k",
+                [2.0, 3.0, 5.0]
+                    .into_iter()
+                    .filter(|n| *n as usize <= ctx.n_symbols.max(1))
+                    .collect(),
+            ),
+            ("stop_sma", vec![0.0, 50.0]),
+            ("breadth", vec![0.0, 0.5]),
+            ("dd_budget", vec![0.0, 0.4]),
+        ],
+        "itm_leaps_trend" => vec![
+            ("delta", vec![0.7, 0.8, 0.9]),
+            ("exposure", vec![1.0, 1.5, 2.0]),
+            ("slow", vec![150.0, 200.0]),
+            ("max_vol", vec![0.0, 0.35]),
+        ],
         // Round 8: the aggressive rules without a grid of their own search the crash guard
         // only (their position-size and signal knobs stay at the defaults).
         "daily_momentum" | "daily_reversal" | "breakout_runner" | "gap_go" | "momentum_calls" => {

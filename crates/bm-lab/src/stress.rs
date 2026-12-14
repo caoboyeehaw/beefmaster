@@ -953,7 +953,7 @@ struct Opts {
     /// The zoo's output folder (`blends/*.json`, `leaderboard.csv`) for the blend section.
     zoo: PathBuf,
     blends: bool,
-    /// Also run each guarded strategy at guard 0, 1 and 2 (`stress_guard`).
+    /// Also run each guarded strategy at guard 0 to 4 (`stress_guard`).
     guard: bool,
 }
 
@@ -962,7 +962,7 @@ const USAGE: &str = "usage: bm-lab stress [--out docs/lab/stress] [--seeds 10] [
 [--zoo docs/lab/zoo] [--no-blends] [--no-guard]
 Runs every no-put catalog strategy (default parameters) through six SYNTHETIC crash scenarios
 (generated prices, not market data) and writes stress.md and stress.csv; then each strategy with
-a crash guard at guard 0, 1 and 2 (stress_guard.csv and a Crash guard section near the top of
+a crash guard at guard 0 to 4 (stress_guard.csv and a Crash guard section near the top of
 stress.md), and the app's allocator templates, the zoo's exported blends and family-balanced
 sets from the zoo leaderboard (stress_blends.csv and a Blends section).";
 
@@ -1028,6 +1028,8 @@ pub fn main(args: &[String]) -> Result<(), String> {
         }
     }
     let (mut bdefs, mut bnotes) = (Vec::new(), Vec::new());
+    // The study sets again at tilt 0, for one sensitivity note (not in the tables or CSV).
+    let mut zdefs = Vec::new();
     if o.blends {
         bdefs = crate::stress_blends::templates();
         let (z, n) = crate::stress_blends::zoo_blends(&o.zoo.join("blends"));
@@ -1036,6 +1038,7 @@ pub fn main(args: &[String]) -> Result<(), String> {
         let (f, n) = crate::stress_blends::study_sets(&o.zoo.join("leaderboard.csv"));
         bdefs.extend(f);
         bnotes.extend(n);
+        zdefs = crate::stress_blends::study_sets_tilt0(&o.zoo.join("leaderboard.csv"));
         for s in crate::stress_blends::symbols(&bdefs) {
             if !need.contains(&s) {
                 need.push(s);
@@ -1056,8 +1059,10 @@ pub fn main(args: &[String]) -> Result<(), String> {
     std::fs::create_dir_all(&o.out).map_err(|e| e.to_string())?;
     let mut results: Vec<ScenarioResult> = Vec::new();
     let mut blend_results: Vec<Vec<crate::stress_blends::BlendWorld>> = Vec::new();
+    let mut tilt0_results: Vec<Vec<crate::stress_blends::BlendWorld>> = Vec::new();
     for sc in &scs {
         let mut bw = Vec::new();
+        let mut zw = Vec::new();
         let mut res = ScenarioResult {
             id: sc.id,
             stats: HashMap::new(),
@@ -1082,10 +1087,14 @@ pub fn main(args: &[String]) -> Result<(), String> {
             if !bdefs.is_empty() {
                 bw.push(crate::stress_blends::run_world(sc, &w, &bdefs, o.threads));
             }
+            if !zdefs.is_empty() {
+                zw.push(crate::stress_blends::run_world(sc, &w, &zdefs, o.threads));
+            }
             eprintln!("stress: {} seed {seed} done", sc.id);
         }
         results.push(res);
         blend_results.push(bw);
+        tilt0_results.push(zw);
     }
     let blends_md = if bdefs.is_empty() {
         String::new()
@@ -1095,6 +1104,7 @@ pub fn main(args: &[String]) -> Result<(), String> {
             &crate::stress_blends::csv(&scs, &bdefs, &blend_results),
         )?;
         crate::stress_blends::markdown(&scs, &bdefs, &blend_results, &bnotes)
+            + &crate::stress_blends::tilt_note(&scs, &bdefs, &blend_results, &zdefs, &tilt0_results)
     };
     let guard_md = if gdefs.is_empty() {
         String::new()

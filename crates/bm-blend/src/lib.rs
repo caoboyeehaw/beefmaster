@@ -92,7 +92,9 @@ pub fn family(strategy: &str) -> &'static str {
         | "multi_tsmom_vol"
         | "gold_commodity_trend"
         | "managed_futures_trend"
-        | "value_dividend_trend" => "trend",
+        | "value_dividend_trend"
+        | "lev_trend_atr"
+        | "lev_dual_speed" => "trend",
         "xs_momentum"
         | "high52_momentum"
         | "sector_rotation"
@@ -105,7 +107,9 @@ pub fn family(strategy: &str) -> &'static str {
         | "bond_trend_rotation"
         | "diversified_dual_momentum"
         | "defensive_sector_rotation"
-        | "intl_em_momentum" => "momentum",
+        | "intl_em_momentum"
+        | "lev_sector_momentum"
+        | "beta_momentum_brake" => "momentum",
         "rsi2"
         | "bollinger"
         | "ibs_reversion"
@@ -114,7 +118,8 @@ pub fn family(strategy: &str) -> &'static str {
         | "pairs_ratio_reversion"
         | "vix_spike_reversion"
         | "lev_dip_buyer"
-        | "daily_reversal" => "mean reversion",
+        | "daily_reversal"
+        | "lev_dip_contango" => "mean reversion",
         "turn_of_month" | "sell_in_may" | "lev_seasonal" => "seasonal",
         "vol_target"
         | "low_vol_stocks"
@@ -125,9 +130,12 @@ pub fn family(strategy: &str) -> &'static str {
         | "drawdown_floor_trend"
         | "vol_regime_leverage"
         | "credit_curve_switch" => "risk-managed",
-        "equal_weight" | "sixty_forty" | "permanent_portfolio" | "buy_hold" | "vaa_breadth" => {
-            "allocation"
-        }
+        "equal_weight"
+        | "sixty_forty"
+        | "permanent_portfolio"
+        | "buy_hold"
+        | "vaa_breadth"
+        | "lev_risk_parity" => "allocation",
         "covered_call"
         | "pmcc"
         | "momentum_calls"
@@ -140,6 +148,7 @@ pub fn family(strategy: &str) -> &'static str {
         | "adaptive_overwrite"
         | "call_spread_overlay"
         | "nontech_covered_calls"
+        | "itm_leaps_trend"
         | "momentum_overwrite"
         | "trend_call_overlay" => "calls",
         _ => "other",

@@ -190,8 +190,27 @@ type Row = (String, Vec<String>, f64);
 /// The study's family-balanced method as typical members: the top two no-put, app-runnable,
 /// calendar-aligned, not high-beta rows by CAGR in each family of the zoo leaderboard, equal
 /// money per family, always on, rebalanced monthly; and the same capped (at most two rows per
-/// symbol set, 25% per underlying, 40% per sector).
+/// symbol set, 25% per underlying, 40% per sector). Inside a family the weighting's default
+/// momentum tilt ([`STUDY_TILT`], 63-day trailing return) applies, as it has since these sets
+/// were first published; the app's family-balanced templates and the study's holdout split a
+/// family evenly (tilt 0). [`study_sets_tilt0`] gives the same sets at tilt 0.
 pub fn study_sets(leaderboard: &Path) -> (Vec<BlendDef>, Vec<String>) {
+    study_sets_at(leaderboard, STUDY_TILT, "")
+}
+
+/// The tilt inside a family of the stress report's family-balanced sets (the weighting
+/// default).
+pub const STUDY_TILT: f64 = 2.0;
+/// Id suffix of the tilt-0 copies.
+pub const TILT0: &str = "-tilt-0";
+
+/// [`study_sets`] with tilt 0 inside each family (as the app's templates), ids suffixed
+/// [`TILT0`]: a sensitivity check, kept out of the blend tables and CSV.
+pub fn study_sets_tilt0(leaderboard: &Path) -> Vec<BlendDef> {
+    study_sets_at(leaderboard, 0.0, TILT0).0
+}
+
+fn study_sets_at(leaderboard: &Path, tilt: f64, suffix: &str) -> (Vec<BlendDef>, Vec<String>) {
     let Ok(text) = std::fs::read_to_string(leaderboard) else {
         return (
             Vec::new(),
@@ -271,12 +290,21 @@ pub fn study_sets(leaderboard: &Path) -> (Vec<BlendDef>, Vec<String>) {
             name: name.into(),
             regime: "SPY".into(),
             risk_on: pick(per_symbol),
-            weighting: Some(monthly(WeightMode::Family)),
+            weighting: Some(Weighting {
+                tilt,
+                ..monthly(WeightMode::Family)
+            }),
             caps,
             ..Default::default()
         };
         match def("study", FAMILY_ALWAYS_ON, &spec) {
-            Ok(d) => out.push(d),
+            Ok(mut d) => {
+                if !suffix.is_empty() {
+                    d.id.push_str(suffix);
+                    d.blend.id.clone_from(&d.id);
+                }
+                out.push(d);
+            }
             Err(e) => notes.push(format!("{name} skipped: {e}")),
         }
     }
@@ -534,6 +562,68 @@ pub fn csv(scs: &[Scenario], defs: &[BlendDef], res: &[Vec<BlendWorld>]) -> Stri
     s
 }
 
+/// The tilt note at the end of the "Blends" section: each study set (`defs`, `res`) against its
+/// tilt-0 copy (`zdefs`, `zres`, ids suffixed [`TILT0`]), median return and max drawdown per
+/// scenario. Empty when no copy ran.
+pub fn tilt_note(
+    scs: &[Scenario],
+    defs: &[BlendDef],
+    res: &[Vec<BlendWorld>],
+    zdefs: &[BlendDef],
+    zres: &[Vec<BlendWorld>],
+) -> String {
+    let pairs: Vec<(usize, usize)> = defs
+        .iter()
+        .enumerate()
+        .filter(|(_, d)| d.source == "study")
+        .filter_map(|(k, d)| {
+            let id = format!("{}{TILT0}", d.id);
+            zdefs.iter().position(|z| z.id == id).map(|j| (k, j))
+        })
+        .collect();
+    if pairs.is_empty() || zres.len() != scs.len() {
+        return String::new();
+    }
+    let mut md = format!(
+        "**Tilt inside a family.** The {} family-balanced sets above weight inside each family \
+         with a momentum tilt of {STUDY_TILT} (the weighting's default: each member's share times \
+         1 + {STUDY_TILT} x its 63-day trailing return, rebalanced monthly), as they have since \
+         they were first published; the app's family-balanced templates and the study's holdout \
+         split each family evenly (tilt 0). The same sets were run again at tilt 0 on the same \
+         worlds (a sensitivity check, not in the tables or `stress_blends.csv`). Median return / \
+         max drawdown, tilt {STUDY_TILT} then tilt 0:\n\n",
+        pairs.len()
+    );
+    let mut gap: f64 = 0.0;
+    for (k, j) in &pairs {
+        let cells: Vec<String> = scs
+            .iter()
+            .enumerate()
+            .map(|(si, sc)| {
+                let (a, b) = (blend_agg(&res[si], *k).g, blend_agg(&zres[si], *j).g);
+                if a.n > 0 && b.n > 0 {
+                    gap = gap.max((a.ret - b.ret).abs()).max((a.dd - b.dd).abs());
+                }
+                format!(
+                    "{} {} / {} then {} / {}",
+                    sc.id,
+                    pct(a.ret),
+                    pct(-a.dd),
+                    pct(b.ret),
+                    pct(-b.dd)
+                )
+            })
+            .collect();
+        let _ = writeln!(md, "- `{}`: {}.", defs[*k].id, cells.join("; "));
+    }
+    let _ = writeln!(
+        md,
+        "\nLargest gap in a median return or drawdown: {:.1} points.\n",
+        100.0 * gap
+    );
+    md
+}
+
 /// The "Blends" section of `stress.md`: plain conclusions, then the tables.
 pub fn markdown(
     scs: &[Scenario],
@@ -554,8 +644,9 @@ pub fn markdown(
          {} exported blends (each published zoo construction and fold-blend proof recipe as an \
          always-on blend of its last-year picks, `docs/lab/zoo/blends`) and {} family-balanced \
          sets standing in for the study's method (no daily export: the top two no-put rows by \
-         CAGR in each family of the zoo leaderboard, equal money per family, uncapped and \
-         capped). Each runs with the app's allocating-blend engine (`bm_blend::alloc::run`); its \
+         CAGR in each family of the zoo leaderboard, equal money per family with a momentum \
+         tilt of 2 inside each family, uncapped and capped; see the tilt note at the end of this \
+         section). Each runs with the app's allocating-blend engine (`bm_blend::alloc::run`); its \
          members are its own sleeves run alone on the same world. A blend **protected** in a \
          crash when its median crash-window loss was under half of the crash asset's; it **blew \
          up** when a seed's drawdown reached {:.0}%. Single stocks outside the profile table \
@@ -975,6 +1066,43 @@ mod tests {
             capped.contains(&"bollinger on SPY".to_string()),
             "{capped:?}"
         );
+        // The published sets tilt 2 inside a family; the tilt-0 copies differ only in the
+        // tilt and the id.
+        fn tilts(nodes: &[bm_blend::Node], out: &mut Vec<f64>) {
+            for n in nodes {
+                match n {
+                    bm_blend::Node::If {
+                        then, otherwise, ..
+                    } => {
+                        tilts(then, out);
+                        tilts(otherwise, out);
+                    }
+                    bm_blend::Node::Prompt { children, .. } => tilts(children, out),
+                    bm_blend::Node::Allocate { weighting, .. } => {
+                        out.extend(weighting.as_ref().map(|w| w.tilt));
+                    }
+                    bm_blend::Node::Action { .. } => {}
+                }
+            }
+        }
+        let zero = study_sets_tilt0(&p);
+        assert_eq!(zero.len(), 2);
+        for (a, z) in sets.iter().zip(&zero) {
+            assert_eq!(z.id, format!("{}{TILT0}", a.id));
+            assert_eq!(z.blend.id, z.id);
+            assert_eq!(ids(a), ids(z));
+            let (mut ta, mut tz) = (Vec::new(), Vec::new());
+            tilts(&a.blend.nodes, &mut ta);
+            tilts(&z.blend.nodes, &mut tz);
+            assert!(
+                !ta.is_empty() && ta.iter().all(|t| *t == STUDY_TILT),
+                "{ta:?}"
+            );
+            assert!(
+                tz.len() == ta.len() && tz.iter().all(|t| *t == 0.0),
+                "{tz:?}"
+            );
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
