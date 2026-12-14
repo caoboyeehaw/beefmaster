@@ -1029,3 +1029,20 @@ button.chip { cursor: pointer; }
 .hive-zoom { position: absolute; right: 6px; top: 6px; display: flex; gap: 2px; z-index: 2; }
 .hive-zoom .btn.mini { min-width: 24px; }
 .bt-legend { display: flex; gap: 12px; flex-wrap: wrap; margin: -2px 0 4px; }
+/* Strategy zoo leaderboard (Blend tab, Zoo view) */
+.bl-zoo { min-height: 0; }
+.bz-filters .bz-text { width: 220px; }
+.bz-build { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 4px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.bz-build label { display: flex; align-items: center; gap: 4px; color: var(--dim); font-size: var(--fs-xs); }
+.bz-picks { white-space: normal; }
+.bz-table { overflow: auto; min-height: 0; flex: 1; }
+.bz-table tbody tr { cursor: pointer; }
+.bz-table tr.sel { background: color-mix(in srgb, var(--coral) 12%, transparent); }
+.bz-sort { cursor: pointer; user-select: none; }
+.bz-sort.sel { color: var(--cream); }
+.bz-syms { max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+.bz-flags { display: flex; gap: 3px; }
+.bz-flags .badge { line-height: 16px; padding: 0 5px; }
+.badge.bz-luck { color: var(--gold); border: 1px solid var(--gold); }
+.badge.bz-pass { color: var(--green); border: 1px solid var(--green); }
+.bz-more { padding: 0 8px; margin-left: 6px; }

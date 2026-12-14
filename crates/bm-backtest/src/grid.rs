@@ -250,6 +250,83 @@ pub fn axes(id: &str, ctx: GridCtx) -> Axes {
             ("trend", vec![100.0, 150.0, 200.0]),
             ("close_dte", vec![30.0, 60.0]),
         ],
+        // Aggressive additions (S69-S78): small grids, position size left at the default.
+        "lev_rotation" => vec![
+            ("lookback", vec![21.0, 63.0, 126.0]),
+            ("sma", vec![0.0, 50.0, 100.0]),
+            ("vix_max", vec![0.0, 30.0]),
+            ("hold", vec![5.0, 21.0]),
+        ],
+        "lev_dual_momentum" => vec![
+            ("lookback", vec![63.0, 126.0, 252.0]),
+            ("sma", vec![0.0, 50.0, 200.0]),
+        ],
+        "high52_breakout_atr" => vec![
+            ("window", vec![126.0, 252.0]),
+            ("atr_mult", vec![2.0, 3.0, 4.0]),
+            (
+                "top_k",
+                [2.0, 3.0, 5.0]
+                    .into_iter()
+                    .filter(|n| *n as usize <= ctx.n_symbols.max(1))
+                    .collect(),
+            ),
+        ],
+        "lev_dip_buyer" => vec![
+            ("trend", vec![100.0, 200.0]),
+            ("entry", vec![10.0, 15.0, 25.0]),
+            ("exit_rsi", vec![60.0, 70.0, 80.0]),
+            ("days", vec![1.0, 2.0]),
+        ],
+        "sector_momentum_crash" => vec![
+            ("lookback_months", vec![3.0, 6.0, 12.0]),
+            (
+                "top_n",
+                [1.0, 2.0, 3.0]
+                    .into_iter()
+                    .filter(|n| (*n as usize) < ctx.n_symbols.max(2))
+                    .collect(),
+            ),
+            ("crash_sma", vec![0.0, 100.0, 200.0]),
+            ("bear_months", vec![0.0, 24.0]),
+        ],
+        "accel_momentum" => vec![
+            ("lookback_months", vec![6.0, 12.0]),
+            ("accel_months", vec![2.0, 3.0]),
+            ("accel_w", vec![0.0, 1.0, 2.0]),
+            (
+                "top_n",
+                [2.0, 3.0, 5.0]
+                    .into_iter()
+                    .filter(|n| *n as usize <= ctx.n_symbols.max(1))
+                    .collect(),
+            ),
+        ],
+        "lev_seasonal" => vec![
+            ("days_before", vec![1.0, 2.0, 4.0]),
+            ("days_after", vec![2.0, 3.0, 5.0]),
+            ("pre_holiday", vec![0.0, 1.0]),
+            ("trend", vec![0.0, 200.0]),
+        ],
+        "iv_rank_covered_call" => vec![
+            ("lo_delta", vec![0.1, 0.2]),
+            ("hi_delta", vec![0.3, 0.5]),
+            ("min_rank", vec![0.0, 0.3, 0.5]),
+            ("dte", vec![14.0, 30.0]),
+        ],
+        "momentum_overwrite" => vec![
+            ("trend", vec![0.0, 100.0, 200.0]),
+            ("mom_lookback", vec![10.0, 20.0, 63.0]),
+            ("fade", vec![-0.02, 0.0, 0.03]),
+            ("delta", vec![0.2, 0.35]),
+        ],
+        "trend_call_overlay" => vec![
+            ("trend_fast", vec![20.0, 50.0]),
+            ("trend_slow", vec![100.0, 200.0]),
+            ("min_mom", vec![0.0, 0.05]),
+            ("delta", vec![0.2, 0.35, 0.5]),
+            ("dte", vec![14.0, 30.0, 45.0]),
+        ],
         "bull_put_spread" => vec![
             ("delta", vec![0.2, 0.3, 0.4]),
             ("width", w),
@@ -298,6 +375,8 @@ fn valid(id: &str, c: &Config) -> bool {
         "vol_regime_spreads" => g("lo_rank") < g("hi_rank"),
         "call_debit_spread" => g("short_delta") < g("long_delta"),
         "pmcc" => g("short_delta") < g("long_delta"),
+        "iv_rank_covered_call" => g("lo_delta") <= g("hi_delta"),
+        "trend_call_overlay" => g("trend_fast") < g("trend_slow"),
         _ => true,
     }
 }

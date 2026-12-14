@@ -140,6 +140,18 @@ blend over the last two years and its trace carries the split that run ends on, 
 rebalance and the agents' brief use the backtest's own weights. `blend_search` takes
 `weightings` (default `["equal"]`), `lookback` and `rebalance` as one more dimension.
 
+Walk-forward search (`bm-blend/src/search_wf.rs`, `search::walk_forward(spec, wf, data)`): every
+strategy runs once, then each window ranks the same candidate blends on its training bars only
+(`train_days`, rolling or `anchored`), holds the best through the next `test_days` (the step), and
+the test windows are stitched into one out-of-sample curve that pays the switching cost whenever
+the pick changes (`alloc::replay`). `top_k` > 1 also holds the K best of each window in equal
+shares. It reports both curves vs buy-and-hold, each window's pick with its in-sample score and
+what it then did, how often the pick changed, the strategies picked most, and the pick of the
+window ending at the last close (`latest`, ready for `save_blend`). App: `blend_walk_forward
+{spec, wf}` (`bm-app/src/blend_wf.rs`) records the stitched curve in the history under
+`wf-<hash of the search>`; research requests `{"strategy":"blend_walk_forward","search":{..},"wf":{..}}`
+(at most 8 candidates, one per round).
+
 Backtest history (`bm-app/src/blend_history.rs`, `<home>/blends/history/<blend id>/`): one
 `bm_blend::history::BlendRun` JSON per run plus an `index.json` of summaries, newest 200 per blend.
 Recorded on every `backtest_blend` (and `backtest` of `blend:<id>`), on `blend_search` (the top 10
@@ -151,6 +163,13 @@ candidate moves its runs to the new id; deleting a blend keeps its history. Comm
 `blend_history {blend_id?}`, `blend_run {id}`, `delete_blend_run {id}`, `delete_blend_history {blend_id}`.
 The Blend tab's History view lists them (equity vs benchmark with the IS/OOS split, drawdown,
 metrics, per-strategy contribution, compare up to 4 runs).
+
+Strategy zoo (`bm-app/src/zoo.rs`): `zoo_leaderboard {dir?, filter?}` reads `docs/lab/zoo/leaderboard.csv`
+(found like `import_lab_blends`; rows with bootstrap intervals, PSR and the deflated Sharpe ratio that
+`bm-lab zoo` writes; text filter, sort, puts hidden by default) and `zoo_blend {rows, weighting?,
+regime_sma?, vix_max?, regime?, allow_puts?}` turns up to 12 picked rows into an unsaved allocating blend
+(equal shares, catalog defaults, optional trend/VIX filter, put rows refused unless allowed, validated).
+The Blend tab's Zoo view lists the leaderboard and opens the built blend in the editor.
 
 ### bm-agents
 ```rust
@@ -189,7 +208,8 @@ pub trait ResearchTools: Sync { fn backtest(&self, req: &Value) -> Value; fn cat
 Defaults: lead Opus/medium, two researchers Sonnet/high, two more disabled. Round: lead plans ->
 researchers request backtests (structured json, bounded) -> app runs them -> researchers write
 findings -> lead reviews and publishes. Requests are catalog ids, `{"strategy":"blend","blend":RegimeSpec}`
-allocating blends, or `{"strategy":"blend_search","search":SearchSpec}` (two per round), each reported
+allocating blends, `{"strategy":"blend_search","search":SearchSpec}` (two per round) or
+`{"strategy":"blend_walk_forward","search":SearchSpec,"wf":WfSpec}` (one per round), each reported
 in-sample (first 70%) vs out-of-sample (last 30%); the lead ranks findings by out-of-sample score and
 every round sees the Library's best out-of-sample results so far. Put strategies
 (`bm_blend::uses_puts`) are dropped unless the goal asks for puts. Runs on demand, or from the

@@ -4,7 +4,9 @@
 use super::equity::go;
 use super::{equity_info, p, with_aux, Def, Meta};
 use crate::engine::{BarContext, Params, Strategy};
-use crate::indicators::{atr, ema_series, highest, log_returns, lowest, sma, stdev_sample};
+use crate::indicators::{
+    atr, civil_from_days, ema_series, highest, log_returns, lowest, sma, stdev_sample,
+};
 use crate::types::StrategyInfo;
 
 macro_rules! def {
@@ -26,6 +28,7 @@ pub(crate) fn defs() -> Vec<Def> {
         def!(vix_term_info, VixTerm),
         def!(vix_spike_info, VixSpike),
         def!(vrp_timing_info, VrpTiming),
+        def!(lev_seasonal_info, LevSeasonal),
     ]
 }
 
@@ -539,5 +542,187 @@ impl Strategy for VrpTiming {
             self.target = w;
             ctx.set_weight(sym, w);
         }
+    }
+}
+
+// ------------------------------------------------------------------ S75
+
+fn lev_seasonal_info() -> StrategyInfo {
+    equity_info(
+        Meta {
+            id: "lev_seasonal",
+            name: "Turn-of-month and pre-holiday on a leveraged ETF",
+            citation: "Ariel (1987), A Monthly Effect in Stock Returns, JFE 18(1); Lakonishok & Smidt (1988), Are Seasonal Anomalies Real? A Ninety-Year Perspective, RFS 1(4); Ariel (1990), High Stock Returns before Holidays, JF 45(5)",
+            description: "Hold the symbol (3x Nasdaq by default) from the `days_before`-th-to-last trading day of each month through the `days_after`-th trading day of the next (0 turns either side off), and, with `pre_holiday` = 1, from the open of the session before a US market holiday to the open after it. Cash otherwise. With `trend` > 0 it holds only while the symbol closes above that SMA. Holidays come from the NYSE rules (New Year, MLK, Presidents, Good Friday, Memorial, Juneteenth from 2022, Independence, Labor, Thanksgiving, Christmas, with weekend observance); one-off closures such as 2001-09-11 and 2012 Hurricane Sandy are not in it. The lab found no stable turn-of-month edge on unlevered SPY; leverage magnifies whatever is there and the decay too.",
+        },
+        vec![
+            p("days_before", "Enter N-th last day (0 = off)", 2.0, 0.0, 6.0),
+            p("days_after", "Exit after M-th day (0 = off)", 3.0, 0.0, 6.0),
+            p("pre_holiday", "Hold before holidays (0/1)", 1.0, 0.0, 1.0),
+            p("trend", "Trend SMA (0 = off)", 0.0, 0.0, 250.0),
+        ],
+        &["TQQQ"],
+        (1, 1),
+    )
+}
+
+/// Days since 1970-01-01 of a civil date (Hinnant), the inverse of `civil_from_days`.
+fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let mp = i64::from((m + 9) % 12);
+    let doy = (153 * mp + 2) / 5 + i64::from(d) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// 0 = Sunday .. 6 = Saturday.
+fn weekday(day: i64) -> i64 {
+    (day + 4).rem_euclid(7)
+}
+
+/// The `n`-th (1-based) weekday `wd` of a month.
+fn nth_weekday(y: i64, m: u32, wd: i64, n: i64) -> i64 {
+    let first = days_from_civil(y, m, 1);
+    first + (wd - weekday(first)).rem_euclid(7) + 7 * (n - 1)
+}
+
+/// Gregorian Easter Sunday (anonymous algorithm) as days since the epoch.
+fn easter(y: i64) -> i64 {
+    let (a, b, c) = (y % 19, y / 100, y % 100);
+    let (d, e) = (b / 4, b % 4);
+    let g = (8 * b + 13) / 25;
+    let h = (19 * a + b - d - g + 15) % 30;
+    let (i, k) = (c / 4, c % 4);
+    let l = (32 + 2 * e + 2 * i - h - k) % 7;
+    let m = (a + 11 * h + 19 * l) / 433;
+    let month = (h + l - 7 * m + 90) / 25;
+    let day = (h + l - 7 * m + 33 * month + 19) % 32;
+    days_from_civil(y, month as u32, day as u32)
+}
+
+/// Regular NYSE full-day holidays (weekday closures) by rule.
+fn is_market_holiday(day: i64) -> bool {
+    let wd = weekday(day);
+    if wd == 0 || wd == 6 {
+        return false;
+    }
+    let (y, _, _) = civil_from_days(day);
+    // Saturday holidays move to Friday and Sunday ones to Monday; New Year on a Saturday is
+    // not observed (the exchange stays open on December 31).
+    let observed = |d: i64| match weekday(d) {
+        6 => d - 1,
+        0 => d + 1,
+        _ => d,
+    };
+    let jan1 = days_from_civil(y, 1, 1);
+    let mut days = vec![
+        if weekday(jan1) == 0 { jan1 + 1 } else { jan1 },
+        nth_weekday(y, 2, 1, 3),
+        easter(y) - 2,
+        days_from_civil(y, 6, 1) - 1 - (weekday(days_from_civil(y, 6, 1) - 1) - 1).rem_euclid(7),
+        observed(days_from_civil(y, 7, 4)),
+        nth_weekday(y, 9, 1, 1),
+        nth_weekday(y, 11, 4, 4),
+        observed(days_from_civil(y, 12, 25)),
+    ];
+    if y >= 1998 {
+        days.push(nth_weekday(y, 1, 1, 3));
+    }
+    if y >= 2022 {
+        days.push(observed(days_from_civil(y, 6, 19)));
+    }
+    days.contains(&day)
+}
+
+fn is_session(day: i64) -> bool {
+    !matches!(weekday(day), 0 | 6) && !is_market_holiday(day)
+}
+
+/// True when the next weekday after trading day `day` is a holiday.
+fn is_pre_holiday(day: i64) -> bool {
+    let mut d = day + 1;
+    while matches!(weekday(d), 0 | 6) {
+        d += 1;
+    }
+    is_market_holiday(d)
+}
+
+struct LevSeasonal(Params);
+impl LevSeasonal {
+    fn new(p: Params) -> Self {
+        Self(p)
+    }
+}
+impl Strategy for LevSeasonal {
+    fn info(&self) -> StrategyInfo {
+        lev_seasonal_info()
+    }
+    fn on_bar(&mut self, ctx: &mut BarContext) {
+        let p = &self.0;
+        let (before, after) = (p.get("days_before"), p.get("days_after"));
+        // The signal at this close sets the position held through the next session.
+        let tom = (before > 0.0 && (ctx.days_left_in_month() + 1) as f64 <= before)
+            || ctx.day_of_month() as f64 <= after;
+        let today = ctx.t.div_euclid(86_400);
+        let mut next = today + 1;
+        while !is_session(next) {
+            next += 1;
+        }
+        let hol = p.get("pre_holiday") > 0.5 && is_pre_holiday(next);
+        let c = ctx.bars(ctx.sym(0)).close;
+        let n = p.get("trend") as usize;
+        let trend = n == 0 || sma(c, n).is_some_and(|m| c[c.len() - 1] > m);
+        go(ctx, ctx.sym(0), (tom || hol) && trend);
+    }
+}
+
+// ------------------------------------------------------------------ calendar tests
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nyse_holidays_by_rule() {
+        let d = |y, m, dd| days_from_civil(y, m, dd);
+        assert_eq!(d(1970, 1, 1), 0);
+        assert_eq!(civil_from_days(d(2024, 3, 29)), (2024, 3, 29));
+        let h2024 = [
+            (1, 1),
+            (1, 15),
+            (2, 19),
+            (3, 29),
+            (5, 27),
+            (6, 19),
+            (7, 4),
+            (9, 2),
+            (11, 28),
+            (12, 25),
+        ];
+        let got: Vec<(u32, u32)> = (d(2024, 1, 1)..d(2025, 1, 1))
+            .filter(|x| is_market_holiday(*x))
+            .map(|x| {
+                let (_, m, dd) = civil_from_days(x);
+                (m, dd)
+            })
+            .collect();
+        assert_eq!(got, h2024);
+        // Weekend observance: 2021-07-05 (Mon for Sun 4th), 2020-07-03 (Fri for Sat 4th);
+        // New Year 2022 fell on a Saturday and was not observed on 2021-12-31.
+        assert!(is_market_holiday(d(2021, 7, 5)) && is_market_holiday(d(2020, 7, 3)));
+        assert!(!is_market_holiday(d(2021, 12, 31)));
+        assert!(
+            is_market_holiday(d(2023, 1, 2)),
+            "Sunday New Year observed Monday"
+        );
+        assert!(
+            !is_market_holiday(d(2021, 6, 18)),
+            "Juneteenth starts in 2022"
+        );
+        // Pre-holiday sessions: the Wednesday before Thanksgiving, the Friday before Memorial Day.
+        assert!(is_pre_holiday(d(2024, 11, 27)) && is_pre_holiday(d(2024, 5, 24)));
+        assert!(!is_pre_holiday(d(2024, 11, 26)));
     }
 }

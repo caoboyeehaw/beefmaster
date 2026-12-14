@@ -463,31 +463,7 @@ impl AppService {
     /// Search allocating blends over catalog strategies (see `bm_blend::search`). Only the
     /// regime symbol must have history; strategies whose data is missing are skipped.
     pub fn blend_search(&self, mut spec: SearchSpec) -> Result<SearchResult, String> {
-        let end = spec.request.end.unwrap_or_else(now);
-        let start = spec
-            .request
-            .start
-            .unwrap_or(end - 10 * 365 * 86_400)
-            .min(end - 86_400);
-        let (required, optional) = bm_blend::search::data_symbols(&spec);
-        let mut syms = required.clone();
-        syms.extend(optional);
-        syms.push(
-            spec.request
-                .benchmark
-                .clone()
-                .unwrap_or_else(|| "SPY".into()),
-        );
-        dedup(&mut syms);
-        let regime = required.first().cloned().unwrap_or_else(|| "SPY".into());
-        let data = self.load_history(
-            &syms,
-            std::slice::from_ref(&regime),
-            start - WARMUP_DAYS * 86_400,
-            end,
-        )?;
-        spec.request.start = Some(start);
-        spec.request.end = Some(end);
+        let data = self.search_data(&mut spec)?;
         let res = bm_blend::search::run(&spec, &data)?;
         self.record_search(&spec.request, &res, data);
         Ok(res)

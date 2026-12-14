@@ -291,9 +291,9 @@ impl Book {
         self.cash = after - self.v.iter().sum::<f64>();
     }
 
-    /// The trades, sleeves still held closing as open trades at the last bar.
-    fn finish(mut self, f: &Frame, labels: &[String]) -> Vec<TradeRecord> {
-        let last = f.t(f.len().saturating_sub(1));
+    /// The trades, sleeves still held closing as open trades at bar `last`.
+    fn finish(mut self, f: &Frame, labels: &[String], last: usize) -> Vec<TradeRecord> {
+        let last = f.t(last);
         for (s, o) in std::mem::take(&mut self.open).into_iter().enumerate() {
             if let Some((t0, cap, pnl)) = o {
                 self.trades.push(TradeRecord {
@@ -351,10 +351,65 @@ pub fn combine(
     }
     Combined {
         equity,
-        trades: book.finish(f, labels),
+        trades: book.finish(f, labels, n.saturating_sub(1)),
         exposure: invested as f64 / n.max(1) as f64,
         switches,
     }
+}
+
+/// Follow splits set at given closes from bar `from` to bar `to` (exclusive): `moves[k]` is the
+/// split set at the close of bar k (`None` = leave it). Unlike [`combine`], a split set again
+/// is traded back to even when unchanged (its shares drifted). Pays `cost_bps` on every dollar
+/// moved; a change of split counts as a switch. Equity starts at bar `from`; the second vector
+/// is the value at each close before that close's move (so a move's cost shows).
+#[allow(clippy::too_many_arguments)]
+pub fn replay(
+    f: &Frame,
+    ratios: &[Vec<f64>],
+    moves: &[Option<Vec<f64>>],
+    labels: &[String],
+    initial: f64,
+    cost_bps: f64,
+    from: usize,
+    to: usize,
+) -> (Combined, Vec<f64>) {
+    let to = to.min(f.len());
+    let m = ratios.len();
+    let mut book = Book::new(m, initial);
+    let mut target: Vec<f64> = vec![0.0; m];
+    let mut equity = Vec::with_capacity(to.saturating_sub(from));
+    let mut before = Vec::with_capacity(to.saturating_sub(from));
+    let (mut invested, mut switches) = (0usize, 0u32);
+    for k in from..to {
+        if k > from {
+            book.grow(f, ratios, k);
+        }
+        let total = book.total();
+        before.push(total);
+        if let Some(Some(w)) = moves.get(k) {
+            if w.len() == m {
+                let changed = differs(w, &target);
+                if changed || book.moved(w, total) > 1e-9 * total.abs().max(1.0) {
+                    if changed {
+                        switches += 1;
+                    }
+                    book.set(f, w, total, k, cost_bps, labels);
+                    target = w.clone();
+                }
+            }
+        }
+        if target.iter().any(|w| *w > 0.0) {
+            invested += 1;
+        }
+        equity.push(book.total());
+    }
+    let c = Combined {
+        equity,
+        trades: book.finish(f, labels, to.max(from + 1) - 1),
+        exposure: invested as f64 / to.saturating_sub(from).max(1) as f64,
+        switches,
+    };
+    (c, before)
 }
 
 /// What the tree decided at one close, for [`simulate`].
@@ -517,6 +572,8 @@ pub struct State {
 pub struct Simulated {
     pub combined: Combined,
     pub state: State,
+    /// Every close the split was set (a switch or a rebalance) and the split set there.
+    pub sets: Vec<(usize, Vec<f64>)>,
     /// Moves back to a node's weighting on its cadence (switches not counted).
     pub rebalances: u32,
     pub guard_trips: u32,
@@ -543,12 +600,31 @@ pub fn simulate(
     initial: f64,
     cost_bps: f64,
 ) -> Simulated {
-    let n = f.len();
+    simulate_range(f, ratios, plan, labels, initial, cost_bps, 0, f.len())
+}
+
+/// [`simulate`] from bar `from` to bar `to` (exclusive), starting in cash at `from`: what the
+/// plan would have done had it started there. Equity is indexed from `from`; weightings still
+/// read trailing bars before it (they are in the past).
+#[allow(clippy::too_many_arguments)]
+pub fn simulate_range(
+    f: &Frame,
+    ratios: &[Vec<f64>],
+    plan: &Plan,
+    labels: &[String],
+    initial: f64,
+    cost_bps: f64,
+    from: usize,
+    to: usize,
+) -> Simulated {
+    let to = to.min(f.len());
+    let span = to.saturating_sub(from);
     let m = ratios.len();
+    let mut sets: Vec<(usize, Vec<f64>)> = Vec::new();
     let nodes = &plan.nodes;
     let mut book = Book::new(m, initial);
     let mut target: Vec<f64> = vec![0.0; m];
-    let mut equity = Vec::with_capacity(n);
+    let mut equity = Vec::with_capacity(span);
     let (mut invested, mut switches, mut rebalances, mut trips) = (0usize, 0u32, 0u32, 0u32);
     let mut decided: Option<Option<usize>> = None;
     let mut held: Option<Option<usize>> = None;
@@ -558,8 +634,8 @@ pub fn simulate(
     let mut guarded: Option<usize> = None;
     let mut peak = initial;
     let mut tripped: Option<Tripped> = None;
-    for k in 0..n {
-        if k > 0 {
+    for k in from..to {
+        if k > from {
             book.grow(f, ratios, k);
         }
         let total = book.total();
@@ -630,6 +706,7 @@ pub fn simulate(
                         rebalances += 1;
                     }
                     book.set(f, &w, total, k, cost_bps, labels);
+                    sets.push((k, w.clone()));
                     target = w;
                 }
                 held = Some(sel);
@@ -657,11 +734,12 @@ pub fn simulate(
     Simulated {
         combined: Combined {
             equity,
-            trades: book.finish(f, labels),
-            exposure: invested as f64 / n.max(1) as f64,
+            trades: book.finish(f, labels, to.max(from + 1) - 1),
+            exposure: invested as f64 / span.max(1) as f64,
             switches,
         },
         state,
+        sets,
         rebalances,
         guard_trips: trips,
     }

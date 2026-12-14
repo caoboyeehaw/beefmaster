@@ -330,6 +330,9 @@ fn every_option_strategy_is_classed_as_puts_or_calls_only() {
         "calendar_spread",
         "leaps_trend_call",
         "momentum_calls",
+        "iv_rank_covered_call",
+        "momentum_overwrite",
+        "trend_call_overlay",
     ];
     for s in bm_backtest::catalog() {
         if s.category == bm_backtest::StrategyCategory::Options {

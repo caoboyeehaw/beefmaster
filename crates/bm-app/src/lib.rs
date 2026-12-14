@@ -7,6 +7,7 @@
 
 pub mod about;
 pub mod blend_history;
+pub mod blend_wf;
 mod blends;
 pub mod chat;
 pub mod clock;
@@ -22,6 +23,7 @@ pub mod sounds;
 mod speech;
 pub use limits::ActionLimits;
 pub mod surface;
+pub mod zoo;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -381,6 +383,9 @@ impl AppService {
                 to_value(res)
             }
             "blend_search" => to_value(self.blend_search(arg(a, "spec")?)?),
+            "blend_walk_forward" => {
+                self.blend_walk_forward(arg(a, "spec")?, opt_arg(a, "wf")?.unwrap_or_default())
+            }
             "blend_templates" => Ok(blends::blend_kit()),
             "blend_history" => {
                 let id: Option<String> = opt_arg(a, "blend_id")?;
@@ -455,6 +460,7 @@ impl AppService {
             }
             c if c.starts_with("sound") => self.sounds_dispatch(c, a),
             c if c.starts_with("speech_") => self.speech_dispatch(c, a),
+            c if c.starts_with("zoo_") => zoo::dispatch(c, a),
             "run_cycle" => self.run_cycle(),
             "run_solo" => {
                 let agent: String = match opt_arg(a, "agent")? {

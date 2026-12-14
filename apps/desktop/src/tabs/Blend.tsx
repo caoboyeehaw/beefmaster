@@ -11,7 +11,9 @@ import { AgentSprite } from "../components/AgentSprite";
 import { ask } from "../components/Confirm";
 import { LineChart } from "../components/SvgCharts";
 import { BlendHistory } from "./BlendHistory";
+import { BlendZoo } from "./BlendZoo";
 import { AllocateOptions } from "./blend/AllocateOptions";
+import { WalkForward } from "./blend/WalkForward";
 import { call } from "../lib/backend";
 import { dateStr, dayTs, num, pct, pnlClass, usd } from "../lib/fmt";
 import { agents, blendTarget, blends, catalog, loadBlends, loadCatalog, poolLabel, poolMixes, refresh, setBlendTarget, setTab } from "../lib/store";
@@ -116,7 +118,7 @@ export function BlendTab() {
   // Allocating blends: templates, put-strategy tags and the blend search.
   const [templates, setTemplates] = createSignal<Blend[]>([]);
   const [puts, setPuts] = createSignal<string[]>([]);
-  const [view, setView] = createSignal<"tree" | "search" | "history">("tree");
+  const [view, setView] = createSignal<"tree" | "search" | "history" | "zoo">("tree");
   // Backtest history: runs per blend id, and the blend the History view opens on.
   const [runCount, setRunCount] = createSignal<Record<string, number>>({});
   const [histFocus, setHistFocus] = createSignal<string | null>(null);
@@ -128,6 +130,7 @@ export function BlendTab() {
   const [srPuts, setSrPuts] = createSignal(false);
   const [srWeights, setSrWeights] = createSignal(false);
   const [srRegime, setSrRegime] = createSignal("SPY");
+  const [srWf, setSrWf] = createSignal(false);
   const [srBusy, setSrBusy] = createSignal(false);
   const [srError, setSrError] = createSignal("");
   const [found, setFound] = createSignal<SearchResult | null>(null);
@@ -189,23 +192,27 @@ export function BlendTab() {
     } catch (e) { setError(String(e)); setTraces([]); }
     setChecking(false);
   };
+  /** The search panel's settings, shared by the plain search and the walk-forward. */
+  const searchSpec = () => ({
+    request: { start: dayTs(btStart()), initial_cash: btCash() }, regime: srRegime().trim().toUpperCase() || "SPY", max_sleeves: srMax(), score: srScore(), allow_puts: srPuts(), weightings: srWeights() ? ["equal", "inverse_vol", "momentum"] : ["equal"],
+  });
   const search = async () => {
     setSrBusy(true); setSrError("");
     try {
-      setFound(await call<SearchResult>("blend_search", {
-        spec: { request: { start: dayTs(btStart()), initial_cash: btCash() }, regime: srRegime().trim().toUpperCase() || "SPY", max_sleeves: srMax(), score: srScore(), allow_puts: srPuts(), weightings: srWeights() ? ["equal", "inverse_vol", "momentum"] : ["equal"] },
-      }));
+      setFound(await call<SearchResult>("blend_search", { spec: searchSpec() }));
     } catch (e) { setSrError(String(e)); setFound(null); }
     setSrBusy(false);
   };
+  /** Save a found blend and open it (throws on failure). */
+  const saveFound = async (found: Blend) => {
+    const b = await call<Blend>("save_blend", { blend: plain(found) });
+    await loadBlends();
+    void loadRunCounts();
+    open(b);
+  };
   const saveCandidate = async (c: Candidate) => {
     setSrError("");
-    try {
-      const b = await call<Blend>("save_blend", { blend: plain(c.blend) });
-      await loadBlends();
-      void loadRunCounts();
-      open(b);
-    } catch (e) { setSrError(String(e)); }
+    try { await saveFound(c.blend); } catch (e) { setSrError(String(e)); }
   };
   const backtest = async () => {
     setBtBusy(true); setError("");
@@ -402,6 +409,7 @@ export function BlendTab() {
           </select>
           <button class="btn" classList={{ sel: view() === "search" }} data-testid="blend-search-open" data-tip="Build and rank allocating blends out of catalog strategies" onClick={() => setView(view() === "search" ? "tree" : "search")}>Search</button>
           <button class="btn" classList={{ sel: view() === "history" }} data-testid="blend-history-open" data-tip="Every backtest of every blend, deleted ones included" onClick={() => (view() === "history" ? setView("tree") : openHistory(draft.id || null))}>History</button>
+          <button class="btn" classList={{ sel: view() === "zoo" }} data-testid="blend-zoo-open" data-tip="The lab's leaderboard of every strategy it tested: pick rows and build a blend" onClick={() => setView(view() === "zoo" ? "tree" : "zoo")}>Zoo</button>
         </div>
         <div class="bl-items" data-testid="blend-list">
           <For each={blends()}>
@@ -441,10 +449,16 @@ export function BlendTab() {
             <label>From <input type="date" value={btStart()} onInput={(e) => setBtStart(e.currentTarget.value)} /></label>
             <label class="bl-check"><span><input type="checkbox" checked={srPuts()} data-testid="search-puts" onChange={(e) => setSrPuts(e.currentTarget.checked)} /> allow put strategies</span></label>
             <label class="bl-check" title="Also try inverse volatility and momentum weights (three times slower)"><span><input type="checkbox" checked={srWeights()} data-testid="search-weightings" onChange={(e) => setSrWeights(e.currentTarget.checked)} /> try weighting modes</span></label>
-            <button class="btn primary" data-testid="search-run" disabled={srBusy()} onClick={() => void search()}>{srBusy() ? "Searching… (every strategy runs; can take a minute)" : "Run search"}</button>
+            <label class="bl-check" title="Re-pick the blend on rolling training windows and stitch the test windows into one out-of-sample curve"><span><input type="checkbox" checked={srWf()} data-testid="search-wf" onChange={(e) => setSrWf(e.currentTarget.checked)} /> walk-forward</span></label>
+            <Show when={!srWf()}>
+              <button class="btn primary" data-testid="search-run" disabled={srBusy()} onClick={() => void search()}>{srBusy() ? "Searching… (every strategy runs; can take a minute)" : "Run search"}</button>
+            </Show>
           </div>
           <Show when={srError()}><div class="err" data-testid="search-error">{srError()}</div></Show>
-          <Show when={found()}>
+          <Show when={srWf()}>
+            <WalkForward spec={searchSpec} onOpen={(b) => open(b, false)} onSave={saveFound} onHistory={(id) => openHistory(id)} />
+          </Show>
+          <Show when={!srWf() && found()}>
             {(r) => {
               const cells = (m: SMetrics) => [num(m.sharpe), pct(m.cagr, 1), pct(m.max_drawdown, 1)];
               return (
@@ -490,6 +504,7 @@ export function BlendTab() {
           </Show>
         </section>
       </Show>
+      <Show when={view() === "zoo"}><BlendZoo onBack={() => setView("tree")} onOpen={(b) => open(b, false)} /></Show>
       <Show when={view() === "history"}>
         <BlendHistory focus={histFocus()} onBack={() => { setView("tree"); void loadRunCounts(); }}
           onOpenBlend={(id) => { const b = blends().find((x) => x.id === id); if (b) open(b); }} />
@@ -516,7 +531,7 @@ export function BlendTab() {
         </div>
       </section>
 
-      <section class="pane bl-right" classList={{ hidden: view() === "history" }}>
+      <section class="pane bl-right" classList={{ hidden: view() === "history" || view() === "zoo" }}>
         <h3>Today <div class="grow" /><button class="btn" data-testid="blend-check" disabled={checking()} onClick={() => void check()}>{checking() ? "Checking…" : "Check now"}</button></h3>
         <div class="bl-traces" data-testid="blend-traces">
           <For each={traces()} fallback={<div class="empty">walk the tree on the latest daily bars</div>}>

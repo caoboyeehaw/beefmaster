@@ -57,9 +57,9 @@ impl ZooConfig {
 }
 
 /// The lab's groups: single-symbol strategies on the index, tech, high-risk and biotech
-/// symbols, basket strategies on each of those lists and the large caps, and the multi-asset
-/// strategies on their default ETFs. (`highvol` is picked by live dollar volume and overlaps
-/// these; it is left out.)
+/// symbols, basket strategies on each of those lists and the large caps, the multi-asset
+/// strategies on their default ETFs, and the leveraged-ETF additions (`LEVERED_RUNS`).
+/// (`highvol` is picked by live dollar volume and overlaps these; it is left out.)
 pub fn default_groups() -> Vec<(String, Vec<String>)> {
     let v = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
     vec![
@@ -69,7 +69,38 @@ pub fn default_groups() -> Vec<(String, Vec<String>)> {
         ("biotech".into(), v(BIOTECH)),
         ("largecap".into(), v(LARGECAP)),
         ("assets".into(), Vec::new()),
+        ("levered".into(), Vec::new()),
     ]
+}
+
+/// The `levered` group: catalog additions S69-S78 on fixed symbols (empty = the strategy's
+/// defaults). Leveraged ETFs, sector baskets and Treasuries are in no other group.
+const LEVERED_RUNS: &[(&str, &[&str])] = &[
+    ("lev_rotation", &[]),
+    ("lev_dual_momentum", &[]),
+    ("lev_dip_buyer", &[]),
+    ("lev_dip_buyer", &["SPY", "UPRO"]),
+    ("lev_dip_buyer", &["SMH", "SOXL"]),
+    ("sector_momentum_crash", &[]),
+    ("high52_breakout_atr", &[]),
+    ("lev_seasonal", &[]),
+    ("lev_seasonal", &["UPRO"]),
+    ("iv_rank_covered_call", &[]),
+    ("iv_rank_covered_call", &["SOXL"]),
+    ("momentum_overwrite", &["TQQQ"]),
+    ("trend_call_overlay", &["TQQQ"]),
+];
+
+/// Additions (S69-S78) that also run as baskets on every group's own list.
+const GROUP_BASKETS: [&str; 2] = ["accel_momentum", "high52_breakout_atr"];
+
+/// Symbols of one `LEVERED_RUNS` entry.
+fn levered_symbols(info: &StrategyInfo, syms: &[&str]) -> Vec<String> {
+    if syms.is_empty() {
+        info.required_symbols.clone()
+    } else {
+        syms.iter().map(|s| s.to_string()).collect()
+    }
 }
 
 fn is_single(info: &StrategyInfo) -> bool {
@@ -138,6 +169,14 @@ pub fn generate(
             }
             continue;
         }
+        if g == "levered" {
+            for (id, syms) in LEVERED_RUNS {
+                if let Some(info) = infos.iter().find(|i| i.id == *id) {
+                    push(&mut out, g, info, &levered_symbols(info, syms));
+                }
+            }
+            continue;
+        }
         if g != "largecap" {
             for s in syms {
                 if !singles_done.insert(s.clone()) {
@@ -153,7 +192,10 @@ pub fn generate(
                 }
             }
         }
-        for info in infos.iter().filter(|i| BASKET.contains(&i.id.as_str())) {
+        for info in infos
+            .iter()
+            .filter(|i| BASKET.contains(&i.id.as_str()) || GROUP_BASKETS.contains(&i.id.as_str()))
+        {
             if syms.len() >= info.min_symbols as usize && syms.len() <= info.max_symbols as usize {
                 push(&mut out, g, info, syms);
             }
@@ -695,6 +737,14 @@ pub fn main(args: &[String]) -> Result<(), String> {
                 need.extend(info.required_symbols.iter().cloned());
             }
         }
+        if g == "levered" {
+            let cat = catalog();
+            for (id, syms) in LEVERED_RUNS {
+                if let Some(info) = cat.iter().find(|i| i.id == *id) {
+                    need.extend(levered_symbols(info, syms));
+                }
+            }
+        }
     }
     let yahoo = bm_data::Yahoo::new(crate::cli::cache_dir());
     let load_from = d.from - 2 * 365 * 86_400;
@@ -818,6 +868,16 @@ mod tests {
             .iter()
             .filter(|c| VIX_STRATEGIES.contains(&c.strategy.as_str()))
             .all(|c| VIX_SYMBOLS.contains(&c.symbols[0].as_str())));
+        // Every S69-S78 addition is in the grid; the leveraged ones on their 3x ETFs.
+        for (id, _) in LEVERED_RUNS {
+            assert!(g.iter().any(|c| c.strategy == *id), "{id}");
+        }
+        for id in GROUP_BASKETS {
+            assert!(g.iter().filter(|c| c.strategy == id).count() > 5, "{id}");
+        }
+        assert!(g
+            .iter()
+            .any(|c| c.strategy == "lev_dip_buyer" && c.symbols == ["SMH", "SOXL"]));
         let with = generate(&default_groups(), None, true, 3, &|_| 100.0);
         assert!(with.len() > g.len());
         assert!(with.iter().any(|c| bm_blend::uses_puts(&c.strategy)));
