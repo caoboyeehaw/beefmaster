@@ -25,6 +25,10 @@
 //!   most 40% of equity), or the sector ETFs. Signals are read on the unlevered index; sizing
 //!   and stops on what is traded.
 //!
+//! Every number above is a default: [`GenSpec::param_specs`] lists the ones a rule's blocks read
+//! and [`GenSpec::build_with`] builds the rule with some of them overridden (the parameter
+//! neighbourhood of `bm-lab generate --robust`). The ids and `build` always use the defaults.
+//!
 //! No puts anywhere and no short stock: the only short option is the covered call. Leverage
 //! follows the catalog: only through the 2x and 3x funds (and the call's notional), 3x funds
 //! always carry a filter and vol or ATR sizing, 2x funds vol or ATR sizing. The set is a 4 x 4
@@ -33,13 +37,13 @@
 //! equivalent combinations are folded together before ids are assigned. These are backtest
 //! rules only: they queue orders on the engine's simulated portfolio and nothing else.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::OnceLock;
 
 use super::riskmanaged::{above_sma, ann_vol, call, ret, MIN_CALL_SPOT};
 use crate::engine::{BarContext, Bars, OpenCombo, Sizing as ComboSizing, Strategy};
 use crate::indicators::{atr, highest, lowest, rsi, sma};
-use crate::types::{StrategyCategory, StrategyInfo};
+use crate::types::{ParamSpec, StrategyCategory, StrategyInfo};
 use bm_core::OptionRight::Call;
 
 /// The market every trend filter reads.
@@ -410,7 +414,184 @@ impl GenSpec {
     }
 
     pub fn build(&self) -> GenStrategy {
-        GenStrategy::new(*self)
+        GenStrategy::new(*self, Knobs::of(self))
+    }
+
+    /// The numeric parameters this rule's blocks read, each at its default (the value `build`
+    /// uses): entry windows, the filter's SMA, the sizing's target, the exit's setting. Windows
+    /// are in bars; `vol_target`, `atr_risk` and `dd_floor` are fractions. The VIX filter, equal
+    /// weight and the signal-flip exit have none.
+    pub fn param_specs(&self) -> Vec<ParamSpec> {
+        let k = Knobs::of(self);
+        let win = |key: &str, label: &str, v: usize| ParamSpec {
+            key: key.into(),
+            label: label.into(),
+            default: v as f64,
+            min: 2.0,
+            max: 1_000.0,
+        };
+        let mut v = Vec::new();
+        match self.entry {
+            Entry::Sma20x100 | Entry::Sma50x200 => {
+                v.push(win("sma_fast", "fast SMA (bars)", k.fast));
+                v.push(win("sma_slow", "slow SMA (bars)", k.slow));
+            }
+            Entry::Donch55 | Entry::High252 => {
+                v.push(win("entry_window", "breakout window (bars)", k.entry_win));
+                v.push(win("exit_window", "exit low window (bars)", k.exit_win));
+            }
+            Entry::Rsi2Dip | Entry::IbsDip => {
+                v.push(win("uptrend_sma", "uptrend SMA (bars)", k.uptrend));
+            }
+            _ => v.push(win("lookback", "momentum lookback (bars)", k.lookback)),
+        }
+        match self.filter {
+            Filter::Trend200 | Filter::Credit => {
+                v.push(win("filter_sma", "filter SMA (bars)", k.filter_sma))
+            }
+            Filter::None | Filter::VixTerm => {}
+        }
+        let frac = |key: &str, label: &str, d: f64, min: f64, max: f64| ParamSpec {
+            key: key.into(),
+            label: label.into(),
+            default: d,
+            min,
+            max,
+        };
+        match self.sizing {
+            Sizing::Vol10 | Sizing::Vol20 => {
+                v.push(frac("vol_target", "vol target", k.vol_target, 0.01, 1.0))
+            }
+            Sizing::AtrRisk if self.vehicle.tier() != Tier::ItmCall => v.push(frac(
+                "atr_risk",
+                "ATR risk per trade",
+                k.atr_risk,
+                0.001,
+                0.2,
+            )),
+            _ => {}
+        }
+        match self.exit {
+            Exit::AtrTrail => v.push(frac(
+                "atr_trail",
+                "ATR trail multiple",
+                k.atr_trail,
+                0.5,
+                10.0,
+            )),
+            Exit::TimeStop => v.push(win("time_stop", "time stop (bars)", k.hold)),
+            Exit::DdFloor => v.push(frac("dd_floor", "drawdown floor", k.dd_budget, 0.05, 0.9)),
+            Exit::Flip => {}
+        }
+        v
+    }
+
+    /// The rule with some of [`param_specs`](Self::param_specs) overridden (windows round to
+    /// whole bars). An unknown key or a value outside its range is an error. With no
+    /// overrides it is the same strategy as [`build`](Self::build).
+    pub fn build_with(&self, overrides: &HashMap<String, f64>) -> Result<GenStrategy, String> {
+        let specs = self.param_specs();
+        let mut k = Knobs::of(self);
+        for (key, &x) in overrides {
+            let p = specs
+                .iter()
+                .find(|p| &p.key == key)
+                .ok_or_else(|| format!("{}: no parameter '{key}'", self.id()))?;
+            if !x.is_finite() || x < p.min || x > p.max {
+                return Err(format!(
+                    "{}: {key} = {x} is outside {}..={}",
+                    self.id(),
+                    p.min,
+                    p.max
+                ));
+            }
+            let bars = x.round() as usize;
+            match key.as_str() {
+                "lookback" => k.lookback = bars,
+                "sma_fast" => k.fast = bars,
+                "sma_slow" => k.slow = bars,
+                "entry_window" => k.entry_win = bars,
+                "exit_window" => k.exit_win = bars,
+                "uptrend_sma" => k.uptrend = bars,
+                "filter_sma" => k.filter_sma = bars,
+                "time_stop" => k.hold = bars,
+                "vol_target" => k.vol_target = x,
+                "atr_risk" => k.atr_risk = x,
+                "atr_trail" => k.atr_trail = x,
+                "dd_floor" => k.dd_budget = x,
+                _ => return Err(format!("{}: no parameter '{key}'", self.id())),
+            }
+        }
+        Ok(GenStrategy::new(*self, k))
+    }
+}
+
+/// The numbers a rule runs with: the block constants by default, overridable through
+/// [`GenSpec::build_with`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Knobs {
+    /// Momentum lookback (TSMOM, dual and sector momentum).
+    lookback: usize,
+    fast: usize,
+    slow: usize,
+    /// Breakout window and the exit low's window (Donchian, 52-week).
+    entry_win: usize,
+    exit_win: usize,
+    /// The dips' uptrend SMA.
+    uptrend: usize,
+    /// The trend or credit filter's SMA.
+    filter_sma: usize,
+    vol_target: f64,
+    atr_risk: f64,
+    atr_trail: f64,
+    /// Time-stop length.
+    hold: usize,
+    dd_budget: f64,
+}
+
+impl Knobs {
+    /// The defaults of `s`'s blocks.
+    fn of(s: &GenSpec) -> Knobs {
+        let (fast, slow) = match s.entry {
+            Entry::Sma50x200 => (50, 200),
+            _ => (20, 100),
+        };
+        let (entry_win, exit_win) = match s.entry {
+            Entry::High252 => (252, 63),
+            _ => (55, 20),
+        };
+        let lookback = match s.entry {
+            Entry::Tsmom63 => 63,
+            Entry::Tsmom126 => 126,
+            Entry::Tsmom252 => 252,
+            e => e.lookback(),
+        };
+        Knobs {
+            lookback,
+            fast,
+            slow,
+            entry_win,
+            exit_win,
+            uptrend: 200,
+            filter_sma: if s.filter == Filter::Credit {
+                CREDIT_SMA
+            } else {
+                200
+            },
+            vol_target: if s.sizing == Sizing::Vol10 {
+                0.10
+            } else {
+                0.20
+            },
+            atr_risk: ATR_RISK,
+            atr_trail: ATR_TRAIL,
+            hold: if s.entry.kind() == EntryKind::Event {
+                EVENT_HOLD
+            } else {
+                STATE_HOLD
+            },
+            dd_budget: DD_BUDGET,
+        }
     }
 }
 
@@ -548,6 +729,7 @@ impl Default for Leg {
 /// A generated rule run by the engine like any catalog strategy.
 pub struct GenStrategy {
     spec: GenSpec,
+    k: Knobs,
     bar: usize,
     gov: Governor,
     legs: BTreeMap<String, Leg>,
@@ -558,9 +740,10 @@ pub struct GenStrategy {
 }
 
 impl GenStrategy {
-    fn new(spec: GenSpec) -> Self {
+    fn new(spec: GenSpec, k: Knobs) -> Self {
         Self {
             spec,
+            k,
             bar: 0,
             gov: Governor::default(),
             legs: BTreeMap::new(),
@@ -579,7 +762,21 @@ fn recent_atr(b: &Bars, n: usize) -> Option<f64> {
 
 /// The entry signal of a single-index rule after this close, given the state before it.
 /// `None` without the history (read as off).
+#[cfg(test)]
 fn signal(e: Entry, b: &Bars, rate: f64, on: bool) -> Option<bool> {
+    let s = GenSpec {
+        index: 0,
+        entry: e,
+        filter: Filter::None,
+        sizing: Sizing::Equal,
+        exit: Exit::Flip,
+        vehicle: Vehicle::Spy,
+    };
+    signal_with(e, &Knobs::of(&s), b, rate, on)
+}
+
+/// [`signal`] with the rule's windows.
+fn signal_with(e: Entry, k: &Knobs, b: &Bars, rate: f64, on: bool) -> Option<bool> {
     let c = b.close;
     let n = c.len();
     if n < 2 {
@@ -589,17 +786,12 @@ fn signal(e: Entry, b: &Bars, rate: f64, on: bool) -> Option<bool> {
     let prev = &c[..n - 1];
     let tsmom = |l: usize| ret(c, l).map(|r| r > rate * l as f64 / 252.0);
     let cross = |f: usize, s: usize| Some(sma(c, f)? > sma(c, s)?);
-    let uptrend = n > 200 && above_sma(c, 200);
+    let uptrend = n > k.uptrend && above_sma(c, k.uptrend);
     Some(match e {
-        Entry::Tsmom63 => tsmom(63)?,
-        Entry::Tsmom126 => tsmom(126)?,
-        Entry::Tsmom252 => tsmom(252)?,
-        Entry::Sma20x100 => cross(20, 100)?,
-        Entry::Sma50x200 => cross(50, 200)?,
-        Entry::Donch55 if on => last >= lowest(prev, 20)?,
-        Entry::Donch55 => last > highest(prev, 55)?,
-        Entry::High252 if on => last >= lowest(prev, 63)?,
-        Entry::High252 => last > highest(prev, 252)?,
+        Entry::Tsmom63 | Entry::Tsmom126 | Entry::Tsmom252 => tsmom(k.lookback)?,
+        Entry::Sma20x100 | Entry::Sma50x200 => cross(k.fast, k.slow)?,
+        Entry::Donch55 | Entry::High252 if on => last >= lowest(prev, k.exit_win)?,
+        Entry::Donch55 | Entry::High252 => last > highest(prev, k.entry_win)?,
         Entry::Rsi2Dip => {
             let tail = &c[n.saturating_sub(30)..];
             if on {
@@ -627,7 +819,8 @@ impl GenStrategy {
             Filter::None => true,
             Filter::Trend200 => {
                 let c = ctx.bars(MARKET).close;
-                c.len() > 200 && above_sma(c, 200)
+                let n = self.k.filter_sma;
+                c.len() > n && above_sma(c, n)
             }
             Filter::VixTerm => match (ctx.aux("^VIX"), ctx.aux("^VIX3M")) {
                 (Some(v), Some(v3)) => v < v3,
@@ -636,11 +829,12 @@ impl GenStrategy {
             Filter::Credit => {
                 let (h, i) = (ctx.bars(CREDIT).close, ctx.bars(BOND).close);
                 let n = h.len().min(i.len());
-                if n < CREDIT_SMA {
+                let len = self.k.filter_sma;
+                if n < len {
                     return false;
                 }
-                let ratio: Vec<f64> = (n - CREDIT_SMA..n).map(|k| h[k] / i[k]).collect();
-                sma(&ratio, CREDIT_SMA).is_some_and(|m| ratio[CREDIT_SMA - 1] > m)
+                let ratio: Vec<f64> = (n - len..n).map(|k| h[k] / i[k]).collect();
+                sma(&ratio, len).is_some_and(|m| ratio[len - 1] > m)
             }
         }
     }
@@ -652,13 +846,12 @@ impl GenStrategy {
         let vol = |t: f64| ann_vol(b.close, VOL_N).map_or(0.0, |v| (t / v.max(1e-9)).min(1.0));
         match self.spec.sizing {
             Sizing::Equal => 1.0,
-            Sizing::Vol10 => vol(0.10),
-            Sizing::Vol20 => vol(0.20),
+            Sizing::Vol10 | Sizing::Vol20 => vol(self.k.vol_target),
             Sizing::AtrRisk if self.spec.vehicle.tier() == Tier::ItmCall => 1.0,
             Sizing::AtrRisk => recent_atr(&b, ATR_N).map_or(0.0, |a| {
                 let dist = ATR_RISK_STOP * a / b.last();
                 if dist > 1e-9 {
-                    (ATR_RISK / dist).min(1.0)
+                    (self.k.atr_risk / dist).min(1.0)
                 } else {
                     1.0
                 }
@@ -667,11 +860,7 @@ impl GenStrategy {
     }
 
     fn hold_bars(&self) -> usize {
-        if self.spec.entry.kind() == EntryKind::Event {
-            EVENT_HOLD
-        } else {
-            STATE_HOLD
-        }
+        self.k.hold
     }
 
     /// One position: exits first (signal, filter, governor at 0, stop, time), then entry or
@@ -696,7 +885,7 @@ impl GenStrategy {
         if leg.held {
             leg.peak = leg.peak.max(close);
             let stop = self.spec.exit == Exit::AtrTrail
-                && recent_atr(&b, ATR_N).is_some_and(|a| close < leg.peak - ATR_TRAIL * a);
+                && recent_atr(&b, ATR_N).is_some_and(|a| close < leg.peak - self.k.atr_trail * a);
             let timed = self.spec.exit == Exit::TimeStop && bar - leg.entry_bar >= self.hold_bars();
             if !on || !gate || stop || timed {
                 self.close(ctx, sym);
@@ -829,7 +1018,7 @@ impl Strategy for GenStrategy {
         let bar = self.bar;
         self.bar += 1;
         let m = if self.spec.exit == Exit::DdFloor {
-            self.gov.step(ctx.equity(), DD_BUDGET)
+            self.gov.step(ctx.equity(), self.k.dd_budget)
         } else {
             1.0
         };
@@ -840,12 +1029,12 @@ impl Strategy for GenStrategy {
         match e.kind() {
             EntryKind::State | EntryKind::Event => {
                 let b = ctx.bars(self.spec.vehicle.base());
-                self.on = signal(e, &b, rate, self.on).unwrap_or(false);
+                self.on = signal_with(e, &self.k, &b, rate, self.on).unwrap_or(false);
                 let traded = self.spec.vehicle.traded();
                 self.step_leg(ctx, traded, self.on, gate, m, 1, bar);
             }
             EntryKind::Dual => {
-                let l = e.lookback();
+                let l = self.k.lookback;
                 if monthly {
                     let hurdle = rate * l as f64 / 252.0;
                     let ra = ret(ctx.bars(self.spec.vehicle.base()).close, l);
@@ -864,7 +1053,7 @@ impl Strategy for GenStrategy {
                 retarget(ctx, BOND, w, BAND);
             }
             EntryKind::Basket => {
-                let (l, k) = (e.lookback(), e.top_k());
+                let (l, k) = (self.k.lookback, e.top_k());
                 if monthly {
                     let hurdle = rate * l as f64 / 252.0;
                     let mut scored: Vec<(&str, f64)> = SECTORS
@@ -1124,6 +1313,66 @@ mod tests {
             .unwrap();
             assert_eq!(a.equity, b.equity, "{id}");
         }
+    }
+
+    #[test]
+    fn overrides_default_to_the_same_rule_and_change_it_when_set() {
+        let d = data(420);
+        let req = BacktestRequest {
+            start: Some(d["SPY"][260].t),
+            ..BacktestRequest::default()
+        };
+        let none = HashMap::new();
+        let mut keys: BTreeSet<String> = BTreeSet::new();
+        for s in generated_specs() {
+            let specs = s.param_specs();
+            for p in &specs {
+                assert!(
+                    p.min <= p.default && p.default <= p.max,
+                    "{} {}",
+                    s.id(),
+                    p.key
+                );
+                keys.insert(p.key.clone());
+            }
+            // Every default passed back in is the default rule.
+            let all: HashMap<String, f64> =
+                specs.iter().map(|p| (p.key.clone(), p.default)).collect();
+            assert_eq!(s.build_with(&all).unwrap().k, s.build().k, "{}", s.id());
+        }
+        assert_eq!(keys.len(), 12, "{keys:?}");
+        for id in ["gen_0028", "gen_0346", "gen_0583", "gen_0074", "gen_0027"] {
+            let s = spec_by_id(id).unwrap();
+            let syms = s.symbols();
+            let base = crate::run(
+                &BacktestRequest {
+                    strategy: id.into(),
+                    ..req.clone()
+                },
+                &d,
+            )
+            .unwrap();
+            let mut same = s.build_with(&none).unwrap();
+            let r = crate::run_strategy(&req, &mut same, &syms, &d).unwrap();
+            assert_eq!(r.equity, base.equity, "{id}: no overrides, same equity");
+            let p = &s.param_specs()[0];
+            let mut o = HashMap::new();
+            o.insert(p.key.clone(), (p.default * 0.6).round());
+            let mut moved = s.build_with(&o).unwrap();
+            assert_ne!(moved.k, s.build().k);
+            let r2 = crate::run_strategy(&req, &mut moved, &syms, &d).unwrap();
+            assert!(r2.equity.iter().all(|x| x.is_finite() && *x > 0.0));
+        }
+        let s = spec_by_id("gen_0028").unwrap();
+        let mut bad = HashMap::new();
+        bad.insert("nope".to_string(), 1.0);
+        assert!(s.build_with(&bad).is_err());
+        bad.clear();
+        bad.insert("lookback".to_string(), 0.0);
+        assert!(s.build_with(&bad).is_err());
+        // VIX filter, ATR risk, signal flip: only the lookback and the risk.
+        let keys: Vec<String> = s.param_specs().into_iter().map(|p| p.key).collect();
+        assert_eq!(keys, ["lookback", "atr_risk"]);
     }
 
     #[test]

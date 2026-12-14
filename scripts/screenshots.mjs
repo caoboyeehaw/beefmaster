@@ -245,6 +245,20 @@ const tabs = {
     await page.click(T("blend-trend-guard"));
     await must(T("blend-traces") + " .bl-trace", 30000);
     await page.waitForTimeout(400);
+    // Zoo view, Generated section: all 1,064 generated rules, a rule's screen and its backtest.
+    await page.click(T("blend-zoo-open"));
+    await page.click(T("zoo-section-generated"));
+    await must(T("gen-row-gen_0001"));
+    const gsum = (await page.textContent(T("gen-summary"))) ?? "";
+    if (!gsum.includes("1064 generated rules")) fail(`blend: generated summary: ${gsum}`);
+    await page.click(T("gen-row-gen_0028"));
+    await page.click(T("gen-run"));
+    await must(`${T("gen-equity")} polyline, ${T("gen-run-error")}`, 60000);
+    await page.waitForTimeout(300);
+    await shot("blend-generated");
+    await page.click(T("zoo-section-board"));
+    await page.click(T("blend-zoo-open"));
+    await must(T("blend-trend-guard"));
   },
   watchlist: async () => {
     await must(T("tile-AAPL"), 20000);

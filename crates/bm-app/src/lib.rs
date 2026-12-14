@@ -17,6 +17,7 @@ pub mod chat;
 pub mod clock;
 pub mod connections;
 pub mod feeds;
+pub mod generated;
 mod limits;
 pub mod market;
 mod market_map;
@@ -485,6 +486,7 @@ impl AppService {
             c if c.starts_with("sound") => self.sounds_dispatch(c, a),
             c if c.starts_with("speech_") => self.speech_dispatch(c, a),
             c if c.starts_with("zoo_") => zoo::dispatch(c, a, Some(&self.home)),
+            c if c.starts_with("generated_") => self.generated_dispatch(c, a),
             c if c.starts_with("catalog_sweep") => self.sweep_dispatch(c, a),
             "run_cycle" => self.run_cycle(),
             "run_solo" => {

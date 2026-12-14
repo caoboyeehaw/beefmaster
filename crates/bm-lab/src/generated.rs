@@ -982,6 +982,11 @@ struct Opts {
     from: i64,
     /// Blend the survivors of an earlier run instead of screening (`generated_blends`).
     blend: bool,
+    /// Test the survivors' robustness instead (`generated_robust`).
+    robust: bool,
+    chain_seed: u64,
+    chain_seeds: u64,
+    chart: PathBuf,
 }
 
 const USAGE: &str =
@@ -989,13 +994,18 @@ const USAGE: &str =
 [--finalists 100] [--threads N] [--scenarios a,b] [--only gen_0001,gen_0002]
        bm-lab generate --real [--from 2005-01-01] [--out docs/lab/generated/real]
        bm-lab generate --blend [--out docs/lab/generated] [--seeds 10] [--threads N] [--scenarios a,b]
+       bm-lab generate --robust [--out docs/lab/generated] [--seeds 10] [--chain-seed 5001] [--chain-seeds 50]
+                        [--chart docs/lab/report/robust.svg] [--threads N] [--scenarios a,b]
 Screens every generated rule on the SYNTHETIC crash scenarios (no download), in-sample first half,
 out-of-sample second half, deflated Sharpe over all rules. --only reruns a few rules (spot checks;
 writes to --out). --real loads daily bars through the lab's Yahoo cache and runs real walk-forward
 folds instead; it stops with a message when bars cannot be loaded. --blend reads <out>/survivors.csv,
 blends the survivors (top 5/10/20, family-balanced, decorrelated, with a diversified risk-off, as a
 60/40 satellite), crash-tests them on the same SYNTHETIC worlds against SPY, QQQ, the best survivor
-and the crash-aware core and satellite template, and writes blends.csv and blends.md.";
+and the crash-aware core and satellite template, and writes blends.csv and blends.md. --robust reads
+<out>/survivors.csv and blends.csv, nudges each survivor's parameters one at a time on the same
+SYNTHETIC paths, runs survivors, blends, templates, SPY and QQQ on 20-year chained-regime paths
+(fresh seeds), and writes robust.csv, robust.md and the chart.";
 
 fn parse(args: &[String]) -> Result<Opts, String> {
     let mut o = Opts {
@@ -1009,6 +1019,10 @@ fn parse(args: &[String]) -> Result<Opts, String> {
         real: false,
         from: crate::cli::days_from_civil(2005, 1, 1) * 86_400,
         blend: false,
+        robust: false,
+        chain_seed: crate::generated_robust::CHAIN_SEED,
+        chain_seeds: crate::generated_robust::CHAIN_SEEDS,
+        chart: PathBuf::from("docs/lab/report/robust.svg"),
     };
     let list = |v: &str| -> Vec<String> {
         v.split(',')
@@ -1034,6 +1048,10 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "--only" => o.only = Some(list(val()?)),
             "--real" => o.real = true,
             "--blend" => o.blend = true,
+            "--robust" => o.robust = true,
+            "--chain-seed" => o.chain_seed = num(val()?)?,
+            "--chain-seeds" => o.chain_seeds = num(val()?)?,
+            "--chart" => o.chart = PathBuf::from(val()?),
             "--from" => {
                 let v = val()?;
                 let p: Vec<i64> = v.split('-').filter_map(|x| x.parse().ok()).collect();
@@ -1046,11 +1064,14 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             x => return Err(format!("unknown option {x}")),
         }
     }
-    if o.real && o.blend {
-        return Err("--blend runs on the SYNTHETIC scenarios; drop --real".into());
+    if o.real && (o.blend || o.robust) {
+        return Err("--blend and --robust run on the SYNTHETIC scenarios; drop --real".into());
     }
-    if o.screen_seeds == 0 || o.seeds == 0 {
-        return Err("--screen-seeds and --seeds must be at least 1".into());
+    if o.blend && o.robust {
+        return Err("--blend and --robust are separate runs; pick one".into());
+    }
+    if o.screen_seeds == 0 || o.seeds == 0 || o.chain_seeds == 0 {
+        return Err("--screen-seeds, --seeds and --chain-seeds must be at least 1".into());
     }
     o.out = out.unwrap_or_else(|| {
         PathBuf::from(if o.real {
@@ -1265,6 +1286,18 @@ pub fn main(args: &[String]) -> Result<(), String> {
     }
     if o.blend {
         return crate::generated_blends::main(&o.out, o.seeds, &o.scenarios, o.threads, &command);
+    }
+    if o.robust {
+        return crate::generated_robust::main(
+            &o.out,
+            &o.chart,
+            o.seeds,
+            o.chain_seed,
+            o.chain_seeds,
+            &o.scenarios,
+            o.threads,
+            &command,
+        );
     }
     let specs = specs();
     if specs.is_empty() {

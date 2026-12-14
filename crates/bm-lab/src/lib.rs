@@ -10,7 +10,9 @@
 //! scenarios (see `stress`; generated prices, not market data), and the allocating blends
 //! with it (see `stress_blends`) and each crash-guarded strategy at guard 0 to 4 (see
 //! `stress_guard`). `bm-lab generate` screens the generated rules on the same synthetic worlds
-//! (see `generated`) and `--blend` blends its survivors (see `generated_blends`).
+//! (see `generated`), `--blend` blends its survivors (see `generated_blends`) and `--robust`
+//! tests them on parameter neighbours and chained-regime paths (see `generated_robust`, chart in
+//! `robust_charts`).
 
 pub mod caps;
 pub mod check;
@@ -20,6 +22,7 @@ pub mod daily;
 pub mod foldblend;
 pub mod generated;
 pub mod generated_blends;
+pub mod generated_robust;
 pub mod grid;
 pub mod lab;
 pub mod proof;
@@ -27,6 +30,7 @@ pub mod report;
 pub mod report_charts;
 pub mod research_report;
 pub mod robust;
+pub mod robust_charts;
 pub mod stats;
 pub mod stress;
 pub mod stress_blends;

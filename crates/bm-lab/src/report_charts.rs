@@ -114,8 +114,24 @@ pub fn draw(lab: &Path) -> Vec<Chart> {
                 &Input::load(lab, GENERATED_BLENDS),
             ),
         },
+        Chart {
+            file: "robust.svg",
+            caption: format!(
+                "Survivors with nudged settings, and 20-year chained-regime paths vs SPY, QQQ and templates ({SYNTH})"
+            ),
+            svg: {
+                let p = lab.join(GENERATED_ROBUST);
+                match std::fs::read_to_string(&p) {
+                    Ok(csv) => crate::robust_charts::robust_chart(&csv, &format!("docs/lab/{GENERATED_ROBUST}")),
+                    Err(_) => Err(format!("`{}`: missing, not read", p.display())),
+                }
+            },
+        },
     ]
 }
+
+/// The survivor robustness file `bm-lab generate --robust` writes.
+pub const GENERATED_ROBUST: &str = "generated/robust.csv";
 
 // ---------------------------------------------------------------- SVG writer
 

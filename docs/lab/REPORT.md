@@ -81,7 +81,7 @@ In the SYNTHETIC crash scenarios, 63 of 78 strategies never blew up (drawdown of
 - **Generated rules** (SYNTHETIC scenarios, `docs/lab/generated/generated.csv`): 0 of 1064 pass the deflated Sharpe test (N = 1064); the Spearman rank correlation of in-sample and out-of-sample Sharpe is 0.32, so the in-sample ranking says little. Blends below the best single survivor's OOS Sharpe (0.612): `gen-top-5` 0.597, `gen-family` 0.606, `gen-risk-off` 0.256, `gen-core-satellite` 0.242. No blend reaches DSR 0.95 (best `gen-family` 0.85).
 
 ## Charts
-Drawn by `bm-lab report` from the files under Evidence (8 of 8 charts; SVG in `docs/lab/report`). Each chart's footer names its source file; synthetic ones say so on the chart.
+Drawn by `bm-lab report` from the files under Evidence (9 of 9 charts; SVG in `docs/lab/report`). Each chart's footer names its source file; synthetic ones say so on the chart.
 
 **Research progress per round: catalog size, strategy rows tested, allocator templates (hand-maintained)**
 
@@ -114,6 +114,10 @@ Drawn by `bm-lab report` from the files under Evidence (8 of 8 charts; SVG in `d
 **Generated rules: in-sample vs out-of-sample Sharpe, and survivor blends vs SPY/QQQ (SYNTHETIC scenarios, not market data)**
 
 ![Generated rules: in-sample vs out-of-sample Sharpe, and survivor blends vs SPY/QQQ (SYNTHETIC scenarios, not market data)](report/generated.svg)
+
+**Survivors with nudged settings, and 20-year chained-regime paths vs SPY, QQQ and templates (SYNTHETIC scenarios, not market data)**
+
+![Survivors with nudged settings, and 20-year chained-regime paths vs SPY, QQQ and templates (SYNTHETIC scenarios, not market data)](report/robust.svg)
 
 ## Evidence
 Every number above comes from these files (rows counted without the header):

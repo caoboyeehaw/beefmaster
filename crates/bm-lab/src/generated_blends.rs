@@ -139,7 +139,7 @@ impl RowDef {
     }
 
     /// Symbols the world must generate for it (traded and signal series).
-    fn symbols(&self) -> Vec<String> {
+    pub(crate) fn symbols(&self) -> Vec<String> {
         match &self.item {
             Item::Hold(s) => vec![s.clone()],
             Item::Rule(id) => bm_backtest::strategy(id, &HashMap::new())
@@ -176,7 +176,7 @@ fn equal(ids: &[&str], total: f64) -> Vec<SleeveSpec> {
         .collect()
 }
 
-fn template_spec(name: &str) -> Result<RegimeSpec, String> {
+pub(crate) fn template_spec(name: &str) -> Result<RegimeSpec, String> {
     bm_blend::templates::allocator_specs()
         .into_iter()
         .find(|s| s.name == name)
@@ -185,7 +185,7 @@ fn template_spec(name: &str) -> Result<RegimeSpec, String> {
 
 /// A row for `spec`. A spec over the app's `MAX_SLEEVES` strategies does not validate; it is
 /// built with the same tree (always on: one ALLOCATE) and run in the lab only.
-fn blend_row(
+pub(crate) fn blend_row(
     id: &str,
     kind: &'static str,
     spec: &RegimeSpec,
@@ -452,7 +452,11 @@ struct Obs {
 
 /// The row's equity on the world calendar (NaN where it has no bar) and its time in market,
 /// with the same engine calls as `generate` (single rules) and `stress_blends` (blends).
-fn equity(d: &RowDef, w: &World, index: &HashMap<i64, usize>) -> Result<(Vec<f64>, f64), String> {
+pub(crate) fn equity(
+    d: &RowDef,
+    w: &World,
+    index: &HashMap<i64, usize>,
+) -> Result<(Vec<f64>, f64), String> {
     let req = BacktestRequest {
         start: Some(w.t[w.start]),
         ..BacktestRequest::default()

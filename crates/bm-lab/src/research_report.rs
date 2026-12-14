@@ -1663,6 +1663,11 @@ synthetic,unseen,volatile_chop,itm_leaps_trend,strategy,0.7700,2,\n";
         put(&d, crate::report_charts::PROGRESS_CSV, PROGRESS);
         put(&d, GENERATED, GEN);
         put(&d, GENERATED_BLENDS, GEN_BLENDS);
+        put(
+            &d,
+            crate::report_charts::GENERATED_ROBUST,
+            &crate::robust_charts::tests::csv(),
+        );
         d
     }
 
@@ -1841,10 +1846,11 @@ synthetic,gen-risk-off,risk-off,blend,all,0.2,0.26,0.04,0.36,0,0.2\n";
             "guard",
             "unseen",
             "generated",
+            "robust",
         ] {
             assert!(md.contains(&format!("](report/{f}.svg)")), "{f}");
         }
-        assert!(md.contains("(8 of 8 charts;"));
+        assert!(md.contains("(9 of 9 charts;"));
         assert!(
             at("](report/progress.svg)") < at("](report/equity.svg)"),
             "progress first"
@@ -1864,7 +1870,8 @@ synthetic,gen-risk-off,risk-off,blend,all,0.2,0.26,0.04,0.36,0,0.2\n";
         assert!(!d.join("report/guard.svg").exists(), "stale chart removed");
         assert!(!d.join("report/equity.svg").exists());
         let md = std::fs::read_to_string(d.join("REPORT.md")).unwrap();
-        assert!(md.contains("(1 of 8 charts;"));
+        assert!(md.contains("(1 of 9 charts;"));
+        assert!(md.contains("- Not drawn: `robust.svg`:"));
         assert!(md.contains(&format!(
             "- Not drawn: `generated.svg`: `{}`: missing, not read.",
             d.join(GENERATED).display()
