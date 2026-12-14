@@ -11,6 +11,12 @@
 //! `weightings` adds a dimension: besides equal shares, the risk-on strategies can be weighted
 //! by inverse volatility or tilted to momentum ([`crate::WeightMode`]), recomputed on
 //! `rebalance`. Each extra mode multiplies the blends tried, so the default is equal only.
+//!
+//! Market signals add regime rules: `filter_sets` ANDs market-condition filters (VIX term
+//! structure, credit, breadth, yield curve) into every trend/VIX rule, and `three_state` adds a
+//! bull / neutral / bear switch on the risk-on score per trend filter (bull holds the risk-on
+//! strategies, bear the risk-off side, neutral half of each). Every signal at a close reads bars
+//! up to that close only. Both are off by default.
 
 use std::collections::HashMap;
 
@@ -20,9 +26,10 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::alloc::{
-    combine, regime_nodes, regime_nodes_with, simulate, Choice, Decision, Frame, NodePlan, Plan,
+    combine, regime_nodes, regime_nodes3, regime_nodes_full, simulate, Choice, Decision, Frame,
+    NodePlan, Plan, RegimeFilter, ThreeState,
 };
-use crate::{uses_puts, Blend, Cadence, SleeveSpec, WeightMode, Weighting};
+use crate::{uses_puts, Blend, Cadence, SleeveSpec, Src, WeightMode, Weighting};
 
 /// How candidates are ranked.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -89,6 +96,14 @@ pub struct SearchSpec {
     pub lookback: u32,
     /// How often those weightings are recomputed and traded back to target.
     pub rebalance: Cadence,
+    /// Market-condition filter sets tried with every trend/VIX rule (`[]` = no filter; an
+    /// empty list = `[[]]`). Each set multiplies the rules tried.
+    pub filter_sets: Vec<Vec<RegimeFilter>>,
+    /// Also try a three-state rule (bull / neutral / bear on the risk-on score) per trend filter.
+    pub three_state: bool,
+    /// Three-state thresholds: bull at a score of `bull_at` or more, bear at `bear_at` or less.
+    pub bull_at: u32,
+    pub bear_at: u32,
 }
 
 impl Default for SearchSpec {
@@ -109,8 +124,103 @@ impl Default for SearchSpec {
             weightings: vec![WeightMode::Equal],
             lookback: 63,
             rebalance: Cadence::Monthly,
+            filter_sets: vec![vec![]],
+            three_state: false,
+            bull_at: 4,
+            bear_at: 1,
         }
     }
+}
+
+/// A regime rule the search tries.
+#[derive(Debug, Clone, PartialEq)]
+enum Rule {
+    /// Risk on while above SMA(`sma`) (0 = no trend filter), the VIX is below `vix` (0 = none)
+    /// and every filter holds.
+    Two {
+        sma: u32,
+        vix: f64,
+        filters: Vec<RegimeFilter>,
+    },
+    /// Bull / neutral / bear on the risk-on score with trend SMA(`sma`).
+    Three { sma: u32 },
+}
+
+/// Regime state at a close: risk on / bull.
+const ON: u8 = 0;
+const NEUTRAL: u8 = 1;
+/// Risk off / bear.
+const OFF: u8 = 2;
+
+fn three_state(spec: &SearchSpec) -> ThreeState {
+    let bull_at = spec.bull_at.clamp(1, 4);
+    ThreeState {
+        bull_at,
+        bear_at: spec.bear_at.min(bull_at - 1),
+        neutral: Vec::new(),
+    }
+}
+
+/// The rules a spec tries, in order: every trend x VIX x filter set, then the three-state rules.
+fn rules_of(spec: &SearchSpec) -> Vec<Rule> {
+    let mut rules: Vec<Rule> = Vec::new();
+    let sets: Vec<Vec<RegimeFilter>> = if spec.filter_sets.is_empty() {
+        vec![vec![]]
+    } else {
+        spec.filter_sets
+            .iter()
+            .map(|f| {
+                let mut v: Vec<RegimeFilter> = Vec::new();
+                for x in f {
+                    if !v.contains(x) {
+                        v.push(*x);
+                    }
+                }
+                v
+            })
+            .collect()
+    };
+    for &sma in &spec.smas {
+        for &vix in &spec.vix_max {
+            for fs in &sets {
+                let r = Rule::Two {
+                    sma: sma.min(crate::MAX_PERIOD),
+                    vix: vix.max(0.0),
+                    filters: fs.clone(),
+                };
+                if !rules.contains(&r) {
+                    rules.push(r);
+                }
+            }
+        }
+    }
+    if rules.is_empty() {
+        rules.push(Rule::Two {
+            sma: 0,
+            vix: 0.0,
+            filters: Vec::new(),
+        });
+    }
+    if spec.three_state {
+        let smas = if spec.smas.is_empty() {
+            vec![200]
+        } else {
+            spec.smas.clone()
+        };
+        for sma in smas {
+            let r = Rule::Three {
+                sma: if sma > 0 {
+                    sma.clamp(2, crate::MAX_PERIOD)
+                } else {
+                    200
+                },
+            };
+            if !rules.contains(&r) {
+                rules.push(r);
+            }
+        }
+    }
+    rules
 }
 
 /// Aggressive building blocks with no puts: leveraged-ETF trend and momentum, breakouts,
@@ -206,8 +316,19 @@ pub fn data_symbols(spec: &SearchSpec) -> (Vec<String>, Vec<String>) {
         ..Default::default()
     };
     let (req, mut opt) = b.data_symbols();
-    for x in ["^VIX", "^IRX"] {
-        if !opt.iter().any(|o| o == x) {
+    let mut extra: Vec<&str> = vec!["^VIX", "^IRX"];
+    for r in rules_of(spec) {
+        match r {
+            Rule::Two { filters, .. } => {
+                for f in filters {
+                    extra.extend(f.cond().left.src.needs());
+                }
+            }
+            Rule::Three { .. } => extra.extend(Src::RiskScore.needs()),
+        }
+    }
+    for x in extra {
+        if !opt.iter().any(|o| o == x) && !req.iter().any(|o| o == x) {
             opt.push(x.into());
         }
     }
@@ -283,9 +404,10 @@ struct Pool {
     n_on: usize,
     ratios: Vec<Vec<f64>>,
     labels: Vec<String>,
-    rules: Vec<(u32, f64)>,
-    /// Per rule: risk on at each close.
-    regimes: Vec<Vec<bool>>,
+    rules: Vec<Rule>,
+    /// Per rule: the state ([`ON`], [`NEUTRAL`] or [`OFF`]) decided at each close.
+    regimes: Vec<Vec<u8>>,
+    ts: ThreeState,
     modes: Vec<WeightMode>,
     cost: f64,
     skipped: Vec<String>,
@@ -379,26 +501,25 @@ fn prepare(
         ));
     }
 
-    // Regime series per rule: true = risk on, decided at each close.
-    let mut rules: Vec<(u32, f64)> = Vec::new();
-    for &sma in &spec.smas {
-        for &vix in &spec.vix_max {
-            let r = (sma.min(crate::MAX_PERIOD), vix.max(0.0));
-            if !rules.contains(&r) {
-                rules.push(r);
-            }
-        }
-    }
-    if rules.is_empty() {
-        rules.push((0, 0.0));
-    }
+    // Regime series per rule: the state decided at each close (bars up to that close only).
+    let rules = rules_of(spec);
+    let ts = three_state(spec);
     let on_marker = vec![SleeveSpec::new("buy_hold", &[], &[], 1.0)];
-    let regimes: Vec<Vec<bool>> = rules
+    let regimes: Vec<Vec<u8>> = rules
         .iter()
-        .map(|(sma, vix)| {
-            let nodes = regime_nodes(*sma, *vix, &on_marker, &[]);
+        .map(|r| {
+            let nodes = match r {
+                Rule::Two { sma, vix, filters } => {
+                    regime_nodes_full(*sma, *vix, filters, &on_marker, &[], None, None)
+                }
+                Rule::Three { sma } => regime_nodes3(*sma, &ts, &on_marker, &[], None, None),
+            };
             (0..n)
-                .map(|k| f.trace(&nodes, k).action.as_deref() == Some("on"))
+                .map(|k| match f.trace(&nodes, k).action.as_deref() {
+                    Some("on") => ON,
+                    Some("neutral") => NEUTRAL,
+                    _ => OFF,
+                })
                 .collect()
         })
         .collect();
@@ -433,6 +554,7 @@ fn prepare(
         labels,
         rules,
         regimes,
+        ts,
         modes,
         cost: spec.request.slippage_bps + spec.request.commission_bps,
         skipped,
@@ -448,7 +570,7 @@ impl Pool {
             .collect();
         for set in subsets(self.n_on, max_sleeves) {
             for (ri, rule) in self.rules.iter().enumerate() {
-                let always_on = rule.0 == 0 && rule.1 <= 0.0;
+                let always_on = matches!(rule, Rule::Two { sma: 0, vix, filters } if *vix <= 0.0 && filters.is_empty());
                 for &o in &offs {
                     if always_on && o.is_some() {
                         continue;
@@ -471,8 +593,8 @@ impl Pool {
         out
     }
 
-    /// Risk-on and risk-off splits of a pick over every sleeve.
-    fn splits(&self, p: &Pick) -> (Vec<f64>, Vec<f64>) {
+    /// Risk-on, neutral (half of each side) and risk-off splits of a pick over every sleeve.
+    fn splits(&self, p: &Pick) -> [Vec<f64>; 3] {
         let mut w_on = vec![0.0; self.all.len()];
         for &i in &p.set {
             w_on[i] = 1.0 / p.set.len() as f64;
@@ -481,13 +603,18 @@ impl Pool {
         if let Some(i) = p.off {
             w_off[i] = 1.0;
         }
-        (w_on, w_off)
+        let w_mid = w_on
+            .iter()
+            .zip(&w_off)
+            .map(|(a, b)| 0.5 * (a + b))
+            .collect();
+        [w_on, w_mid, w_off]
     }
 
     /// The pick as a plan over every sleeve: ALLOCATE `on` (weighted) and `off`, chosen by its
     /// rule at each close.
     fn plan(&self, spec: &SearchSpec, p: &Pick) -> Plan {
-        let (w_on, w_off) = self.splits(p);
+        let [w_on, w_mid, w_off] = self.splits(p);
         let node = |id: &str, base: Vec<f64>, weighting| NodePlan {
             id: id.into(),
             base,
@@ -499,28 +626,47 @@ impl Pool {
             nodes: vec![
                 node("on", w_on, weighting_of(spec, p.mode)),
                 node("off", w_off, None),
+                node("neutral", w_mid, None),
             ],
             choices: self.regimes[p.rule]
                 .iter()
-                .map(|on| Choice::Node(if *on { 0 } else { 1 }))
+                .map(|st| {
+                    Choice::Node(match *st {
+                        ON => 0,
+                        NEUTRAL => 2,
+                        _ => 1,
+                    })
+                })
                 .collect(),
         }
     }
 
     /// Names of the risk-on strategies, the rule in words (empty = always on) and risk off.
     fn describe(&self, spec: &SearchSpec, p: &Pick) -> (Vec<String>, Vec<String>, String) {
-        let (sma, vix) = self.rules[p.rule];
         let names = p
             .set
             .iter()
             .map(|i| self.all[*i].stat.name.clone())
             .collect();
         let mut rule = Vec::new();
-        if sma > 0 {
-            rule.push(format!("{} above its {sma}-day average", regime(spec)));
-        }
-        if vix > 0.0 {
-            rule.push(format!("VIX below {vix:.0}"));
+        match &self.rules[p.rule] {
+            Rule::Two { sma, vix, filters } => {
+                if *sma > 0 {
+                    rule.push(format!("{} above its {sma}-day average", regime(spec)));
+                }
+                if *vix > 0.0 {
+                    rule.push(format!("VIX below {vix:.0}"));
+                }
+                for f in filters {
+                    rule.push(f.text().to_string());
+                }
+            }
+            Rule::Three { sma } => rule.push(format!(
+                "the risk-on score ({} above its {sma}-day average, VIX below VIX3M, credit and breadth above their 50-day averages) is {} or more (bull); at {} or less (bear) it holds the risk-off side, between (neutral) half of each",
+                regime(spec),
+                self.ts.bull_at,
+                self.ts.bear_at
+            )),
         }
         let off = p
             .off
@@ -531,7 +677,6 @@ impl Pool {
 
     /// The pick as a blend ready to save (no id yet).
     fn blend(&self, spec: &SearchSpec, p: &Pick, name: String, description: String) -> Blend {
-        let (sma, vix) = self.rules[p.rule];
         let w = 1.0 / p.set.len() as f64;
         let on_s: Vec<SleeveSpec> = p
             .set
@@ -551,8 +696,43 @@ impl Pool {
             name: name.chars().take(60).collect(),
             description: description.chars().take(500).collect(),
             symbols: vec![regime(spec)],
-            nodes: regime_nodes_with(sma, vix, &on_s, &off_s, weighting_of(spec, p.mode), None),
+            nodes: match &self.rules[p.rule] {
+                Rule::Two { sma, vix, filters } => regime_nodes_full(
+                    *sma,
+                    *vix,
+                    filters,
+                    &on_s,
+                    &off_s,
+                    weighting_of(spec, p.mode),
+                    None,
+                ),
+                Rule::Three { sma } => {
+                    let half = |v: &[SleeveSpec]| -> Vec<SleeveSpec> {
+                        v.iter()
+                            .map(|s| SleeveSpec {
+                                weight: s.weight * 0.5,
+                                ..s.clone()
+                            })
+                            .collect()
+                    };
+                    let mut neutral = half(&on_s);
+                    neutral.extend(half(&off_s));
+                    let ts = ThreeState {
+                        neutral,
+                        ..self.ts.clone()
+                    };
+                    regime_nodes3(*sma, &ts, &on_s, &off_s, weighting_of(spec, p.mode), None)
+                }
+            },
             updated: 0,
+        }
+    }
+
+    /// ` (3-state)` or ` (+credit+breadth)` after a pick's name.
+    fn rule_tag(&self, p: &Pick) -> String {
+        match &self.rules[p.rule] {
+            Rule::Three { .. } => " (3-state)".into(),
+            Rule::Two { filters, .. } => filters.iter().map(|f| format!(" +{}", f.key())).collect(),
         }
     }
 }
@@ -592,10 +772,19 @@ pub fn run(spec: &SearchSpec, data: &HashMap<String, Vec<Bar>>) -> Result<Search
         tried += 1;
         let c = match weighting_of(spec, pick.mode) {
             None => {
-                let (w_on, w_off) = pool.splits(&pick);
+                let w = pool.splits(&pick);
                 let decisions: Vec<Decision> = pool.regimes[pick.rule]
                     .iter()
-                    .map(|on| Some(if *on { w_on.clone() } else { w_off.clone() }))
+                    .map(|st| {
+                        Some(
+                            w[match *st {
+                                ON => 0,
+                                NEUTRAL => 1,
+                                _ => 2,
+                            }]
+                            .clone(),
+                        )
+                    })
                     .collect();
                 combine(f, &pool.ratios, &decisions, &pool.labels, 1.0, pool.cost)
             }
@@ -640,9 +829,10 @@ pub fn run(spec: &SearchSpec, data: &HashMap<String, Vec<Bar>>) -> Result<Search
                 off
             );
             let name = format!(
-                "Search #{}{}: {}",
+                "Search #{}{}{}: {}",
                 k + 1,
                 mode_tag(r.pick.mode),
+                pool.rule_tag(&r.pick),
                 names.join(" + ")
             );
             let blend = pool.blend(spec, &r.pick, name, description);
@@ -693,6 +883,19 @@ fn pool_notes(spec: &SearchSpec, pool: &Pool) -> Vec<String> {
     }
     if !spec.allow_puts {
         notes.push("Strategies that buy or sell puts were left out.".into());
+    }
+    if pool
+        .rules
+        .iter()
+        .any(|r| matches!(r, Rule::Two { filters, .. } if !filters.is_empty()))
+    {
+        notes.push("Market-condition filters (VIX term structure, credit, breadth, yield curve) were tried on top of the trend and VIX rules; a filter whose data is missing reads as risk off.".into());
+    }
+    if pool.rules.iter().any(|r| matches!(r, Rule::Three { .. })) {
+        notes.push(format!(
+            "Three-state rules were tried: bull (risk-on score {} or more of 4) holds the risk-on strategies, bear ({} or less) the risk-off side, neutral half of each. Missing signal data reads as bear.",
+            pool.ts.bull_at, pool.ts.bear_at
+        ));
     }
     let modes = &pool.modes;
     if modes.iter().any(|m| *m != WeightMode::Equal) {

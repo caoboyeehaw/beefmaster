@@ -1563,13 +1563,21 @@ fn blend_schema(lim: &Limits) -> String {
          \"weighting\":{{\"mode\":\"inverse_vol\",\"lookback\":63,\"rebalance\":\"monthly\"}} re-weights the risk_on sleeves \
          from their own trailing equity (modes equal, inverse_vol, momentum; rebalance never, weekly, monthly, quarterly), and \
          \"guard\":{{\"max_drawdown\":0.2,\"recover\":0.08,\"cooldown_days\":30,\"fallback\":\"off\"}} holds risk_off \
-         (fallback \"\" = cash) once the blend is that far below its peak, until it recovers or the cooldown ends.\n\
+         (fallback \"\" = cash) once the blend is that far below its peak, until it recovers or the cooldown ends. \
+         Market signals: \"filters\":[\"credit\",\"vix_term\",\"breadth\",\"curve\"] also requires, for risk on, HYG/IEF above its 50-day \
+         average, VIX below VIX3M, RSP/SPY above its 50-day average and the 10y yield above the 3m bill (missing data reads as risk off). \
+         Three states instead of two: \"three_state\":{{\"bull_at\":4,\"bear_at\":1,\"neutral\":[sleeves]}} counts four risk-on signals \
+         (above the sma-day average, VIX below VIX3M, credit, breadth): at bull_at or more hold risk_on (bull), at bear_at or fewer risk_off \
+         (bear), between them neutral (for example covered calls plus momentum); vix_max and filters do not apply then.\n\
          Or a BLEND SEARCH (at most {} per round for the whole crew): it tries regime blends of up to max_sleeves candidates, \
          ranks them on the in-sample 70% and reports the out-of-sample 30% of the best ones:\n\
          {{\"strategy\":\"blend_search\",\"search\":{{\"candidates\":[{{\"strategy\":\"<id>\",\"symbols\":[],\"params\":{{}}}}],\
          \"max_sleeves\":3,\"smas\":[0,100,200],\"vix_max\":[0,25,30],\"score\":\"aggressive\"}},\"start\":\"YYYY-MM-DD\",\"end\":\"YYYY-MM-DD\"}}\n\
          (empty candidates = a built-in aggressive pool with no puts; score is sharpe, cagr, or aggressive = Sharpe + CAGR / 20%; \
-         \"weightings\":[\"equal\",\"inverse_vol\",\"momentum\"] also tries those weightings, each multiplying the blends tried).\n\
+         \"weightings\":[\"equal\",\"inverse_vol\",\"momentum\"] also tries those weightings, each multiplying the blends tried; \
+         \"filter_sets\":[[],[\"credit\"],[\"vix_term\",\"credit\"]] also tries those market-signal filters with every trend/VIX rule, and \
+         \"three_state\":true also tries bull/neutral/bear on the risk-on score, neutral holding half risk_on and half risk_off; \
+         keep the put rules above for every sleeve, neutral ones included).\n\
          Or a WALK-FORWARD BLEND SEARCH (at most {} per round for the whole crew; at most 8 candidates, 2 sleeves): it re-picks the best blend \
          on each rolling training window, holds it through the next test window and reports the stitched out-of-sample curve, how often the pick changed \
          and which strategies kept being picked; the most honest test of a search:\n\

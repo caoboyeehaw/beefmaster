@@ -24,6 +24,7 @@ use bm_core::Bar;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use crate::signals::{self, Aux};
 use crate::{
     evaluate, Act, Blend, Cadence, Cond, Guard, Inputs, Node, Op, Operand, SleeveSpec, Src, Trace,
     WeightMode, Weighting, VOL_FLOOR,
@@ -94,6 +95,9 @@ pub struct Frame {
     close: Vec<f64>,
     vix_days: Vec<i64>,
     vix: Vec<f64>,
+    /// Market-signal series ([`signals::SIGNAL_SYMBOLS`] found in the data), aligned to the
+    /// regime series: index i = the last close on or before the regime's bar i.
+    aux: Aux,
 }
 
 impl Frame {
@@ -128,6 +132,7 @@ impl Frame {
         }
         let (r_days, high, low, close) = adjusted(data.get(regime).map_or(&[][..], |v| v));
         let (vix_days, _, _, vix) = data.get("^VIX").map(|v| adjusted(v)).unwrap_or_default();
+        let aux = signals::aux_for_days(&r_days, signals::SIGNAL_SYMBOLS, data);
         Ok(Self {
             days: base.t.iter().map(|t| day(*t)).collect(),
             base,
@@ -139,6 +144,7 @@ impl Frame {
             close,
             vix_days,
             vix,
+            aux,
         })
     }
 
@@ -167,6 +173,7 @@ impl Frame {
                 low: &self.low[..n],
                 close: &self.close[..n],
                 vix: &self.vix[..v],
+                aux: Some(&self.aux),
             },
             1,
         )
@@ -886,6 +893,7 @@ pub fn backtest(
             }
         }
     }
+    notes.extend(crate::missing_notes(b, data));
     if b.uses_puts() {
         notes.push("This blend holds a strategy that trades puts.".into());
     }
@@ -993,10 +1001,142 @@ pub struct RegimeSpec {
     /// How the risk-on strategies are weighted (absent = their fixed shares).
     #[ts(optional = nullable)]
     pub weighting: Option<Weighting>,
-    /// Drawdown guard while risk is on; its `fallback` may be `off` (the risk-off strategies)
-    /// or empty (cash).
+    /// Drawdown guard while risk is on; its `fallback` may be `off` (the risk-off strategies),
+    /// `neutral` (three-state only) or empty (cash).
     #[ts(optional = nullable)]
     pub guard: Option<Guard>,
+    /// More risk-on filters (two-state only): risk is on only while every one holds too.
+    pub filters: Vec<RegimeFilter>,
+    /// Three states instead of two: the risk-on score (trend over SMA `sma` or 200, VIX term
+    /// structure, credit, breadth) picks bull (`risk_on`), neutral or bear (`risk_off`).
+    /// `vix_max` and `filters` do not apply then.
+    #[ts(optional = nullable)]
+    pub three_state: Option<ThreeState>,
+}
+
+/// A market-condition filter for a two-state regime switch: risk is on only while it holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum RegimeFilter {
+    /// VIX below VIX3M (volatility term structure in contango).
+    VixTerm,
+    /// HYG / IEF above its 50-day average.
+    Credit,
+    /// RSP / SPY above its 50-day average.
+    Breadth,
+    /// 10-year yield above the 13-week T-bill (curve not inverted).
+    Curve,
+}
+
+impl RegimeFilter {
+    pub const ALL: [RegimeFilter; 4] = [
+        RegimeFilter::VixTerm,
+        RegimeFilter::Credit,
+        RegimeFilter::Breadth,
+        RegimeFilter::Curve,
+    ];
+
+    /// `vix_term`, as in node ids and JSON.
+    pub fn key(self) -> &'static str {
+        match self {
+            RegimeFilter::VixTerm => "vix_term",
+            RegimeFilter::Credit => "credit",
+            RegimeFilter::Breadth => "breadth",
+            RegimeFilter::Curve => "curve",
+        }
+    }
+
+    /// `credit risk on (HYG/IEF above its 50-day average)`.
+    pub fn text(self) -> &'static str {
+        match self {
+            RegimeFilter::VixTerm => "VIX below VIX3M",
+            RegimeFilter::Credit => "credit risk on (HYG/IEF above its 50-day average)",
+            RegimeFilter::Breadth => "breadth broad (RSP/SPY above its 50-day average)",
+            RegimeFilter::Curve => "yield curve not inverted (10y above 3m)",
+        }
+    }
+
+    /// The condition that holds while risk may be on.
+    pub fn cond(self) -> Cond {
+        let op = |src, period| Operand {
+            src,
+            period,
+            value: 0.0,
+        };
+        let val = |v| Operand {
+            src: Src::Value,
+            period: 1,
+            value: v,
+        };
+        let avg = signals::SCORE_AVG as u32;
+        match self {
+            RegimeFilter::VixTerm => Cond {
+                left: op(Src::VixTerm, 1),
+                op: Op::Lt,
+                right: val(1.0),
+            },
+            RegimeFilter::Credit => Cond {
+                left: op(Src::Credit, avg),
+                op: Op::Gt,
+                right: val(0.0),
+            },
+            RegimeFilter::Breadth => Cond {
+                left: op(Src::Breadth, avg),
+                op: Op::Gt,
+                right: val(0.0),
+            },
+            RegimeFilter::Curve => Cond {
+                left: op(Src::Curve, 1),
+                op: Op::Gt,
+                right: val(0.0),
+            },
+        }
+    }
+}
+
+/// Bull / neutral / bear on the risk-on score (0..4): bull at `bull_at` or more, bear at
+/// `bear_at` or fewer, neutral between. A score that cannot be read (missing data) is bear.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(default)]
+pub struct ThreeState {
+    /// 1..=4, default 4.
+    pub bull_at: u32,
+    /// 0..bull_at, default 1.
+    pub bear_at: u32,
+    /// Held while neutral (empty = cash).
+    pub neutral: Vec<SleeveSpec>,
+}
+
+impl Default for ThreeState {
+    fn default() -> Self {
+        Self {
+            bull_at: 4,
+            bear_at: 1,
+            neutral: Vec::new(),
+        }
+    }
+}
+
+impl ThreeState {
+    pub fn check(&self) -> Result<(), String> {
+        if !(1..=4).contains(&self.bull_at) || self.bear_at >= self.bull_at {
+            return Err(
+                "a three-state regime needs 0 <= bear_at < bull_at <= 4 (risk-on signals counted)"
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+
+    /// `bull at a score of 4, bear at 1 or less, neutral between`.
+    pub fn text(&self) -> String {
+        format!(
+            "bull at a risk-on score of {} or more, bear at {} or less, neutral between",
+            self.bull_at, self.bear_at
+        )
+    }
 }
 
 impl RegimeSpec {
@@ -1016,14 +1156,28 @@ impl RegimeSpec {
             },
             description: self.description.chars().take(500).collect(),
             symbols: vec![regime],
-            nodes: regime_nodes_with(
-                self.sma,
-                self.vix_max,
-                &self.risk_on,
-                &self.risk_off,
-                self.weighting.clone(),
-                self.guard.clone(),
-            ),
+            nodes: match &self.three_state {
+                Some(ts) => {
+                    ts.check()?;
+                    regime_nodes3(
+                        if self.sma > 0 { self.sma } else { 200 },
+                        ts,
+                        &self.risk_on,
+                        &self.risk_off,
+                        self.weighting.clone(),
+                        self.guard.clone(),
+                    )
+                }
+                None => regime_nodes_full(
+                    self.sma,
+                    self.vix_max,
+                    &self.filters,
+                    &self.risk_on,
+                    &self.risk_off,
+                    self.weighting.clone(),
+                    self.guard.clone(),
+                ),
+            },
             updated: 0,
         };
         b.validate()?;
@@ -1047,23 +1201,50 @@ pub fn regime_nodes_with(
     weighting: Option<Weighting>,
     guard: Option<Guard>,
 ) -> Vec<Node> {
-    let alloc = |id: &str, s: &[SleeveSpec], note: &str| Node::Allocate {
+    regime_nodes_full(sma, vix_max, &[], on, off, weighting, guard)
+}
+
+fn alloc_node(id: &str, s: &[SleeveSpec], note: &str) -> Node {
+    Node::Allocate {
         id: id.into(),
         sleeves: s.to_vec(),
         note: note.into(),
         weighting: None,
         guard: None,
+    }
+}
+
+/// [`regime_nodes_with`] with market-condition filters inside the trend and VIX filters: an IF
+/// `f-<filter>` per filter, each falling to its own risk-off ALLOCATE `off-<filter>`. A guard
+/// falling back to `off` uses the outermost risk-off ALLOCATE (none: cash).
+pub fn regime_nodes_full(
+    sma: u32,
+    vix_max: f64,
+    filters: &[RegimeFilter],
+    on: &[SleeveSpec],
+    off: &[SleeveSpec],
+    weighting: Option<Weighting>,
+    guard: Option<Guard>,
+) -> Vec<Node> {
+    let mut fs: Vec<RegimeFilter> = Vec::new();
+    for f in filters {
+        if !fs.contains(f) {
+            fs.push(*f);
+        }
+    }
+    let outer_off = if sma > 0 {
+        "off".to_string()
+    } else if vix_max > 0.0 {
+        "off-vix".to_string()
+    } else {
+        fs.first()
+            .map(|f| format!("off-{}", f.key()))
+            .unwrap_or_default()
     };
     let guard = guard.map(|mut g| {
         let f = g.fallback.trim();
-        if f == "off" || f == "off-vix" {
-            g.fallback = if sma > 0 {
-                "off".into()
-            } else if vix_max > 0.0 {
-                "off-vix".into()
-            } else {
-                String::new()
-            };
+        if f == "off" || f.starts_with("off-") {
+            g.fallback = outer_off.clone();
         }
         g
     });
@@ -1074,6 +1255,18 @@ pub fn regime_nodes_with(
         weighting,
         guard,
     };
+    for f in fs.iter().rev() {
+        inner = Node::If {
+            id: format!("f-{}", f.key()),
+            cond: f.cond(),
+            then: vec![inner],
+            otherwise: vec![alloc_node(
+                &format!("off-{}", f.key()),
+                off,
+                &format!("risk off: not {}", f.text()),
+            )],
+        };
+    }
     if vix_max > 0.0 {
         inner = Node::If {
             id: "vix".into(),
@@ -1091,7 +1284,7 @@ pub fn regime_nodes_with(
                 },
             },
             then: vec![inner],
-            otherwise: vec![alloc("off-vix", off, "fear: VIX high")],
+            otherwise: vec![alloc_node("off-vix", off, "fear: VIX high")],
         };
     }
     if sma > 0 {
@@ -1107,10 +1300,73 @@ pub fn regime_nodes_with(
                 },
             },
             then: vec![inner],
-            otherwise: vec![alloc("off", off, "downtrend")],
+            otherwise: vec![alloc_node("off", off, "downtrend")],
         };
     }
     vec![inner]
+}
+
+/// The risk-on score operand (trend over SMA(`sma`)).
+pub fn score_operand(sma: u32) -> Operand {
+    Operand {
+        src: Src::RiskScore,
+        period: sma.max(2),
+        value: 0.0,
+    }
+}
+
+/// Three states on the risk-on score: `IF score > bull_at - 0.5 -> ALLOCATE on (bull); else IF
+/// score > bear_at + 0.5 -> ALLOCATE neutral; else ALLOCATE off (bear)`. Missing data makes
+/// both conditions false: bear. The weighting and guard go on the bull ALLOCATE; the guard may
+/// fall back to `off`, `neutral` or cash.
+pub fn regime_nodes3(
+    sma: u32,
+    ts: &ThreeState,
+    bull: &[SleeveSpec],
+    bear: &[SleeveSpec],
+    weighting: Option<Weighting>,
+    guard: Option<Guard>,
+) -> Vec<Node> {
+    let guard = guard.map(|mut g| {
+        let f = g.fallback.trim();
+        if f.starts_with("off") {
+            g.fallback = "off".into();
+        } else if f == "neutral" {
+            g.fallback = "neutral".into();
+        }
+        g
+    });
+    let at = |id: &str, v: f64, then: Node, otherwise: Node| Node::If {
+        id: id.into(),
+        cond: Cond {
+            left: score_operand(sma),
+            op: Op::Gt,
+            right: Operand {
+                src: Src::Value,
+                period: 1,
+                value: v,
+            },
+        },
+        then: vec![then],
+        otherwise: vec![otherwise],
+    };
+    vec![at(
+        "bull",
+        ts.bull_at as f64 - 0.5,
+        Node::Allocate {
+            id: "on".into(),
+            sleeves: bull.to_vec(),
+            note: "bull: most risk-on signals agree".into(),
+            weighting,
+            guard,
+        },
+        at(
+            "bear",
+            ts.bear_at as f64 + 0.5,
+            alloc_node("neutral", &ts.neutral, "neutral: signals mixed"),
+            alloc_node("off", bear, "bear: few risk-on signals"),
+        ),
+    )]
 }
 
 #[cfg(test)]

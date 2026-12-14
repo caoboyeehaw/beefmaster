@@ -44,6 +44,19 @@ const SRC: [Src, string, boolean][] = [
   ["ret", "Return %", true], ["high", "N-day high", true], ["low", "N-day low", true],
   ["atr", "ATR %", true], ["vix", "VIX", false], ["value", "Value", false],
 ];
+/** Market-condition operands: label, has a lookback, help, lookback set when picked. Series
+ *  they read load as optional data; a missing one makes the condition NO (the trace says so). */
+const SIGNALS: [Src, string, boolean, string, number][] = [
+  ["vix_term", "VIX / VIX3M", false, "Spot VIX over 3-month VIX (reads ^VIX, ^VIX3M). Below 1 = calm contango, above 1 = acute fear.", 1],
+  ["credit", "Credit HYG/IEF %", true, "High-yield over Treasuries vs its own N-day average, % (reads HYG, IEF). Above 0 = credit taking risk.", 50],
+  ["breadth", "Breadth RSP/SPY %", true, "Equal-weight over cap-weight S&P 500 vs its own N-day average, % (reads RSP, SPY). Above 0 = broad rally.", 50],
+  ["curve", "Yield curve 10y-3m", false, "10-year minus 13-week T-bill yield, percentage points (reads ^TNX, ^IRX). Below 0 = inverted.", 1],
+  ["trend_atr", "Trend in ATRs", true, "Price minus its N-day SMA, in 14-day ATRs. Above 1 = firm uptrend, below -1 = firm downtrend.", 50],
+  ["vol_pct", "Vol percentile", true, "Today's N-day realized volatility ranked against the last 252 days, 0-100. Above 80 = turbulent.", 20],
+  ["drawdown", "Drawdown %", true, "Percent below the highest close of the last N days. 0 = new high, 20 = bear market.", 252],
+  ["risk_score", "Risk-on score 0-4", true, "Counts: price above its N-day SMA, VIX below VIX3M, credit and breadth above their 50-day averages (reads ^VIX, ^VIX3M, HYG, IEF, RSP, SPY).", 200],
+];
+const signal = (src: Src) => SIGNALS.find((x) => x[0] === src);
 const OPS: [Op, string][] = [["gt", ">"], ["lt", "<"], ["cross_above", "crosses above"], ["cross_below", "crosses below"]];
 const ACTS: [Act, string][] = [["buy", "BUY"], ["sell", "SELL"], ["hold", "HOLD"]];
 const METRICS: [keyof Metrics, string, (v: number) => string][] = [
@@ -131,6 +144,7 @@ export function BlendTab() {
   const [srWeights, setSrWeights] = createSignal(false);
   const [srRegime, setSrRegime] = createSignal("SPY");
   const [srWf, setSrWf] = createSignal(false);
+  const [srSignals, setSrSignals] = createSignal(false);
   const [srBusy, setSrBusy] = createSignal(false);
   const [srError, setSrError] = createSignal("");
   const [found, setFound] = createSignal<SearchResult | null>(null);
@@ -195,6 +209,7 @@ export function BlendTab() {
   /** The search panel's settings, shared by the plain search and the walk-forward. */
   const searchSpec = () => ({
     request: { start: dayTs(btStart()), initial_cash: btCash() }, regime: srRegime().trim().toUpperCase() || "SPY", max_sleeves: srMax(), score: srScore(), allow_puts: srPuts(), weightings: srWeights() ? ["equal", "inverse_vol", "momentum"] : ["equal"],
+    ...(srSignals() ? { filter_sets: [[], ["credit"], ["vix_term", "credit", "breadth"]], three_state: true } : {}),
   });
   const search = async () => {
     setSrBusy(true); setSrError("");
@@ -248,11 +263,15 @@ export function BlendTab() {
 
   // ------------------------------------------------------------------ tree views
   const OperandEd = (p: { o: Operand; set: (f: (o: Operand) => void) => void; tid: string }) => {
-    const hasPeriod = () => SRC.find((s) => s[0] === p.o.src)?.[2];
+    const hasPeriod = () => (SRC.find((s) => s[0] === p.o.src) ?? signal(p.o.src))?.[2];
     return (
       <span class="bl-operand">
-        <select value={p.o.src} data-testid={`${p.tid}-src`} onChange={(e) => p.set((o) => { o.src = e.currentTarget.value as Src; })}>
+        <select value={p.o.src} data-testid={`${p.tid}-src`} data-tip={signal(p.o.src)?.[3]}
+          onChange={(e) => { const v = e.currentTarget.value as Src; const sig = signal(v); p.set((o) => { o.src = v; if (sig) o.period = sig[4]; }); }}>
           <For each={SRC}>{([v, l]) => <option value={v} selected={v === p.o.src}>{l}</option>}</For>
+          <optgroup label="Market signals">
+            <For each={SIGNALS}>{([v, l, , help]) => <option value={v} selected={v === p.o.src} title={help}>{l}</option>}</For>
+          </optgroup>
         </select>
         <Show when={hasPeriod()}>
           <input type="number" min={1} max={400} class="bl-num" value={p.o.period} data-tip="Lookback in daily bars" data-testid={`${p.tid}-period`}
@@ -437,7 +456,8 @@ export function BlendTab() {
           <h3>Search allocating blends <div class="grow" /><button class="btn" onClick={() => setView("tree")}>Back to the tree</button></h3>
           <p class="dim small">
             Runs each catalog strategy once, then tries regime switches on the regime symbol (trend filter, VIX ceiling) holding up to N strategies in equal shares while risk is on,
-            cash or dual momentum while it is off. Ranked on the first 70% of the window (in-sample); the out-of-sample columns are the last 30%, which the ranking never saw.
+            cash or dual momentum while it is off. With market signals it also tries credit, VIX term structure and breadth filters, and bull / neutral / bear rules on a 0-4 risk-on score.
+            Ranked on the first 70% of the window (in-sample); the out-of-sample columns are the last 30%, which the ranking never saw.
             Uses the backtest's From date and cash.
           </p>
           <div class="bl-bt">
@@ -449,6 +469,7 @@ export function BlendTab() {
             <label>From <input type="date" value={btStart()} onInput={(e) => setBtStart(e.currentTarget.value)} /></label>
             <label class="bl-check"><span><input type="checkbox" checked={srPuts()} data-testid="search-puts" onChange={(e) => setSrPuts(e.currentTarget.checked)} /> allow put strategies</span></label>
             <label class="bl-check" title="Also try inverse volatility and momentum weights (three times slower)"><span><input type="checkbox" checked={srWeights()} data-testid="search-weightings" onChange={(e) => setSrWeights(e.currentTarget.checked)} /> try weighting modes</span></label>
+            <label class="bl-check" title="Also try credit (HYG/IEF), VIX term structure and breadth (RSP/SPY) filters, and three-state bull / neutral / bear rules on the risk-on score (about three times slower)"><span><input type="checkbox" checked={srSignals()} data-testid="search-signals" onChange={(e) => setSrSignals(e.currentTarget.checked)} /> try market signals</span></label>
             <label class="bl-check" title="Re-pick the blend on rolling training windows and stitch the test windows into one out-of-sample curve"><span><input type="checkbox" checked={srWf()} data-testid="search-wf" onChange={(e) => setSrWf(e.currentTarget.checked)} /> walk-forward</span></label>
             <Show when={!srWf()}>
               <button class="btn primary" data-testid="search-run" disabled={srBusy()} onClick={() => void search()}>{srBusy() ? "Searching… (every strategy runs; can take a minute)" : "Run search"}</button>

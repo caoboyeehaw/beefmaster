@@ -19,6 +19,7 @@ use bm_blend::alloc::regime_nodes;
 use bm_blend::history::{BlendRun, RunSource, SleeveContribution};
 use bm_blend::{Blend, SleeveSpec, MAX_SLEEVES};
 
+use crate::ci::{CiMethod, CI_DEFAULT, CI_LEVEL};
 use crate::foldblend::{self, calendar_year, option_ids, spy_years, FoldRec, Rank, HEADER};
 use crate::proof::{day_of, pct, period_stats, svg_chart, Line, PeriodStats};
 use crate::universe::basket_costs;
@@ -305,10 +306,10 @@ pub struct Interval {
     pub hi: f64,
 }
 
-/// Bootstrap of yearly returns: `draws` resamples (with replacement, same length) of `rets`;
-/// 90% intervals of the compound growth per year (CAGR) and of mean/stdev (Sharpe). Draws with
-/// no spread have no Sharpe and are left out of its interval.
-pub fn bootstrap(rets: &[f64], draws: usize, seed: u64) -> Option<(Interval, Interval)> {
+/// Bootstrap draws of yearly returns: `draws` resamples (with replacement, same length) of
+/// `rets`, giving the sorted compound growth per year (CAGR) and the sorted mean/stdev
+/// (Sharpe) of each draw. Draws with no spread have no Sharpe and are left out.
+pub fn bootstrap_draws(rets: &[f64], draws: usize, seed: u64) -> Option<(Vec<f64>, Vec<f64>)> {
     if rets.len() < 2 || draws == 0 {
         return None;
     }
@@ -327,18 +328,37 @@ pub fn bootstrap(rets: &[f64], draws: usize, seed: u64) -> Option<(Interval, Int
     }
     cagr.sort_by(f64::total_cmp);
     sh.sort_by(f64::total_cmp);
-    let iv = |v: &[f64]| Interval {
-        lo: quantile_sorted(v, 0.05),
-        hi: quantile_sorted(v, 0.95),
+    Some((cagr, sh))
+}
+
+/// Percentile bootstrap of yearly returns: 90% intervals (5th to 95th percentile of the
+/// draws) of CAGR and Sharpe. See [`bootstrap_ci`] for the bias-corrected versions.
+pub fn bootstrap(rets: &[f64], draws: usize, seed: u64) -> Option<(Interval, Interval)> {
+    bootstrap_ci(rets, draws, seed, CiMethod::Percentile)
+}
+
+/// 90% intervals of CAGR and Sharpe of `rets` by `ci` (percentile, BCa or jackknife), from
+/// the same fixed-seed draws. A Sharpe with no spread gives the point interval (0, 0); where
+/// the jackknife is undefined (a leave-one-out sample with no spread) the percentile interval
+/// stands in.
+pub fn bootstrap_ci(
+    rets: &[f64],
+    draws: usize,
+    seed: u64,
+    ci: CiMethod,
+) -> Option<(Interval, Interval)> {
+    let (cagr, sh) = bootstrap_draws(rets, draws, seed)?;
+    let geo = |x: &[f64]| Some(geo_mean(x));
+    let c = crate::ci::interval(ci, rets, &cagr, geo, CI_LEVEL)
+        .or_else(|| crate::ci::percentile(&cagr, CI_LEVEL))?;
+    let s = if sh.is_empty() {
+        Interval { lo: 0.0, hi: 0.0 }
+    } else {
+        crate::ci::interval(ci, rets, &sh, sharpe_of, CI_LEVEL)
+            .or_else(|| crate::ci::percentile(&sh, CI_LEVEL))
+            .unwrap_or(Interval { lo: 0.0, hi: 0.0 })
     };
-    Some((
-        iv(&cagr),
-        if sh.is_empty() {
-            Interval { lo: 0.0, hi: 0.0 }
-        } else {
-            iv(&sh)
-        },
-    ))
+    Some((c, s))
 }
 
 /// Mean, sample stdev, skewness and (non-excess) kurtosis; skew and kurtosis use the population
@@ -431,16 +451,21 @@ pub fn trial_stats(lb: &[Entry]) -> (usize, f64, f64) {
     (lb.len(), var, expected_max_sharpe(var, lb.len()))
 }
 
-/// Fill every row's [`Luck`]: bootstrap intervals and PSR from its own full folds, DSR against
-/// the whole leaderboard.
+/// Fill every row's [`Luck`] with the default interval ([`CI_DEFAULT`]).
 pub fn add_luck(lb: &mut [Entry]) {
+    add_luck_with(lb, CI_DEFAULT);
+}
+
+/// Fill every row's [`Luck`]: intervals (by `ci`) and PSR from its own full folds, DSR against
+/// the whole leaderboard.
+pub fn add_luck_with(lb: &mut [Entry], ci: CiMethod) {
     let (trials, var, _) = trial_stats(lb);
     for e in lb.iter_mut() {
         if e.yearly.len() < MIN_LUCK_FOLDS {
             e.luck = Luck::default();
             continue;
         }
-        let b = bootstrap(&e.yearly, BOOT_DRAWS, seed_of(&e.key));
+        let b = bootstrap_ci(&e.yearly, BOOT_DRAWS, seed_of(&e.key), ci);
         e.luck = Luck {
             cagr: b.map(|x| x.0),
             sharpe: b.map(|x| x.1),
@@ -462,8 +487,14 @@ pub struct MethodLuck {
     pub p_sharpe_beats_spy: f64,
 }
 
-/// Resample the method's full years (paired with SPY's) `draws` times.
+/// Resample the method's full years (paired with SPY's) `draws` times; default intervals.
 pub fn method_luck(r: &ZResult, draws: usize, seed: u64) -> Option<MethodLuck> {
+    method_luck_with(r, draws, seed, CI_DEFAULT)
+}
+
+/// Resample the method's full years (paired with SPY's) `draws` times: the chances of beating
+/// SPY from the paired draws, the intervals by `ci` from the blend's side of the same draws.
+pub fn method_luck_with(r: &ZResult, draws: usize, seed: u64, ci: CiMethod) -> Option<MethodLuck> {
     let ys: Vec<(f64, f64)> = r
         .years
         .iter()
@@ -495,23 +526,29 @@ pub fn method_luck(r: &ZResult, draws: usize, seed: u64) -> Option<MethodLuck> {
     }
     cagr.sort_by(f64::total_cmp);
     sh.sort_by(f64::total_cmp);
+    let own: Vec<f64> = ys.iter().map(|y| y.0).collect();
+    let geo = |x: &[f64]| Some(geo_mean(x));
+    let zero = Interval { lo: 0.0, hi: 0.0 };
     Some(MethodLuck {
         years: n,
-        cagr: Interval {
-            lo: quantile_sorted(&cagr, 0.05),
-            hi: quantile_sorted(&cagr, 0.95),
-        },
-        sharpe: Interval {
-            lo: quantile_sorted(&sh, 0.05),
-            hi: quantile_sorted(&sh, 0.95),
-        },
+        cagr: crate::ci::interval(ci, &own, &cagr, geo, CI_LEVEL)
+            .or_else(|| crate::ci::percentile(&cagr, CI_LEVEL))
+            .unwrap_or(zero),
+        sharpe: crate::ci::interval(ci, &own, &sh, sharpe_of, CI_LEVEL)
+            .or_else(|| crate::ci::percentile(&sh, CI_LEVEL))
+            .unwrap_or(zero),
         p_cagr_beats_spy: beat_c as f64 / draws as f64,
         p_sharpe_beats_spy: beat_s as f64 / draws as f64,
     })
 }
 
-/// SPY's own bootstrap over the same full years (CAGR and Sharpe intervals).
-pub fn spy_luck(r: &ZResult, draws: usize, seed: u64) -> Option<(Interval, Interval)> {
+/// SPY's own bootstrap over the same full years (CAGR and Sharpe intervals, by `ci`).
+pub fn spy_luck(
+    r: &ZResult,
+    draws: usize,
+    seed: u64,
+    ci: CiMethod,
+) -> Option<(Interval, Interval)> {
     let s: Vec<f64> = r
         .years
         .iter()
@@ -521,7 +558,7 @@ pub fn spy_luck(r: &ZResult, draws: usize, seed: u64) -> Option<(Interval, Inter
     if s.len() < MIN_LUCK_FOLDS {
         return None;
     }
-    bootstrap(&s, draws, seed)
+    bootstrap_ci(&s, draws, seed, ci)
 }
 
 /// A fold that covers less than about ten months (the data's last, partial fold).
@@ -537,7 +574,13 @@ pub fn floored_sharpe(rets: &[f64]) -> f64 {
     foldblend::score(Rank::TrailingSharpe, rets)
 }
 
+/// Every row ranked, with the default intervals ([`CI_DEFAULT`]).
 pub fn leaderboard(z: &Zoo) -> Vec<Entry> {
+    leaderboard_with(z, CI_DEFAULT)
+}
+
+/// Every row ranked, with intervals by `ci`.
+pub fn leaderboard_with(z: &Zoo, ci: CiMethod) -> Vec<Entry> {
     let opts = option_ids();
     let mut out: Vec<Entry> = by_row(&z.folds)
         .into_iter()
@@ -584,7 +627,7 @@ pub fn leaderboard(z: &Zoo) -> Vec<Entry> {
             }
         })
         .collect();
-    add_luck(&mut out);
+    add_luck_with(&mut out, ci);
     out.sort_by(|a, b| {
         b.ranked
             .cmp(&a.ranked)
@@ -1062,7 +1105,7 @@ pub fn weigh(w: Weighting, picks: &mut [ZPick]) {
     }
 }
 
-fn mean_corr(picks: &[ZPick]) -> Option<f64> {
+pub fn mean_corr(picks: &[ZPick]) -> Option<f64> {
     let mut v = Vec::new();
     for (i, a) in picks.iter().enumerate() {
         for b in &picks[i + 1..] {
@@ -1083,7 +1126,7 @@ fn turnover(prev: &HashMap<String, f64>, now: &HashMap<String, f64>) -> f64 {
 }
 
 /// Turn picks per year into a costed history.
-fn costed(
+pub fn costed(
     years: &[i64],
     picks: Vec<Vec<ZPick>>,
     spy: &BTreeMap<i64, (f64, String, String, bool)>,
@@ -1878,8 +1921,21 @@ fn entry_row(i: usize, e: &Entry) -> String {
     )
 }
 
+/// How the leaderboard's intervals are built, in words.
+pub fn ci_text(ci: CiMethod) -> String {
+    let base = format!(
+        "The row's yearly returns are resampled with replacement {} times (fixed seed, so reruns match), and the 90% interval of the compound growth per year (CAGR) and of the Sharpe is read from the draws.",
+        thousands(BOOT_DRAWS)
+    );
+    match ci {
+        CiMethod::Percentile => format!("{base} It runs from the 5th to the 95th percentile of the draws. With 5 to 22 yearly points this interval leans high on Sharpe (a resample repeats years, which narrows its spread and lifts mean/stdev), so read the lower end; `--ci bca` corrects it."),
+        CiMethod::Bca => format!("{base} It is bias-corrected and accelerated (BCa, Efron 1987): the plain 5th-to-95th percentile interval leaned high with 5 to 22 yearly points (a resample repeats years, which narrows its spread and lifts mean/stdev), so BCa moves both ends by the draws' median bias against the row's own estimate and by the skew a leave-one-out jackknife measures. `docs/lab/study/study.md` compares it with the percentile and jackknife intervals on these rows and checks coverage on simulated years with a known Sharpe."),
+        CiMethod::Jackknife => "Leave-one-out jackknife: the bias-corrected estimate plus or minus Student's t (n - 1 degrees of freedom) times the jackknife standard error; no resampling.".to_string(),
+    }
+}
+
 /// The "Is it luck?" section of `zoo.md`: deflated Sharpe survivors and the blends' bootstrap.
-pub fn luck_md(lb: &[Entry], strict: &[ZResult]) -> String {
+pub fn luck_md(lb: &[Entry], strict: &[ZResult], ci: CiMethod) -> String {
     let (trials, var, sr0) = trial_stats(lb);
     let ranked = lb.iter().filter(|e| e.ranked).count();
     let pass = |v: &[&Entry]| v.iter().filter(|e| e.luck.survives()).count();
@@ -1904,10 +1960,11 @@ pub fn luck_md(lb: &[Entry], strict: &[ZResult]) -> String {
     );
     let _ = writeln!(
         md,
-        "- **Bootstrap interval.** The row's yearly returns are resampled with replacement {} times (fixed seed, so reruns match); the 90% interval runs from the 5th to the 95th percentile of the compound growth per year (CAGR) and of the Sharpe across the draws. A wide interval means a few years carry the number. With 5 to 22 yearly points the bootstrap Sharpe leans high (a resample repeats years, which narrows its spread), so read the lower end.\n\
+        "- **Interval ({}).** {} A wide interval means a few years carry the number.\n\
          - **PSR** (probabilistic Sharpe ratio, Bailey and Lopez de Prado 2012): the chance that the row's true Sharpe is above 0, given how many years it has, their skew and their fat tails, as if it were the only strategy ever tried.\n\
          - **DSR** (deflated Sharpe ratio, Bailey and Lopez de Prado 2014): the same chance, measured against the Sharpe that the best of {} strategies with no skill at all would show by luck. Annual Sharpe varies across the {} rows with at least five full folds with a variance of {:.2}, so the luckiest of {} coin-flippers is expected to show an annual Sharpe of about **{:.2}**. A row survives when its DSR is at least {:.2}; rows that do not are marked `luck?` on the leaderboard. Rows with fewer than {} full folds get no interval, PSR or DSR, and count as not surviving.\n",
-        thousands(BOOT_DRAWS),
+        ci.label(),
+        ci_text(ci),
         thousands(trials),
         thousands(ranked),
         var,
@@ -1965,11 +2022,12 @@ pub fn luck_md(lb: &[Entry], strict: &[ZResult]) -> String {
             }
         );
     }
-    md.push_str("Blends: each method's full calendar years are resampled together with SPY's same years (2,000 draws). The chance it beat SPY is the share of draws in which the blend compounded faster than SPY (or had the higher Sharpe). The partial last year is left out of the intervals, so they can sit apart from the CAGR over the whole span. The methods pick walk-forward and are not deflated by the number of rows, but seven methods are seven tries: the best of them is flattered too.\n\n");
+    let _ = write!(md, "Blends: each method's full calendar years are resampled together with SPY's same years ({} draws). The chance it beat SPY is the share of draws in which the blend compounded faster than SPY (or had the higher Sharpe). Intervals: {}, from the blend's side of the same draws. The partial last year is left out of the intervals, so they can sit apart from the CAGR over the whole span.", thousands(BOOT_DRAWS), ci.label());
+    md.push_str(" The methods pick walk-forward and are not deflated by the number of rows, but seven methods are seven tries: the best of them is flattered too.\n\n");
     md.push_str("| Method | Full years | CAGR | CAGR 90% CI | Sharpe | Sharpe 90% CI | Chance CAGR beat SPY | Chance Sharpe beat SPY |\n|---|---|---|---|---|---|---|---|\n");
     for r in strict {
         let s = r.stats();
-        match method_luck(r, BOOT_DRAWS, seed_of(&r.id)) {
+        match method_luck_with(r, BOOT_DRAWS, seed_of(&r.id), ci) {
             Some(l) => {
                 let _ = writeln!(
                     md,
@@ -1997,7 +2055,7 @@ pub fn luck_md(lb: &[Entry], strict: &[ZResult]) -> String {
     }
     if let Some(r) = strict.first() {
         let s = r.spy_stats();
-        let iv = spy_luck(r, BOOT_DRAWS, seed_of("SPY"));
+        let iv = spy_luck(r, BOOT_DRAWS, seed_of("SPY"), ci);
         let _ = writeln!(
             md,
             "| SPY buy-and-hold | {} | {} | {} | {:.2} | {} | | |",
@@ -2025,6 +2083,7 @@ pub fn zoo_md(
     cost_bps: f64,
     allow_puts: bool,
     command: &str,
+    ci: CiMethod,
 ) -> String {
     let (aligned, interpolated, strict_pool) = counts;
     let strategies: BTreeSet<&str> = lb.iter().map(|e| e.strategy.as_str()).collect();
@@ -2105,7 +2164,7 @@ pub fn zoo_md(
     );
     md.push_str("\nPicking these ten by their whole-period numbers is hindsight; only the blends above choose walk-forward.\n\n![equity](equity.svg)\n\nCurves in `equity.csv`, every pick in `blends.csv`, every row in `leaderboard.csv`.\n\n");
 
-    md.push_str(&luck_md(lb, strict));
+    md.push_str(&luck_md(lb, strict, ci));
 
     md.push_str("## Sensitivity: all rows, folds interpolated onto calendar years\n\n");
     md.push_str("The same methods on every row, with mid-year folds spread onto calendar years (constant growth inside a fold, a year's record readable only after its last fold ended). Interpolation smooths yearly returns, which flatters Sharpe and drawdown, and part of a year's return comes from the next year's months, so this table is a check on whether the wider pool changes the picture, not a result to trade on. It is not exported.\n\n");
@@ -2187,7 +2246,7 @@ pub fn zoo_md(
     }
     let _ = writeln!(md, "\nWritten: {}.", exported.join(", "));
 
-    md.push_str("\n## Leaderboard (top 50)\n\nEvery row's own folds chained: CAGR over its whole span, Sharpe = mean/stdev of its full yearly folds (no cash yield subtracted), max drawdown at fold ends. Ranked by Sharpe with the stdev floored at 5% (so a row that barely trades does not top the table), rows with fewer than five full folds after the rest. 90% CI: bootstrap of the row's full folds; DSR: deflated Sharpe ratio; `luck?`: DSR below 0.95 or too few folds to test (see Is it luck?). † synthetic option prices. All rows in `leaderboard.csv`.\n\n");
+    let _ = write!(md, "\n## Leaderboard (top 50)\n\nEvery row's own folds chained: CAGR over its whole span, Sharpe = mean/stdev of its full yearly folds (no cash yield subtracted), max drawdown at fold ends. Ranked by Sharpe with the stdev floored at 5% (so a row that barely trades does not top the table), rows with fewer than five full folds after the rest. 90% CI: {} of the row's full folds; DSR: deflated Sharpe ratio; `luck?`: DSR below 0.95 or too few folds to test (see Is it luck?). † synthetic option prices. All rows in `leaderboard.csv`.\n\n", ci.label());
     md.push_str(LB_HEAD);
     for (i, e) in lb.iter().take(50).enumerate() {
         md.push_str(&entry_row(i, e));
@@ -2225,7 +2284,7 @@ pub fn zoo_md(
 
 // ------------------------------------------------------------------ command
 
-const USAGE: &str = "usage: bm-lab zoo [--lab docs/lab] [--out docs/lab/zoo] [--cost-bps 10] [--allow-puts] [--no-proof]
+const USAGE: &str = "usage: bm-lab zoo [--lab docs/lab] [--out docs/lab/zoo] [--cost-bps 10] [--allow-puts] [--no-proof] [--ci bca|jackknife|percentile]
        bm-lab zoo --daily --help  (the same from daily bars; needs market data)";
 
 /// Remove earlier exports whose file name starts with one of `prefixes` (and not `keep`).
@@ -2257,6 +2316,7 @@ pub fn main(args: &[String]) -> Result<(), String> {
     let mut cost_bps = 10.0;
     let mut allow_puts = false;
     let mut proof = true;
+    let mut ci = CI_DEFAULT;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut val = || it.next().ok_or_else(|| format!("{a} needs a value"));
@@ -2272,6 +2332,10 @@ pub fn main(args: &[String]) -> Result<(), String> {
             }
             "--allow-puts" => allow_puts = true,
             "--no-proof" => proof = false,
+            "--ci" => {
+                ci = CiMethod::parse(val()?.as_str())
+                    .ok_or("bad --ci (bca, jackknife or percentile)")?
+            }
             "-h" | "--help" => {
                 println!("{USAGE}");
                 return Ok(());
@@ -2280,7 +2344,7 @@ pub fn main(args: &[String]) -> Result<(), String> {
         }
     }
     let z = load(&lab)?;
-    let lb = leaderboard(&z);
+    let lb = leaderboard_with(&z, ci);
     let ms = methods();
     let (strict_recs, aligned, _) = calendar_recs(&z, false);
     let strict = run(&strict_recs, &ms, cost_bps, allow_puts)?;
@@ -2339,6 +2403,7 @@ pub fn main(args: &[String]) -> Result<(), String> {
             cost_bps,
             allow_puts,
             &command,
+            ci,
         ),
     )?;
     crate::cli::write(&out.join("leaderboard.csv"), &leaderboard_csv(&lb))?;
@@ -2789,6 +2854,39 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn bca_and_jackknife_intervals_correct_the_percentile_lean() {
+        let rets = [0.12, 0.08, 0.15, -0.05, 0.10, 0.07, 0.20, 0.02];
+        assert_eq!(
+            bootstrap_ci(&rets, 2_000, 9, CiMethod::Percentile),
+            bootstrap(&rets, 2_000, 9)
+        );
+        let (pc, ps) = bootstrap(&rets, 2_000, 9).unwrap();
+        let (bc, bs) = bootstrap_ci(&rets, 2_000, 9, CiMethod::Bca).unwrap();
+        let (jc, js) = bootstrap_ci(&rets, 2_000, 9, CiMethod::Jackknife).unwrap();
+        let sh = sharpe_of(&rets).unwrap();
+        // The bootstrap Sharpe's median sits above the estimate: BCa moves the interval down.
+        let (draws_c, draws_s) = bootstrap_draws(&rets, 2_000, 9).unwrap();
+        assert!(quantile_sorted(&draws_s, 0.5) > sh);
+        assert!(bs.hi < ps.hi && bs.lo < ps.lo, "{bs:?} {ps:?}");
+        for iv in [bs, js] {
+            assert!(iv.lo < sh && sh < iv.hi);
+        }
+        for iv in [pc, bc, jc] {
+            let g = geo_mean(&rets);
+            assert!(iv.lo < g && g < iv.hi);
+        }
+        assert_eq!(draws_c.len(), 2_000);
+        // Same seed, same BCa interval; a constant series still gives the point interval.
+        assert_eq!(
+            bootstrap_ci(&rets, 2_000, 9, CiMethod::Bca),
+            bootstrap_ci(&rets, 2_000, 9, CiMethod::Bca)
+        );
+        let (c, s) = bootstrap_ci(&[0.1; 6], 100, 3, CiMethod::Bca).unwrap();
+        assert!((c.lo - 0.1).abs() < 1e-12 && (c.hi - 0.1).abs() < 1e-12);
+        assert_eq!((s.lo, s.hi), (0.0, 0.0));
+    }
+
+    #[test]
     fn psr_and_dsr_match_hand_computed_values() {
         // Mean 10%, sample stdev 7.07%: Sharpe sqrt(2), skew 0, kurtosis 2.5.
         // PSR(0) = N(sqrt(2) x 2 / sqrt(1 + 1.5 / 4 x 2)) = N(2.13809) = 0.983745.
@@ -2846,7 +2944,7 @@ pub(crate) mod tests {
             assert!((0.0..=1.0).contains(&l.p_cagr_beats_spy));
             assert_eq!(Some(l), method_luck(r, 1_000, seed_of(&r.id)));
         }
-        let md = luck_md(&lb, &res);
+        let md = luck_md(&lb, &res, CI_DEFAULT);
         assert!(md.contains("## Is it luck?") && md.contains("survive the deflated Sharpe test"));
         assert!(md.contains("| SPY buy-and-hold |"));
     }
@@ -2914,7 +3012,9 @@ pub(crate) mod tests {
             10.0,
             false,
             "bm-lab zoo (test)",
+            CI_DEFAULT,
         );
+        assert!(md.contains("BCa bootstrap"));
         assert!(md.contains("do not guarantee live returns"));
         assert!(md.contains("Strategies tested: **8**"));
         assert!(md.contains("Survivorship"));

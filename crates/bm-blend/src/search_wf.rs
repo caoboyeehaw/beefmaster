@@ -344,7 +344,12 @@ pub fn walk_forward(
     let ranked = rank_all(spec, &pool, &picks, &spans, k_top);
     let short = |p: &Pick| {
         let (names, _, _) = pool.describe(spec, p);
-        format!("{}{}", names.join(" + "), mode_tag(p.mode))
+        format!(
+            "{}{}{}",
+            names.join(" + "),
+            mode_tag(p.mode),
+            pool.rule_tag(p)
+        )
     };
 
     // Each window: the members' simulations from their training start through the test end;
@@ -582,7 +587,12 @@ pub fn walk_forward(
         pool.blend(
             spec,
             p,
-            format!("WF pick{}: {}", mode_tag(p.mode), names.join(" + ")),
+            format!(
+                "WF pick{}{}: {}",
+                mode_tag(p.mode),
+                pool.rule_tag(p),
+                names.join(" + ")
+            ),
             description,
         )
     });

@@ -2,7 +2,9 @@
 // research rounds, the strategy lab), kept by the app under <home>/blends/history. Lists each
 // blend with its latest and best run, then a blend's runs, then one run: equity vs benchmark
 // (log scale optional) with the in-sample / out-of-sample split, drawdown, metrics, what each
-// strategy added and notes. Up to 4 runs can be overlaid in Compare.
+// strategy added and notes. Up to 4 runs can be overlaid in Compare. Each saved blend's forward
+// paper track (an append-only ledger booked close by close since it was saved, never a backtest)
+// is shown first with its curve vs SPY over the same days, and can be turned off per blend.
 import { For, Show, createMemo, createResource, createSignal, onMount } from "solid-js";
 import { ask } from "../components/Confirm";
 import { LineChart, type Mark, type Series } from "../components/SvgCharts";
@@ -16,6 +18,8 @@ import type { LabImport } from "../lib/bindings/LabImport";
 import type { Metrics } from "../lib/bindings/Metrics";
 import type { RunSource } from "../lib/bindings/RunSource";
 import type { RunSummary } from "../lib/bindings/RunSummary";
+import type { TrackLedger } from "../lib/bindings/TrackLedger";
+import type { TrackSummary } from "../lib/bindings/TrackSummary";
 
 const SOURCE: Record<RunSource, [string, string]> = {
   app: ["app", "Backtest from the Blend tab"],
@@ -23,7 +27,11 @@ const SOURCE: Record<RunSource, [string, string]> = {
   research: ["research", "A research round's test"],
   lab_daily: ["lab daily", "Strategy lab, daily bars"],
   lab_folds: ["lab folds", "Strategy lab, yearly walk-forward folds"],
+  paper: ["forward", "Forward paper track: each close decided from data up to it and booked at the next close, since the blend was saved. Not a backtest."],
 };
+/** Closes a forward track needs before its metrics mean anything (the backend's MIN_DAYS). */
+const MIN_DAYS = 20;
+const isPaper = (r: { source: RunSource }) => r.source === "paper";
 const COLORS = ["var(--coral)", "var(--teal-hi)", "var(--gold)", "var(--link)"];
 const ROWS: [keyof Metrics, string, (v: number) => string][] = [
   ["total_return", "Total return", (v) => pct(v, 1)], ["cagr", "CAGR", (v) => pct(v, 1)], ["vol", "Volatility", (v) => pct(v, 1)],
@@ -65,6 +73,7 @@ export function BlendHistory(props: { focus: string | null; onOpenBlend: (id: st
   const [log, setLog] = createSignal(false);
   const [importing, setImporting] = createSignal(false);
   const [imported, setImported] = createSignal<LabImport | null>(null);
+  const [tracks, setTracks] = createSignal<TrackSummary[]>([]);
   const cache = new Map<string, BlendRun>();
   const fetchRun = async (id: string) => {
     const hit = cache.get(id);
@@ -75,11 +84,29 @@ export function BlendHistory(props: { focus: string | null; onOpenBlend: (id: st
   };
 
   const load = async () => {
-    try { setHist(await call<History>("blend_history")); setError(""); } catch (e) { setError(String(e)); }
+    try {
+      const [h, t] = await Promise.all([call<History>("blend_history"), call<TrackSummary[]>("blend_tracks")]);
+      setHist(h); setTracks(t); setError("");
+      // A track's curve grows every close: drop cached paper runs so they are read again.
+      for (const id of [...cache.keys()]) if (id.startsWith("paper:")) cache.delete(id);
+    } catch (e) { setError(String(e)); }
   };
   onMount(() => void load());
 
   const blendRow = () => hist()?.blends.find((b) => b.blend_id === sel()) ?? null;
+  /** The blend's current track: the open one, else its newest. */
+  const trackOf = (id: string) => tracks().filter((t) => t.blend_id === id).sort((a, b) => Number(b.open) - Number(a.open) || b.started_at - a.started_at)[0] ?? null;
+  const trackByRun = (id: string) => tracks().find((t) => t.run_id === id) ?? null;
+  /** Too few closes for a paper run's metrics to mean anything. */
+  const young = (r: { id: string; source: RunSource }) => isPaper(r) && (trackByRun(r.id)?.days ?? 0) < MIN_DAYS;
+  const liveTrack = createMemo(() => (sel() ? trackOf(sel()!) : null));
+  const [liveRun] = createResource(() => { const t = liveTrack(); return t && t.days > 0 ? `${t.run_id}#${t.days}` : null; }, (key) => fetchRun(key.split("#")[0]).catch(() => null));
+  const [toggling, setToggling] = createSignal(false);
+  const setTracking = async (blend_id: string, on: boolean) => {
+    setToggling(true);
+    try { await call<TrackLedger>("set_blend_track", { blend_id, on }); await load(); } catch (e) { setError(String(e)); }
+    setToggling(false);
+  };
   const runs = createMemo(() => (hist()?.runs ?? []).filter((r) => r.blend_id === sel()));
   const [run] = createResource(runId, (id) => fetchRun(id).catch((e) => { setError(String(e)); return null; }));
   const [compared] = createResource(compare, (ids) => Promise.all(ids.map((id) => fetchRun(id).catch(() => null))).then((v) => v.filter((x): x is BlendRun => !!x)));
@@ -100,7 +127,8 @@ export function BlendHistory(props: { focus: string | null; onOpenBlend: (id: st
     } catch (e) { setError(String(e)); }
   };
   const removeHistory = async (b: BlendRuns) => {
-    if (!(await ask(`Delete the history of ${b.blend_name}?`, `All ${b.runs} runs are removed for good.${b.saved ? " The blend itself stays." : ""}`))) return;
+    const n = (hist()?.runs ?? []).filter((r) => r.blend_id === b.blend_id && !isPaper(r)).length;
+    if (!(await ask(`Delete the history of ${b.blend_name}?`, `All ${n} backtest runs are removed for good. The forward paper track is append-only and stays.${b.saved ? " The blend itself stays." : ""}`))) return;
     try {
       await call("delete_blend_history", { blend_id: b.blend_id });
       setRunId(null); setCompare([]); cache.clear();
@@ -150,16 +178,27 @@ export function BlendHistory(props: { focus: string | null; onOpenBlend: (id: st
       </Show>
 
       <table class="grid bh-blends" data-testid="history-blends">
-        <thead><tr><th>Blend</th><th class="r">Runs</th><th>Latest</th><th class="r">CAGR</th><th class="r">Sharpe</th><th class="r">Max DD</th><th>Best run</th><th class="r">CAGR</th><th class="r">Sharpe</th><th class="r">Max DD</th></tr></thead>
+        <thead><tr><th>Blend</th><th class="r" data-tip="Backtest runs kept (the forward track is listed apart)">Runs</th><th data-tip="Forward paper track since the blend was saved: closes booked, return vs SPY over the same days">Forward</th><th>Latest</th><th class="r">CAGR</th><th class="r">Sharpe</th><th class="r">Max DD</th><th>Best run</th><th class="r">CAGR</th><th class="r">Sharpe</th><th class="r">Max DD</th></tr></thead>
         <tbody>
-          <For each={hist()?.blends ?? []} fallback={<tr><td colspan={10} class="dim">no blends yet</td></tr>}>
+          <For each={hist()?.blends ?? []} fallback={<tr><td colspan={11} class="dim">no blends yet</td></tr>}>
             {(b) => (
-              <tr classList={{ sel: b.blend_id === sel(), dim: !b.runs }} data-testid={`history-blend-${b.blend_id}`} onClick={() => pick(b.blend_id)}>
+              <tr classList={{ sel: b.blend_id === sel(), dim: !b.runs && !trackOf(b.blend_id) }} data-testid={`history-blend-${b.blend_id}`} onClick={() => pick(b.blend_id)}>
                 <td class="bh-name">
                   {b.blend_name}
                   <Show when={!b.saved}><span class="badge" data-tip={b.blend_id.startsWith("search-") ? "A blend search candidate that was not saved" : b.blend_id.startsWith("unsaved-") ? "An unsaved draft" : "This blend was deleted; its history is kept"}>{b.blend_id.startsWith("search-") ? "candidate" : b.blend_id.startsWith("unsaved-") ? "draft" : "deleted"}</span></Show>
                 </td>
                 <td class="r">{b.runs}</td>
+                <td data-testid={`history-forward-${b.blend_id}`}>
+                  <Show when={trackOf(b.blend_id)} fallback={<span class="dim small">{b.saved ? "—" : ""}</span>}>
+                    {(t) => (
+                      <span class="bh-fwd">
+                        <span class={`badge bh-src paper${t().open ? "" : " ended"}`} data-tip={t().open ? SOURCE.paper[1] : `Ended: ${t().end_reason}`}>{t().open ? "forward" : "ended"}</span>
+                        <span class="small">{t().days}d</span>
+                        <Show when={t().days > 1}><span class={`small ${pnlClass(t().total_return)}`}>{pct(t().total_return, 1)}</span><span class="dim small">SPY {pct(t().benchmark_return, 1)}</span></Show>
+                      </span>
+                    )}
+                  </Show>
+                </td>
                 <Show when={b.latest} fallback={<><td class="dim">—</td><td /><td /><td /></>}>
                   {(l) => <><td><span class="dim small">{when(l().at)}</span> <Badges r={l()} /></td><td class={`r ${pnlClass(l().metrics.cagr)}`}>{pct(l().metrics.cagr, 1)}</td><td class="r">{num(l().metrics.sharpe)}</td><td class="r">{pct(l().metrics.max_drawdown, 1)}</td></>}
                 </Show>
@@ -176,11 +215,49 @@ export function BlendHistory(props: { focus: string | null; onOpenBlend: (id: st
         {(b) => (
           <div class="bh-runs" data-testid="history-runs">
             <h3>
-              {b().blend_name} <span class="dim small">· {b().runs} run{b().runs === 1 ? "" : "s"}</span>
+              {b().blend_name} <span class="dim small">· {b().runs} backtest run{b().runs === 1 ? "" : "s"}</span>
               <div class="grow" />
               <Show when={b().saved}><button class="btn" onClick={() => props.onOpenBlend(b().blend_id)}>Open blend</button></Show>
               <Show when={b().runs}><button class="btn" data-testid="history-delete-all" onClick={() => void removeHistory(b())}>Delete history</button></Show>
             </h3>
+            <div class="bh-track" data-testid="history-track">
+              <div class="bh-track-h">
+                <span class="badge bh-src paper">forward</span>
+                <b>Forward paper track</b>
+                <Show when={liveTrack()} fallback={<span class="dim small">{b().saved ? "not tracked" : "only saved blends are tracked"}</span>}>
+                  {(t) => (
+                    <span class="dim small" data-testid="history-track-days">
+                      {t().open ? "since" : "ran from"} {t().start_date} · {t().days} close{t().days === 1 ? "" : "s"} booked
+                      {t().open ? "" : ` · ended: ${t().end_reason}`}
+                    </span>
+                  )}
+                </Show>
+                <div class="grow" />
+                <Show when={b().saved}>
+                  <label class="bh-check" data-tip="Book this blend's decision after every US close in an append-only ledger (data only, no orders). Off ends the track; on starts a new one.">
+                    <input type="checkbox" data-testid="history-track-on" disabled={toggling()} checked={liveTrack()?.open ?? false} onChange={(e) => void setTracking(b().blend_id, e.currentTarget.checked)} /> track forward
+                  </label>
+                </Show>
+              </div>
+              <Show when={liveTrack()}>
+                {(t) => (
+                  <>
+                    <Show when={t().days > 0} fallback={<div class="dim small">Waiting for the first US close after {t().start_date}: the track books each close 30 minutes after 16:00 New York.</div>}>
+                      <div class="bh-track-facts small">
+                        <span>Return <b class={pnlClass(t().total_return)}>{pct(t().total_return, 2)}</b></span>
+                        <span>SPY <b class={pnlClass(t().benchmark_return)}>{pct(t().benchmark_return, 2)}</b></span>
+                        <span class="dim">{t().first_date} → {t().last_date}</span>
+                        <span class="dim" data-tip="What the blend decided at the last close booked">last close: {t().last_decision || "—"}</span>
+                      </div>
+                      <Show when={liveRun()}>
+                        {(r) => <LineChart series={runSeries(r())} testid="history-track-chart" yfmt={yfmt} />}
+                      </Show>
+                      <div class="dim small">Growth of 1 vs buy-and-hold SPY over the same closes. Out-of-sample by construction: nothing here was known when the blend was saved.{t().days < MIN_DAYS ? ` Metrics show after ${MIN_DAYS} closes.` : ""}</div>
+                    </Show>
+                  </>
+                )}
+              </Show>
+            </div>
             <Show when={runs().length} fallback={<div class="dim small">no runs yet: backtest it in the tree view, or run a search</div>}>
               <table class="grid bh-runtable">
                 <thead><tr><th class="c" data-tip="Overlay up to 4 runs">Cmp</th><th>When</th><th>Source</th><th>Window</th><th class="r">CAGR</th><th class="r">Sharpe</th><th class="r">Max DD</th><th class="r">OOS Sharpe</th><th class="r">OOS CAGR</th><th /></tr></thead>
@@ -193,13 +270,15 @@ export function BlendHistory(props: { focus: string | null; onOpenBlend: (id: st
                         </td>
                         <td>{when(r.at)}</td>
                         <td><Badges r={r} /></td>
-                        <td class="dim small">{span(r)}</td>
-                        <td class={`r ${pnlClass(r.metrics.cagr)}`}>{pct(r.metrics.cagr, 1)}</td>
-                        <td class="r">{num(r.metrics.sharpe)}</td>
-                        <td class="r">{pct(r.metrics.max_drawdown, 1)}</td>
+                        <td class="dim small">{isPaper(r) ? `${span(r)} · ${trackByRun(r.id)?.days ?? 0} closes` : span(r)}</td>
+                        <Show when={!young(r)} fallback={<td colspan={3} class="dim small c" data-tip={`Metrics show after ${MIN_DAYS} closes`}>{trackByRun(r.id)?.days ?? 0} of {MIN_DAYS} closes</td>}>
+                          <td class={`r ${pnlClass(r.metrics.cagr)}`}>{pct(r.metrics.cagr, 1)}</td>
+                          <td class="r">{num(r.metrics.sharpe)}</td>
+                          <td class="r">{pct(r.metrics.max_drawdown, 1)}</td>
+                        </Show>
                         <td class={`r ${r.oos_metrics ? pnlClass(r.oos_metrics.sharpe) : ""}`}>{r.oos_metrics ? num(r.oos_metrics.sharpe) : "—"}</td>
                         <td class="r">{r.oos_metrics ? pct(r.oos_metrics.cagr, 1) : "—"}</td>
-                        <td onClick={(e) => e.stopPropagation()}><button class="icon-btn" data-tip="Delete this run" onClick={() => void removeRun(r.id)}>✕</button></td>
+                        <td onClick={(e) => e.stopPropagation()}><Show when={!isPaper(r)}><button class="icon-btn" data-tip="Delete this run" onClick={() => void removeRun(r.id)}>✕</button></Show></td>
                       </tr>
                     )}
                   </For>
@@ -275,9 +354,11 @@ export function BlendHistory(props: { focus: string | null; onOpenBlend: (id: st
                 <div class="dim small">Profit each strategy added, as a share of starting capital.</div>
               </Show>
               <Show when={r().notes.length}><div class="note">{r().notes.join(" · ")}</div></Show>
-              <div class="bh-actions">
-                <button class="btn" onClick={() => void removeRun(r().id)}>Delete run</button>
-              </div>
+              <Show when={!isPaper(r())}>
+                <div class="bh-actions">
+                  <button class="btn" onClick={() => void removeRun(r().id)}>Delete run</button>
+                </div>
+              </Show>
             </div>
           );
         }}

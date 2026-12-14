@@ -18,6 +18,9 @@
 pub mod alloc;
 pub mod history;
 pub mod search;
+pub mod signals;
+
+pub use signals::Aux;
 
 use bm_backtest::indicators as ind;
 use bm_backtest::{BacktestRequest, BacktestResult, BarContext, StrategyCategory, StrategyInfo};
@@ -501,15 +504,36 @@ pub enum Src {
     Atr,
     Vix,
     Value,
+    /// `^VIX / ^VIX3M` (below 1 = calm contango).
+    VixTerm,
+    /// HYG / IEF against its own `period`-day average, % (above 0 = credit risk on).
+    Credit,
+    /// `^TNX - ^IRX`, percentage points (below 0 = inverted).
+    Curve,
+    /// RSP / SPY against its own `period`-day average, % (above 0 = broad participation).
+    Breadth,
+    /// (close - SMA(period)) / ATR(14).
+    TrendAtr,
+    /// Percentile (0..100) of the `period`-day realized volatility over the last 252 days.
+    VolPct,
+    /// Percent below the highest close of the last `period` bars.
+    Drawdown,
+    /// Count (0..4) of risk-on signals: price above SMA(period), VIX below VIX3M, credit and
+    /// breadth above their 50-day averages.
+    RiskScore,
 }
 
 /// Daily series up to (and including) the bar being decided.
+#[derive(Clone, Copy, Default)]
 pub struct Inputs<'a> {
     pub high: &'a [f64],
     pub low: &'a [f64],
     pub close: &'a [f64],
     /// VIX closes aligned to the same bars; may be empty.
     pub vix: &'a [f64],
+    /// Extra series for market-condition operands, each aligned index for index to `close`
+    /// (see [`signals::aux_for`]); `None` = none supplied.
+    pub aux: Option<&'a Aux>,
 }
 
 impl Inputs<'_> {
@@ -522,6 +546,7 @@ impl Inputs<'_> {
             low: &self.low[..n.min(self.low.len())],
             close: &self.close[..n],
             vix: &self.vix[..v],
+            aux: self.aux,
         })
     }
 }
@@ -548,6 +573,7 @@ impl Operand {
             }
             Src::Vix => x.vix.last().copied(),
             Src::Value => Some(self.value),
+            s => signals::eval(s, n, x),
         };
         v.filter(|v| v.is_finite())
     }
@@ -565,6 +591,14 @@ impl Operand {
             Src::Atr => format!("ATR({p}) %"),
             Src::Vix => "VIX".into(),
             Src::Value => fmt_num(self.value),
+            Src::VixTerm => "VIX / VIX3M".into(),
+            Src::Credit => format!("credit HYG/IEF vs its {p}-day average %"),
+            Src::Curve => "yield curve 10y - 3m (pts)".into(),
+            Src::Breadth => format!("breadth RSP/SPY vs its {p}-day average %"),
+            Src::TrendAtr => format!("distance from SMA({p}) in ATRs"),
+            Src::VolPct => format!("{p}-day realized vol percentile"),
+            Src::Drawdown => format!("drawdown from the {p}-day high %"),
+            Src::RiskScore => format!("risk-on score (0-4, trend SMA({p}))"),
         }
     }
 }
@@ -590,7 +624,29 @@ impl Cond {
         )
     }
 
-    /// `None` when there is not enough history to decide.
+    /// The fact line of a condition that could not be read: which symbols had no data, or not
+    /// enough history.
+    pub fn no_data(&self, x: &Inputs) -> String {
+        let mut miss: Vec<&str> = Vec::new();
+        for o in [&self.left, &self.right] {
+            for s in x.missing(o.src) {
+                if !miss.contains(&s) {
+                    miss.push(s);
+                }
+            }
+        }
+        if miss.is_empty() {
+            format!("{}: not enough history (no)", self.label())
+        } else {
+            format!(
+                "{}: no {} data at this close, so the condition is false (no)",
+                self.label(),
+                miss.join(" / ")
+            )
+        }
+    }
+
+    /// `None` when there is not enough history (or data) to decide.
     pub fn eval(&self, x: &Inputs) -> Option<(bool, String)> {
         let (l, r) = (self.left.eval(x)?, self.right.eval(x)?);
         let now = match self.op {
@@ -610,12 +666,15 @@ impl Cond {
                 now && !before
             }
         };
-        let side = |o: &Operand, v: f64| {
-            if o.src == Src::Value {
-                fmt_num(v)
-            } else {
-                format!("{} = {}", o.label(), fmt_num(v))
-            }
+        let side = |o: &Operand, v: f64| match o.src {
+            Src::Value => fmt_num(v),
+            Src::RiskScore => format!(
+                "{} = {} ({})",
+                o.label(),
+                v,
+                signals::score_detail(x, o.period.max(1) as usize)
+            ),
+            _ => format!("{} = {}", o.label(), fmt_num(v)),
         };
         let fact = format!(
             "{} {} {}: {}",
@@ -691,8 +750,7 @@ fn walk(nodes: &[Node], x: &Inputs, t: &mut Trace) -> bool {
                     walk(if yes { then } else { otherwise }, x, t)
                 }
                 None => {
-                    t.facts
-                        .push(format!("{}: not enough history (no)", cond.label()));
+                    t.facts.push(cond.no_data(x));
                     walk(otherwise, x, t)
                 }
             },
@@ -768,6 +826,30 @@ fn uses_vix(nodes: &[Node]) -> bool {
     })
 }
 
+/// Every operand source the conditions read, in order of first use.
+fn srcs(nodes: &[Node], out: &mut Vec<Src>) {
+    for n in nodes {
+        match n {
+            Node::If {
+                cond,
+                then,
+                otherwise,
+                ..
+            } => {
+                for s in [cond.left.src, cond.right.src] {
+                    if !out.contains(&s) {
+                        out.push(s);
+                    }
+                }
+                srcs(then, out);
+                srcs(otherwise, out);
+            }
+            Node::Prompt { children, .. } => srcs(children, out),
+            Node::Action { .. } | Node::Allocate { .. } => {}
+        }
+    }
+}
+
 fn has_prompt(nodes: &[Node]) -> bool {
     nodes.iter().any(|n| match n {
         Node::If {
@@ -781,6 +863,49 @@ fn has_prompt(nodes: &[Node]) -> bool {
 impl Blend {
     pub fn uses_vix(&self) -> bool {
         uses_vix(&self.nodes)
+    }
+
+    /// Operand sources the conditions read.
+    pub fn sources(&self) -> Vec<Src> {
+        let mut v = Vec::new();
+        srcs(&self.nodes, &mut v);
+        v
+    }
+
+    /// Extra series the market-condition operands read (`^VIX3M`, `HYG`, ...), loaded as
+    /// optional data: a missing one makes its conditions false.
+    pub fn signal_symbols(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for s in self.sources() {
+            for x in s.needs() {
+                if !out.iter().any(|o| o == x) {
+                    out.push(x.to_string());
+                }
+            }
+        }
+        out
+    }
+
+    /// One line per market-condition operand used: what it reads.
+    /// `credit HYG/IEF vs its 50-day average % reads HYG, IEF`.
+    pub fn signal_needs(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut seen = HashSet::new();
+        let mut ops: Vec<&Operand> = Vec::new();
+        for n in self.all_nodes() {
+            if let Node::If { cond, .. } = n {
+                ops.push(&cond.left);
+                ops.push(&cond.right);
+            }
+        }
+        for o in ops {
+            let needs = o.src.needs();
+            if needs.is_empty() || !seen.insert(o.label()) {
+                continue;
+            }
+            out.push(format!("{} reads {}", o.label(), needs.join(", ")));
+        }
+        out
     }
 
     fn all_nodes(&self) -> Vec<&Node> {
@@ -819,6 +944,7 @@ impl Blend {
         if self.uses_vix() {
             opt.push("^VIX".into());
         }
+        opt.extend(self.signal_symbols());
         for s in self.sleeves() {
             if let Ok((info, _)) = bm_backtest::strategy(
                 &s.strategy,
@@ -961,6 +1087,23 @@ fn check(
                     if !o.value.is_finite() {
                         return Err("values must be numbers".into());
                     }
+                    let min = match o.src {
+                        Src::Credit | Src::Breadth | Src::VolPct | Src::Drawdown => 2,
+                        Src::TrendAtr | Src::RiskScore => 2,
+                        _ => 1,
+                    };
+                    if o.period < min && o.src.has_period() {
+                        let needs = o.src.needs();
+                        return Err(format!(
+                            "{} needs a lookback of at least {min} bars{}",
+                            o.label(),
+                            if needs.is_empty() {
+                                String::new()
+                            } else {
+                                format!(" (it reads {})", needs.join(", "))
+                            }
+                        ));
+                    }
                 }
                 check(then, depth + 1, ids, count)?;
                 check(otherwise, depth + 1, ids, count)?;
@@ -1048,6 +1191,19 @@ pub fn render(b: &Blend) -> String {
     }
     if !b.description.trim().is_empty() {
         out.push_str(&format!("Purpose: {}\n", b.description.trim()));
+    }
+    let explained: Vec<&str> = b.sources().iter().filter_map(|s| s.explain()).collect();
+    if !explained.is_empty() {
+        out.push_str(
+            "Market signals in this tree (read at the close; missing data reads as NO):\n",
+        );
+        for e in explained {
+            out.push_str(&format!("- {e}\n"));
+        }
+        let needs = b.signal_needs();
+        if !needs.is_empty() {
+            out.push_str(&format!("Data: {}.\n", needs.join("; ")));
+        }
     }
     lines(&b.nodes, "", 0, &mut out);
     out
@@ -1143,11 +1299,20 @@ pub fn alloc_rules_text(
     s
 }
 
+/// One signal series being aligned bar by bar: symbol, (day, close) sorted, the next unread
+/// point and the last close read.
+type Feed = (String, Vec<(i64, f64)>, usize, f64);
+
 /// The blend as a backtest strategy: each bar, walk the tree per symbol and set the weight.
 pub struct BlendStrategy {
     blend: Blend,
     vix: Vec<f64>,
     prompt_bars: usize,
+    /// Signal series by symbol: (day, close) sorted, the next unread point and the last read
+    /// close.
+    raw: Vec<Feed>,
+    /// `raw` aligned to the engine's calendar so far (index = bar).
+    aux: Aux,
 }
 
 impl BlendStrategy {
@@ -1156,6 +1321,36 @@ impl BlendStrategy {
             blend,
             vix: Vec::new(),
             prompt_bars: 0,
+            raw: Vec::new(),
+            aux: Aux::new(),
+        }
+    }
+
+    /// The blend with the series its market-condition operands read.
+    pub fn with_data(blend: Blend, data: &HashMap<String, Vec<Bar>>) -> Self {
+        let raw = blend
+            .signal_symbols()
+            .into_iter()
+            .filter_map(|s| data.get(&s).map(|b| (s, signals::closes(b), 0, f64::NAN)))
+            .collect();
+        Self {
+            raw,
+            ..Self::new(blend)
+        }
+    }
+
+    /// Extend the aligned series to the calendar up to the current bar.
+    fn sync(&mut self, t: &[i64]) {
+        for (s, v, p, last) in &mut self.raw {
+            let col = self.aux.entry(s.clone()).or_default();
+            for x in &t[col.len().min(t.len())..] {
+                let d = x.div_euclid(86_400);
+                while *p < v.len() && v[*p].0 <= d {
+                    *last = v[*p].1;
+                    *p += 1;
+                }
+                col.push(*last);
+            }
         }
     }
 }
@@ -1170,10 +1365,17 @@ impl bm_backtest::Strategy for BlendStrategy {
             description: self.blend.description.clone(),
             params: vec![],
             required_symbols: self.blend.symbols.clone(),
-            optional_symbols: if self.blend.uses_vix() {
-                vec!["^VIX".into()]
-            } else {
-                vec![]
+            optional_symbols: {
+                let mut v: Vec<String> = Vec::new();
+                if self.blend.uses_vix() {
+                    v.push("^VIX".into());
+                }
+                for s in self.blend.signal_symbols() {
+                    if !v.contains(&s) {
+                        v.push(s);
+                    }
+                }
+                v
             },
             min_symbols: 1,
             max_symbols: MAX_SYMBOLS as u32,
@@ -1184,6 +1386,9 @@ impl bm_backtest::Strategy for BlendStrategy {
     fn on_bar(&mut self, ctx: &mut BarContext) {
         self.vix.push(ctx.aux("^VIX").unwrap_or(f64::NAN));
         let n = ctx.symbols().len();
+        if n > 0 {
+            self.sync(ctx.bars(ctx.sym(0)).t);
+        }
         let mut prompted = false;
         for k in 0..n {
             let sym = ctx.sym(k);
@@ -1194,6 +1399,7 @@ impl bm_backtest::Strategy for BlendStrategy {
                 low: b.low,
                 close: b.close,
                 vix: &vix,
+                aux: (!self.raw.is_empty()).then_some(&self.aux),
             };
             let t = evaluate(&self.blend.nodes, &x, n);
             prompted |= !t.prompts.is_empty();
@@ -1216,12 +1422,13 @@ pub fn backtest(
     if blend.is_allocator() {
         return alloc::backtest(blend, req, data);
     }
-    let mut strat = BlendStrategy::new(blend.clone());
+    let mut strat = BlendStrategy::with_data(blend.clone(), data);
     let mut req = req.clone();
     req.strategy = format!("blend:{}", blend.id);
     req.params.clear();
     let mut r = bm_backtest::run_strategy(&req, &mut strat, &blend.symbols, data)
         .map_err(|e| e.to_string())?;
+    r.notes.extend(missing_notes(blend, data));
     if has_prompt(&blend.nodes) {
         r.notes.push(format!(
             "Prompt nodes were followed as written on {} bars; live, the agent applies judgment there, \
@@ -1230,6 +1437,15 @@ pub fn backtest(
         ));
     }
     Ok(r)
+}
+
+/// A note per signal series the blend reads that `data` lacks.
+pub fn missing_notes(b: &Blend, data: &HashMap<String, Vec<Bar>>) -> Vec<String> {
+    b.signal_symbols()
+        .iter()
+        .filter(|s| data.get(*s).is_none_or(Vec::is_empty))
+        .map(|s| format!("{s} not supplied: conditions that read it are false (NO) on every bar."))
+        .collect()
 }
 
 /// Starter blends for a new install.

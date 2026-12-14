@@ -9,6 +9,7 @@
 //! `zoo_daily`).
 
 pub mod check;
+pub mod ci;
 pub mod cli;
 pub mod daily;
 pub mod foldblend;
@@ -17,6 +18,7 @@ pub mod lab;
 pub mod proof;
 pub mod report;
 pub mod stats;
+pub mod study;
 pub mod target;
 pub mod universe;
 pub mod wf;

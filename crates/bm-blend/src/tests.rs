@@ -6,6 +6,7 @@ fn closes(x: &[f64]) -> Inputs<'_> {
         low: x,
         close: x,
         vix: &[],
+        aux: None,
     }
 }
 
@@ -106,6 +107,7 @@ fn vix_operand_reads_the_vix_series() {
         low: &c,
         close: &c,
         vix: &[14.0, 15.0],
+        aux: None,
     };
     assert_eq!(evaluate(&b.nodes, &calm, 1).act, Some(Act::Buy));
     let fear = Inputs {
@@ -113,6 +115,7 @@ fn vix_operand_reads_the_vix_series() {
         low: &c,
         close: &c,
         vix: &[14.0, 31.0],
+        aux: None,
     };
     assert_eq!(evaluate(&b.nodes, &fear, 1).act, Some(Act::Sell));
 }
