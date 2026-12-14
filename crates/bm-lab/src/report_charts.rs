@@ -388,8 +388,15 @@ fn pct1(v: f64) -> String {
     format!("{:.1}%", v * 100.0)
 }
 
+/// A tick value with as few decimals as it needs (up to two), so 0.25 steps read 0.25 and 0.75.
 fn num1(v: f64) -> String {
-    format!("{v:.1}")
+    let s = format!("{v:.2}");
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s == "-0" {
+        "0".into()
+    } else {
+        s.into()
+    }
 }
 
 fn num0(v: f64) -> String {
@@ -1735,6 +1742,9 @@ mod tests {
 
     #[test]
     fn steps_and_ids() {
+        assert_eq!(num1(0.25), "0.25");
+        assert_eq!(num1(-0.5), "-0.5");
+        assert_eq!(num1(0.0), "0");
         assert_eq!(nice_step(0.07), 0.1);
         assert_eq!(nice_step(0.3), 0.5);
         assert_eq!(ticks(0.0, 1.0, 4.0), vec![0.0, 0.25, 0.5, 0.75, 1.0]);
