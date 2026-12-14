@@ -23,7 +23,7 @@ const MODES: [WeightMode, string, string][] = [
   ["equal", "Equal", "The node's total split evenly across its strategies"],
   ["inverse_vol", "Inverse volatility", "More to the calmer strategies: shares in proportion to 1 / volatility of each strategy's own equity over the lookback"],
   ["momentum", "Momentum tilt", "Each share times (1 + tilt x the strategy's return over the lookback), floored at 0; all cash if every strategy is floored"],
-  ["family", "Equal per family", "Each strategy family (trend, momentum, mean reversion, seasonal, risk-managed, calls) gets the same money, split evenly inside it (tilt 0) or tilted to the trailing return (tilt above 0)"],
+  ["family", "Equal per family", "Each strategy family (trend, momentum, mean reversion, seasonal, risk-managed, allocation, calls) gets the same money, split evenly inside it (tilt 0) or tilted to the trailing return (tilt above 0)"],
 ];
 const CADENCES: [Cadence, string][] = [
   ["never", "only when the tree switches"],

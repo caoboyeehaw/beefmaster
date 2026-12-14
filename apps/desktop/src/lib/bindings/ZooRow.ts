@@ -71,4 +71,8 @@ survives: boolean,
 /**
  * The configuration the lab chose for the last fold.
  */
-last_cfg: string, };
+last_cfg: string, 
+/**
+ * "lab folds" (the shipped leaderboard) or "app sweep, <date>" (this machine's sweep).
+ */
+source: string, };

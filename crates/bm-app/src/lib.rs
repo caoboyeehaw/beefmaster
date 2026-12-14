@@ -24,6 +24,7 @@ pub mod sounds;
 mod speech;
 pub use limits::ActionLimits;
 pub mod surface;
+pub mod sweep;
 pub mod zoo;
 
 use std::collections::HashMap;
@@ -464,7 +465,8 @@ impl AppService {
             }
             c if c.starts_with("sound") => self.sounds_dispatch(c, a),
             c if c.starts_with("speech_") => self.speech_dispatch(c, a),
-            c if c.starts_with("zoo_") => zoo::dispatch(c, a),
+            c if c.starts_with("zoo_") => zoo::dispatch(c, a, Some(&self.home)),
+            c if c.starts_with("catalog_sweep") => self.sweep_dispatch(c, a),
             "run_cycle" => self.run_cycle(),
             "run_solo" => {
                 let agent: String = match opt_arg(a, "agent")? {

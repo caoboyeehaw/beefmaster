@@ -83,4 +83,14 @@ bull_at: number, bear_at: number,
  * Also try every blend with these concentration caps on its risk-on strategies (`null` =
  * off). Doubles the blends tried.
  */
-caps?: Caps | null, };
+caps?: Caps | null, 
+/**
+ * Most defensive strategies in one risk-off side (1..=3, default 1). Sides of two or three
+ * are tried in equal and in inverse-volatility shares.
+ */
+max_defensive: number, 
+/**
+ * Core-plus-satellite shares tried (each 0.1..=0.9, at most 3; empty = off): that share in
+ * the diversifying core in every state, the rest in the risk-on strategies.
+ */
+core_shares: Array<number>, };
