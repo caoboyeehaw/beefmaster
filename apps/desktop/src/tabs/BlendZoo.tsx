@@ -1,7 +1,8 @@
 // Strategy zoo: the lab's leaderboard of every strategy x symbol row it tested (docs/lab/zoo,
 // written by `bm-lab zoo`), with bootstrap intervals and the deflated Sharpe ratio, which asks
 // whether a row's record stands out from the luckiest of all the rows tried. Pick up to 12 rows
-// and build an allocating blend of them; it opens unsaved in the editor.
+// and build an allocating blend of them; it opens unsaved in the editor. "Run every strategy"
+// (ZooSweep) adds this machine's own catalog sweep, filterable by source.
 import { For, Show, createEffect, createSignal, on, onCleanup } from "solid-js";
 import { call } from "../lib/backend";
 import { num, pct } from "../lib/fmt";
@@ -11,13 +12,16 @@ import type { ZooFilter } from "../lib/bindings/ZooFilter";
 import type { ZooLeaderboard } from "../lib/bindings/ZooLeaderboard";
 import type { ZooRow } from "../lib/bindings/ZooRow";
 import type { ZooSort } from "../lib/bindings/ZooSort";
+import type { ZooSource } from "../lib/bindings/ZooSource";
+import { ZooSweep } from "./ZooSweep";
 
 const MAX_PICKS = 12;
 const LIMIT = 300;
 const WEIGHTS: [WeightMode, string][] = [
   ["equal", "Equal, rebalanced monthly"], ["inverse_vol", "Inverse volatility"], ["momentum", "Momentum tilt"], ["fixed", "Fixed equal shares"],
 ];
-const keyOf = (r: ZooRow) => `${r.strategy}|${r.symbols.join("+")}`;
+const keyOf = (r: ZooRow) => `${r.source}|${r.strategy}|${r.symbols.join("+")}`;
+const isSweep = (r: ZooRow) => r.source !== "lab folds";
 const syms = (r: ZooRow) => (r.symbols.length > 4 ? `${r.symbols.slice(0, 4).join("+")} +${r.symbols.length - 4}` : r.symbols.join("+"));
 const ci = (lo: number | null, hi: number | null, f: (v: number) => string) => (lo == null || hi == null ? "—" : `${f(lo)} to ${f(hi)}`);
 
@@ -32,6 +36,7 @@ export function BlendZoo(props: { onOpen: (b: Blend) => void; onBack: () => void
   const [hideHighBeta, setHideHighBeta] = createSignal(false);
   const [onlySurvivors, setOnlySurvivors] = createSignal(false);
   const [onlyRunnable, setOnlyRunnable] = createSignal(true);
+  const [source, setSource] = createSignal<ZooSource>("all");
   const [sort, setSort] = createSignal<ZooSort>("rank");
   const [reverse, setReverse] = createSignal(false);
   const [all, setAll] = createSignal(false);
@@ -53,11 +58,12 @@ export function BlendZoo(props: { onOpen: (b: Blend) => void; onBack: () => void
     const filter: ZooFilter = {
       text: query(), hide_puts: hidePuts(), hide_options: hideOptions(), hide_high_beta: hideHighBeta(),
       only_survivors: onlySurvivors(), only_runnable: onlyRunnable(), sort: sort(), reverse: reverse(), limit: all() ? 0 : LIMIT,
+      source: source(),
     };
     try { setLb(await call<ZooLeaderboard>("zoo_leaderboard", { filter })); setError(""); } catch (e) { setError(String(e)); setLb(null); }
     setBusy(false);
   };
-  createEffect(on([query, hidePuts, hideOptions, hideHighBeta, onlySurvivors, onlyRunnable, sort, reverse, all], () => void load()));
+  createEffect(on([query, hidePuts, hideOptions, hideHighBeta, onlySurvivors, onlyRunnable, sort, reverse, all, source], () => void load()));
 
   const sortBy = (s: ZooSort) => { if (sort() === s) setReverse(!reverse()); else { setSort(s); setReverse(false); } };
   const arrow = (s: ZooSort) => (sort() === s ? (reverse() ? " ↑" : " ↓") : "");
@@ -93,8 +99,12 @@ export function BlendZoo(props: { onOpen: (b: Blend) => void; onBack: () => void
         come from resampling each row's years, PSR is the chance its Sharpe is above zero on its own, and DSR (deflated Sharpe) asks the same against the
         luckiest of all the rows tried. Rows below a DSR of 0.95 carry a <span class="badge bz-luck">luck?</span> badge. Backtests do not guarantee live returns.
       </p>
+      <ZooSweep onDone={() => void load()} />
       <div class="bl-bt bz-filters">
         <label>Search <input class="bz-text" placeholder="strategy, symbol or group" value={text()} data-testid="zoo-text" onInput={(e) => typed(e.currentTarget.value)} /></label>
+        <label>Source <select value={source()} data-testid="zoo-source" onChange={(e) => setSource(e.currentTarget.value as ZooSource)}>
+          <option value="all">Lab and app sweep</option><option value="lab">Lab folds only</option><option value="sweep">App sweep only</option>
+        </select></label>
         <label>Sort <select value={sort()} data-testid="zoo-sort" onChange={(e) => { setSort(e.currentTarget.value as ZooSort); setReverse(false); }}>
           <option value="rank">Lab rank</option><option value="sharpe">Sharpe</option><option value="cagr">CAGR</option><option value="dsr">Deflated Sharpe</option><option value="psr">PSR</option><option value="max_dd">Smallest drawdown</option>
         </select></label>
@@ -108,8 +118,9 @@ export function BlendZoo(props: { onOpen: (b: Blend) => void; onBack: () => void
       <Show when={lb()}>
         {(l) => (
           <div class="dim small" data-testid="zoo-summary">
-            {l().total} rows tested · {l().survivors} pass the deflated Sharpe test · {l().matched} match{l().matched > l().rows.length ? `, first ${l().rows.length} shown` : ""}{busy() ? " · loading…" : ""}
+            {l().total} rows tested ({l().lab_rows} lab, {l().sweep_rows} app sweep) · {l().survivors} pass the deflated Sharpe test · {l().matched} match{l().matched > l().rows.length ? `, first ${l().rows.length} shown` : ""}{busy() ? " · loading…" : ""}
             <Show when={l().matched > l().rows.length}> <button class="btn bz-more" onClick={() => setAll(true)}>Show all</button></Show>
+            <Show when={l().lab_error}><span class="note"> Lab leaderboard not found, showing the app sweep only: {l().lab_error}</span></Show>
             <Show when={!l().has_luck}><span class="note"> This leaderboard predates the luck columns: rerun `bm-lab zoo`.</span></Show>
           </div>
         )}
@@ -173,6 +184,7 @@ export function BlendZoo(props: { onOpen: (b: Blend) => void; onBack: () => void
                   <td class="bz-flags">
                     <Show when={!r.survives}><span class="badge bz-luck" data-tip={r.dsr == null ? "Too few full folds to test" : "Deflated Sharpe below 0.95: the record does not stand out from the luckiest of the rows tried"}>luck?</span></Show>
                     <Show when={r.survives}><span class="badge bz-pass" data-tip="Deflated Sharpe at least 0.95">passes DSR</span></Show>
+                    <Show when={isSweep(r)}><span class="badge" data-tip={`${r.source}: a backtest on this machine's daily data (catalog default symbols, ${r.last_cfg} last)`}>app sweep</span></Show>
                     <Show when={r.puts}><span class="badge bl-puts" data-tip="Trades puts: kept out of blends unless allowed">puts</span></Show>
                     <Show when={r.options}><span class="badge" data-tip="Option legs priced with Black-Scholes (no historical chains)">model options</span></Show>
                     <Show when={r.high_beta}><span class="badge" data-tip="Speculative or small-cap names">high-beta</span></Show>

@@ -318,6 +318,8 @@ pub fn allocator_templates() -> Vec<Blend> {
         },
         family_balanced(),
         capped_family_balanced(),
+        core_and_satellite(),
+        diversified_risk_off(),
     ];
     specs.iter().filter_map(|r| r.blend().ok()).collect()
 }
@@ -380,6 +382,68 @@ fn capped_family_balanced() -> RegimeSpec {
             max_per_sector: 0.40,
         }),
         ..family_balanced()
+    }
+}
+
+/// 60% in a diversifying core held in every state (eight defensive strategies from four
+/// families, equal money per family), 40% in leveraged trend and momentum while SPY is above its
+/// 200-day average; below it the 40% moves into the core too. Traded back monthly.
+fn core_and_satellite() -> RegimeSpec {
+    let s = SleeveSpec::new;
+    let pool = bm_blend::search::defensive_pool();
+    let mut risk_on = vec![
+        s("levered_trend", &[], &[], 0.1333),
+        s("daily_momentum", &[], &[], 0.1333),
+        s("trend_ensemble", &["TQQQ"], &[("target_vol", 0.0)], 0.1334),
+    ];
+    risk_on.extend(bm_blend::search::core_sleeves(&pool, 0.6));
+    let monthly = Weighting {
+        mode: WeightMode::Fixed,
+        lookback: 63,
+        rebalance: Cadence::Monthly,
+        tilt: 0.0,
+    };
+    RegimeSpec {
+        name: "Core and satellite (60/40)".into(),
+        description: "60% sits in a diversifying core in every state: dual momentum, bond trend rotation, credit/curve switch, VAA breadth, gold and commodity trend, diversified dual momentum, risk parity and managed futures, equal money per family (trend, momentum, risk-managed, allocation). 40% rides leveraged trend and momentum while SPY is above its 200-day average; below it that 40% moves into the core. Traded back to these shares monthly. No puts.".into(),
+        regime: "SPY".into(),
+        sma: 200,
+        vix_max: 0.0,
+        risk_on,
+        risk_off: bm_blend::search::core_sleeves(&pool, 1.0),
+        weighting: Some(monthly.clone()),
+        risk_off_weighting: Some(monthly),
+        ..Default::default()
+    }
+}
+
+/// The levered trend rider with a diversified risk-off side: managed futures, bond trend
+/// rotation and gold/commodity trend weighted by inverse volatility instead of dual momentum.
+fn diversified_risk_off() -> RegimeSpec {
+    let s = SleeveSpec::new;
+    RegimeSpec {
+        name: "Aggressive with diversified risk-off".into(),
+        description: "While SPY is above its 200-day average and the VIX is under 30, ride leveraged-ETF trend and momentum. Otherwise hold three diversifiers instead of cash: managed futures trend, bond trend rotation and gold/commodity trend, weighted by inverse volatility of their own last 63 days and rebalanced monthly. Aggressive: expect deep drawdowns while risk is on. No puts.".into(),
+        regime: "SPY".into(),
+        sma: 200,
+        vix_max: 30.0,
+        risk_on: vec![
+            s("levered_trend", &[], &[], 0.4),
+            s("daily_momentum", &[], &[], 0.3),
+            s("trend_ensemble", &["TQQQ"], &[("target_vol", 0.0)], 0.3),
+        ],
+        risk_off: vec![
+            s("managed_futures_trend", &[], &[], 0.34),
+            s("bond_trend_rotation", &[], &[], 0.33),
+            s("gold_commodity_trend", &[], &[], 0.33),
+        ],
+        risk_off_weighting: Some(Weighting {
+            mode: WeightMode::InverseVol,
+            lookback: 63,
+            rebalance: Cadence::Monthly,
+            ..Default::default()
+        }),
+        ..Default::default()
     }
 }
 
@@ -1386,7 +1450,9 @@ mod tests {
                 "Three-state market regime",
                 "Credit-confirmed trend",
                 "Family-balanced aggressive",
-                "Capped family-balanced"
+                "Capped family-balanced",
+                "Core and satellite (60/40)",
+                "Aggressive with diversified risk-off"
             ]
         );
         // The market-signal templates declare their signal data (optional) and say what it means.
@@ -1452,6 +1518,79 @@ mod tests {
         assert!(bm_blend::render(capped).contains("[caps: 25% per symbol, 40% per sector]"));
         assert!(first_alloc(&fam.nodes)
             .is_some_and(|n| matches!(n, bm_blend::Node::Allocate { caps: None, .. })));
+        // Core and satellite: 60% core (four families, 15% each) and 40% satellite while risk is
+        // on, the whole blend in the core while it is off, both traded back monthly.
+        type Alloc = (String, Vec<SleeveSpec>, Option<Weighting>);
+        fn walk(nodes: &[bm_blend::Node], out: &mut Vec<Alloc>) {
+            for n in nodes {
+                match n {
+                    bm_blend::Node::Allocate {
+                        id,
+                        sleeves,
+                        weighting,
+                        ..
+                    } => out.push((id.clone(), sleeves.clone(), weighting.clone())),
+                    bm_blend::Node::If {
+                        then, otherwise, ..
+                    } => {
+                        walk(then, out);
+                        walk(otherwise, out);
+                    }
+                    bm_blend::Node::Prompt { children, .. } => walk(children, out),
+                    bm_blend::Node::Action { .. } => {}
+                }
+            }
+        }
+        let allocs = |b: &Blend| {
+            let mut out = Vec::new();
+            walk(&b.nodes, &mut out);
+            out
+        };
+        let core_ids: Vec<String> = bm_blend::search::defensive_pool()
+            .into_iter()
+            .map(|x| x.strategy)
+            .collect();
+        let cs = allocs(&t[8]);
+        assert_eq!(cs.len(), 2, "{cs:?}");
+        for (id, sleeves, w) in &cs {
+            assert_eq!(
+                w.as_ref().map(|w| (w.mode, w.rebalance)),
+                Some((WeightMode::Fixed, Cadence::Monthly))
+            );
+            let core: Vec<&SleeveSpec> = sleeves
+                .iter()
+                .filter(|x| core_ids.contains(&x.strategy))
+                .collect();
+            let core_w: f64 = core.iter().map(|x| x.weight).sum();
+            let want = if id == "on" { 0.6 } else { 1.0 };
+            assert!((core_w - want).abs() < 1e-9, "{id}: {core_w}");
+            let mut parts: BTreeMap<&str, f64> = BTreeMap::new();
+            for x in &core {
+                *parts.entry(bm_blend::family(&x.strategy)).or_default() += x.weight;
+            }
+            assert_eq!(parts.len(), 4, "{parts:?}");
+            assert!(
+                parts.values().all(|w| (w - want / 4.0).abs() < 1e-9),
+                "{parts:?}"
+            );
+            let total: f64 = sleeves.iter().map(|x| x.weight).sum();
+            assert!((total - 1.0).abs() < 1e-9, "{id}: {total}");
+        }
+        assert!(t[8].sleeves().len() <= bm_blend::MAX_SLEEVES);
+        // Diversified risk-off: three diversifiers by inverse volatility on every risk-off node.
+        let dv = allocs(&t[9]);
+        let offs: Vec<_> = dv.iter().filter(|(id, ..)| id.starts_with("off")).collect();
+        assert_eq!(offs.len(), 2, "trend and VIX each fall to a risk-off node");
+        for (_, sleeves, w) in offs {
+            assert_eq!(sleeves.len(), 3);
+            let mut fams: Vec<&str> = sleeves
+                .iter()
+                .map(|x| bm_blend::family(&x.strategy))
+                .collect();
+            fams.dedup();
+            assert!(fams.len() >= 2, "{fams:?}");
+            assert_eq!(w.as_ref().map(|w| w.mode), Some(WeightMode::InverseVol));
+        }
         for b in &t {
             let mut v = b.clone();
             v.validate().unwrap();
@@ -1494,7 +1633,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&app_home);
         let app = AppService::open(&app_home).unwrap();
         let v = app.dispatch("blend_templates", json!({})).unwrap();
-        assert_eq!(v["templates"].as_array().map(Vec::len), Some(8));
+        assert_eq!(v["templates"].as_array().map(Vec::len), Some(10));
         assert!(v["puts"]
             .as_array()
             .unwrap()

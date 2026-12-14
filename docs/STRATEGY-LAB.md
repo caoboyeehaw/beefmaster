@@ -1057,3 +1057,42 @@ not:
 
 Treat trailing-CAGR ranking as a bet on a few of today's winners staying in the pool. Caps
 cost return without fixing the dependence on semiconductors.
+
+## Synthetic crash stress test (`bm-lab stress`)
+
+**Synthetic prices, not market data.** `bm-lab stress` (`crates/bm-lab/src/stress.rs`; report
+and CSV in `docs/lab/stress/`) runs all 71 no-put catalog strategies at default parameters
+through six generated scenarios, 10 seeds each: steady bull, a 2008-like slow crash (credit
+spread 3% to 17%, falling yields), a 2020-like V crash (-34% in 23 bars), a 2022-like stock and
+bond selloff (10-year yield 1.5% to 4.2%), sideways chop and a tech-only crash (semiconductors
+-60%, value -5%). The generator is a seeded five-factor model (market, tech, rates,
+commodities, credit) with leveraged funds rebuilt from their index's daily return less fees and
+financing. It tests reactions to crash shapes, not returns; it has no gaps or fat tails, and its
+^VIX3M is a fixed function of ^VIX, which flatters VIX rules. Median results:
+
+- **Held 3x funds are the blow-ups.** UPRO and TQQQ lose 98% in the 2008 shape and 80-85% in
+  the 2020 and 2022 shapes; SOXL loses 99% in the tech crash; TMF loses 82% in the 2022 shape.
+  Rules that stay in 3x funds through a crash do the same: `daily_momentum`, `daily_reversal`,
+  `iv_rank_covered_call` (calls do not protect), `breakout_runner`, `gap_go` and
+  `momentum_calls` blew up (75%+ drawdown) in most seeds of most crashes. `lev_rotation` (-7% to
+  -43% over the crash windows) and `lev_dual_momentum` (+3% in the 2008 shape, -76% in the V
+  crash) cut exposure, but whipsaw to 75%+ drawdowns in chop (9 and 10 of 10 seeds).
+- **Leveraged rules that survived**: `vol_regime_leverage` (-7% to -17% over the crash windows,
+  +18% in the bull vs SPY +44%), `lev_dip_buyer` (in the market 15% of the time) and
+  `lev_tsmom_vol` (always cut, still -19% to -29%).
+- **Protected in all four crash shapes** (loss under half of the crash asset's): the trend and
+  risk-managed core (`donchian`, `tsmom`, `trend_ensemble`, `chandelier_breakout`,
+  `atr_trail_reentry`, `drawdown_floor_trend`, `multi_tsmom_vol`, `vol_scaled_momentum`,
+  `managed_futures_trend`, `value_dividend_trend`, `momentum_overwrite`), the diversifiers
+  `bond_trend_rotation` (+41% in 2008, -6% in 2022) and `gold_commodity_trend`, and mean-reversion
+  rules that are simply in cash two-thirds of the time or more. The price: the trend core made
+  +10% to +32% in the steady bull and the diversifiers +1% to +3%, vs SPY +44%.
+- **Shape matters.** Monthly rules are too slow for the V crash: `dual_momentum` -36%,
+  `diversified_dual_momentum` -37%, `intl_em_momentum` -38%, `golden_cross` -36% (vs SPY -41%),
+  against -3% to -16% in the 2008 shape. In the 2022 shape bonds are no haven:
+  `credit_curve_switch` -21% and `sixty_forty` -33%.
+- **Did not protect**: covered-call and call-overlay rules keep the shares (`covered_call` -41%,
+  `adaptive_overwrite` -54%, `call_spread_overlay` -67%, `itm_call_replacement` -63% in the 2008
+  shape), and the stock momentum baskets (`high52_momentum` -80%, `xs_momentum` -47%).
+- Equal weight of every no-put rule lost 35%, 27%, 23% and 22% over the four crash windows
+  (SPY -65%, -41%, -36%; QQQ -44% in the tech crash).

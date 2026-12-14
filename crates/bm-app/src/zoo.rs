@@ -4,6 +4,10 @@
 //! module reads it (`zoo_leaderboard`: filter, sort) and turns picked rows into an unsaved
 //! allocating blend for the editor (`zoo_blend`). Backtest-only: nothing here trades.
 //!
+//! The app's own catalog sweep (`sweep.rs`, "Run every strategy") saves rows of the same shape
+//! under `<home>/zoo/sweep/`; the leaderboard merges the newest sweep with the lab's rows and
+//! labels each row's `source` ("lab folds" or "app sweep, <date>") so the view can filter.
+//!
 //! Commands: `zoo_leaderboard {dir?, filter?}`, `zoo_blend {rows, weighting?, regime_sma?,
 //! vix_max?, regime?, allow_puts?, name?}`.
 
@@ -16,9 +20,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
 
+/// Where lab rows come from (`ZooRow::source`).
+pub const LAB_SOURCE: &str = "lab folds";
+
 /// One leaderboard row (one strategy on one symbol or basket, over all its folds).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
+#[serde(default)]
 pub struct ZooRow {
     /// Position on the lab's leaderboard (1 = best).
     pub rank: u32,
@@ -65,6 +73,28 @@ pub struct ZooRow {
     pub survives: bool,
     /// The configuration the lab chose for the last fold.
     pub last_cfg: String,
+    /// "lab folds" (the shipped leaderboard) or "app sweep, <date>" (this machine's sweep).
+    pub source: String,
+}
+
+impl ZooRow {
+    /// From the app's own catalog sweep, not the lab.
+    pub fn from_sweep(&self) -> bool {
+        self.source != LAB_SOURCE
+    }
+}
+
+/// Which rows the leaderboard shows, by where they came from.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum ZooSource {
+    #[default]
+    All,
+    /// The shipped lab leaderboard only.
+    Lab,
+    /// The newest app sweep only.
+    Sweep,
 }
 
 /// What to sort the leaderboard by.
@@ -102,6 +132,8 @@ pub struct ZooFilter {
     pub reverse: bool,
     /// Rows returned (0 = all that match).
     pub limit: u32,
+    /// Lab rows, sweep rows or both.
+    pub source: ZooSource,
 }
 
 impl Default for ZooFilter {
@@ -116,6 +148,7 @@ impl Default for ZooFilter {
             sort: ZooSort::Rank,
             reverse: false,
             limit: 300,
+            source: ZooSource::All,
         }
     }
 }
@@ -134,6 +167,13 @@ pub struct ZooLeaderboard {
     pub rows: Vec<ZooRow>,
     /// False for a leaderboard written before the luck columns: no intervals, PSR or DSR.
     pub has_luck: bool,
+    /// Rows from the lab and from the app sweep (of `total`).
+    pub lab_rows: u32,
+    pub sweep_rows: u32,
+    /// The newest app sweep merged in (None: never run here).
+    pub sweep: Option<crate::sweep::SweepSummary>,
+    /// Why the lab leaderboard could not be read, when sweep rows are shown without it.
+    pub lab_error: Option<String>,
 }
 
 /// A row to put in a blend (a [`ZooRow`] works as is: extra fields are ignored).
@@ -252,6 +292,7 @@ pub fn parse(text: &str) -> Result<(Vec<ZooRow>, bool), String> {
             dsr: num("dsr"),
             survives: flag("survives_dsr"),
             last_cfg: s("last_cfg").to_string(),
+            source: LAB_SOURCE.to_string(),
         });
     }
     Ok((out, has_luck))
@@ -259,7 +300,9 @@ pub fn parse(text: &str) -> Result<(Vec<ZooRow>, bool), String> {
 
 /// Does the row pass `f` (sorting and the limit aside)?
 pub fn matches(r: &ZooRow, f: &ZooFilter) -> bool {
-    if (f.hide_puts && r.puts)
+    if (f.source == ZooSource::Lab && r.from_sweep())
+        || (f.source == ZooSource::Sweep && !r.from_sweep())
+        || (f.hide_puts && r.puts)
         || (f.hide_options && r.options)
         || (f.hide_high_beta && r.high_beta)
         || (f.only_survivors && !r.survives)
@@ -267,7 +310,14 @@ pub fn matches(r: &ZooRow, f: &ZooFilter) -> bool {
     {
         return false;
     }
-    let hay = format!("{} {} {}", r.strategy, r.symbols.join("+"), r.group).to_lowercase();
+    let hay = format!(
+        "{} {} {} {}",
+        r.strategy,
+        r.symbols.join("+"),
+        r.group,
+        r.source
+    )
+    .to_lowercase();
     f.text
         .split_whitespace()
         .all(|w| hay.contains(&w.to_lowercase()))
@@ -328,26 +378,74 @@ fn zoo_dir(dir: Option<PathBuf>) -> Result<PathBuf, String> {
 
 /// Read and filter `<dir>/leaderboard.csv` (`dir` defaults to the repository's docs/lab/zoo).
 pub fn leaderboard(dir: Option<PathBuf>, f: &ZooFilter) -> Result<ZooLeaderboard, String> {
+    leaderboard_with(dir, f, None)
+}
+
+fn read_lab(dir: Option<PathBuf>) -> Result<(PathBuf, Vec<ZooRow>, bool), String> {
     let dir = zoo_dir(dir)?;
     let path = dir.join("leaderboard.csv");
     let text = std::fs::read_to_string(&path)
         .map_err(|e| format!("read {}: {e} (run `bm-lab zoo` first)", path.display()))?;
-    from_text(&dir, &text, f)
+    let (rows, luck) = parse(&text)?;
+    Ok((dir, rows, luck))
 }
 
-fn from_text(dir: &Path, text: &str, f: &ZooFilter) -> Result<ZooLeaderboard, String> {
-    let (rows, has_luck) = parse(text)?;
+/// The lab's rows merged with the newest app sweep with rows under `home` (if any), then filtered. Sweep
+/// rows rank after the lab's (their own order, offset by the lab's row count). Without a
+/// readable lab leaderboard the sweep's rows still show (`lab_error` says why); with neither,
+/// the lab's error.
+pub fn leaderboard_with(
+    dir: Option<PathBuf>,
+    f: &ZooFilter,
+    home: Option<&Path>,
+) -> Result<ZooLeaderboard, String> {
+    let sweep = home.and_then(crate::sweep::latest_with_rows);
+    let (dir, lab, has_luck, lab_error) = match (read_lab(dir), &sweep) {
+        (Ok((d, rows, luck)), _) => (d.display().to_string(), rows, luck, None),
+        (Err(e), Some(_)) => (String::new(), Vec::new(), true, Some(e)),
+        (Err(e), None) => return Err(e),
+    };
+    Ok(merge(dir, lab, has_luck, sweep, lab_error, f))
+}
+
+fn merge(
+    dir: String,
+    lab: Vec<ZooRow>,
+    has_luck: bool,
+    sweep: Option<crate::sweep::CatalogSweep>,
+    lab_error: Option<String>,
+    f: &ZooFilter,
+) -> ZooLeaderboard {
+    let lab_rows = lab.len() as u32;
+    let offset = lab.iter().map(|r| r.rank).max().unwrap_or(0);
+    let mut rows = lab;
+    let summary = sweep.as_ref().map(crate::sweep::CatalogSweep::summary);
+    let mut sweep_rows = 0;
+    if let Some(s) = sweep {
+        sweep_rows = s.rows.len() as u32;
+        rows.extend(s.rows.into_iter().map(|mut r| {
+            r.rank += offset;
+            if r.source.is_empty() || r.source == LAB_SOURCE {
+                r.source = s.source.clone();
+            }
+            r
+        }));
+    }
     let total = rows.len() as u32;
     let survivors = rows.iter().filter(|r| r.survives).count() as u32;
     let (matched, rows) = select(rows, f);
-    Ok(ZooLeaderboard {
-        dir: dir.display().to_string(),
+    ZooLeaderboard {
+        dir,
         total,
         survivors,
         matched,
         rows,
         has_luck,
-    })
+        lab_rows,
+        sweep_rows,
+        sweep: summary,
+        lab_error,
+    }
 }
 
 // ------------------------------------------------------------------ blend
@@ -483,8 +581,9 @@ fn to<T: Serialize>(v: T) -> Result<Value, String> {
     serde_json::to_value(v).map_err(|e| e.to_string())
 }
 
-/// `zoo_*` commands.
-pub fn dispatch(cmd: &str, a: &Value) -> Result<Value, String> {
+/// `zoo_*` commands. `home` (the app's state folder) adds its newest catalog sweep to the
+/// leaderboard.
+pub fn dispatch(cmd: &str, a: &Value, home: Option<&Path>) -> Result<Value, String> {
     match cmd {
         "zoo_leaderboard" => {
             let dir = a
@@ -497,7 +596,7 @@ pub fn dispatch(cmd: &str, a: &Value) -> Result<Value, String> {
                 Some(v) => serde_json::from_value(v.clone())
                     .map_err(|e| format!("argument `filter`: {e}"))?,
             };
-            to(leaderboard(dir, &f)?)
+            to(leaderboard_with(dir, &f, home)?)
         }
         "zoo_blend" => {
             let spec: ZooBlendSpec =
@@ -697,6 +796,7 @@ mod tests {
         let v = dispatch(
             "zoo_leaderboard",
             &json!({ "dir": dir.display().to_string(), "filter": { "sort": "dsr", "hide_puts": false } }),
+            None,
         )
         .unwrap();
         let lb: ZooLeaderboard = serde_json::from_value(v).unwrap();
@@ -705,10 +805,11 @@ mod tests {
         let v = dispatch(
             "zoo_leaderboard",
             &json!({ "dir": dir.display().to_string() }),
+            None,
         )
         .unwrap();
         assert_eq!(v["matched"], 4);
-        assert!(dispatch("zoo_leaderboard", &json!({ "dir": "/no/such/zoo" })).is_err());
+        assert!(dispatch("zoo_leaderboard", &json!({ "dir": "/no/such/zoo" }), None).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -793,6 +894,7 @@ mod tests {
             "zoo_blend",
             &json!({ "rows": [{ "strategy": "macd", "symbols": ["QQQ"], "rank": 4, "dsr": 0.2 }],
                      "weighting": "fixed", "regime_sma": 200, "vix_max": 30, "regime": "qqq" }),
+            None,
         )
         .unwrap();
         let mut b: Blend = serde_json::from_value(v).unwrap();

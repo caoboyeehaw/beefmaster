@@ -1099,6 +1099,10 @@ pub struct RegimeSpec {
     /// Concentration caps on the risk-on strategies (absent = none).
     #[ts(optional = nullable)]
     pub caps: Option<Caps>,
+    /// How the risk-off strategies are weighted (every risk-off ALLOCATE; absent = their fixed
+    /// shares), e.g. inverse volatility across a diversified risk-off side.
+    #[ts(optional = nullable)]
+    pub risk_off_weighting: Option<Weighting>,
 }
 
 /// A market-condition filter for a two-state regime switch: risk is on only while it holds.
@@ -1268,6 +1272,7 @@ impl RegimeSpec {
             updated: 0,
         };
         set_caps(&mut b.nodes, "on", self.caps);
+        set_weighting_where(&mut b.nodes, &is_off_id, self.risk_off_weighting.clone());
         b.validate()?;
         Ok(b)
     }
@@ -1317,6 +1322,30 @@ pub fn set_caps(nodes: &mut [Node], id: &str, caps: Option<Caps>) {
                 set_caps(otherwise, id, caps);
             }
             Node::Prompt { children, .. } => set_caps(children, id, caps),
+            _ => {}
+        }
+    }
+}
+
+/// A risk-off ALLOCATE of the regime builders: `off`, `off-vix` or `off-<filter>`.
+pub fn is_off_id(id: &str) -> bool {
+    id == "off" || id.starts_with("off-")
+}
+
+/// Set the weighting of every ALLOCATE whose id `pick` accepts (at any depth).
+pub fn set_weighting_where(nodes: &mut [Node], pick: &dyn Fn(&str) -> bool, w: Option<Weighting>) {
+    for n in nodes {
+        match n {
+            Node::Allocate {
+                id, weighting: x, ..
+            } if pick(id) => *x = w.clone(),
+            Node::If {
+                then, otherwise, ..
+            } => {
+                set_weighting_where(then, pick, w.clone());
+                set_weighting_where(otherwise, pick, w.clone());
+            }
+            Node::Prompt { children, .. } => set_weighting_where(children, pick, w.clone()),
             _ => {}
         }
     }

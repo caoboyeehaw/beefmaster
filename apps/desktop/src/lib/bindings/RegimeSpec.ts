@@ -38,4 +38,9 @@ three_state?: ThreeState | null,
 /**
  * Concentration caps on the risk-on strategies (absent = none).
  */
-caps?: Caps | null, };
+caps?: Caps | null, 
+/**
+ * How the risk-off strategies are weighted (every risk-off ALLOCATE; absent = their fixed
+ * shares), e.g. inverse volatility across a diversified risk-off side.
+ */
+risk_off_weighting?: Weighting | null, };

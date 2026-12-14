@@ -268,3 +268,299 @@ fn search_tries_family_weights_where_they_differ_and_the_blend_backtests_alike()
         c.full.total_return
     );
 }
+
+#[test]
+fn defensive_pool_is_diversifying_no_put_catalog_strategies_and_the_core_balances_families() {
+    let pool = defensive_pool();
+    assert_eq!(pool.len(), 9);
+    let cat = bm_backtest::catalog();
+    for id in [
+        "dual_momentum",
+        "bond_trend_rotation",
+        "gold_commodity_trend",
+        "managed_futures_trend",
+        "credit_curve_switch",
+        "diversified_dual_momentum",
+        "defensive_sector_rotation",
+        "vaa_breadth",
+        "risk_parity",
+    ] {
+        assert!(pool.iter().any(|s| s.strategy == id), "{id} missing");
+    }
+    for s in &pool {
+        assert!(!uses_puts(&s.strategy), "{} trades puts", s.strategy);
+        assert!(cat.iter().any(|i| i.id == s.strategy), "{}", s.strategy);
+        let mut c = s.clone();
+        c.check().unwrap_or_else(|e| panic!("{}: {e}", s.label()));
+    }
+    // The core: at most MAX_CORE, one family at a time, each family the same part of the share.
+    let core = core_sleeves(&pool, 0.6);
+    assert_eq!(core.len(), MAX_CORE);
+    assert!(core
+        .iter()
+        .all(|s| s.strategy != "defensive_sector_rotation"));
+    assert!((core.iter().map(|s| s.weight).sum::<f64>() - 0.6).abs() < 1e-12);
+    let fam: Vec<&'static str> = core.iter().map(|s| family(&s.strategy)).collect();
+    let w: Vec<f64> = core.iter().map(|s| s.weight).collect();
+    let parts = by_family(&fam, &w);
+    assert_eq!(parts.len(), 4, "{parts:?}");
+    assert!(
+        parts.iter().all(|(_, x)| (x - 0.15).abs() < 1e-12),
+        "{parts:?}"
+    );
+}
+
+#[test]
+fn risk_off_sides_and_set_side_pairs_stay_under_the_cap_deterministically() {
+    assert_eq!(off_sides(9, 1).len(), 9);
+    // 9 singles, then 36 pairs and 84 triples each equal and inverse vol.
+    let sides = off_sides(9, 3);
+    assert_eq!(sides.len(), 9 + 2 * (36 + 84));
+    assert!(sides[..9].iter().all(|x| x.set.len() == 1 && !x.inv_vol));
+    assert!(sides[9].set.len() == 2 && !sides[9].inv_vol && sides[10].inv_vol);
+    let off_lens: Vec<usize> = std::iter::once(0)
+        .chain(sides.iter().map(|x| x.set.len()))
+        .collect();
+    // The default pool, three at a time, against cash and 249 sides: 920,500 pairs.
+    let sets = capped_subsets(28, 3, MAX_SETS);
+    let set_lens: Vec<usize> = sets.iter().map(Vec::len).collect();
+    let kept = capped_pairs(&set_lens, &off_lens, MAX_PAIRS);
+    let total: usize = kept.iter().map(Vec::len).sum();
+    assert_eq!(total, MAX_PAIRS);
+    assert_eq!(
+        kept,
+        capped_pairs(&set_lens, &off_lens, MAX_PAIRS),
+        "deterministic"
+    );
+    // Every one- or two-strategy set meets cash and each single defensive strategy.
+    for (l, k) in set_lens.iter().zip(&kept) {
+        if *l <= 2 {
+            assert!((0..10).all(|j| k.contains(&j)), "{k:?}");
+        }
+    }
+    assert!(kept.iter().flatten().any(|&j| off_lens[j] == 3));
+    // With one defensive strategy the old capped search keeps every pair it had.
+    let old = capped_subsets(28, 4, MAX_SETS);
+    let old_lens: Vec<usize> = old.iter().map(Vec::len).collect();
+    let kept = capped_pairs(&old_lens, &[0, 1], MAX_PAIRS);
+    assert!(kept.iter().all(|k| k == &[0, 1]));
+}
+
+/// SPY up, down hard (risk off under a 50-day average), then up again; strategies to hold.
+fn regime_data(n: usize) -> HashMap<String, Vec<Bar>> {
+    HashMap::from([
+        (
+            "SPY".to_string(),
+            bars(&path(n, |k| match k {
+                0..=199 => 1.001,
+                200..=279 => 0.996,
+                _ => 1.0015,
+            })),
+        ),
+        ("QQQ".to_string(), bars(&path(n, |_| 1.0006))),
+        (
+            "TQQQ".to_string(),
+            bars(&path(n, |k| if k % 2 == 0 { 1.03 } else { 0.972 })),
+        ),
+        (
+            "TLT".to_string(),
+            bars(&path(n, |k| if k % 3 == 0 { 1.004 } else { 0.999 })),
+        ),
+        ("IEF".to_string(), bars(&path(n, |_| 1.0002))),
+        (
+            "GLD".to_string(),
+            bars(&path(n, |k| 1.0 + 0.004 * ((k as f64) / 9.0).sin())),
+        ),
+    ])
+}
+
+fn regime_spec() -> SearchSpec {
+    SearchSpec {
+        candidates: vec![
+            SleeveSpec::new("buy_hold", &["QQQ"], &[], 1.0),
+            SleeveSpec::new("buy_hold", &["TQQQ"], &[], 1.0),
+        ],
+        defensive: vec![
+            SleeveSpec::new("buy_hold", &["TLT"], &[], 1.0),
+            SleeveSpec::new("buy_hold", &["IEF"], &[], 1.0),
+            SleeveSpec::new(
+                "golden_cross",
+                &["GLD"],
+                &[("fast", 20.0), ("slow", 60.0)],
+                1.0,
+            ),
+        ],
+        smas: vec![50],
+        vix_max: vec![0.0],
+        max_sleeves: 2,
+        top: 200,
+        max_drawdown: 1.0,
+        ..Default::default()
+    }
+}
+
+/// Sum of the shares in `w` of the sleeves of `b` whose symbol is one of `syms`.
+fn share_of(sleeves: &[SleeveSpec], w: &[f64], syms: &[&str]) -> f64 {
+    sleeves
+        .iter()
+        .zip(w)
+        .filter(|(s, _)| s.symbols.iter().any(|x| syms.contains(&x.as_str())))
+        .map(|(_, x)| x)
+        .sum()
+}
+
+#[test]
+fn search_tries_multi_strategy_risk_off_sides_and_holds_them_when_the_regime_flips() {
+    let d = regime_data(500);
+    let one = run(&regime_spec(), &d).unwrap();
+    assert!(one.skipped.is_empty(), "{:?}", one.skipped);
+    // 3 risk-on sets x (cash + 3 single defensives), one rule.
+    assert_eq!(one.tried, 12);
+    let spec = SearchSpec {
+        max_defensive: 3,
+        ..regime_spec()
+    };
+    let r = run(&spec, &d).unwrap();
+    // Cash, 3 singles, 3 pairs and 1 triple in equal and inverse-vol shares: 12 sides.
+    assert_eq!(r.tried, 3 * 12);
+    assert!(r.notes.iter().any(|x| x.contains("11 sides of up to 3")));
+    let c = r
+        .candidates
+        .iter()
+        .find(|c| {
+            c.blend.description.contains(" + SMA crossover")
+                && c.blend.description.contains("(inverse vol).")
+        })
+        .unwrap_or_else(|| {
+            let d: Vec<&str> = r
+                .candidates
+                .iter()
+                .map(|c| c.blend.description.as_str())
+                .collect();
+            panic!("an inverse-vol risk-off side: {d:#?}")
+        });
+    let mut b = c.blend.clone();
+    b.id = "div-off".into();
+    b.validate().unwrap();
+    let off = b
+        .all_nodes()
+        .into_iter()
+        .find_map(|n| match n {
+            crate::Node::Allocate {
+                id,
+                sleeves,
+                weighting,
+                ..
+            } if id == "off" => Some((sleeves.clone(), weighting.clone())),
+            _ => None,
+        })
+        .expect("a risk-off ALLOCATE");
+    assert!(off.0.len() >= 2, "{:?}", off.0);
+    assert_eq!(off.1.map(|w| w.mode), Some(WeightMode::InverseVol));
+    // The saved blend runs as the search ran it, and holds the risk-off side once SPY breaks.
+    let run_b = crate::alloc::run(&b, &spec.request, &d).unwrap();
+    let total = run_b.sim.combined.equity.last().unwrap() / run_b.sim.combined.equity[0] - 1.0;
+    assert!(
+        (total - c.full.total_return).abs() < 1e-9,
+        "{total} vs {}",
+        c.full.total_return
+    );
+    let sl = &run_b.sleeves;
+    let flip = run_b
+        .sim
+        .sets
+        .iter()
+        .find(|(k, _)| *k > 200 && *k < 300)
+        .expect("a switch in the sell-off");
+    let defensive = share_of(sl, &flip.1, &["TLT", "IEF", "GLD"]);
+    let risky = share_of(sl, &flip.1, &["QQQ", "TQQQ"]);
+    assert!((defensive - 1.0).abs() < 1e-9 && risky == 0.0, "{flip:?}");
+    let held: Vec<f64> = flip.1.iter().copied().filter(|x| *x > 0.0).collect();
+    assert!(held.len() >= 2, "{flip:?}");
+    assert!(run_b
+        .sim
+        .sets
+        .iter()
+        .any(|(k, w)| *k > 300 && share_of(sl, w, &["QQQ", "TQQQ"]) > 0.99));
+}
+
+#[test]
+fn core_and_satellite_keeps_the_core_share_at_every_rebalance() {
+    let d = regime_data(500);
+    let spec = SearchSpec {
+        core_shares: vec![0.6, 0.6, 2.0],
+        ..regime_spec()
+    };
+    let r = run(&spec, &d).unwrap();
+    // 12 plain picks, then each set with the core share 60% (and 90%, clamped), risk off to
+    // cash or the core: 3 sets x 2 shares x 2.
+    assert_eq!(r.tried, 12 + 3 * 2 * 2);
+    assert!(r.notes.iter().any(|x| x.contains("60%, 90% of the money")));
+    for (needle, off_core) in [("the core only (60%)", 0.6), ("in the core.", 1.0)] {
+        let c = r
+            .candidates
+            .iter()
+            .find(|c| c.blend.name.contains("(core 60%)") && c.blend.description.contains(needle))
+            .unwrap_or_else(|| panic!("a core pick with {needle}"));
+        let mut b = c.blend.clone();
+        b.id = "core".into();
+        b.validate().unwrap();
+        let run_b = crate::alloc::run(&b, &spec.request, &d).unwrap();
+        let total = run_b.sim.combined.equity.last().unwrap() / run_b.sim.combined.equity[0] - 1.0;
+        assert!((total - c.full.total_return).abs() < 1e-9, "{}", b.name);
+        assert!(run_b.sim.rebalances > 0, "monthly rebalances");
+        let sl = &run_b.sleeves;
+        let (mut on, mut off) = (0, 0);
+        for (k, w) in &run_b.sim.sets {
+            let core = share_of(sl, w, &["TLT", "IEF", "GLD"]);
+            let sat = share_of(sl, w, &["QQQ", "TQQQ"]);
+            if sat > 0.0 {
+                on += 1;
+                assert!(
+                    (core - 0.6).abs() < 1e-9 && (sat - 0.4).abs() < 1e-9,
+                    "{k}: {w:?}"
+                );
+                // Inside the core each family holds the same part: GLD (trend) half.
+                assert!((share_of(sl, w, &["GLD"]) - 0.3).abs() < 1e-9, "{k}: {w:?}");
+            } else {
+                off += 1;
+                assert!((core - off_core).abs() < 1e-9, "{k}: {w:?}");
+            }
+        }
+        assert!(on > 1 && off > 1, "{on} risk-on and {off} risk-off sets");
+    }
+}
+
+#[test]
+fn every_risk_off_side_and_core_candidate_saves_valid_and_backtests_as_searched() {
+    let d = regime_data(400);
+    let spec = SearchSpec {
+        max_defensive: 2,
+        core_shares: vec![0.5],
+        three_state: true,
+        caps: Some(Caps {
+            max_per_symbol: 0.45,
+            max_per_sector: 1.0,
+        }),
+        ..regime_spec()
+    };
+    let r = run(&spec, &d).unwrap();
+    // Rules: SMA 50 and three-state. Sides: cash, 3 singles, 3 pairs x 2 = 10; core: 2 x 1
+    // share. Each capped and not: 3 sets x 2 rules x (10 + 2) x 2.
+    assert_eq!(r.tried, 3 * 2 * 12 * 2);
+    assert_eq!(r.candidates.len(), r.tried as usize);
+    for c in &r.candidates {
+        let mut b = c.blend.clone();
+        b.id = "x".into();
+        b.validate()
+            .unwrap_or_else(|e| panic!("{}: {e}", c.blend.name));
+        let bt = crate::alloc::backtest(&b, &spec.request, &d).unwrap();
+        assert!(
+            (bt.metrics.total_return - c.full.total_return).abs() < 1e-9,
+            "{}: {} vs {}",
+            b.name,
+            bt.metrics.total_return,
+            c.full.total_return
+        );
+    }
+}

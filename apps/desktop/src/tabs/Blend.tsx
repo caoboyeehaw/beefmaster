@@ -147,6 +147,8 @@ export function BlendTab() {
   const [srWf, setSrWf] = createSignal(false);
   const [srSignals, setSrSignals] = createSignal(false);
   const [srCaps, setSrCaps] = createSignal(false);
+  const [srDefensive, setSrDefensive] = createSignal(1);
+  const [srCore, setSrCore] = createSignal(false);
   const [srBusy, setSrBusy] = createSignal(false);
   const [srError, setSrError] = createSignal("");
   const [found, setFound] = createSignal<SearchResult | null>(null);
@@ -213,6 +215,8 @@ export function BlendTab() {
     request: { start: dayTs(btStart()), initial_cash: btCash() }, regime: srRegime().trim().toUpperCase() || "SPY", max_sleeves: srMax(), score: srScore(), allow_puts: srPuts(), weightings: [...(srWeights() ? ["equal", "inverse_vol", "momentum"] : ["equal"]), ...(srFamily() ? ["family"] : [])],
     ...(srSignals() ? { filter_sets: [[], ["credit"], ["vix_term", "credit", "breadth"]], three_state: true } : {}),
     ...(srCaps() ? { caps: { max_per_symbol: 0.25, max_per_sector: 0.4 } } : {}),
+    max_defensive: srDefensive(),
+    ...(srCore() ? { core_shares: [0.5, 0.6, 0.7] } : {}),
   });
   const search = async () => {
     setSrBusy(true); setSrError("");
@@ -459,7 +463,7 @@ export function BlendTab() {
           <h3>Search allocating blends <div class="grow" /><button class="btn" onClick={() => setView("tree")}>Back to the tree</button></h3>
           <p class="dim small">
             Runs each catalog strategy once, then tries regime switches on the regime symbol (trend filter, VIX ceiling) holding up to N strategies in equal shares while risk is on,
-            cash or dual momentum while it is off. With market signals it also tries credit, VIX term structure and breadth filters, and bull / neutral / bear rules on a 0-4 risk-on score.
+            cash or diversifying strategies (dual momentum, bond and gold trend, managed futures, credit timing, risk parity) while it is off. With market signals it also tries credit, VIX term structure and breadth filters, and bull / neutral / bear rules on a 0-4 risk-on score.
             Ranked on the first 70% of the window (in-sample); the out-of-sample columns are the last 30%, which the ranking never saw.
             Uses the backtest's From date and cash.
           </p>
@@ -475,6 +479,10 @@ export function BlendTab() {
             <label class="bl-check" title="Also try family-balanced weights: each strategy family (trend, momentum, mean reversion, seasonal, risk-managed, calls) gets the same money, split evenly inside it. Only for blends that hold two or more families with two strategies in one"><span><input type="checkbox" checked={srFamily()} data-testid="search-family" onChange={(e) => setSrFamily(e.currentTarget.checked)} /> try family weights</span></label>
             <label class="bl-check" title="Also try credit (HYG/IEF), VIX term structure and breadth (RSP/SPY) filters, and three-state bull / neutral / bear rules on the risk-on score (about three times slower)"><span><input type="checkbox" checked={srSignals()} data-testid="search-signals" onChange={(e) => setSrSignals(e.currentTarget.checked)} /> try market signals</span></label>
             <label class="bl-check" title="Also try every blend with concentration caps on its risk-on strategies: at most 25% in one underlying (QQQ and TQQQ count as one) and 40% in one sector (semis, tech, broad index, bonds, commodities); the excess goes to strategies with room, else cash (twice as slow)"><span><input type="checkbox" checked={srCaps()} data-testid="search-caps" onChange={(e) => setSrCaps(e.currentTarget.checked)} /> try concentration caps</span></label>
+            <label title="What risk off may hold besides cash: one diversifying strategy, or sets of up to two or three of them in equal and inverse-volatility shares (more sides; the pairs of risk-on sets and risk-off sides are capped, so the search costs about the same)">Risk off <select value={srDefensive()} data-testid="search-defensive" onChange={(e) => setSrDefensive(Number(e.currentTarget.value))}>
+              <For each={[[1, "1 diversifier"], [2, "up to 2"], [3, "up to 3"]] as const}>{([v, l]) => <option value={v} selected={v === srDefensive()}>{l}</option>}</For>
+            </select></label>
+            <label class="bl-check" title="Also try core plus satellite: 50%, 60% or 70% in a diversifying core (up to eight defensive strategies, equal money per family) held in every state, the rest in the risk-on strategies; risk off moves the rest to cash or into the core; traded back monthly (adds up to six blends per strategy set and rule)"><span><input type="checkbox" checked={srCore()} data-testid="search-core" onChange={(e) => setSrCore(e.currentTarget.checked)} /> try core and satellite</span></label>
             <label class="bl-check" title="Re-pick the blend on rolling training windows and stitch the test windows into one out-of-sample curve"><span><input type="checkbox" checked={srWf()} data-testid="search-wf" onChange={(e) => setSrWf(e.currentTarget.checked)} /> walk-forward</span></label>
             <Show when={!srWf()}>
               <button class="btn primary" data-testid="search-run" disabled={srBusy()} onClick={() => void search()}>{srBusy() ? "Searching… (every strategy runs; can take a minute)" : "Run search"}</button>

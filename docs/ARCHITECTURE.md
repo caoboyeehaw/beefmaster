@@ -148,6 +148,14 @@ rebalance and the agents' brief use the backtest's own weights. `blend_search` t
 `caps` (default `null`) to try each blend capped too; above
 `MAX_SETS` (4,096) sleeve sets it keeps every one- and two-strategy set and samples larger ones at
 an even stride.
+Risk off holds cash or a side of `defensive_pool()` (9 no-put diversifiers: dual momentum, bond
+and gold/commodity trend, managed futures, credit/curve switch, diversified and defensive-sector
+momentum, VAA breadth, risk parity), one strategy or, with `max_defensive` 2-3, sets of up to that
+many in equal and inverse-vol shares; (risk-on set, risk-off side) pairs are capped at `MAX_PAIRS`
+(8,192, the old cost) keeping every small set with cash or a single defensive and sampling the rest
+at an even stride. `core_shares` (e.g. `[0.5, 0.6, 0.7]`) adds core-plus-satellite blends: that
+share in a family-balanced core of up to `MAX_CORE` (8) defensives in every state, the rest in the
+risk-on set, traded back on `rebalance`; `RegimeSpec.risk_off_weighting` weights risk-off ALLOCATEs.
 
 Market signals (`bm-blend/src/signals.rs`): IF operands `vix_term` (^VIX/^VIX3M), `credit` (HYG/IEF
 vs its N-day average, %), `curve` (^TNX - ^IRX), `breadth` (RSP/SPY vs its average, %), `trend_atr`,
@@ -204,6 +212,19 @@ Strategy zoo (`bm-app/src/zoo.rs`): `zoo_leaderboard {dir?, filter?}` reads `doc
 regime_sma?, vix_max?, regime?, allow_puts?}` turns up to 12 picked rows into an unsaved allocating blend
 (equal shares, catalog defaults, optional trend/VIX filter, put rows refused unless allowed, validated).
 The Blend tab's Zoo view lists the leaderboard and opens the built blend in the editor.
+
+Catalog sweep (`bm-app/src/sweep.rs`, the Zoo view's "Run every strategy"): `catalog_sweep {from?,
+strategies?, max_configs?}` backtests every catalog strategy (or a subset) on its default symbols over
+this machine's daily data (from 2012-01-01 by default): up to `max_configs` grid points (default 6, max
+24, defaults first), rolling 3 y in-sample / 1 y out-of-sample folds picking the best in-sample Sharpe
+(a 70/30 split when the history is shorter), then the leaderboard's metrics from the full yearly folds
+(CAGR, Sharpe, fold-end drawdown, B&H CAGR, hit rate, bootstrap intervals, PSR, DSR against the sweep's
+own rows). Put strategies run and are flagged; a symbol without data skips its strategy with the reason.
+It blocks like `run_research` (one per home); `catalog_sweep_status` gives progress and the last sweep,
+`catalog_sweep_cancel` stops it after the running backtest (finished rows are kept, marked cancelled).
+Saved as `<home>/zoo/sweep/sweep-<unix>.json` (newest 20 kept); `zoo_leaderboard` merges the newest
+sweep after the lab's rows, each row's `source` "lab folds" or "app sweep, <date>" (`filter.source`:
+`all` | `lab` | `sweep`). Backtests only: no orders, no broker.
 
 ### bm-agents
 ```rust

@@ -28,6 +28,20 @@
 //! `caps` (off by default) adds one more dimension: every blend is also tried with those
 //! concentration caps on its risk-on strategies ([`crate::Caps`]: money per underlying symbol
 //! and per sector), traded back to the capped split on `rebalance`.
+//!
+//! Risk off holds cash or a side of the [`defensive_pool`] (bonds, gold and commodities,
+//! managed futures, credit/curve timing, diversified and defensive momentum, breadth, risk
+//! parity): one strategy by default, or with `max_defensive` 2 or 3 every set of up to that many,
+//! in equal shares and in inverse-volatility shares. Every risk-on set meets every risk-off side
+//! once (a pair); past [`MAX_PAIRS`] pairs every pair of a one- or two-strategy set with cash or
+//! a single defensive strategy is kept and the rest sampled at an even stride, so a wider
+//! risk-off side never costs more than the old one-defensive search at its [`MAX_SETS`] cap.
+//!
+//! `core_shares` (off by default) adds core-plus-satellite blends: that share of the money sits
+//! in a diversifying core ([`core_sleeves`]: up to [`MAX_CORE`] defensive strategies, equal money
+//! per family) in every state, the rest in the risk-on strategies (equal shares), and risk off
+//! moves the rest to cash or into the core. The shares are traded back on `rebalance`, so the
+//! core holds its share at every rebalance (caps, when on, trim the whole risk-on split).
 
 use std::collections::HashMap;
 
@@ -37,8 +51,9 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::alloc::{
-    combine, regime_nodes, regime_nodes3, regime_nodes_full, set_caps, simulate, Choice, Decision,
-    Frame, NodePlan, Plan, RegimeFilter, ThreeState,
+    combine, is_off_id, regime_nodes, regime_nodes3, regime_nodes_full, set_caps,
+    set_weighting_where, simulate, Choice, Decision, Frame, NodePlan, Plan, RegimeFilter,
+    ThreeState,
 };
 use crate::caps::{exposures, Exposure};
 use crate::{uses_puts, Blend, Cadence, Caps, SleeveSpec, Src, WeightMode, Weighting};
@@ -121,6 +136,12 @@ pub struct SearchSpec {
     /// off). Doubles the blends tried.
     #[ts(optional = nullable)]
     pub caps: Option<Caps>,
+    /// Most defensive strategies in one risk-off side (1..=3, default 1). Sides of two or three
+    /// are tried in equal and in inverse-volatility shares.
+    pub max_defensive: u32,
+    /// Core-plus-satellite shares tried (each 0.1..=0.9, at most 3; empty = off): that share in
+    /// the diversifying core in every state, the rest in the risk-on strategies.
+    pub core_shares: Vec<f64>,
 }
 
 impl Default for SearchSpec {
@@ -146,6 +167,8 @@ impl Default for SearchSpec {
             bull_at: 4,
             bear_at: 1,
             caps: None,
+            max_defensive: 1,
+            core_shares: Vec::new(),
         }
     }
 }
@@ -293,9 +316,73 @@ pub fn aggressive_pool() -> Vec<SleeveSpec> {
     ]
 }
 
-/// What risk-off can hold besides cash.
+/// Most (risk-on set, risk-off side) pairs a search tries: the old cap of [`MAX_SETS`] sets
+/// times cash or one defensive strategy (see the module notes on sampling).
+pub const MAX_PAIRS: usize = 2 * MAX_SETS;
+
+/// Most strategies in a core (a blend holds at most [`crate::MAX_SLEEVES`], the satellite up to 4).
+pub const MAX_CORE: usize = crate::MAX_SLEEVES - 4;
+
+/// What risk-off (and a core) can hold besides cash: the catalog's diversifying no-put
+/// strategies, each on its defaults. Families: trend (dual momentum, gold and commodity trend,
+/// managed futures), momentum (bond rotation, diversified dual momentum, defensive sectors),
+/// risk-managed (credit/curve switch, risk parity) and allocation (VAA breadth).
 pub fn defensive_pool() -> Vec<SleeveSpec> {
-    vec![SleeveSpec::new("dual_momentum", &[], &[], 1.0)]
+    let s = SleeveSpec::new;
+    vec![
+        s("dual_momentum", &[], &[], 1.0),
+        s("bond_trend_rotation", &[], &[], 1.0),
+        s("gold_commodity_trend", &[], &[], 1.0),
+        s("managed_futures_trend", &[], &[], 1.0),
+        s("credit_curve_switch", &[], &[], 1.0),
+        s("diversified_dual_momentum", &[], &[], 1.0),
+        s("defensive_sector_rotation", &[], &[], 1.0),
+        s("vaa_breadth", &[], &[], 1.0),
+        s("risk_parity", &[], &[], 1.0),
+    ]
+}
+
+/// Which of `strategies` make a core: at most [`MAX_CORE`], taken one family at a time (the
+/// first of each family in order, then the second, ...), returned in their own order.
+fn core_members(strategies: &[&str]) -> Vec<usize> {
+    let fams: Vec<&str> = strategies.iter().map(|s| crate::family(s)).collect();
+    let mut order: Vec<&str> = Vec::new();
+    for f in &fams {
+        if !order.contains(f) {
+            order.push(f);
+        }
+    }
+    let mut taken = vec![false; strategies.len()];
+    let mut count = 0;
+    let mut round = 0;
+    while count < MAX_CORE.min(strategies.len()) {
+        for f in &order {
+            if count >= MAX_CORE {
+                break;
+            }
+            if let Some(i) = (0..fams.len()).filter(|&i| fams[i] == *f).nth(round) {
+                taken[i] = true;
+                count += 1;
+            }
+        }
+        round += 1;
+    }
+    (0..strategies.len()).filter(|&i| taken[i]).collect()
+}
+
+/// A diversifying core worth `share` of the money: up to [`MAX_CORE`] of `pool` (one family at
+/// a time), each family the same part of `share`, split evenly inside the family.
+pub fn core_sleeves(pool: &[SleeveSpec], share: f64) -> Vec<SleeveSpec> {
+    let ids: Vec<&str> = pool.iter().map(|s| s.strategy.as_str()).collect();
+    let keep = core_members(&ids);
+    let kept: Vec<&str> = keep.iter().map(|&i| ids[i]).collect();
+    keep.iter()
+        .zip(crate::family_shares(&kept))
+        .map(|(&i, w)| SleeveSpec {
+            weight: share * w,
+            ..pool[i].clone()
+        })
+        .collect()
 }
 
 /// One strategy on its own, over the same window.
@@ -418,21 +505,61 @@ fn n_subsets(n: usize, k: usize) -> usize {
 /// ones are sampled at an even stride, in enumeration order (deterministic).
 fn capped_subsets(n: usize, k: usize, cap: usize) -> Vec<Vec<usize>> {
     let all = subsets(n, k);
-    if all.len() <= cap {
-        return all;
-    }
-    let big: Vec<usize> = (0..all.len()).filter(|&i| all[i].len() > 2).collect();
-    let room = cap.saturating_sub(all.len() - big.len());
-    let mut keep = vec![false; all.len()];
-    for (i, s) in all.iter().enumerate() {
-        keep[i] = s.len() <= 2;
-    }
-    for j in 0..room.min(big.len()) {
-        keep[big[j * big.len() / room]] = true;
-    }
+    let small: Vec<bool> = all.iter().map(|s| s.len() <= 2).collect();
+    let keep = stride_keep(&small, cap);
     all.into_iter()
         .zip(keep)
         .filter_map(|(s, k)| k.then_some(s))
+        .collect()
+}
+
+/// Which of `small.len()` items to keep under `cap`: all when they fit, else every `small` one
+/// and the others sampled at an even stride in order (deterministic).
+fn stride_keep(small: &[bool], cap: usize) -> Vec<bool> {
+    if small.len() <= cap {
+        return vec![true; small.len()];
+    }
+    let big: Vec<usize> = (0..small.len()).filter(|&i| !small[i]).collect();
+    let room = cap.saturating_sub(small.len() - big.len());
+    let mut keep = small.to_vec();
+    for j in 0..room.min(big.len()) {
+        keep[big[j * big.len() / room]] = true;
+    }
+    keep
+}
+
+/// Risk-off sides of up to `k` of `n` defensive strategies (indices from 0), singles first,
+/// then pairs, then triples; sides of two or more come equal, then inverse-volatility.
+fn off_sides(n: usize, k: usize) -> Vec<Side> {
+    let mut sets = subsets(n, k.clamp(1, 3));
+    sets.sort_by_key(Vec::len);
+    let mut out = Vec::new();
+    for set in sets {
+        let multi = set.len() > 1;
+        out.push(Side {
+            set: set.clone(),
+            inv_vol: false,
+        });
+        if multi {
+            out.push(Side { set, inv_vol: true });
+        }
+    }
+    out
+}
+
+/// For each risk-on set (by its size), the risk-off sides it meets (by index into `offs`, of
+/// those sizes): every pair while there are at most `cap`, else every pair of a set of one or
+/// two with a side of at most one (cash or one strategy) and the rest sampled at an even
+/// stride through set-major order.
+fn capped_pairs(set_lens: &[usize], off_lens: &[usize], cap: usize) -> Vec<Vec<usize>> {
+    let small: Vec<bool> = set_lens
+        .iter()
+        .flat_map(|&a| off_lens.iter().map(move |&b| a <= 2 && b <= 1))
+        .collect();
+    let keep = stride_keep(&small, cap);
+    let m = off_lens.len();
+    (0..set_lens.len())
+        .map(|i| (0..m).filter(|&j| keep[i * m + j]).collect())
         .collect()
 }
 
@@ -481,17 +608,58 @@ struct Pool {
     /// Caps tried as one more dimension (`None` = off), and each sleeve's exposure for them.
     caps: Option<Caps>,
     exposure: Vec<Exposure>,
+    /// Risk-off sides: cash first, then the defensive sides ([`off_sides`]), then the core.
+    offs: Vec<Side>,
+    /// The core (index into `offs`; `None` = no core-plus-satellite blends).
+    core: Option<usize>,
+    /// Core shares tried.
+    core_shares: Vec<f64>,
+    /// Each core strategy's part of the core (equal per family), in the core's order.
+    core_weights: Vec<f64>,
+}
+
+/// A risk-off side: defensive strategies (indices into [`Pool::all`]; empty = cash) in equal
+/// shares, or weighted by inverse volatility.
+#[derive(Debug, Clone, PartialEq)]
+struct Side {
+    set: Vec<usize>,
+    inv_vol: bool,
 }
 
 /// One candidate blend: risk-on strategies (indices into [`Pool::all`]), regime rule, risk-off
-/// strategy (`None` = cash), weighting and whether the risk-on side is capped.
+/// side (index into [`Pool::offs`], 0 = cash), weighting, whether the risk-on side is capped
+/// and the core's share (0 = no core).
 #[derive(Debug, Clone, PartialEq)]
 struct Pick {
     set: Vec<usize>,
     rule: usize,
-    off: Option<usize>,
+    off: usize,
     mode: WeightMode,
     capped: bool,
+    core: f64,
+}
+
+/// Shares traded back to as written on `rebalance` (capped or core-plus-satellite splits).
+fn rebalanced(spec: &SearchSpec) -> Weighting {
+    Weighting {
+        mode: WeightMode::Fixed,
+        lookback: spec.lookback.clamp(2, crate::MAX_LOOKBACK),
+        rebalance: spec.rebalance,
+        tilt: 0.0,
+    }
+}
+
+/// The core shares a spec tries: each clamped to 0.1..=0.9 and rounded to a percent, distinct,
+/// at most 3.
+fn core_shares_of(spec: &SearchSpec) -> Vec<f64> {
+    let mut v: Vec<f64> = Vec::new();
+    for c in spec.core_shares.iter().filter(|c| c.is_finite()) {
+        let c = (c.clamp(0.1, 0.9) * 100.0).round() / 100.0;
+        if !v.contains(&c) && v.len() < 3 {
+            v.push(c);
+        }
+    }
+    v
 }
 
 fn weighting_of(spec: &SearchSpec, mode: WeightMode) -> Option<Weighting> {
@@ -629,7 +797,44 @@ fn prepare(
     } else {
         Vec::new()
     };
+    let n_def = all.len() - n_on;
+    let mut offs = vec![Side {
+        set: Vec::new(),
+        inv_vol: false,
+    }];
+    offs.extend(
+        off_sides(n_def, spec.max_defensive as usize)
+            .into_iter()
+            .map(|mut x| {
+                for i in &mut x.set {
+                    *i += n_on;
+                }
+                x
+            }),
+    );
+    let mut core_shares = core_shares_of(spec);
+    let (mut core, mut core_weights) = (None, Vec::new());
+    if n_def > 0 && !core_shares.is_empty() {
+        let ids: Vec<&str> = all[n_on..]
+            .iter()
+            .map(|x: &Ran| x.sleeve.strategy.as_str())
+            .collect();
+        let members: Vec<usize> = core_members(&ids);
+        let kept: Vec<&str> = members.iter().map(|&i| ids[i]).collect();
+        core_weights = crate::family_shares(&kept);
+        offs.push(Side {
+            set: members.into_iter().map(|i| i + n_on).collect(),
+            inv_vol: false,
+        });
+        core = Some(offs.len() - 1);
+    } else {
+        core_shares.clear();
+    }
     Ok(Pool {
+        offs,
+        core,
+        core_shares,
+        core_weights,
         f,
         all,
         n_on,
@@ -650,15 +855,14 @@ impl Pool {
     /// Every candidate blend, in the order the plain search has always tried them.
     fn picks(&self, max_sleeves: usize) -> Vec<Pick> {
         let mut out = Vec::new();
-        let offs: Vec<Option<usize>> = std::iter::once(None)
-            .chain((self.n_on..self.all.len()).map(Some))
-            .collect();
-        for set in capped_subsets(self.n_on, max_sleeves, MAX_SETS) {
+        let sets = capped_subsets(self.n_on, max_sleeves, MAX_SETS);
+        let kept = self.pairs(&sets);
+        for (set, offs) in sets.into_iter().zip(kept) {
             let fams = self.families(&set);
             for (ri, rule) in self.rules.iter().enumerate() {
                 let always_on = matches!(rule, Rule::Two { sma: 0, vix, filters } if *vix <= 0.0 && filters.is_empty());
                 for &o in &offs {
-                    if always_on && o.is_some() {
+                    if always_on && o != 0 {
                         continue;
                     }
                     for &mode in &self.modes {
@@ -681,6 +885,29 @@ impl Pool {
                                 off: o,
                                 mode,
                                 capped,
+                                core: 0.0,
+                            });
+                        }
+                    }
+                }
+                // Core plus satellite: equal satellite, risk off to cash or into the core.
+                let Some(ci) = self.core else { continue };
+                for o in [0, ci] {
+                    if always_on && o != 0 {
+                        continue;
+                    }
+                    for &core in &self.core_shares {
+                        for capped in [false, true] {
+                            if capped && self.caps.is_none() {
+                                continue;
+                            }
+                            out.push(Pick {
+                                set: set.clone(),
+                                rule: ri,
+                                off: o,
+                                mode: WeightMode::Equal,
+                                capped,
+                                core,
                             });
                         }
                     }
@@ -688,6 +915,14 @@ impl Pool {
             }
         }
         out
+    }
+
+    /// Risk-off sides (cash and the defensive sides, not the core) each risk-on set meets.
+    fn pairs(&self, sets: &[Vec<usize>]) -> Vec<Vec<usize>> {
+        let n_off = self.core.unwrap_or(self.offs.len());
+        let set_lens: Vec<usize> = sets.iter().map(Vec::len).collect();
+        let off_lens: Vec<usize> = self.offs[..n_off].iter().map(|x| x.set.len()).collect();
+        capped_pairs(&set_lens, &off_lens, MAX_PAIRS)
     }
 
     /// Distinct strategy families in a set of risk-on strategies.
@@ -718,14 +953,54 @@ impl Pool {
     /// The risk-on weighting of a pick: its mode's, or for a capped pick in equal shares the
     /// fixed shares traded back to on `rebalance` (so the caps hold as the shares drift).
     fn weighting(&self, spec: &SearchSpec, p: &Pick) -> Option<Weighting> {
-        weighting_of(spec, p.mode).or_else(|| {
-            p.capped.then(|| Weighting {
-                mode: WeightMode::Fixed,
+        weighting_of(spec, p.mode).or_else(|| (p.capped || p.core > 0.0).then(|| rebalanced(spec)))
+    }
+
+    /// The risk-off weighting: inverse volatility for such a side, the core's shares traded
+    /// back on `rebalance` for a core pick, else none (the shares as written).
+    fn off_weighting(&self, spec: &SearchSpec, p: &Pick) -> Option<Weighting> {
+        if p.core > 0.0 {
+            Some(rebalanced(spec))
+        } else if self.offs[p.off].inv_vol {
+            Some(Weighting {
+                mode: WeightMode::InverseVol,
                 lookback: spec.lookback.clamp(2, crate::MAX_LOOKBACK),
                 rebalance: spec.rebalance,
-                tilt: 0.0,
+                ..Weighting::default()
             })
-        })
+        } else {
+            None
+        }
+    }
+
+    /// The neutral weighting (three-state): a core pick's shares traded back, else none.
+    fn mid_weighting(&self, spec: &SearchSpec, p: &Pick) -> Option<Weighting> {
+        (p.core > 0.0).then(|| rebalanced(spec))
+    }
+
+    /// The risk-off side in words: `cash`, `A + B (inverse vol)`, or the core.
+    fn off_text(&self, p: &Pick) -> String {
+        if p.core > 0.0 {
+            return if p.off == 0 {
+                format!("the core only ({:.0}%), the rest in cash", p.core * 100.0)
+            } else {
+                "the whole blend in the core".into()
+            };
+        }
+        let side = &self.offs[p.off];
+        if side.set.is_empty() {
+            return "cash".into();
+        }
+        let names: Vec<String> = side
+            .set
+            .iter()
+            .map(|&i| self.all[i].stat.name.clone())
+            .collect();
+        format!(
+            "{}{}",
+            names.join(" + "),
+            if side.inv_vol { " (inverse vol)" } else { "" }
+        )
     }
 
     /// The caps on a pick's risk-on side.
@@ -736,12 +1011,21 @@ impl Pool {
     /// The weighting and caps of a pick in words (`None` = plain equal shares).
     fn how(&self, spec: &SearchSpec, p: &Pick) -> Option<String> {
         let mut v: Vec<String> = Vec::new();
+        if p.core > 0.0 {
+            let n = self.core.map_or(0, |c| self.offs[c].set.len());
+            v.push(format!(
+                "{:.0}% in a diversifying core of {n} defensive strategies (equal per family) in every state, {:.0}% in the risk-on strategies, rebalanced {}",
+                p.core * 100.0,
+                (1.0 - p.core) * 100.0,
+                cadence_text(spec.rebalance)
+            ));
+        }
         let w = weighting_of(spec, p.mode);
         if let Some(w) = &w {
             v.push(w.text());
         }
         match self.caps_of(p) {
-            Some(c) if w.is_none() => v.push(format!(
+            Some(c) if w.is_none() && p.core <= 0.0 => v.push(format!(
                 "{}, rebalanced {}",
                 c.text(),
                 cadence_text(spec.rebalance)
@@ -755,12 +1039,25 @@ impl Pool {
     /// Risk-on, neutral (half of each side) and risk-off splits of a pick over every sleeve.
     fn splits(&self, p: &Pick) -> [Vec<f64>; 3] {
         let mut w_on = vec![0.0; self.all.len()];
+        let satellite = 1.0 - p.core;
         for (&i, w) in p.set.iter().zip(self.on_shares(p)) {
-            w_on[i] = w;
+            w_on[i] = satellite * w;
         }
         let mut w_off = vec![0.0; self.all.len()];
-        if let Some(i) = p.off {
-            w_off[i] = 1.0;
+        match self.core.filter(|_| p.core > 0.0) {
+            Some(ci) => {
+                let full = p.off == ci;
+                for (&i, w) in self.offs[ci].set.iter().zip(&self.core_weights) {
+                    w_on[i] += p.core * w;
+                    w_off[i] = if full { *w } else { p.core * w };
+                }
+            }
+            None => {
+                let side = &self.offs[p.off].set;
+                for &i in side {
+                    w_off[i] = 1.0 / side.len() as f64;
+                }
+            }
         }
         let w_mid = w_on
             .iter()
@@ -796,8 +1093,8 @@ impl Pool {
         Plan {
             nodes: vec![
                 node("on", w_on, self.weighting(spec, p), self.caps_of(p)),
-                node("off", w_off, None, None),
-                node("neutral", w_mid, None, None),
+                node("off", w_off, self.off_weighting(spec, p), None),
+                node("neutral", w_mid, self.mid_weighting(spec, p), None),
             ],
             choices: self.regimes[p.rule]
                 .iter()
@@ -839,29 +1136,22 @@ impl Pool {
                 self.ts.bear_at
             )),
         }
-        let off = p
-            .off
-            .map(|i| self.all[i].stat.name.clone())
-            .unwrap_or_else(|| "cash".into());
-        (names, rule, off)
+        (names, rule, self.off_text(p))
     }
 
     /// The pick as a blend ready to save (no id yet).
     fn blend(&self, spec: &SearchSpec, p: &Pick, name: String, description: String) -> Blend {
-        let on_s: Vec<SleeveSpec> = p
-            .set
-            .iter()
-            .zip(self.on_shares(p))
-            .map(|(i, weight)| SleeveSpec {
-                weight,
-                ..self.all[*i].sleeve.clone()
-            })
-            .collect();
-        let off_s: Vec<SleeveSpec> = p
-            .off
-            .map(|i| self.all[i].sleeve.clone())
-            .into_iter()
-            .collect();
+        let [w_on, w_mid, w_off] = self.splits(p);
+        let sleeves = |w: &[f64]| -> Vec<SleeveSpec> {
+            (0..w.len())
+                .filter(|&i| w[i] > 0.0)
+                .map(|i| SleeveSpec {
+                    weight: w[i],
+                    ..self.all[i].sleeve.clone()
+                })
+                .collect()
+        };
+        let (on_s, off_s) = (sleeves(&w_on), sleeves(&w_off));
         let mut b = Blend {
             id: String::new(),
             name: name.chars().take(60).collect(),
@@ -878,18 +1168,8 @@ impl Pool {
                     None,
                 ),
                 Rule::Three { sma } => {
-                    let half = |v: &[SleeveSpec]| -> Vec<SleeveSpec> {
-                        v.iter()
-                            .map(|s| SleeveSpec {
-                                weight: s.weight * 0.5,
-                                ..s.clone()
-                            })
-                            .collect()
-                    };
-                    let mut neutral = half(&on_s);
-                    neutral.extend(half(&off_s));
                     let ts = ThreeState {
-                        neutral,
+                        neutral: sleeves(&w_mid),
                         ..self.ts.clone()
                     };
                     regime_nodes3(*sma, &ts, &on_s, &off_s, self.weighting(spec, p), None)
@@ -898,6 +1178,12 @@ impl Pool {
             updated: 0,
         };
         set_caps(&mut b.nodes, "on", self.caps_of(p));
+        set_weighting_where(&mut b.nodes, &is_off_id, self.off_weighting(spec, p));
+        set_weighting_where(
+            &mut b.nodes,
+            &|id| id == "neutral",
+            self.mid_weighting(spec, p),
+        );
         b
     }
 
@@ -907,10 +1193,15 @@ impl Pool {
             Rule::Three { .. } => " (3-state)".into(),
             Rule::Two { filters, .. } => filters.iter().map(|f| format!(" +{}", f.key())).collect(),
         };
-        if p.capped {
-            rule + " (capped)"
+        let core = if p.core > 0.0 {
+            format!(" (core {:.0}%)", p.core * 100.0)
         } else {
-            rule
+            String::new()
+        };
+        if p.capped {
+            rule + &core + " (capped)"
+        } else {
+            rule + &core
         }
     }
 }
@@ -958,28 +1249,28 @@ pub fn run(spec: &SearchSpec, data: &HashMap<String, Vec<Bar>>) -> Result<Search
     let mut tried = 0u32;
     for pick in pool.picks(max_sleeves) {
         tried += 1;
-        let c = match pool.weighting(spec, &pick) {
-            None => {
-                let w = pool.splits(&pick);
-                let decisions: Vec<Decision> = pool.regimes[pick.rule]
-                    .iter()
-                    .map(|st| {
-                        Some(
-                            w[match *st {
-                                ON => 0,
-                                NEUTRAL => 1,
-                                _ => 2,
-                            }]
-                            .clone(),
-                        )
-                    })
-                    .collect();
-                combine(f, &pool.ratios, &decisions, &pool.labels, 1.0, pool.cost)
-            }
-            Some(_) => {
-                let plan = pool.plan(spec, &pick);
-                simulate(f, &pool.ratios, &plan, &pool.labels, 1.0, pool.cost).combined
-            }
+        let plain = pool.weighting(spec, &pick).is_none()
+            && pool.off_weighting(spec, &pick).is_none()
+            && pool.mid_weighting(spec, &pick).is_none();
+        let c = if plain {
+            let w = pool.splits(&pick);
+            let decisions: Vec<Decision> = pool.regimes[pick.rule]
+                .iter()
+                .map(|st| {
+                    Some(
+                        w[match *st {
+                            ON => 0,
+                            NEUTRAL => 1,
+                            _ => 2,
+                        }]
+                        .clone(),
+                    )
+                })
+                .collect();
+            combine(f, &pool.ratios, &decisions, &pool.labels, 1.0, pool.cost)
+        } else {
+            let plan = pool.plan(spec, &pick);
+            simulate(f, &pool.ratios, &plan, &pool.labels, 1.0, pool.cost).combined
         };
         let is = metrics(f, &c.equity, 0, split);
         if is.max_drawdown > spec.max_drawdown {
@@ -1089,6 +1380,33 @@ fn pool_notes(spec: &SearchSpec, pool: &Pool) -> Vec<String> {
         notes.push(format!(
             "{} risk-on strategies {} at a time make {sets} sets; every set of one or two was tried and the larger ones sampled evenly (deterministic) to {MAX_SETS} in all.",
             pool.n_on, max_sleeves
+        ));
+    }
+    let n_off = pool.core.unwrap_or(pool.offs.len());
+    let n_sets = n_subsets(pool.n_on, max_sleeves).min(MAX_SETS);
+    if n_off > 2 {
+        notes.push(format!(
+            "Risk off was cash or one of {} sides of up to {} defensive strategies (sides of two or more in equal and in inverse-volatility shares).",
+            n_off - 1,
+            spec.max_defensive.clamp(1, 3)
+        ));
+    }
+    if n_sets * n_off > MAX_PAIRS {
+        notes.push(format!(
+            "{n_sets} risk-on sets times {n_off} risk-off sides make {} pairs; every pair of a one- or two-strategy set with cash or one defensive strategy was tried and the rest sampled evenly (deterministic) to {MAX_PAIRS} in all.",
+            n_sets * n_off
+        ));
+    }
+    if let Some(ci) = pool.core {
+        notes.push(format!(
+            "Core-plus-satellite blends were tried with {} of the money in a core of {} defensive strategies (equal per family) in every state and the rest in the risk-on strategies in equal shares, traded back {}; risk off moves the rest to cash or into the core.",
+            pool.core_shares
+                .iter()
+                .map(|c| format!("{:.0}%", c * 100.0))
+                .collect::<Vec<_>>()
+                .join(", "),
+            pool.offs[ci].set.len(),
+            cadence_text(spec.rebalance)
         ));
     }
     let modes = &pool.modes;
