@@ -80,7 +80,7 @@ In the SYNTHETIC crash scenarios, 70 of 84 strategies never blew up (drawdown of
 - **Generated rules** (SYNTHETIC scenarios, `docs/lab/generated/generated.csv`): 0 of 7228 pass the deflated Sharpe test (N = 7228); the Spearman rank correlation of in-sample and out-of-sample Sharpe is 0.39, so the in-sample ranking says little. Blends below the best single survivor's OOS Sharpe (0.751): `gen-risk-off` 0.317, `gen-core-satellite` 0.302, `gen-lev2` 0.714, `gen-lev2-brake` 0.695, `gen-vol25-brake` 0.694, `gen-vol20` 0.714. No blend reaches DSR 0.95 (best `gen-top-10` 0.42).
 
 ## Charts
-Drawn by `bm-lab report` from the files under Evidence (14 of 14 charts; SVG in `docs/lab/report`). Each chart's footer names its source file; synthetic ones say so on the chart.
+Drawn by `bm-lab report` from the files under Evidence (15 of 15 charts; SVG in `docs/lab/report`). Each chart's footer names its source file; synthetic ones say so on the chart.
 
 **Research progress per round: catalog size, strategy rows tested, allocator templates (hand-maintained)**
 
@@ -138,6 +138,10 @@ Drawn by `bm-lab report` from the files under Evidence (14 of 14 charts; SVG in 
 
 ![Fresh sealed holdout (round 23): the three pre-registered comparisons on new seeds (SYNTHETIC scenarios, not market data)](report/gen_holdout_fresh.svg)
 
+**Walk-forward pools on fresh paths (round 25): the three pre-registered checks on new seeds (SYNTHETIC scenarios, not market data)**
+
+![Walk-forward pools on fresh paths (round 25): the three pre-registered checks on new seeds (SYNTHETIC scenarios, not market data)](report/gen_walkforward_fresh.svg)
+
 ## Evidence
 Every number above comes from these files (rows counted without the header):
 - `docs/lab/zoo/leaderboard.csv`: 1564 rows; real-data walk-forward (yearly out-of-sample folds; option rows use synthetic Black-Scholes prices).
@@ -165,7 +169,7 @@ cargo run --release -p bm-app --bin bm-lab -- report
 ```
 
 ## Code
-https://github.com/caoboyeehaw/beefmaster/pull/8
+https://github.com/caoboyeehaw/beefmaster/pull/10
 
 ## Next
 Drafted by fixed rules from the files (pass `--next` to replace):
