@@ -24,3 +24,4 @@ round,strategies_in_catalog,strategy_rows_tested,templates,notes
 23,100,1564,26,concentrated pool and breadth-timed SPY templates; sealed fresh holdout (seeds 23001 and 27001); walk-forward pool picked without hindsight; full SYNTHETIC pipeline rerun
 24,100,1564,26,five walk-forward pools picked without hindsight (consistency, shrunk by trading days, all history, pool of 60, growth under a 35% drawdown cap); SYNTHETIC walk-forward rerun
 25,100,1564,26,fresh walk-forward on 50 unused paths (seeds 31001 and up) with 3 pre-declared checks; combo and shrunk60 pools; SYNTHETIC walk-forward rerun
+26,100,1564,26,day-trading check: survivor blends day-traded on SYNTHETIC minute bars at 0 to 2 bps per side
