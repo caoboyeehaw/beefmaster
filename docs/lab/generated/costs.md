@@ -2,7 +2,7 @@
 
 **SYNTHETIC scenarios, not market data.** Every number here comes from generated price paths (the `bm-lab stress` scenarios, the `unseen` shapes and chained regimes); none has been checked on real bars. Paper backtests only.
 
-Command: `bm-lab generate --costs` (162 s). Rows: buy-and-hold SPY and QQQ, 50 survivors, 12 survivor blends, 19 allocator templates.
+Command: `bm-lab generate --costs` (163 s). Rows: buy-and-hold SPY and QQQ, 50 survivors, 12 survivor blends, 19 allocator templates.
 
 ## How
 
