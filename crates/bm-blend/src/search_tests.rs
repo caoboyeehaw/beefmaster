@@ -242,6 +242,7 @@ fn family_weighting_splits_a_nodes_total_equally_per_family() {
         caps: None,
         exposure: Vec::new(),
         lever: None,
+        members: None,
     };
     let total = 0.8;
     let sum = |w: &[f64]| w.iter().sum::<f64>();

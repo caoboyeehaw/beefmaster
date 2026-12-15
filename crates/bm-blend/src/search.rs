@@ -1181,6 +1181,7 @@ impl Pool {
             },
             caps,
             lever: None,
+            members: None,
         };
         Plan {
             nodes: vec![

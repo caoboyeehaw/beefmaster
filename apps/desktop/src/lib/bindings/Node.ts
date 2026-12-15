@@ -4,6 +4,7 @@ import type { Caps } from "./Caps";
 import type { Cond } from "./Cond";
 import type { Guard } from "./Guard";
 import type { Lever } from "./Lever";
+import type { Members } from "./Members";
 import type { SleeveSpec } from "./SleeveSpec";
 import type { Weighting } from "./Weighting";
 
@@ -41,4 +42,10 @@ lever?: Lever | null,
  * money were held in it, and pays the backtest's costs each time it moves in or out.
  * Its `weight` is not used. Only a blend's single ALLOCATE may carry one.
  */
-idle?: SleeveSpec | null, };
+idle?: SleeveSpec | null, 
+/**
+ * The split set by the strategies' own positions (round 23; absent = off): a
+ * concentrated pool or breadth timing ([`Members`]). Only a blend's single ALLOCATE
+ * may carry one, and not with `idle` or `lever`.
+ */
+members?: Members | null, };

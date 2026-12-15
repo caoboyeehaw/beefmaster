@@ -1250,7 +1250,9 @@ mod tests {
                 "Survivor pool with SPY core (40/60)",
                 "Survivor pool, idle cash in SPY trend (top 30)",
                 "Levered survivor pool (braked)",
-                "Survivor pool with covered-call core (40/60)"
+                "Survivor pool with covered-call core (40/60)",
+                "Survivor pool, concentrated (top 30, cap 2x)",
+                "Survivor breadth-timed SPY (top 30)"
             ]
         );
         // The market-signal templates declare their signal data (optional) and say what it means.
@@ -1582,7 +1584,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&app_home);
         let app = AppService::open(&app_home).unwrap();
         let v = app.dispatch("blend_templates", json!({})).unwrap();
-        assert_eq!(v["templates"].as_array().map(Vec::len), Some(24));
+        assert_eq!(v["templates"].as_array().map(Vec::len), Some(26));
         assert_eq!(v["survivor_pool"]["default"], 30);
         let pool = app
             .dispatch("blend_survivor_pool", json!({"n": 20}))
@@ -1643,7 +1645,10 @@ mod tests {
         // funds, covered-call core), built from the same survivors: pinned by name and order.
         // The new optional `idle` field is left out of the JSON when unset, so the hashes above
         // still hold.
-        assert_eq!(t.len(), 24);
+        // Round 23 appended two more (the concentrated pool, SPY timed by the survivors'
+        // breadth), pinned the same way; the new optional `members` field is left out of the
+        // JSON when unset.
+        assert_eq!(t.len(), 26);
         let names: Vec<&str> = t[20..].iter().map(|b| b.name.as_str()).collect();
         assert_eq!(
             names,
@@ -1652,6 +1657,8 @@ mod tests {
                 "Survivor pool, idle cash in SPY trend (top 30)",
                 "Levered survivor pool (braked)",
                 "Survivor pool with covered-call core (40/60)",
+                "Survivor pool, concentrated (top 30, cap 2x)",
+                "Survivor breadth-timed SPY (top 30)",
             ]
         );
     }

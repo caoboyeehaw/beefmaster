@@ -30,8 +30,8 @@ use ts_rs::TS;
 use crate::caps::{self, Exposure};
 use crate::signals::{self, Aux};
 use crate::{
-    evaluate, Act, Blend, Cadence, Caps, Cond, Guard, Inputs, Lever, Node, Op, Operand, SleeveSpec,
-    Src, Trace, WeightMode, Weighting, VOL_FLOOR,
+    evaluate, Act, Blend, Cadence, Caps, Cond, Guard, Inputs, Lever, Members, Node, Op, Operand,
+    SleeveSpec, Src, Trace, WeightMode, Weighting, VOL_FLOOR,
 };
 
 /// A strategy that never trades: its run gives the calendar, the benchmark and the cash yield.
@@ -230,6 +230,8 @@ struct Book {
     /// Per sleeve: (entry time, capital put in, pnl).
     open: Vec<Option<(i64, f64, f64)>>,
     trades: Vec<TradeRecord>,
+    /// Sum over every move of the dollars moved over the blend's value then (both sides).
+    turned: f64,
 }
 
 impl Book {
@@ -240,6 +242,7 @@ impl Book {
             borrow: 0.0,
             open: vec![None; m],
             trades: Vec::new(),
+            turned: 0.0,
         }
     }
 
@@ -300,6 +303,9 @@ impl Book {
     ) {
         let m = self.v.len();
         let moved = self.moved(w, total);
+        if total > 0.0 {
+            self.turned += moved / total;
+        }
         let after = total - moved * cost_bps / 10_000.0;
         for s in 0..m {
             let new = w[s] * after;
@@ -475,6 +481,113 @@ pub struct NodePlan {
     pub exposure: Vec<Exposure>,
     /// Leverage overlay on the split (`None` = off).
     pub lever: Option<Lever>,
+    /// Split set by the strategies' own positions (round 23; `None` = off).
+    pub members: Option<MemberPlan>,
+}
+
+/// A node's [`Members`] rule over the blend's sleeves, with the positions it reads once the
+/// strategies have run ([`Plan::follow`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct MemberPlan {
+    pub rule: Members,
+    /// The sleeves whose positions it reads (by index): the node's own strategies for a
+    /// concentrated pool, the signal strategies for breadth.
+    pub of: Vec<usize>,
+    /// Per sleeve (all of them), per close: does it hold a position for the next bar
+    /// ([`positioned`]). Empty until [`Plan::follow`]: the rule then changes nothing.
+    pub active: Vec<Vec<bool>>,
+    /// Breadth: the level (0, 0.5 or 1) held from each close ([`breadth_levels`]).
+    pub level: Vec<f64>,
+}
+
+/// Whether a strategy holds a position for the bar after each close: after the orders it sent
+/// at close k, which fill at the next open, as [`held`] reads at bar k + 1 (the last close
+/// reads itself). Known at close k: no look-ahead.
+pub fn positioned(held: &[bool]) -> Vec<bool> {
+    (0..held.len())
+        .map(|k| held[(k + 1).min(held.len() - 1)])
+        .collect()
+}
+
+/// The breadth level held from each close: 1 while the share of `of` positioned is at least
+/// `full_at`, 0.5 from `half_at`, else 0; a level is left downwards only once the share is
+/// `band` below its threshold, and raised at the first close the share reaches a higher one.
+/// Reads closes up to each one only.
+pub fn breadth_levels(
+    active: &[Vec<bool>],
+    of: &[usize],
+    full_at: f64,
+    half_at: f64,
+    band: f64,
+) -> Vec<f64> {
+    let n = active.first().map_or(0, Vec::len);
+    let at = |b: f64, d: f64| {
+        if b >= full_at - d - 1e-12 {
+            1.0
+        } else if b >= half_at - d - 1e-12 {
+            0.5
+        } else {
+            0.0
+        }
+    };
+    let mut level = 0.0;
+    (0..n)
+        .map(|k| {
+            let on = of.iter().filter(|&&i| active[i][k]).count();
+            let b = if of.is_empty() {
+                0.0
+            } else {
+                on as f64 / of.len() as f64
+            };
+            let (up, down) = (at(b, 0.0), at(b, band));
+            if up > level {
+                level = up;
+            } else if down < level {
+                level = down;
+            }
+            level
+        })
+        .collect()
+}
+
+/// Concentrate `w` (one share per sleeve) at close k: the shares of the sleeves not
+/// positioned there go pro rata to the positioned ones, each to at most `cap` times its own
+/// share; the rest is cash. Gross never rises above the total of `w`.
+pub fn concentrate(w: &[f64], active: &[Vec<bool>], k: usize, cap: f64) -> Vec<f64> {
+    let total: f64 = w.iter().sum();
+    let on = |i: usize| w[i] > 0.0 && active.get(i).is_some_and(|a| a[k]);
+    let inside: f64 = (0..w.len()).filter(|&i| on(i)).map(|i| w[i]).sum();
+    if inside <= 1e-12 {
+        return vec![0.0; w.len()];
+    }
+    let scale = (total / inside).min(cap);
+    (0..w.len())
+        .map(|i| if on(i) { w[i] * scale } else { 0.0 })
+        .collect()
+}
+
+impl MemberPlan {
+    /// The split `w` (as the node's weighting and caps set it) under the rule at close k.
+    pub fn split(&self, w: &[f64], k: usize) -> Vec<f64> {
+        if self.active.is_empty() {
+            return w.to_vec();
+        }
+        match &self.rule {
+            Members::Concentrate { cap } => concentrate(w, &self.active, k, *cap),
+            Members::Breadth { .. } => {
+                let l = self.level.get(k).copied().unwrap_or(0.0);
+                w.iter().map(|x| x * l).collect()
+            }
+        }
+    }
+
+    /// How many of [`MemberPlan::of`] are positioned at close k.
+    pub fn count(&self, k: usize) -> usize {
+        self.of
+            .iter()
+            .filter(|&&i| self.active.get(i).is_some_and(|a| a.get(k) == Some(&true)))
+            .count()
+    }
 }
 
 /// The nodes and what the tree decided at each close.
@@ -508,6 +621,7 @@ impl Plan {
                 caps,
                 confirm_days,
                 lever,
+                members,
                 ..
             } = n
             {
@@ -518,6 +632,24 @@ impl Plan {
                         base[i] += s.weight;
                     }
                 }
+                let index = |list: &[SleeveSpec]| -> Vec<usize> {
+                    let mut v: Vec<usize> = list
+                        .iter()
+                        .filter_map(|s| sleeves.iter().position(|x| x.key() == s.key()))
+                        .collect();
+                    v.sort_unstable();
+                    v.dedup();
+                    v
+                };
+                let members = members.as_ref().map(|m| MemberPlan {
+                    rule: m.clone(),
+                    of: match m {
+                        Members::Concentrate { .. } => index(own),
+                        Members::Breadth { signals, .. } => index(signals),
+                    },
+                    active: Vec::new(),
+                    level: Vec::new(),
+                });
                 fallbacks.push(
                     guard
                         .as_ref()
@@ -534,6 +666,7 @@ impl Plan {
                     caps: caps.filter(|c| c.is_on()),
                     exposure: exposure.clone(),
                     lever: lever.clone(),
+                    members,
                 });
             }
         }
@@ -560,6 +693,25 @@ impl Plan {
         let choices = confirmed(&raw, &nodes, &confirm);
         Plan { nodes, choices }
     }
+
+    /// Give every [`Members`] rule the strategies' positions (`held`, per sleeve per close, as
+    /// [`held`] reads each run): until then such a rule changes nothing.
+    pub fn follow(&mut self, held: &[Vec<bool>]) {
+        for n in &mut self.nodes {
+            if let Some(m) = n.members.as_mut() {
+                m.active = held.iter().map(|h| positioned(h)).collect();
+                m.level = match m.rule {
+                    Members::Breadth {
+                        full_at,
+                        half_at,
+                        band,
+                        ..
+                    } => breadth_levels(&m.active, &m.of, full_at, half_at, band),
+                    Members::Concentrate { .. } => Vec::new(),
+                };
+            }
+        }
+    }
 }
 
 /// Two ALLOCATEs that set the same split (same shares, weighting and caps), such as the
@@ -570,6 +722,7 @@ fn same_split(a: &NodePlan, b: &NodePlan) -> bool {
         && a.caps == b.caps
         && a.guard == b.guard
         && a.lever == b.lever
+        && a.members == b.members
 }
 
 /// The tree's choices with each ALLOCATE's switch confirmation (`confirm[i]` closes for node
@@ -746,6 +899,11 @@ pub struct Simulated {
     /// Moves back to a node's weighting on its cadence (switches not counted).
     pub rebalances: u32,
     pub guard_trips: u32,
+    /// Moves made because the strategies' positions changed the split ([`Members`]).
+    pub member_moves: u32,
+    /// Allocator turnover: the dollars moved at every set over the blend's value then, summed
+    /// (both sides of each move: a full switch from one strategy to another is 2).
+    pub turnover: f64,
 }
 
 /// Why the split was set at a close: the tree switched nodes, a node's cadence traded it back to
@@ -755,6 +913,8 @@ pub enum SetKind {
     Switch,
     Rebalance,
     Guard,
+    /// The strategies' positions changed the split ([`Members`]).
+    Members,
 }
 
 /// One set of the split: why, and the node held before and after (`None` = cash or nothing).
@@ -903,6 +1063,9 @@ pub fn simulate_range(
     // Leverage overlay: its brake and the week of its last check.
     let mut brake = LeverBrake::default();
     let mut lever_week: Option<i64> = None;
+    // The node's split as its weighting and caps last set it, before a [`Members`] rule.
+    let mut raw: Vec<f64> = vec![0.0; m];
+    let mut member_moves = 0u32;
     for k in from..to {
         if k > from {
             book.grow(f, ratios, k);
@@ -982,10 +1145,14 @@ pub fn simulate_range(
             if entered || due {
                 let mut w =
                     sel.map_or_else(|| vec![0.0; m], |i| node_weights(&nodes[i], ratios, k));
+                raw.clone_from(&w);
                 if let Some(l) = lever {
                     let x = lever_multiple(l, &w, f, ratios, k, braked);
                     w.iter_mut().for_each(|v| *v *= x);
                     lever_week = Some(week);
+                }
+                if let Some(mp) = sel.and_then(|i| nodes[i].members.as_ref()) {
+                    w = mp.split(&raw, k);
                 }
                 // On its cadence the split is traded back to target even when the target is
                 // unchanged: the shares have drifted with each strategy's returns.
@@ -1022,6 +1189,21 @@ pub fn simulate_range(
                 held = Some(sel);
                 last_check = Some(k);
                 if outside {
+                    last_set = Some(k);
+                }
+            } else if let Some(mp) = sel.and_then(|i| nodes[i].members.as_ref()) {
+                // The strategies' positions changed the split: move at this close.
+                let w = mp.split(&raw, k);
+                if differs(&w, &target) {
+                    member_moves += 1;
+                    book.set(f, &w, total, k, cost_bps, labels);
+                    sets.push((k, w.clone()));
+                    causes.push(SetCause {
+                        kind: SetKind::Members,
+                        from: held.flatten(),
+                        to: sel,
+                    });
+                    target = w;
                     last_set = Some(k);
                 }
             } else if let (Some(l), Some(i)) = (lever, sel) {
@@ -1074,6 +1256,7 @@ pub fn simulate_range(
             0.0
         },
     };
+    let turnover = book.turned;
     Simulated {
         combined: Combined {
             equity,
@@ -1086,6 +1269,8 @@ pub fn simulate_range(
         causes,
         rebalances,
         guard_trips: trips,
+        member_moves,
+        turnover,
     }
 }
 
@@ -1255,7 +1440,8 @@ pub fn run(
             ratios[i] = idle_ratios(&ratios[i], &held[i], &park, &held[*j], cost);
         }
     }
-    let plan = Plan::of(b, &sleeves, &frame);
+    let mut plan = Plan::of(b, &sleeves, &frame);
+    plan.follow(&held);
     let labels: Vec<String> = sleeves.iter().map(SleeveSpec::label).collect();
     let sim = simulate(&frame, &ratios, &plan, &labels, req.initial_cash, cost);
     Ok(Run {
@@ -1338,6 +1524,24 @@ pub fn backtest(
             "Idle money: while any of {} strategies holds nothing, its money is held in {} instead of cash, paying the same cost per dollar each time it moves in or out of a position.",
             members.len(),
             sleeves[*j].label()
+        ));
+    }
+    for n in &plan.nodes {
+        if let Some(mp) = &n.members {
+            notes.push(format!(
+                "ALLOCATE `{}` (round 23): {}. Read at each close from the strategies' positions after that close's orders (filled at the next open); {} moves for it, at the same cost per dollar moved.",
+                n.id,
+                mp.rule.text(),
+                sim.member_moves
+            ));
+        }
+    }
+    let years = f.len().saturating_sub(1) as f64 / 252.0;
+    if years > 0.0 && sim.turnover > 0.0 {
+        notes.push(format!(
+            "Allocator turnover: {:.1}x the blend a year (dollars bought plus sold over its value), about {:.2}% a year in costs.",
+            sim.turnover / years,
+            sim.turnover / years * cost / 100.0
         ));
     }
     notes.push(format!(
@@ -1471,6 +1675,27 @@ pub fn live(
     if st.held.flatten().is_some() {
         facts.extend(idle_fact);
     }
+    if let (Some(mp), Some(last)) = (
+        st.held
+            .flatten()
+            .and_then(|i| plan.nodes[i].members.as_ref()),
+        f.len().checked_sub(1),
+    ) {
+        let on = mp.count(last);
+        let invested: f64 = target.iter().sum();
+        facts.push(match &mp.rule {
+            Members::Concentrate { cap } => format!(
+                "{on} of {} strategies hold a position for the next bar: the idle money is shared among them (each at most {cap}x its share), {:.0}% invested, the rest cash",
+                mp.of.len(),
+                invested * 100.0
+            ),
+            Members::Breadth { .. } => format!(
+                "breadth: {on} of {} strategies hold a position for the next bar; held at {:.0}%",
+                mp.of.len(),
+                mp.level.get(last).copied().unwrap_or(0.0) * 100.0
+            ),
+        });
+    }
     if let Some(g) = st.decided.and_then(|i| plan.nodes[i].guard.as_ref()) {
         facts.push(if st.tripped {
             format!(
@@ -1546,6 +1771,10 @@ pub struct RegimeSpec {
     /// a spec with a single ALLOCATE (no switch: `sma` and `vix_max` 0, no filters) may set it.
     #[ts(optional = nullable)]
     pub idle: Option<SleeveSpec>,
+    /// Split set by the risk-on strategies' own positions (round 23; absent = off): a
+    /// concentrated pool or breadth timing. Single-ALLOCATE specs only, like `idle`.
+    #[ts(optional = nullable)]
+    pub members: Option<Members>,
 }
 
 /// A market-condition filter for a two-state regime switch: risk is on only while it holds.
@@ -1718,6 +1947,9 @@ impl RegimeSpec {
         if self.idle.is_some() {
             set_idle(&mut b.nodes, "on", self.idle.clone());
         }
+        if self.members.is_some() {
+            set_members(&mut b.nodes, "on", self.members.clone());
+        }
         set_weighting_where(&mut b.nodes, &is_off_id, self.risk_off_weighting.clone());
         if self.rebalance_band > 0.0 {
             set_band(&mut b.nodes, self.rebalance_band);
@@ -1763,6 +1995,7 @@ fn alloc_node(id: &str, s: &[SleeveSpec], note: &str) -> Node {
         confirm_days: None,
         lever: None,
         idle: None,
+        members: None,
     }
 }
 
@@ -1799,6 +2032,27 @@ pub fn set_idle(nodes: &mut [Node], id: &str, idle: Option<SleeveSpec>) {
                 set_idle(otherwise, id, idle.clone());
             }
             Node::Prompt { children, .. } => set_idle(children, id, idle.clone()),
+            _ => {}
+        }
+    }
+}
+
+/// Set the [`Members`] rule of every ALLOCATE `id` in `nodes` (at any depth).
+pub fn set_members(nodes: &mut [Node], id: &str, members: Option<Members>) {
+    for n in nodes {
+        match n {
+            Node::Allocate {
+                id: own,
+                members: x,
+                ..
+            } if own == id => x.clone_from(&members),
+            Node::If {
+                then, otherwise, ..
+            } => {
+                set_members(then, id, members.clone());
+                set_members(otherwise, id, members.clone());
+            }
+            Node::Prompt { children, .. } => set_members(children, id, members.clone()),
             _ => {}
         }
     }
@@ -1912,6 +2166,7 @@ pub fn regime_nodes_full(
         confirm_days: None,
         lever: None,
         idle: None,
+        members: None,
     };
     for f in fs.iter().rev() {
         inner = Node::If {
@@ -2021,6 +2276,7 @@ pub fn regime_nodes3(
             confirm_days: None,
             lever: None,
             idle: None,
+            members: None,
         },
         at(
             "bear",
@@ -2046,3 +2302,7 @@ mod lever_tests;
 #[cfg(test)]
 #[path = "alloc_idle_tests.rs"]
 mod idle_tests;
+
+#[cfg(test)]
+#[path = "alloc_members_tests.rs"]
+mod members_tests;

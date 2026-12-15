@@ -8,12 +8,17 @@
 // excess moved pro rata to strategies with room, else cash); a no-trade band that skips a
 // scheduled rebalance while every share is close to target; and a switch confirmation that
 // holds the node until the tree has picked another split several closes in a row; and (round 22)
-// a strategy that holds the money of strategies that hold nothing, instead of cash. The backtest,
+// a strategy that holds the money of strategies that hold nothing, instead of cash; and (round 23)
+// a split set by the strategies' own positions: a concentrated pool (the money of strategies that
+// hold nothing shared among those that hold a position, each capped) or breadth timing (the
+// node held in full, at half or not at all by the share of signal strategies holding a
+// position). The backtest,
 // the live check and the pool's rebalance all apply them the same way (bm-blend `alloc::simulate`).
 import { For, Show } from "solid-js";
 import type { Cadence } from "../../lib/bindings/Cadence";
 import type { Caps } from "../../lib/bindings/Caps";
 import type { Guard } from "../../lib/bindings/Guard";
+import type { Members } from "../../lib/bindings/Members";
 import type { Node } from "../../lib/bindings/Node";
 import type { SleeveSpec } from "../../lib/bindings/SleeveSpec";
 import type { WeightMode } from "../../lib/bindings/WeightMode";
@@ -40,6 +45,10 @@ const GUARD: Guard = { max_drawdown: 0.15, recover: 0.05, cooldown_days: 20, fal
 const NO_CAPS: Caps = { max_per_symbol: 0, max_per_sector: 0 };
 /** The round-22 template's idle-money rule: SPY while above its 10-month average, checked monthly. */
 const IDLE_TREND: SleeveSpec = { strategy: "faber_gtaa", symbols: ["SPY"], params: { lookback_months: 10 }, weight: 0 };
+
+/** Round 23's concentrated pool: each strategy at most twice its own share. */
+const CONCENTRATE: Members = { kind: "concentrate", cap: 2 };
+type Breadth = Extract<Members, { kind: "breadth" }>;
 
 /** Ids (and notes) of every ALLOCATE in the tree, depth first. */
 function allocs(nodes: Node[], out: { id: string; note: string }[] = []): { id: string; note: string }[] {
@@ -161,7 +170,7 @@ export function AllocateOptions(p: { node: AllocNode; nodes: Node[]; tid: string
       <div class="bl-row">
         <span class="al-tag" classList={{ "al-off": !p.node.idle }}>IDLE</span>
         <Show when={p.node.idle} fallback={
-          <Show when={others().length === 0} fallback={<span class="dim small">only on a blend's single ALLOCATE</span>}>
+          <Show when={others().length === 0 && !p.node.members} fallback={<span class="dim small">{p.node.members ? "not with a split set by the strategies' positions" : "only on a blend's single ALLOCATE"}</span>}>
             <span class="dim small">money a strategy leaves idle sits in cash</span>
             <button class="btn" data-testid={`${p.tid}-idle-on`} data-tip="Hold the money of strategies that hold nothing in a slow SPY trend rule (SPY while above its 10-month average, checked monthly) instead of cash; each move in or out pays the backtest's costs"
               onClick={() => p.edit((n) => { n.idle = { ...IDLE_TREND, symbols: [...IDLE_TREND.symbols], params: { ...IDLE_TREND.params } }; })}>Park in SPY trend</button>
@@ -172,6 +181,58 @@ export function AllocateOptions(p: { node: AllocNode; nodes: Node[]; tid: string
               <span class="small" data-testid={`${p.tid}-idle`}>money a strategy leaves idle waits in {x().strategy}{x().symbols.length ? ` on ${x().symbols.join(", ")}` : ""}</span>
               <button class="btn" data-testid={`${p.tid}-idle-off`} onClick={() => p.edit((n) => { n.idle = null; })}>Cash instead</button>
             </>
+          )}
+        </Show>
+      </div>
+      <div class="bl-row">
+        <span class="al-tag" classList={{ "al-off": !p.node.members }}>POSITIONS</span>
+        <Show when={p.node.members} fallback={
+          <Show when={others().length === 0 && !p.node.idle && !p.node.lever} fallback={<span class="dim small">only on a blend's single ALLOCATE, without idle money or leverage</span>}>
+            <span class="dim small">the split does not follow the strategies' positions</span>
+            <button class="btn" data-testid={`${p.tid}-conc-on`} data-tip="Concentrated pool: at each close the shares of strategies that hold nothing go pro rata to those that hold a position, each at most 2x its own share; cash while none is in. At most 100% invested, no margin; every dollar moved pays the backtest's costs"
+              onClick={() => p.edit((n) => { n.members = { ...CONCENTRATE }; })}>Concentrate</button>
+          </Show>
+        }>
+          {(m) => (
+            <Show when={m().kind === "breadth" ? (m() as Breadth) : null} fallback={
+              <>
+                <label data-tip="The shares of strategies holding nothing go pro rata to those holding a position (read after each close's orders, filled at the next open), each at most this many times its own share; the rest is cash">
+                  idle money to the strategies holding a position, each at most
+                  <input type="number" class="bl-num" min={1} max={10} step={0.5} value={m().kind === "concentrate" ? (m() as { cap: number }).cap : 2} data-testid={`${p.tid}-conc-cap`}
+                    onChange={(e) => { const v = Number(e.currentTarget.value); if (Number.isFinite(v) && v >= 1 && v <= 10) p.edit((n) => { n.members = { kind: "concentrate", cap: v }; }); }} />
+                  x its share
+                </label>
+                <button class="btn" data-testid={`${p.tid}-members-off`} onClick={() => p.edit((n) => { n.members = null; })}>Off</button>
+              </>
+            }>
+              {(b) => {
+                const setB = (patch: Partial<Breadth>) => p.edit((n) => { if (n.members?.kind === "breadth") n.members = { ...n.members, ...patch }; });
+                return (
+                  <>
+                    <span class="small" data-testid={`${p.tid}-breadth`}>held by the share of {b().signals.length} signal strategies holding a position:</span>
+                    <label data-tip="Held in full while at least this share of the signal strategies hold a position">
+                      all from
+                      <input type="number" class="bl-num" min={1} max={100} value={Math.round(b().full_at * 100)} data-testid={`${p.tid}-breadth-full`}
+                        onChange={(e) => { const v = int(e.currentTarget.value, 1, 100); if (v !== null && v / 100 >= b().half_at) setB({ full_at: v / 100 }); }} />
+                      %
+                    </label>
+                    <label data-tip="Held at half while at least this share hold a position; below it, cash">
+                      half from
+                      <input type="number" class="bl-num" min={1} max={100} value={Math.round(b().half_at * 100)} data-testid={`${p.tid}-breadth-half`}
+                        onChange={(e) => { const v = int(e.currentTarget.value, 1, 100); if (v !== null && v / 100 <= b().full_at && v / 100 > b().band) setB({ half_at: v / 100 }); }} />
+                      %
+                    </label>
+                    <label data-tip="A level is left only once breadth is this many points under its threshold (fewer whipsaws); raised at the first close breadth reaches a higher one">
+                      leave
+                      <input type="number" class="bl-num" min={0} max={50} value={Math.round(b().band * 100)} data-testid={`${p.tid}-breadth-band`}
+                        onChange={(e) => { const v = int(e.currentTarget.value, 0, 50); if (v !== null && v / 100 < b().half_at) setB({ band: v / 100 }); }} />
+                      pts under
+                    </label>
+                    <button class="btn" data-testid={`${p.tid}-members-off`} onClick={() => p.edit((n) => { n.members = null; })}>Off</button>
+                  </>
+                );
+              }}
+            </Show>
           )}
         </Show>
       </div>

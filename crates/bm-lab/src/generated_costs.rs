@@ -416,7 +416,7 @@ pub const NPARTS: usize = PARTS.len();
 fn part_of(plan: &Plan, c: &bm_blend::alloc::SetCause) -> usize {
     use bm_blend::alloc::SetKind;
     match c.kind {
-        SetKind::Rebalance => 4,
+        SetKind::Rebalance | SetKind::Members => 4,
         SetKind::Guard => 5,
         SetKind::Switch => {
             let id = |i: Option<usize>| i.map_or("", |i| plan.nodes[i].id.as_str());
@@ -449,6 +449,12 @@ pub fn prep_blend(b: &Blend, base: &BacktestRequest, w: &World) -> Result<BlendP
     if bm_blend::alloc::idle_plan(b, &b.sleeves()).is_some() {
         // Its replays would rebuild the strategies' growth without the idle-money rule.
         return Err("--costs does not model a strategy for idle money (round 22)".into());
+    }
+    if b.members_rule().is_some() {
+        // Its replays would move the splits without the strategies' positions.
+        return Err(
+            "--costs does not model a split set by the strategies' positions (round 23)".into(),
+        );
     }
     let frame = Frame::new(b, base, &w.bars)?;
     if frame.is_empty() {

@@ -193,10 +193,13 @@ pub fn csv_lines(st: &Study) -> String {
     s
 }
 
-/// Is this a row of the survivor-pool family (the pool template and round 22's variants)?
+/// Is this a row of the survivor-pool family (the pool template, round 22's variants and
+/// round 23's concentrated pool and breadth-timed SPY)?
 pub fn is_pool_row(kind: &str, name: &str) -> bool {
     kind == "template"
-        && (name.starts_with("Survivor pool") || name.starts_with("Levered survivor pool"))
+        && (name.starts_with("Survivor pool")
+            || name.starts_with("Levered survivor pool")
+            || name.starts_with("Survivor breadth-timed"))
 }
 
 /// The rows of the capture tables, in order: SPY, QQQ, the survivors' equal weight, then the
@@ -244,7 +247,7 @@ pub fn markdown(st: &Study) -> String {
         .collect();
     let count = |set: &str| st.paths.iter().filter(|p| st.in_set(p, set)).count();
     let _ = writeln!(md, "## Exposure and capture vs SPY (SYNTHETIC scenarios)\n");
-    let _ = writeln!(md, "Round 22. Time in market is the capital-weighted share of the row in strategies holding a position at each close (mean over paths). Up / down capture: over the {MONTH}-bar months in which SPY rose (fell), the row's summed return over SPY's, pooled over the group's paths. Beta: of daily returns to SPY's, median over paths. The survivor-pool rows are the pool template and round 22's variants (a 40% SPY or SPY covered-call core, the pool's idle money in a 10-month SPY trend rule, the levered-fund survivors with a 25% drawdown brake), fixed before this run.\n");
+    let _ = writeln!(md, "Round 22. Time in market is the capital-weighted share of the row in strategies holding a position at each close (mean over paths). Up / down capture: over the {MONTH}-bar months in which SPY rose (fell), the row's summed return over SPY's, pooled over the group's paths. Beta: of daily returns to SPY's, median over paths. The survivor-pool rows are the pool template and round 22's variants (a 40% SPY or SPY covered-call core, the pool's idle money in a 10-month SPY trend rule, the levered-fund survivors with a 25% drawdown brake) and round 23's (the pool with idle money shared among the survivors holding a position, each at most 2x its share; SPY shares at 0%, 50% or 100% by the share of the top 30 survivors holding a position), fixed before this run.\n");
     let mut head = String::from("| row |");
     let mut sep = String::from("|---|");
     for g in &groups {

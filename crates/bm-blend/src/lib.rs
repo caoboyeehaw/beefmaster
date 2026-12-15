@@ -324,6 +324,13 @@ pub enum Node {
         #[serde(skip_serializing_if = "Option::is_none")]
         #[ts(optional = nullable)]
         idle: Option<Box<SleeveSpec>>,
+        /// The split set by the strategies' own positions (round 23; absent = off): a
+        /// concentrated pool or breadth timing ([`Members`]). Only a blend's single ALLOCATE
+        /// may carry one, and not with `idle` or `lever`.
+        #[serde(default)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional = nullable)]
+        members: Option<Members>,
     },
 }
 
@@ -671,6 +678,105 @@ impl Lever {
             ));
         }
         s
+    }
+}
+
+/// Highest [`Members::Concentrate`] cap: a strategy holds at most this many times its own share.
+pub const MAX_CONCENTRATE: f64 = 10.0;
+
+/// An ALLOCATE's split set by its strategies' own positions (round 23). At each close it reads
+/// which strategies hold a position for the next bar: those holding one after the orders sent
+/// at that close, which the engine fills at the next open (`alloc::held` of the next bar). It
+/// applies on top of the node's weighting and caps; the money moves at that close and pays the
+/// backtest's cost on every dollar moved. Gross exposure never exceeds the node's total (at
+/// most 100%), so no margin.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Members {
+    /// Concentrated pool: the shares of the node's strategies that hold nothing go pro rata
+    /// (to their shares) to those that hold a position, each held to at most `cap` times its
+    /// own share; what no strategy can take, and everything while none holds a position, is
+    /// cash.
+    Concentrate { cap: f64 },
+    /// Breadth timing: the node's strategies are held at their full shares while at least
+    /// `full_at` of the `signals` strategies hold a position, at half while at least
+    /// `half_at` do, else not at all (cash). A level is left downwards only once breadth is
+    /// `band` below that level's threshold (hysteresis against whipsaws); it is raised at the
+    /// first close breadth reaches a higher threshold. The signals run for their positions
+    /// only and hold no money.
+    Breadth {
+        signals: Vec<SleeveSpec>,
+        full_at: f64,
+        half_at: f64,
+        band: f64,
+    },
+}
+
+impl Members {
+    /// Ranges; the signal strategies are checked (and normalised) by [`Blend::validate`].
+    pub fn check(&self) -> Result<(), String> {
+        let within = |x: f64, lo: f64, hi: f64| x.is_finite() && (lo..=hi).contains(&x);
+        match self {
+            Members::Concentrate { cap } => {
+                if !within(*cap, 1.0, MAX_CONCENTRATE) {
+                    return Err(format!(
+                        "a concentrated pool holds each strategy at 1 to {MAX_CONCENTRATE} times its share"
+                    ));
+                }
+            }
+            Members::Breadth {
+                signals,
+                full_at,
+                half_at,
+                band,
+            } => {
+                if signals.is_empty() || signals.len() > MAX_POOL_SLEEVES {
+                    return Err(format!(
+                        "breadth timing reads 1 to {MAX_POOL_SLEEVES} strategies"
+                    ));
+                }
+                if !within(*half_at, 0.01, 1.0) || !within(*full_at, *half_at, 1.0) {
+                    return Err(
+                        "breadth thresholds: the half one above 0%, the full one from it to 100%"
+                            .into(),
+                    );
+                }
+                if !within(*band, 0.0, 0.5) || *band >= *half_at {
+                    return Err("a breadth band is 0% to 50% and below the half threshold".into());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The signal strategies of a breadth rule (none for a concentrated pool).
+    pub fn signals(&self) -> &[SleeveSpec] {
+        match self {
+            Members::Breadth { signals, .. } => signals,
+            Members::Concentrate { .. } => &[],
+        }
+    }
+
+    /// One line for the prompt and the backtest notes.
+    pub fn text(&self) -> String {
+        match self {
+            Members::Concentrate { cap } => format!(
+                "money a strategy leaves idle goes pro rata to the strategies holding a position, each at most {cap}x its share; all cash while none holds one"
+            ),
+            Members::Breadth {
+                signals,
+                full_at,
+                half_at,
+                band,
+            } => format!(
+                "held in full while {:.0}% or more of {} strategies hold a position, at half from {:.0}%, else cash; a level is left only {:.0} points under its threshold",
+                full_at * 100.0,
+                signals.len(),
+                half_at * 100.0,
+                band * 100.0
+            ),
+        }
     }
 }
 
@@ -1286,8 +1392,15 @@ impl Blend {
     pub fn sleeves(&self) -> Vec<SleeveSpec> {
         let mut out: Vec<SleeveSpec> = Vec::new();
         for n in self.all_nodes() {
-            if let Node::Allocate { sleeves, idle, .. } = n {
-                for s in sleeves.iter().chain(idle.as_deref()) {
+            if let Node::Allocate {
+                sleeves,
+                idle,
+                members,
+                ..
+            } = n
+            {
+                let signals = members.as_ref().map_or(&[][..], Members::signals);
+                for s in sleeves.iter().chain(idle.as_deref()).chain(signals) {
                     if !out.iter().any(|o| o.key() == s.key()) {
                         out.push(s.clone());
                     }
@@ -1332,13 +1445,24 @@ impl Blend {
     /// strategies' recent equity (or the caps, or past walks), not just today's walk.
     pub fn is_dynamic(&self) -> bool {
         self.all_nodes().iter().any(|n| {
-            matches!(n, Node::Allocate { weighting, guard, caps, confirm_days, lever, idle, .. }
+            matches!(n, Node::Allocate { weighting, guard, caps, confirm_days, lever, idle, members, .. }
                 if guard.is_some()
                     || lever.is_some()
                     || idle.is_some()
+                    || members.is_some()
                     || confirm_days.is_some_and(|d| d > 1)
                     || caps.is_some_and(|c| c.is_on())
                     || weighting.as_ref().is_some_and(Weighting::is_dynamic))
+        })
+    }
+
+    /// The first ALLOCATE's split set by the strategies' positions (round 23), if any.
+    pub fn members_rule(&self) -> Option<&Members> {
+        self.all_nodes().into_iter().find_map(|n| match n {
+            Node::Allocate {
+                members: Some(m), ..
+            } => Some(m),
+            _ => None,
         })
     }
 
@@ -1409,6 +1533,26 @@ impl Blend {
                 .count();
             if idles > 0 && allocs_n > 1 {
                 return Err("a strategy for idle money goes on a blend's only ALLOCATE".into());
+            }
+            for n in self.all_nodes() {
+                if let Node::Allocate {
+                    members: Some(m),
+                    idle,
+                    lever,
+                    ..
+                } = n
+                {
+                    if allocs_n > 1 {
+                        return Err(
+                            "a split set by the strategies' positions goes on a blend's only ALLOCATE"
+                                .into(),
+                        );
+                    }
+                    if idle.is_some() || lever.is_some() {
+                        return Err("a split set by the strategies' positions takes no idle-money strategy and no leverage".into());
+                    }
+                    m.check()?;
+                }
             }
             let nodes = self.all_nodes();
             let allocs: Vec<&str> = nodes
@@ -1543,9 +1687,28 @@ fn check_sleeves(nodes: &mut [Node]) -> Result<(), String> {
             }
             Node::Prompt { children, .. } => check_sleeves(children)?,
             Node::Action { .. } => {}
-            Node::Allocate { sleeves, idle, .. } => {
+            Node::Allocate {
+                sleeves,
+                idle,
+                members,
+                ..
+            } => {
                 for s in sleeves.iter_mut() {
                     s.check()?;
+                }
+                if let Some(Members::Breadth { signals, .. }) = members.as_mut() {
+                    // Read for their positions only: no money, no weight of their own.
+                    for x in signals.iter_mut() {
+                        x.weight = 1.0;
+                        let info = x.check()?;
+                        x.weight = 0.0;
+                        if uses_puts(&x.strategy) {
+                            return Err(format!(
+                                "{}: breadth timing does not read put strategies",
+                                info.name
+                            ));
+                        }
+                    }
                 }
                 if let Some(x) = idle.as_mut() {
                     // Its share is whatever the node's strategies leave idle: no weight of its own.
@@ -1666,6 +1829,7 @@ fn lines(nodes: &[Node], prefix: &str, depth: usize, out: &mut String) {
                 confirm_days,
                 lever,
                 idle,
+                members,
             } => {
                 out.push_str(&format!(
                     "{pad}{num}. [{id}] {}",
@@ -1679,6 +1843,9 @@ fn lines(nodes: &[Node], prefix: &str, depth: usize, out: &mut String) {
                         " [money a strategy leaves idle waits in {} instead of cash]",
                         x.label()
                     ));
+                }
+                if let Some(m) = members {
+                    out.push_str(&format!(" [{}]", m.text()));
                 }
                 if let Some(d) = confirm_days.filter(|d| *d > 1) {
                     out.push_str(&format!(

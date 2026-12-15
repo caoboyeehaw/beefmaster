@@ -220,6 +220,13 @@ Round 21: the "Survivor pool" template holds the first N (20 to 50, default 30) 
 `docs/lab/generated/survivors.csv` (read at compile time) at equal weight, always on, monthly
 (`templates::survivor_pool`, app command `blend_survivor_pool {n}`); an allocating blend of generated
 rules only may hold up to `MAX_POOL_SLEEVES` (50) strategies, any other `MAX_SLEEVES` (12).
+Round 23: an ALLOCATE may carry `members` (`bm_blend::Members`, absent = off, a blend's single ALLOCATE only,
+not with `idle` or `lever`): its split set by its strategies' own positions after each close's orders
+(`alloc::positioned`), either `concentrate` (the shares of members holding nothing go pro rata to those
+holding a position, each at most `cap` times its share, gross at most 100%) or `breadth` (the node held in
+full, at half or not at all by the share of `signals` strategies holding a position, with a hysteresis
+band); every move pays the cost per dollar moved (`Simulated::member_moves`, `turnover`). Templates
+"Survivor pool, concentrated (top 30, cap 2x)" and "Survivor breadth-timed SPY (top 30)".
 The allocator templates have one source, `bm_blend::templates::allocator_specs()`: the app's
 `blend_templates` and `bm-lab stress` both build from it (the lab adds a shape label per name), and a
 `bm-app` test fails if the lab's stressed set drifts from the app's list.

@@ -1878,3 +1878,82 @@ rising markets). The levered-fund pool has the same beta as the share pool, beca
 vol targeting sizes the 2x and 3x funds down, and it has the best Sharpe overall with no extra
 upside. The covered-call core trails the plain SPY core. The pool stays the default. (QQQ, for
 reference: +11% / 0.53 / 50% rising, +2% / 0.06 / 90% over all paths.)
+
+## Round 23: putting the pool's idle cash to work
+
+**SYNTHETIC.** Every number below comes from generated prices (the round-20 holdout: 12 shapes x
+12 seeds = 144 paths, `bm-lab generate --holdout --pool-only`), not market data. No market data
+was downloaded. Defaults were picked before the run and not tuned on the holdout. The lab
+outputs were not committed and the full pipeline was not rerun.
+
+**Question.** The survivor pool is in the market about half the time (beta 0.35). Round 22's
+ways to raise that (a 40% SPY core, idle cash in a SPY trend rule) bought little upside for a
+much deeper drawdown, because SPY's trend and the survivors exit together. Can the pool raise
+its exposure only while its own members say the market is good, with no margin?
+
+**What was added** (`bm_blend::Members`, a new optional ALLOCATE field `members`, absent = off and
+left out of the JSON; only on a blend's single ALLOCATE, not with `idle` or `lever`):
+
+- *Concentrated pool* (`{"kind":"concentrate","cap":2}`). At each close the shares of members
+  holding nothing go pro rata to the members holding a position, each to at most `cap` times its
+  own share; what none can take, and everything while no member is in, is cash. Gross exposure
+  never exceeds the node's total (at most 100%). Template "Survivor pool, concentrated (top 30,
+  cap 2x)": the top 30 survivors, equal shares traded back monthly, cap 2x (at most 2/30 of the
+  blend in one survivor; with half the pool in, all the money is at work).
+- *Breadth timing* (`{"kind":"breadth","signals":[..],"full_at":0.6,"half_at":0.3,"band":0.1}`).
+  The node's strategies are held in full while at least 60% of the signal strategies hold a
+  position, at half from 30%, else cash; a level is left downwards only 10 points under its
+  threshold (hysteresis), raised at the first close breadth reaches a higher one, read at every
+  close. The signals run for their positions only and hold no money. Template "Survivor
+  breadth-timed SPY (top 30)": SPY shares timed by the top 30 survivors. SPY, not QQQ, picked up
+  front: capture and beta are measured against SPY, and SPY had the smaller worst drawdown and
+  the better Sharpe of the two on round 22's holdout.
+
+Both read a member as "in" for the next bar when it holds a position after the orders it sent at
+that close (filled at the next open: `alloc::positioned`, the reading round 22's idle money
+makes); the money moves at that close and pays the backtest's cost on every dollar moved, both
+sides. A test scrambles every bar after a cut and checks that the splits and equity up to it do
+not change; others check gross at most 100%, the caps, cash with every member out, the breadth
+levels and that the cost equals turnover times the bps. Backtests now note the allocator's
+turnover. `bm-lab --costs` refuses a blend with a `members` rule (its replays would not follow
+the positions). The Blend tab's ALLOCATE options have a POSITIONS row (Concentrate with its cap,
+the breadth thresholds and band, Off).
+
+**Results** (median CAGR / median Sharpe over cash / worst drawdown on any path of the group):
+
+| | rising | flat | falling | all |
+|---|---|---|---|---|
+| SPY | +11% / 0.60 / 45% | +1% / 0.02 / 48% | -6% / -0.39 / 86% | +3% / 0.14 / 86% |
+| pool, top 30 | +10% / 0.80 / 19% | +3% / 0.18 / 25% | +1% / -0.17 / 34% | +6% / 0.34 / 34% |
+| pool, concentrated (cap 2x) | +11% / 0.80 / 25% | +3% / 0.15 / 36% | -0% / -0.22 / 54% | +6% / 0.31 / 54% |
+| SPY timed by survivor breadth | +10% / 0.68 / 32% | +4% / 0.23 / 45% | +0% / -0.18 / 62% | +6% / 0.28 / 62% |
+| SPY core 40/60 (round 22) | +10% / 0.66 / 27% | +3% / 0.10 / 30% | -1% / -0.35 / 56% | +4% / 0.20 / 56% |
+
+Time in market / up capture / down capture / beta:
+
+| | rising | flat | falling | all |
+|---|---|---|---|---|
+| pool, top 30 | 58% / 52% / 34% / 0.41 | 50% / 42% / 31% / 0.35 | 47% / 37% / 25% / 0.29 | 53% / 45% / 29% / 0.35 |
+| pool, concentrated | 76% / 69% / 50% / 0.58 | 69% / 58% / 50% / 0.52 | 66% / 51% / 40% / 0.42 | 72% / 61% / 45% / 0.52 |
+| SPY timed by breadth | 70% / 70% / 54% / 0.60 | 61% / 66% / 54% / 0.60 | 57% / 62% / 48% / 0.53 | 64% / 66% / 51% / 0.57 |
+
+Turnover (one seed per shape): the concentrated pool trades about 17-22x the blend a year
+(dollars bought plus sold over its value; 50-60 moves a year), about 0.4% a year at the default
+2 bps; breadth timing 6-8x a year (11-15 level changes), about 0.15%; the plain pool 0.2-0.3x.
+
+**Reading.**
+- *Both raise exposure, neither beats the pool.* The concentrated pool goes from 53% to 72% in the
+  market and from 45% to 61% up capture, and adds a point of rising-market CAGR at the same
+  Sharpe (0.80), but down capture rises from 29% to 45% and the worst drawdown from 34% to 54%.
+  When the market turns, the members still in hold twice their money through the first leg; the
+  pool's idle cash was its crash protection, as round 22 found.
+- *Breadth timing has a small timing edge and a deep worst drawdown.* At 64% average exposure it
+  takes 66% of SPY's up months and 51% of its down months (a constant 64% would take 64% of
+  both), and it has the best flat-market Sharpe (0.23), but breadth is still high at the start of
+  a fast fall, so the worst path loses 62%.
+- *If more exposure is wanted, concentration beats a SPY core.* Against round 22's 40/60 SPY core
+  the concentrated pool has a higher CAGR (+6% vs +4%), Sharpe (0.31 vs 0.20) and a slightly
+  smaller worst drawdown (54% vs 56%) with lower down capture (45% vs 57%), for a little less up
+  capture (61% vs 67%).
+- The plain pool stays the default. These defaults were not tuned on these numbers; a lower cap
+  (say 1.5x) or a faster breadth exit would be new candidates for a fresh holdout, not this one.

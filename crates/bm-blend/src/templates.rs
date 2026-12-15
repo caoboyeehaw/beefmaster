@@ -3,7 +3,7 @@
 //! the lab's crash test (`bm-lab stress`), so the two cannot drift.
 
 use crate::alloc::{RegimeFilter, RegimeSpec, ThreeState};
-use crate::{Blend, Cadence, Caps, Guard, SleeveSpec, WeightMode, Weighting};
+use crate::{Blend, Cadence, Caps, Guard, Members, SleeveSpec, WeightMode, Weighting};
 
 /// The templates as blends, in order: every spec of [`allocator_specs`] that builds (`id`
 /// empty; the app assigns one on save).
@@ -145,7 +145,72 @@ pub fn allocator_specs() -> Vec<RegimeSpec> {
         or_unavailable("Survivor pool with idle cash in SPY trend", pool_with_idle_trend()),
         or_unavailable("Levered survivor pool", levered_pool()),
         or_unavailable("Survivor pool with covered-call core", pool_with_core(true)),
+        or_unavailable("Survivor pool, concentrated", pool_concentrated()),
+        or_unavailable("Survivor breadth-timed SPY", breadth_timed_index()),
     ]
+}
+
+/// Round 23: most times its equal share a survivor of the concentrated pool may hold (2 = at
+/// most 2/N of the blend): enough to put all the money to work while half the pool is in, the
+/// round number asked for, fixed before any run.
+pub const CONCENTRATE_CAP: f64 = 2.0;
+/// Round 23's breadth-timed index: SPY shares (not QQQ: the pool's capture and beta are measured
+/// against SPY, and SPY had the smaller worst drawdown and the better Sharpe of the two on the
+/// round-22 holdout), held in full while at least [`BREADTH_FULL`] of the top
+/// [`POOL_DEFAULT`] survivors hold a position, at half from [`BREADTH_HALF`], else cash; a
+/// level is left only [`BREADTH_BAND`] under its threshold, read at every close. All fixed
+/// before any run.
+pub const BREADTH_INDEX: &str = "SPY";
+pub const BREADTH_FULL: f64 = 0.6;
+pub const BREADTH_HALF: f64 = 0.3;
+pub const BREADTH_BAND: f64 = 0.1;
+
+/// Round 23: the survivor pool at [`POOL_DEFAULT`] with the money of members that hold nothing
+/// shared, pro rata, among those that hold a position, each at most [`CONCENTRATE_CAP`] times
+/// its equal share; cash while none is in.
+pub fn pool_concentrated() -> Result<RegimeSpec, String> {
+    let x = survivor_pool(POOL_DEFAULT)?;
+    let cap = CONCENTRATE_CAP;
+    Ok(RegimeSpec {
+        name: format!("Survivor pool, concentrated (top {POOL_DEFAULT}, cap {cap}x)"),
+        description: format!("The first {POOL_DEFAULT} screen survivors, equal shares traded back monthly, as the survivor pool; at each close the money of survivors holding nothing goes pro rata to those holding a position, each at most {cap}x its share; cash while none is in. At most 100% invested. Picked on SYNTHETIC scenarios only; untested on real bars. No puts, no margin."),
+        members: Some(Members::Concentrate { cap }),
+        ..x
+    })
+}
+
+/// Round 23: [`BREADTH_INDEX`] shares at 0%, 50% or 100% by the share of the top
+/// [`POOL_DEFAULT`] survivors holding a position (breadth). The survivors only signal.
+pub fn breadth_timed_index() -> Result<RegimeSpec, String> {
+    let surv = screen_survivors();
+    if surv.len() < POOL_DEFAULT {
+        return Err(format!(
+            "the lab lists {} screen survivors, fewer than {POOL_DEFAULT}",
+            surv.len()
+        ));
+    }
+    let (full, half, band) = (
+        BREADTH_FULL * 100.0,
+        BREADTH_HALF * 100.0,
+        BREADTH_BAND * 100.0,
+    );
+    Ok(RegimeSpec {
+        name: format!("Survivor breadth-timed {BREADTH_INDEX} (top {POOL_DEFAULT})"),
+        description: format!("{BREADTH_INDEX} shares: all in while {full:.0}% or more of the first {POOL_DEFAULT} screen survivors hold a position, half in from {half:.0}%, else cash; a level is left only {band:.0} points under its threshold, read at every close. The survivors only signal and hold no money. Picked on SYNTHETIC scenarios only; untested on real bars. No puts, no margin."),
+        regime: "SPY".into(),
+        risk_on: vec![SleeveSpec::new("buy_hold", &[BREADTH_INDEX], &[], 1.0)],
+        members: Some(Members::Breadth {
+            signals: surv
+                .iter()
+                .take(POOL_DEFAULT)
+                .map(|id| SleeveSpec::new(id, &[], &[], 0.0))
+                .collect(),
+            full_at: BREADTH_FULL,
+            half_at: BREADTH_HALF,
+            band: BREADTH_BAND,
+        }),
+        ..Default::default()
+    })
 }
 
 /// `spec`, or a template named "`name` (unavailable: why)" with no strategies: never a silent
@@ -779,10 +844,11 @@ mod tests {
         let specs = allocator_specs();
         let t = allocator_templates();
         let names: Vec<&str> = t.iter().map(|b| b.name.as_str()).collect();
-        let n = names.len();
+        // Round 23 appended two templates after these five.
+        let n = names.len() - 2;
         let lev = levered_survivors();
         assert_eq!(
-            names[n - 5..],
+            names[n - 5..n],
             [
                 "Survivor pool (top 30, equal weight)".to_string(),
                 "Survivor pool with SPY core (40/60)".into(),
@@ -792,7 +858,7 @@ mod tests {
             ]
         );
         let surv = screen_survivors();
-        for (spec, b) in specs[n - 4..].iter().zip(&t[n - 4..]) {
+        for (spec, b) in specs[n - 4..n].iter().zip(&t[n - 4..n]) {
             assert!(
                 spec.description.chars().count() <= 500 && b.description == spec.description,
                 "{}: description cut",
@@ -865,6 +931,66 @@ mod tests {
             ),
             (0.25, 0.10, 63, "")
         );
+    }
+
+    #[test]
+    fn the_round_23_templates_concentrate_the_pool_or_time_spy_by_its_breadth() {
+        let specs = allocator_specs();
+        let t = allocator_templates();
+        assert_eq!(t.len(), 26);
+        let n = t.len();
+        let names: Vec<&str> = t[n - 2..].iter().map(|b| b.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "Survivor pool, concentrated (top 30, cap 2x)",
+                "Survivor breadth-timed SPY (top 30)"
+            ]
+        );
+        let surv = screen_survivors();
+        for (spec, b) in specs[n - 2..].iter().zip(&t[n - 2..]) {
+            assert!(spec.description.chars().count() <= 500 && b.description == spec.description);
+            assert!(b.description.contains("SYNTHETIC") && b.description.contains("No puts"));
+            assert!(
+                b.is_allocator() && b.is_dynamic() && !b.uses_puts(),
+                "{}",
+                b.name
+            );
+            let mut v = b.clone();
+            v.validate().unwrap();
+            assert!(spec.risk_off.is_empty() && spec.sma == 0 && spec.vix_max == 0.0);
+            assert!(spec.idle.is_none());
+        }
+        // Concentrated: the pool as it is, with a 2x cap.
+        let conc = &specs[n - 2];
+        let base = survivor_pool(POOL_DEFAULT).unwrap();
+        assert_eq!(conc.risk_on, base.risk_on);
+        assert_eq!(conc.weighting, base.weighting);
+        assert_eq!(conc.members, Some(Members::Concentrate { cap: 2.0 }));
+        assert_eq!(t[n - 2].sleeves().len(), POOL_DEFAULT);
+        // Breadth: SPY shares only, the top 30 survivors as signals with no money.
+        let br = &specs[n - 1];
+        assert_eq!(
+            br.risk_on,
+            [SleeveSpec::new("buy_hold", &["SPY"], &[], 1.0)]
+        );
+        assert!(br.weighting.is_none());
+        let Some(Members::Breadth {
+            signals,
+            full_at,
+            half_at,
+            band,
+        }) = &br.members
+        else {
+            panic!("breadth rule");
+        };
+        assert_eq!((*full_at, *half_at, *band), (0.6, 0.3, 0.1));
+        let ids: Vec<&str> = signals.iter().map(|x| x.strategy.as_str()).collect();
+        assert_eq!(ids, surv[..POOL_DEFAULT]);
+        assert!(signals.iter().all(|x| x.weight == 0.0));
+        let b = &t[n - 1];
+        assert_eq!(b.sleeves().len(), POOL_DEFAULT + 1);
+        assert!(crate::render(b).contains("held in full while 60% or more of 30 strategies"));
     }
 
     #[test]
