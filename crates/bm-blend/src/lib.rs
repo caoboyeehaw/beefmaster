@@ -39,6 +39,25 @@ pub const MAX_PERIOD: u32 = 400;
 pub const MAX_PROMPT: usize = 2_000;
 /// Distinct strategies one allocating blend may hold (each is a full backtest).
 pub const MAX_SLEEVES: usize = 12;
+/// Distinct strategies an allocating blend of generated rules only (`gen_NNNN`, small
+/// single-symbol rules) may hold: room for the round-21 survivor pool of 20 to 50 screen
+/// survivors (`templates::survivor_pool`). A blend with any catalog strategy keeps
+/// [`MAX_SLEEVES`].
+pub const MAX_POOL_SLEEVES: usize = 50;
+
+/// Most strategies `sleeves` may hold in one allocating blend: [`MAX_POOL_SLEEVES`] when every
+/// one is a generated rule, else [`MAX_SLEEVES`].
+pub fn max_sleeves(sleeves: &[SleeveSpec]) -> usize {
+    if !sleeves.is_empty()
+        && sleeves
+            .iter()
+            .all(|s| bm_backtest::generated_spec(&s.strategy).is_some())
+    {
+        MAX_POOL_SLEEVES
+    } else {
+        MAX_SLEEVES
+    }
+}
 
 /// Catalog strategies that buy or sell puts. The user's standing preference is to avoid
 /// them, so the blend search leaves them out unless asked (`SearchSpec::allow_puts`).
@@ -99,7 +118,8 @@ pub fn family(strategy: &str) -> &'static str {
         | "consensus_trend"
         | "consensus_lev"
         | "consensus_lev_braked"
-        | "consensus_slow" => "trend",
+        | "consensus_slow"
+        | "consensus_itm_calls" => "trend",
         "xs_momentum"
         | "high52_momentum"
         | "sector_rotation"
@@ -1344,9 +1364,10 @@ impl Blend {
             {
                 return Err("an allocating blend uses ALLOCATE, SELL (all cash) and HOLD; BUY belongs to per-symbol blends".into());
             }
-            if self.sleeves().len() > MAX_SLEEVES {
+            let sleeves = self.sleeves();
+            if sleeves.len() > max_sleeves(&sleeves) {
                 return Err(format!(
-                    "an allocating blend holds at most {MAX_SLEEVES} different strategies"
+                    "an allocating blend holds at most {MAX_SLEEVES} different strategies ({MAX_POOL_SLEEVES} when all are generated rules)"
                 ));
             }
             let nodes = self.all_nodes();

@@ -39,7 +39,9 @@ use std::sync::Mutex;
 use bm_backtest::stats::rf_series;
 use bm_backtest::BacktestRequest;
 use bm_blend::alloc::RegimeSpec;
-use bm_blend::{Blend, Cadence, Lever, Node, SleeveSpec, WeightMode, Weighting, MAX_SLEEVES};
+use bm_blend::{
+    Blend, Cadence, Lever, Node, SleeveSpec, WeightMode, Weighting, MAX_POOL_SLEEVES, MAX_SLEEVES,
+};
 
 use crate::cli::write;
 use crate::generated::{
@@ -148,7 +150,8 @@ pub struct RowDef {
     /// `reference`, `survivor`, `template` or `blend`.
     pub kind: &'static str,
     pub item: Item,
-    /// The blend validates in the app (at most `MAX_SLEEVES` strategies); true for the rest.
+    /// The blend validates in the app (at most `MAX_SLEEVES` strategies, `MAX_POOL_SLEEVES` when all
+    /// are generated rules); true for the rest.
     pub app: bool,
     /// What it holds and how, in a few words.
     pub how: String,
@@ -180,7 +183,7 @@ impl RowDef {
         } else if self.lever().is_some_and(|l| l.max > 1.0) {
             "no, leverage needs margin"
         } else {
-            "no, over 12"
+            "no, too many strategies"
         }
     }
 
@@ -239,7 +242,8 @@ pub(crate) fn template_spec(name: &str) -> Result<RegimeSpec, String> {
         .ok_or_else(|| format!("no allocator template '{name}'"))
 }
 
-/// A row for `spec`. A spec over the app's `MAX_SLEEVES` strategies does not validate; it is
+/// A row for `spec`. A spec over the app's strategy cap (`MAX_SLEEVES`, or `MAX_POOL_SLEEVES`
+/// for generated rules only) does not validate; it is
 /// built with the same tree (always on: one ALLOCATE) and run in the lab only.
 pub(crate) fn blend_row(
     id: &str,
@@ -1220,8 +1224,12 @@ pub fn markdown(st: &BlendStudy, command: &str) -> String {
     let _ = writeln!(md, "\n## Caveats ({SYN})\n");
     let _ = writeln!(md, "- Generated prices from a five-factor model with hand-made crash shapes, not market data. The survivors were selected on the out-of-sample halves of these same paths and the decorrelated pick reads their out-of-sample returns, so the blends' out-of-sample numbers are in-sample for those choices. The DSR column deflates for the {} trials; no row reaching {DSR_PASS} means none of these out-of-sample Sharpes is distinguishable from the best of that many skill-less rules.", st.trials);
     let _ = writeln!(md, "- Most survivors are QQQ trend and momentum rules with a VIX term-structure or credit filter: they hold the same asset at the same times, so mixing them diversifies little.");
-    if st.rows.iter().any(|r| r.app_text() == "no, over 12") {
-        let _ = writeln!(md, "- Rows marked `no, over 12` hold more strategies than the app allows in one blend (`MAX_SLEEVES` = {MAX_SLEEVES}); they run in the lab only.");
+    if st
+        .rows
+        .iter()
+        .any(|r| r.app_text() == "no, too many strategies")
+    {
+        let _ = writeln!(md, "- Rows marked `no, too many strategies` hold more strategies than the app allows in one blend (`MAX_SLEEVES` = {MAX_SLEEVES}, or `MAX_POOL_SLEEVES` = {MAX_POOL_SLEEVES} when all are generated rules); they run in the lab only.");
     }
     if st
         .rows
@@ -1419,8 +1427,9 @@ SYNTHETIC,gen_0071,g,TSMOM 63d,0.47,true\n";
         let tpl = template_row().unwrap();
         assert_eq!(tpl.members().len(), cs.len());
 
-        // Over the app's limit: built unvalidated, flagged, same tree shape.
-        let many: String = (1..=14)
+        // Over the app's limit (50 generated rules): built unvalidated, flagged, same tree
+        // shape. Up to 50 generated rules validate (round 21's survivor pool).
+        let many: String = (1..=MAX_POOL_SLEEVES + 1)
             .map(|k| format!("SYNTHETIC,gen_{:04},x,y,0.5,true\n", k))
             .collect();
         let s2 = read_survivors(&format!(
@@ -1428,13 +1437,20 @@ SYNTHETIC,gen_0071,g,TSMOM 63d,0.47,true\n";
         ))
         .unwrap();
         let rows = blend_rows(&s2, &[0, 1, 2, 3]).unwrap();
-        let top = rows.iter().find(|r| r.id == "gen-top-14").unwrap();
-        assert!(!top.app);
-        assert_eq!(top.members().len(), 14);
-        assert!(rows
-            .iter()
-            .filter(|r| r.id != "gen-top-14" && r.lever().is_none())
-            .all(|r| r.app));
+        assert!(rows.iter().find(|r| r.id == "gen-top-20").unwrap().app);
+        let top = rows.iter().find(|r| r.id == "gen-top-51").is_none();
+        assert!(top, "TOPS stop at 20");
+        let wide = RegimeSpec {
+            name: "wide".into(),
+            regime: "SPY".into(),
+            risk_on: equal(&s2.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), 1.0),
+            weighting: Some(monthly(WeightMode::Equal)),
+            ..Default::default()
+        };
+        let top = blend_row("gen-top-51", "blend", &wide, String::new()).unwrap();
+        assert!(!top.app && top.app_text() == "no, too many strategies");
+        assert_eq!(top.members().len(), MAX_POOL_SLEEVES + 1);
+        assert!(rows.iter().filter(|r| r.lever().is_none()).all(|r| r.app));
     }
 
     fn committed(name: &str) -> String {

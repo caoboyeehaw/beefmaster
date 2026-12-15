@@ -41,6 +41,8 @@ type ActionNode = Extract<Node, { kind: "action" }>;
 type AllocNode = Extract<Node, { kind: "allocate" }>;
 type Kind = Node["kind"];
 type At = (b: Blend) => Node[];
+/** Size range of the survivor pool template (`blend_templates`). */
+type PoolRange = { min: number; max: number; default: number };
 
 const SRC: [Src, string, boolean][] = [
   ["price", "Price", false], ["sma", "SMA", true], ["ema", "EMA", true], ["rsi", "RSI", true],
@@ -134,6 +136,9 @@ export function BlendTab() {
   // Allocating blends: templates, put-strategy tags and the blend search.
   const [templates, setTemplates] = createSignal<Blend[]>([]);
   const [puts, setPuts] = createSignal<string[]>([]);
+  // Survivor pool template: size range from `blend_templates`, built by `blend_survivor_pool`.
+  const [poolRange, setPoolRange] = createSignal<PoolRange | null>(null);
+  const [poolN, setPoolN] = createSignal(30);
   const [view, setView] = createSignal<"tree" | "search" | "history" | "zoo" | "board">("tree");
   // Backtest history: runs per blend id, and the blend the History view opens on.
   const [runCount, setRunCount] = createSignal<Record<string, number>>({});
@@ -177,7 +182,10 @@ export function BlendTab() {
   };
   onMount(async () => {
     void loadCatalog();
-    void call<{ templates: Blend[]; puts: string[] }>("blend_templates").then((k) => { setTemplates(k.templates); setPuts(k.puts); }).catch(() => {});
+    void call<{ templates: Blend[]; puts: string[]; survivor_pool?: PoolRange }>("blend_templates").then((k) => {
+      setTemplates(k.templates); setPuts(k.puts);
+      if (k.survivor_pool) { setPoolRange(k.survivor_pool); setPoolN(k.survivor_pool.default); }
+    }).catch(() => {});
     await loadBlends();
     void loadRunCounts();
     const want = blendTarget();
@@ -187,6 +195,12 @@ export function BlendTab() {
   createEffect(on(blendTarget, (id) => { if (id) { setBlendTarget(null); const b = blends().find((x) => x.id === id); if (b) open(b); } }, { defer: true }));
 
   const setSymbols = (v: string) => { setSymText(v); edit((b) => { b.symbols = v.split(/[\s,]+/).map((s) => s.trim().toUpperCase()).filter(Boolean); }); };
+
+  /** Open the survivor pool template at the chosen size as an unsaved draft. */
+  const openPool = async () => {
+    setError("");
+    try { open(await call<Blend>("blend_survivor_pool", { n: poolN() }), false); } catch (e) { setError(String(e)); }
+  };
 
   const save = async () => {
     setError("");
@@ -420,7 +434,7 @@ export function BlendTab() {
                 </div>
                 <For each={n().sleeves}>{(s, k) => <SleeveRow s={s} k={k()} nid={id} />}</For>
                 <div class="bl-add">
-                  <button class="btn" data-testid={`bl-${id}-add-sleeve`} disabled={n().sleeves.length >= 12} onClick={() => editNode(id, (x) => { (x as AllocNode).sleeves.push({ strategy: "buy_hold", symbols: [], params: {}, weight: Math.max(0.05, Math.min(0.5, 1 - total())) }); })}>+ Strategy</button>
+                  <button class="btn" data-testid={`bl-${id}-add-sleeve`} disabled={n().sleeves.length >= (n().sleeves.every((x) => /^gen_\d+$/.test(x.strategy)) ? (poolRange()?.max ?? 12) : 12)} onClick={() => editNode(id, (x) => { (x as AllocNode).sleeves.push({ strategy: "buy_hold", symbols: [], params: {}, weight: Math.max(0.05, Math.min(0.5, 1 - total())) }); })}>+ Strategy</button>
                 </div>
                 <AllocateOptions node={n()} nodes={draft.nodes} tid={`bl-${id}`} edit={(f) => editNode(id, (x) => f(x as AllocNode))} />
               </>
@@ -445,6 +459,17 @@ export function BlendTab() {
           <button class="btn" classList={{ sel: view() === "zoo" }} data-testid="blend-zoo-open" data-tip="The lab's leaderboard of every strategy it tested: pick rows and build a blend" onClick={() => setView(view() === "zoo" ? "tree" : "zoo")}>Zoo</button>
           <button class="btn" classList={{ sel: view() === "board" }} data-testid="blend-board-open" data-tip="Every saved blend side by side: backtest, out-of-sample Sharpe, crash test, forward track, flags and verdict" onClick={() => setView(view() === "board" ? "tree" : "board")}>Leaderboard</button>
         </div>
+        <Show when={poolRange()}>
+          {(r) => (
+            <div class="bl-side-tools bl-pool" data-tip="Equal money in the top N survivors of the lab's synthetic screen, always on, rebalanced monthly. Synthetic results only.">
+              <span class="dim small">Survivor pool</span>
+              <input type="number" data-testid="blend-pool-n" min={r().min} max={r().max} step={1} value={poolN()}
+                onChange={(e) => { const v = Math.round(Number(e.currentTarget.value)); const n = Number.isFinite(v) ? Math.min(r().max, Math.max(r().min, v)) : poolN(); setPoolN(n); e.currentTarget.value = String(n); }} />
+              <span class="dim small">of {r().min}-{r().max}</span>
+              <button class="btn" data-testid="blend-pool-open" onClick={() => void openPool()}>Open</button>
+            </div>
+          )}
+        </Show>
         <div class="bl-items" data-testid="blend-list">
           <For each={blends()}>
             {(b) => {

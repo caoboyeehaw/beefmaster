@@ -393,6 +393,7 @@ impl AppService {
                 self.blend_walk_forward(arg(a, "spec")?, opt_arg(a, "wf")?.unwrap_or_default())
             }
             "blend_templates" => Ok(blends::blend_kit()),
+            "blend_survivor_pool" => to_value(blends::survivor_pool_blend(arg(a, "n")?)?),
             "blend_history" => {
                 let id: Option<String> = opt_arg(a, "blend_id")?;
                 to_value(self.blend_history(id.as_deref().filter(|s| !s.is_empty())))

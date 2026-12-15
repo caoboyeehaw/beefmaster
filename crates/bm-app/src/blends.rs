@@ -196,10 +196,18 @@ fn strategy_weights(
 /// What the Blend tab needs to build allocating blends: the starter templates and the catalog
 /// strategies that trade puts (tagged in the strategy picker, left out of the search by default).
 pub fn blend_kit() -> Value {
+    use bm_blend::templates::{POOL_DEFAULT, POOL_MAX, POOL_MIN};
     json!({
         "templates": allocator_templates(),
         "puts": bm_blend::PUT_STRATEGIES,
+        "survivor_pool": {"min": POOL_MIN, "max": POOL_MAX, "default": POOL_DEFAULT},
     })
+}
+
+/// `blend_survivor_pool {n}`: the survivor pool template with `n` survivors (20 to 50), an
+/// unsaved allocating blend (`id` empty) for the editor.
+pub fn survivor_pool_blend(n: usize) -> Result<Blend, String> {
+    bm_blend::templates::survivor_pool(n)?.blend()
 }
 
 /// Aggressive allocating blends to start from (no puts). Each is a regime switch on SPY. The
@@ -1237,7 +1245,8 @@ mod tests {
                 "Generated survivors core and satellite (60/40)",
                 "Slow levered trend rider",
                 "Slow family-balanced aggressive",
-                "Slow generated survivors core and satellite"
+                "Slow generated survivors core and satellite",
+                "Survivor pool (top 30, equal weight)"
             ]
         );
         // The market-signal templates declare their signal data (optional) and say what it means.
@@ -1569,7 +1578,19 @@ mod tests {
         let _ = std::fs::remove_dir_all(&app_home);
         let app = AppService::open(&app_home).unwrap();
         let v = app.dispatch("blend_templates", json!({})).unwrap();
-        assert_eq!(v["templates"].as_array().map(Vec::len), Some(19));
+        assert_eq!(v["templates"].as_array().map(Vec::len), Some(20));
+        assert_eq!(v["survivor_pool"]["default"], 30);
+        let pool = app
+            .dispatch("blend_survivor_pool", json!({"n": 20}))
+            .unwrap();
+        let pool: Blend = serde_json::from_value(pool).unwrap();
+        assert_eq!(pool.sleeves().len(), 20);
+        assert!(pool.id.is_empty());
+        for bad in [19, 51] {
+            assert!(app
+                .dispatch("blend_survivor_pool", json!({"n": bad}))
+                .is_err());
+        }
         assert!(v["puts"]
             .as_array()
             .unwrap()
@@ -1602,8 +1623,19 @@ mod tests {
         assert_eq!(fnv(&json), 0x7494037d4fdb6d9e, "{} bytes", json.len());
         let json = serde_json::to_string(&t[..16]).unwrap();
         assert_eq!(fnv(&json), 0x8a7ab12afd258859, "{} bytes", json.len());
-        let json = serde_json::to_string(&t).unwrap();
+        let json = serde_json::to_string(&t[..19]).unwrap();
         assert_eq!(fnv(&json), 0xc25d879d001d0aea, "{} bytes", json.len());
+        // Round 21 appended the survivor pool. Its members come from the lab's
+        // `survivors.csv` at build time, so it is pinned by construction, not by hash.
+        assert_eq!(t.len(), 20);
+        let pool = bm_blend::templates::survivor_pool(bm_blend::templates::POOL_DEFAULT)
+            .unwrap()
+            .blend()
+            .unwrap();
+        assert_eq!(
+            serde_json::to_string(&t[19]).unwrap(),
+            serde_json::to_string(&pool).unwrap()
+        );
     }
 
     /// `bm-lab stress` crash-tests exactly the templates the app serves, same order and trees,

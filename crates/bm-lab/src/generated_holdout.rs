@@ -1326,6 +1326,11 @@ pub fn screen_sharpe(text: &str) -> Result<HashMap<String, f64>, String> {
         .collect())
 }
 
+/// Consensus rules the holdout runs after [`CONSENSUS`] (the walk-forward's fixed references,
+/// left as they are): round 21's deep in-the-money calls, the no-margin way to the leverage of
+/// `gen-lev2-brake` (lab only: it needs margin), compared with it and `consensus_trend`.
+pub const HOLDOUT_CONSENSUS_EXTRA: [&str; 1] = ["consensus_itm_calls"];
+
 /// SPY, QQQ, the survivor blends and the templates (`generated_robust::chain_rows` without the
 /// survivors, which run as rules), then the consensus rules.
 pub fn base_rows(surv: &[Survivor], decor: &[usize]) -> Result<Vec<RowDef>, String> {
@@ -1333,14 +1338,19 @@ pub fn base_rows(surv: &[Survivor], decor: &[usize]) -> Result<Vec<RowDef>, Stri
         .into_iter()
         .filter(|r| r.kind != "survivor")
         .collect();
-    rows.extend(CONSENSUS.iter().map(|id| RowDef {
-        id: (*id).to_string(),
-        name: (*id).to_string(),
-        kind: "consensus",
-        item: Item::Rule((*id).to_string()),
-        app: true,
-        how: format!("the catalog rule {id}"),
-    }));
+    rows.extend(
+        CONSENSUS
+            .iter()
+            .chain(&HOLDOUT_CONSENSUS_EXTRA)
+            .map(|id| RowDef {
+                id: (*id).to_string(),
+                name: (*id).to_string(),
+                kind: "consensus",
+                item: Item::Rule((*id).to_string()),
+                app: true,
+                how: format!("the catalog rule {id}"),
+            }),
+    );
     Ok(rows)
 }
 
@@ -2025,7 +2035,7 @@ pub fn markdown(st: &Study, d: &Derived, noise: Option<&Study>, command: &str) -
     if let Some(n) = noise {
         let _ = writeln!(md, "- **Noise check** (not in \"all shapes\"): the {} round-19 shapes again with the in-phase noise, {} seeds each from {} (`<id>{NOISY}`, {} paths).", n.shapes.len(), n.seeds, n.first, n.paths.len());
     }
-    let _ = writeln!(md, "- **Rows**: buy-and-hold SPY and QQQ; the {} survivors of `survivors.csv`; the 7 survivor blends of `blends.md`; the {} allocator templates; the {} consensus catalog rules; the control: {} rules drawn at random from all {} generated rules (seed `{RANDOM_SEED:#x}`, drawn once, {} of them survivors); and every generated rule. The survivors, the random {} and all rules also run as **equal-weight** portfolios: equal money in each rule, traded back every {REBALANCE} bars, no cost beyond each rule's own. The pool-size study adds equal-weight pools of {:?} rules (see below).", st.surv.len(), st.rows.iter().filter(|r| r.kind == "template").count(), CONSENSUS.len(), st.rand.len(), st.rules.len(), st.rand.iter().filter(|i| st.surv.contains(i)).count(), st.rand.len(), crate::holdout_pools::POOL_KS);
+    let _ = writeln!(md, "- **Rows**: buy-and-hold SPY and QQQ; the {} survivors of `survivors.csv`; the 7 survivor blends of `blends.md`; the {} allocator templates; the {} consensus catalog rules; the control: {} rules drawn at random from all {} generated rules (seed `{RANDOM_SEED:#x}`, drawn once, {} of them survivors); and every generated rule. The survivors, the random {} and all rules also run as **equal-weight** portfolios: equal money in each rule, traded back every {REBALANCE} bars, no cost beyond each rule's own. The pool-size study adds equal-weight pools of {:?} rules (see below).", st.surv.len(), st.rows.iter().filter(|r| r.kind == "template").count(), st.rows.iter().filter(|r| r.kind == "consensus").count(), st.rand.len(), st.rules.len(), st.rand.iter().filter(|i| st.surv.contains(i)).count(), st.rand.len(), crate::holdout_pools::POOL_KS);
     let _ = writeln!(md, "- **Per row**: Sharpe over the cash yield, median over paths (with the 10th and 90th percentiles); CAGR median and 10th percentile; the worst drawdown of any path; blow-ups (paths with a drawdown of {:.0}% or more). The \"median survivor\" style rows take the median over the set's rules of each rule's own number (blow-ups summed over rules).", BLOWUP_DD * 100.0);
     let _ = writeln!(md, "- **Tests**: (1) a paired path bootstrap: on each path the survivors' mean Sharpe minus the random 50's, paths resampled within each shape {BOOT} times; (2) the same for the two equal-weight portfolios; (3) a random-subset test: each rule's holdout Sharpe is its median over the paths, and the survivors' mean is set against {BOOT} random 50-rule subsets of all rules; (4) Spearman rank correlations of the screen's out-of-sample Sharpe (`generated.csv` `oos_sharpe`, 36 screening paths, the same column for every rule) with the holdout Sharpe. A margin counts as outside noise when its 95% interval excludes zero.\n");
 
@@ -2081,6 +2091,13 @@ pub fn markdown(st: &Study, d: &Derived, noise: Option<&Study>, command: &str) -
         if let Some(l) = line_of(id) {
             let _ = writeln!(md, "- Reference: {l}.");
         }
+    }
+    let lev: Vec<String> = ["consensus_itm_calls", "gen-lev2-brake", "consensus_trend"]
+        .iter()
+        .filter_map(|id| line_of(id))
+        .collect();
+    if lev.len() == 3 {
+        let _ = writeln!(md, "- Leverage without margin (round 21): {}. The calls are paid in full from cash (valid in the app); `gen-lev2-brake` borrows (lab only).", lev.join("; "));
     }
     let best = |kind: &str| {
         rows.iter()
@@ -2683,6 +2700,7 @@ mod tests {
             })
             .collect();
         assert!(rows.iter().any(|r| r.id == "consensus_slow"));
+        assert!(rows.iter().any(|r| r.id == "consensus_itm_calls"));
         let sh: Vec<ShapeRun> = main_shapes(HOLDOUT_SEED)
             .into_iter()
             .filter(|s| s.sc.id == "whipsaw_bull" || s.sc.id == "low_vol_grind")
