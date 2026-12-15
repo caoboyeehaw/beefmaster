@@ -2,7 +2,7 @@
 
 **SYNTHETIC scenarios, not market data.** Every number here comes from generated price paths (the `bm-lab stress` scenarios, the `unseen` shapes and chained regimes); none has been checked on real bars. Paper backtests only.
 
-Command: `bm-lab generate --costs` (165 s). Rows: buy-and-hold SPY and QQQ, 50 survivors, 12 survivor blends, 24 allocator templates.
+Command: `bm-lab generate --costs` (160 s). Rows: buy-and-hold SPY and QQQ, 50 survivors, 12 survivor blends, 26 allocator templates.
 
 ## How
 
@@ -26,7 +26,7 @@ Group medians: Sharpe at each added cost (on time), Sharpe lost to a 1- and 2-da
 | top 5 survivors (screen) | 5 | 0.72 | 0.70 | 0.68 | 0.57 | 0.39 | 0.01 | 0.01 | 882% | 48 |
 | all survivors | 50 | 0.65 | 0.63 | 0.61 | 0.54 | 0.42 | 0.01 | 0.01 | 492% | 52 |
 | survivor blends | 12 | 0.74 | 0.70 | 0.66 | 0.54 | 0.34 | -0.00 | 0.02 | 1106% | 45 |
-| allocator templates | 24 | 0.40 | 0.34 | 0.26 | 0.00 | -0.41 | 0.01 | 0.02 | 2778% | 0 |
+| allocator templates | 26 | 0.40 | 0.34 | 0.26 | 0.00 | -0.41 | 0.01 | 0.02 | 2778% | 0 |
 
 Every row (Sharpe; `Nd late` at +0 bps):
 
@@ -120,6 +120,8 @@ Every row (Sharpe; `Nd late` at +0 bps):
 | crash-aware-leverage | template | 0.27 | 0.16 | 0.06 | -0.24 | -0.71 | 0.25 | 0.25 | 2778% | below | Crash-aware leverage |
 | guarded-aggressive | template | 0.22 | 0.12 | 0.02 | -0.26 | -0.71 | 0.22 | 0.20 | 6368% | below | Guarded aggressive |
 | survivor-pool-idle-cash-in-spy-trend-top-30 | template | - | - | - | - | - | - | - | - | n/a | Survivor pool, idle cash in SPY trend (top 30) |
+| survivor-pool-concentrated-top-30-cap-2x | template | - | - | - | - | - | - | - | - | n/a | Survivor pool, concentrated (top 30, cap 2x) |
+| survivor-breadth-timed-spy-top-30 | template | - | - | - | - | - | - | - | - | n/a | Survivor breadth-timed SPY (top 30) |
 
 ## Chained 20-year paths (median Sharpe)
 
@@ -131,7 +133,7 @@ Group medians: Sharpe at each added cost (on time), Sharpe lost to a 1- and 2-da
 | top 5 survivors (screen) | 5 | 0.30 | 0.28 | 0.25 | 0.16 | -0.01 | 0.02 | 0.04 | 837% | 44 |
 | all survivors | 50 | 0.28 | 0.26 | 0.24 | 0.16 | 0.04 | 0.02 | 0.04 | 465% | 51 |
 | survivor blends | 12 | 0.30 | 0.26 | 0.22 | 0.10 | -0.11 | 0.03 | 0.02 | 1085% | 38 |
-| allocator templates | 24 | 0.19 | 0.10 | 0.04 | -0.19 | -0.55 | 0.01 | 0.04 | 2905% | 10 |
+| allocator templates | 26 | 0.19 | 0.10 | 0.04 | -0.19 | -0.55 | 0.01 | 0.04 | 2905% | 10 |
 
 Every row (Sharpe; `Nd late` at +0 bps):
 
@@ -225,6 +227,8 @@ Every row (Sharpe; `Nd late` at +0 bps):
 | survivor-pool-with-covered-call-core-40-60 | template | 0.06 | 0.05 | 0.04 | -0.01 | -0.07 | 0.05 | 0.02 | 329% | 12 | Survivor pool with covered-call core (40/60) |
 | call-overwriter | template | 0.00 | -0.04 | -0.07 | -0.17 | -0.32 | -0.02 | -0.06 | 1014% | below | Call overwriter |
 | survivor-pool-idle-cash-in-spy-trend-top-30 | template | - | - | - | - | - | - | - | - | n/a | Survivor pool, idle cash in SPY trend (top 30) |
+| survivor-pool-concentrated-top-30-cap-2x | template | - | - | - | - | - | - | - | - | n/a | Survivor pool, concentrated (top 30, cap 2x) |
+| survivor-breadth-timed-spy-top-30 | template | - | - | - | - | - | - | - | - | n/a | Survivor breadth-timed SPY (top 30) |
 
 ## Turnover by source (screening paths, +0 bps, on time)
 
@@ -270,6 +274,6 @@ Turnover per year of each row with an allocator, split by where it comes from: `
 
 ## Findings (SYNTHETIC)
 
-- **screen** (hold SPY 0.41): top-5 survivors (picked on the screen) median Sharpe 0.72 at +0, 0.68 at +10, 0.57 at +25 bps, 0.72 one day late; best blend gen-family 0.80 / 0.74 / 0.66 / 0.79; best template survivor-pool-top-30-equal-weight 0.78 / 0.72 / 0.64 / 0.77. Above SPY: survivors 50 of 50 at +0, 49 at +10, 45 at +25; templates 11 of 24 at +0, 6 at +10.
-- **chained** (hold SPY 0.03): top-5 survivors (picked on the screen) median Sharpe 0.30 at +0, 0.25 at +10, 0.16 at +25 bps, 0.29 one day late; best blend gen-family 0.32 / 0.26 / 0.18 / 0.28; best template survivor-pool-top-30-equal-weight 0.34 / 0.28 / 0.19 / 0.30. Above SPY: survivors 50 of 50 at +0, 50 at +10, 42 at +25; templates 22 of 24 at +0, 13 at +10.
+- **screen** (hold SPY 0.41): top-5 survivors (picked on the screen) median Sharpe 0.72 at +0, 0.68 at +10, 0.57 at +25 bps, 0.72 one day late; best blend gen-family 0.80 / 0.74 / 0.66 / 0.79; best template survivor-pool-top-30-equal-weight 0.78 / 0.72 / 0.64 / 0.77. Above SPY: survivors 50 of 50 at +0, 49 at +10, 45 at +25; templates 11 of 26 at +0, 6 at +10.
+- **chained** (hold SPY 0.03): top-5 survivors (picked on the screen) median Sharpe 0.30 at +0, 0.25 at +10, 0.16 at +25 bps, 0.29 one day late; best blend gen-family 0.32 / 0.26 / 0.18 / 0.28; best template survivor-pool-top-30-equal-weight 0.34 / 0.28 / 0.19 / 0.30. Above SPY: survivors 50 of 50 at +0, 50 at +10, 42 at +25; templates 22 of 26 at +0, 13 at +10.
 - Break-even on the screen (added bps per side where Sharpe meets hold SPY's): survivors median 51 (range 9 to ~145). Turnover medians: survivors 492%, blends 1106%, templates 2778% a year. Cost drag is about turnover x total bps per side.

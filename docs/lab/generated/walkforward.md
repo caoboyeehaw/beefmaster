@@ -2,7 +2,7 @@
 
 > **SYNTHETIC scenarios, not market data.** Every number here comes from generated price paths; none has been checked on real bars. Unlike `survivors.csv`, `blends.md` and `robust.md`, no pick here uses hindsight: each year's picks read only the years before it on the same path (the two years before it for the round-17 methods; five years or every past year for some round-18 methods). The static survivor rows are the exception, kept as a yardstick: their members were chosen with hindsight on other synthetic paths (`bm-lab generate`).
 
-Command: `bm-lab generate --walk-forward` (1750 s)
+Command: `bm-lab generate --walk-forward` (1701 s)
 
 ## Setup (SYNTHETIC scenarios, fixed before the first run)
 
@@ -30,19 +30,19 @@ Command: `bm-lab generate --walk-forward` (1750 s)
 - Consensus rule: `consensus_slow` CAGR median +3% / p10 +0%, Sharpe 0.13, worst DD -57%, 0 blow-ups; beat the all-rules average in 55.8% of held path-years (+0.8 pt a year).
 - Best walk-forward method by CAGR p10: `wf-sharpe-exp-family-5` CAGR median +3% / p10 +2%, Sharpe 0.14, worst DD -28%, 0 blow-ups.
 - Best walk-forward method by median Sharpe: `wf-sharpe-exp-top-20` CAGR median +3% / p10 +2%, Sharpe 0.21, worst DD -27%, 0 blow-ups.
-- Selection skill: 42 of 42 walk-forward methods beat the all-rules average in more than half of the held path-years; their skill runs from 54.8% to 61.7% (median 57.1%). A coin flip over 900 path-years lands within 50% +/- 3.3 points 95% of the time (path-years taken as independent; years on one path are not, so the true band is wider).
+- Selection skill: 44 of 44 walk-forward methods beat the all-rules average in more than half of the held path-years; their skill runs from 54.8% to 61.7% (median 57.1%). A coin flip over 900 path-years lands within 50% +/- 3.3 points 95% of the time (path-years taken as independent; years on one path are not, so the true band is wider).
 - Mean yearly return over the all-rules average, walk-forward methods: +0.1 pt to +1.0 pt (median +0.4 pt); the static gen-top-10, picked with hindsight: +3.5 pt. A skill above 50% with an excess near zero means the picks win slightly more years than they lose but lose more in the years they lose.
 - Survivors among the picks: the walk-forward methods put 0% to 4% of their rule-years in the 50 survivors, against 0.7% if rules were drawn at random.
-- Against hold SPY, of 42 walk-forward methods: 42 have a higher CAGR p10, 42 a higher median CAGR, 42 a higher median Sharpe, 42 a shallower worst drawdown.
-- Against hold QQQ, of 42 walk-forward methods: 42 have a higher CAGR p10, 42 a higher median CAGR, 42 a higher median Sharpe, 42 a shallower worst drawdown.
-- Against the static gen-top-10 (hindsight), of 42 walk-forward methods: 0 have a higher CAGR p10, 0 a higher median CAGR, 0 a higher median Sharpe, 16 a shallower worst drawdown.
-- Against the all-rules average, of 42 walk-forward methods: 33 have a higher CAGR p10, 36 a higher median CAGR, 42 a higher median Sharpe, 4 a shallower worst drawdown.
+- Against hold SPY, of 44 walk-forward methods: 44 have a higher CAGR p10, 44 a higher median CAGR, 44 a higher median Sharpe, 44 a shallower worst drawdown.
+- Against hold QQQ, of 44 walk-forward methods: 44 have a higher CAGR p10, 44 a higher median CAGR, 44 a higher median Sharpe, 44 a shallower worst drawdown.
+- Against the static gen-top-10 (hindsight), of 44 walk-forward methods: 0 have a higher CAGR p10, 0 a higher median CAGR, 0 a higher median Sharpe, 17 a shallower worst drawdown.
+- Against the all-rules average, of 44 walk-forward methods: 34 have a higher CAGR p10, 38 a higher median CAGR, 44 a higher median Sharpe, 4 a shallower worst drawdown.
 - Round 18 (cost-aware scores, longer windows, the turnover cap): 30 of 30 round-18 methods have a higher median Sharpe than the all-rules average at the engine's costs (0.06), 30 of 30 at +10 bps per side on the rules' own trading (all rules -0.02); their skill at +10 bps runs from 55.2% to 62.3% (median 58.1%).
-- At +10 bps per side on the rules' own trading: all rules Sharpe -0.02, CAGR median +2%; the static gen-top-10 (hindsight) Sharpe 0.30, CAGR median +5%; the walk-forward methods' Sharpe runs from -0.02 to 0.13 (median 0.05).
+- At +10 bps per side on the rules' own trading: all rules Sharpe -0.02, CAGR median +2%; the static gen-top-10 (hindsight) Sharpe 0.30, CAGR median +5%; the walk-forward methods' Sharpe runs from -0.02 to 0.15 (median 0.05).
 
 ## Score families (SYNTHETIC scenarios, 50 paths, held years only)
 
-Each walk-forward family is one score with its six picks (top 1, 5, 10, 20, `family-5`, `decor-8`); the columns give the median over the six picks and, in brackets, the lowest and highest. The reference rows are single methods. "+10 bps" charges every held rule 10 bps per side on its own trading.
+Each walk-forward family is one score with its six picks (top 1, 5, 10, 20, `family-5`, `decor-8`); the columns give the median over the six picks and, in brackets, the lowest and highest. The round-23 pools and the reference rows are single methods. "+10 bps" charges every held rule 10 bps per side on its own trading.
 
 | family | round | score | Sharpe | skill | excess | rule turnover / yr | Sharpe +10 bps | skill +10 bps | excess +10 bps |
 |---|---:|---|---:|---:|---:|---:|---:|---:|---:|
@@ -53,9 +53,26 @@ Each walk-forward family is one score with its six picks (top 1, 5, 10, 20, `fam
 | `wf-sharpe-exp-*` | 18 | trailing Sharpe over all past years | 0.18 (0.14 to 0.21) | 58.5% (55.8% to 61.7%) | +0.8 pt (+0.4 pt to +1.0 pt) | 538% (476% to 604%) | 0.09 (0.05 to 0.12) | 57.9% (55.3% to 60.9%) | +0.7 pt (+0.4 pt to +1.0 pt) |
 | `wf-sharpe-cap-*` | 18 | trailing Sharpe, rules under 300% turnover a year only | 0.12 (0.10 to 0.16) | 57.4% (55.8% to 58.7%) | +0.3 pt (+0.1 pt to +0.5 pt) | 304% (293% to 321%) | 0.06 (0.04 to 0.11) | 59.4% (58.0% to 60.9%) | +0.5 pt (+0.3 pt to +0.7 pt) |
 | `wf-net-sharpe-5y-cap-*` | 18 | trailing Sharpe net of 10 bps per side on the rule's own turnover over 5 years, rules under 300% turnover a year only | 0.13 (0.10 to 0.18) | 58.5% (57.8% to 59.4%) | +0.4 pt (+0.1 pt to +0.5 pt) | 228% (219% to 250%) | 0.09 (0.06 to 0.13) | 61.4% (59.6% to 62.3%) | +0.7 pt (+0.4 pt to +0.8 pt) |
+| `wf-net-sharpe-pool-30` | 23 | trailing Sharpe net of 10 bps per side on the rule's own turnover, a pool of the top 30 | 0.13 | 56.4% | +0.3 pt | 519% | 0.06 | 57.4% | +0.3 pt |
+| `wf-net-sharpe-5y-cap-pool-30` | 23 | trailing Sharpe net of 10 bps per side on the rule's own turnover over 5 years, rules under 300% turnover a year only, a pool of the top 30 | 0.19 | 58.8% | +0.5 pt | 211% | 0.15 | 61.3% | +0.8 pt |
 | `static-top-10` | - | the gen-top-10 survivors, fixed (picked with hindsight on other paths) | 0.36 | 71.3% | +3.5 pt | 542% | 0.30 | 71.3% | +3.4 pt |
 | `static-50` | - | all 50 survivors, fixed (picked with hindsight on other paths) | 0.34 | 73.0% | +2.6 pt | 565% | 0.27 | 72.6% | +2.5 pt |
 | `all-rules` | - | every rule, equal weight | 0.06 | - | - | 508% | -0.02 | - | - |
+
+## Round 23: the pool without hindsight (SYNTHETIC scenarios, 50 paths, held years only)
+
+Does the survivor pool idea survive when the pool is picked from the past only? Each year from the third, the top 30 rules by a cost-aware trailing score are held at equal weight for the year, against the static survivors (picked with hindsight on other synthetic paths), every rule, and SPY. "+10 bps" charges every held rule 10 bps per side on its own trading.
+
+| method | Sharpe | CAGR median / p10 | worst DD | skill | excess / yr | rule turnover / yr | survivors held | Sharpe +10 bps | CAGR +10 bps | skill +10 bps |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `wf-net-sharpe-pool-30` | 0.13 | +3% / +1% | -38% | 56.4% | +0.3 pt | 519% | 1% | 0.06 | +2% | 57.4% |
+| `wf-net-sharpe-5y-cap-pool-30` | 0.19 | +3% / +2% | -25% | 58.8% | +0.5 pt | 211% | 2% | 0.15 | +3% | 61.3% |
+| `static-50` | 0.34 | +5% / +4% | -28% | 73.0% | +2.6 pt | 565% | 100% | 0.27 | +5% | 72.6% |
+| `static-top-10` | 0.36 | +6% / +4% | -30% | 71.3% | +3.5 pt | 542% | 100% | 0.30 | +5% | 71.3% |
+| `all-rules` | 0.06 | +3% / +1% | -24% | - | - | 508% | 1% | -0.02 | +2% | - |
+| `hold-spy` | 0.02 | -0% / -4% | -87% | 55.4% | +0.1 pt | 0% | n/a | 0.02 | -0% | 56.3% |
+
+Skill and excess are against the all-rules average at the same cost. "Survivors held" is the share of held rule-years in the 50 survivors. The static rows hold rules picked with hindsight; the pools do not.
 
 ## Methods (SYNTHETIC scenarios, 50 paths, held years only)
 
@@ -103,6 +120,8 @@ Each walk-forward family is one score with its six picks (top 1, 5, 10, 20, `fam
 | `wf-net-sharpe-5y-cap-top-20` | walk-forward | the top 20 by trailing Sharpe net of 10 bps per side on the rule's own turnover over 5 years, rules under 300% turnover a year only, equal weight | +3% | +1% | 0.18 | -25% | -12% | 0 | 1.29 | 59.4% | +0.5 pt | 2% |
 | `wf-net-sharpe-5y-cap-family-5` | walk-forward | the best of each entry family (at most 5) by trailing Sharpe net of 10 bps per side on the rule's own turnover over 5 years, rules under 300% turnover a year only, equal weight | +3% | +1% | 0.11 | -24% | -11% | 0 | 1.49 | 58.1% | +0.1 pt | 1% |
 | `wf-net-sharpe-5y-cap-decor-8` | walk-forward | decorrelated 8 from the top 40 by trailing Sharpe net of 10 bps per side on the rule's own turnover over 5 years, rules under 300% turnover a year only, equal weight | +3% | +2% | 0.11 | -23% | -11% | 0 | 1.56 | 57.9% | +0.2 pt | 1% |
+| `wf-net-sharpe-pool-30` | walk-forward | a pool of the top 30 (round 23) by trailing Sharpe net of 10 bps per side on the rule's own turnover, equal weight | +3% | +1% | 0.13 | -38% | -18% | 0 | 1.75 | 56.4% | +0.3 pt | 1% |
+| `wf-net-sharpe-5y-cap-pool-30` | walk-forward | a pool of the top 30 (round 23) by trailing Sharpe net of 10 bps per side on the rule's own turnover over 5 years, rules under 300% turnover a year only, equal weight | +3% | +2% | 0.19 | -25% | -12% | 0 | 1.25 | 58.8% | +0.5 pt | 2% |
 | `hold-spy` | reference | buy and hold SPY | -0% | -4% | 0.02 | -87% | -69% | 14 | 0.06 | 55.4% | +0.1 pt | n/a |
 | `hold-qqq` | reference | buy and hold QQQ | -0% | -4% | 0.02 | -88% | -74% | 21 | 0.06 | 54.4% | +0.7 pt | n/a |
 | `consensus_trend` | consensus | the catalog rule `consensus_trend` (panel vote of every QQQ entry x filter pair, no picking) | +4% | +2% | 0.16 | -30% | -19% | 0 | 0.06 | 59.4% | +1.2 pt | n/a |
@@ -162,6 +181,8 @@ The same methods and held years; every held asset (rules, SPY, QQQ and the conse
 | `wf-net-sharpe-5y-cap-top-20` | 219% | +3% | +1% | 0.13 | -26% | 0 | 61.8% | +0.8 pt |
 | `wf-net-sharpe-5y-cap-family-5` | 250% | +2% | +1% | 0.06 | -25% | 0 | 61.4% | +0.4 pt |
 | `wf-net-sharpe-5y-cap-decor-8` | 226% | +2% | +1% | 0.07 | -23% | 0 | 60.9% | +0.5 pt |
+| `wf-net-sharpe-pool-30` | 519% | +2% | +1% | 0.06 | -39% | 0 | 57.4% | +0.3 pt |
+| `wf-net-sharpe-5y-cap-pool-30` | 211% | +3% | +1% | 0.15 | -26% | 0 | 61.3% | +0.8 pt |
 | `hold-spy` | 0% | -0% | -4% | 0.02 | -87% | 14 | 56.3% | +0.6 pt |
 | `hold-qqq` | 0% | -0% | -4% | 0.02 | -88% | 21 | 55.8% | +1.3 pt |
 | `consensus_trend` | 265% | +3% | +2% | 0.13 | -31% | 0 | 62.3% | +1.5 pt |
@@ -229,4 +250,4 @@ The same methods and held years; every held asset (rules, SPY, QQQ and the conse
 - These are SYNTHETIC paths drawn from six regimes in random order; four of the six are crashes or shocks, so SPY's numbers here are harsher than history. Compare rows with each other on the same paths, not with real markets.
 - The all-rules average is the honest no-skill baseline: a method with skill near 50% picked no better than holding everything, whatever its CAGR.
 - Every round-17 setting (seeds, two-year lookback, scores, picks, 10 bps) was fixed before the first run; nothing was tuned on these paths. The round-18 constants (10 bps per side on the rules' own trading, 5-year window, 300% turnover cap) were fixed from first principles before the round-18 run; the paths are round 17's, already seen. Per-path rows are in `walkforward.csv` (`scope` = seed).
-- 42 walk-forward methods were tried on the same paths, so the best of them is flattered by the choice; judge the families (six picks each), not the best row.
+- 44 walk-forward methods were tried on the same paths, so the best of them is flattered by the choice; judge the families (six picks each), not the best row.
