@@ -141,6 +141,8 @@ fn node(base: &[f64], w: Option<Weighting>) -> NodePlan {
         family: Vec::new(),
         caps: None,
         exposure: Vec::new(),
+        lever: None,
+        members: None,
     }
 }
 
@@ -150,6 +152,7 @@ fn mode(m: WeightMode, lookback: u32, tilt: f64) -> Option<Weighting> {
         lookback,
         rebalance: Cadence::Never,
         tilt,
+        band: None,
     })
 }
 

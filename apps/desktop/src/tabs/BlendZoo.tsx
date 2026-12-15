@@ -13,6 +13,7 @@ import type { ZooLeaderboard } from "../lib/bindings/ZooLeaderboard";
 import type { ZooRow } from "../lib/bindings/ZooRow";
 import type { ZooSort } from "../lib/bindings/ZooSort";
 import type { ZooSource } from "../lib/bindings/ZooSource";
+import { ZooGenerated } from "./ZooGenerated";
 import { ZooSweep } from "./ZooSweep";
 
 const MAX_PICKS = 12;
@@ -47,6 +48,7 @@ export function BlendZoo(props: { onOpen: (b: Blend) => void; onBack: () => void
   const [allowPuts, setAllowPuts] = createSignal(false);
   const [building, setBuilding] = createSignal(false);
   const [buildError, setBuildError] = createSignal("");
+  const [section, setSection] = createSignal<"board" | "generated">("board");
 
   // Typing waits a moment before it asks the backend.
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -90,10 +92,15 @@ export function BlendZoo(props: { onOpen: (b: Blend) => void; onBack: () => void
   return (
     <section class="pane bl-hist bl-zoo" data-testid="blend-zoo">
       <h3>
-        Strategy zoo <span class="dim small">· the lab's leaderboard of every strategy x symbol it tested</span>
+        Strategy zoo <span class="dim small">· {section() === "board" ? "the lab's leaderboard of every strategy x symbol it tested" : "every rule of the strategy generator"}</span>
+        <div class="seg bz-seg">
+          <button classList={{ on: section() === "board" }} data-testid="zoo-section-board" onClick={() => setSection("board")}>Leaderboard</button>
+          <button classList={{ on: section() === "generated" }} data-testid="zoo-section-generated" data-tip="Every generated rule (entry, filter, sizing, exit, vehicle) with the lab's synthetic screen and a backtest on your data" onClick={() => setSection("generated")}>Generated</button>
+        </div>
         <div class="grow" />
         <button class="btn" onClick={() => props.onBack()}>Back to the tree</button>
       </h3>
+      <Show when={section() === "board"} fallback={<ZooGenerated onOpen={props.onOpen} />}>
       <p class="dim small">
         Yearly walk-forward folds on real daily data, ranked by annual Sharpe. So many rows were tried that the best look good partly by luck: the 90% intervals
         come from resampling each row's years, PSR is the chance its Sharpe is above zero on its own, and DSR (deflated Sharpe) asks the same against the
@@ -196,6 +203,7 @@ export function BlendZoo(props: { onOpen: (b: Blend) => void; onBack: () => void
           </tbody>
         </table>
       </div>
+      </Show>
     </section>
   );
 }

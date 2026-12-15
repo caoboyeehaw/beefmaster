@@ -441,6 +441,18 @@ impl<'a> BarContext<'a> {
             self.m.rate(self.i),
         )
     }
+    /// Model delta of one option `days` calendar days from expiry at this close (calls 0 to
+    /// 1): what a strategy reads to roll a position whose delta has drifted.
+    pub fn option_delta(&self, sym: &str, right: OptionRight, strike: f64, days: f64) -> f64 {
+        crate::optmodel::delta(
+            right,
+            self.bars(sym).last(),
+            strike,
+            days.max(0.0) / 365.0,
+            self.m.atm_vol(sym, self.i),
+            self.m.rate(self.i),
+        )
+    }
     /// Open option combos valued at this close.
     pub fn combos(&self) -> Vec<ComboView> {
         let ts = self.t + OPEN_TO_CLOSE;

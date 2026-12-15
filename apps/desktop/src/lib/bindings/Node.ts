@@ -3,6 +3,8 @@ import type { Act } from "./Act";
 import type { Caps } from "./Caps";
 import type { Cond } from "./Cond";
 import type { Guard } from "./Guard";
+import type { Lever } from "./Lever";
+import type { Members } from "./Members";
 import type { SleeveSpec } from "./SleeveSpec";
 import type { Weighting } from "./Weighting";
 
@@ -24,4 +26,26 @@ guard?: Guard | null,
  * Concentration caps per underlying symbol and per sector, applied after the
  * weighting each time the split is set (absent = no caps).
  */
-caps?: Caps | null, };
+caps?: Caps | null, 
+/**
+ * Leave this node only after the tree has picked a different split at this many
+ * closes in a row (0 or 1 = at the first close; absent = 0). Damps regime whipsaws.
+ */
+confirm_days?: number | null, 
+/**
+ * Leverage overlay on the split (absent = off; above 1x is lab-only, see [`Lever`]).
+ */
+lever?: Lever | null, 
+/**
+ * Where the money of this node's strategies waits while one of them holds nothing
+ * (round 22; absent = in cash): it earns this strategy's return instead, as if that
+ * money were held in it, and pays the backtest's costs each time it moves in or out.
+ * Its `weight` is not used. Only a blend's single ALLOCATE may carry one.
+ */
+idle?: SleeveSpec | null, 
+/**
+ * The split set by the strategies' own positions (round 23; absent = off): a
+ * concentrated pool or breadth timing ([`Members`]). Only a blend's single ALLOCATE
+ * may carry one, and not with `idle` or `lever`.
+ */
+members?: Members | null, };

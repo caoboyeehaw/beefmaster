@@ -1,0 +1,147 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1034 628" width="1034" height="628" font-family="monospace" font-size="11" fill="#8b949e">
+<title>Trading costs and execution delay: Sharpe vs added cost, Sharpe lost to delay</title>
+<text x="16.0" y="22.0" text-anchor="start" font-size="15" font-weight="bold">Trading costs and execution delay: Sharpe vs added cost, Sharpe lost to delay</text>
+<text x="16.0" y="40.0" text-anchor="start" font-size="11" font-weight="bold">SYNTHETIC scenarios, not market data</text>
+<text x="16.0" y="55.0" text-anchor="start" font-size="11">Left: mean out-of-sample Sharpe vs cost added per side (on top of 2 bps slippage), on time. Right: Sharpe lost to late fills.</text>
+<circle cx="24.0" cy="78.0" r="4" fill="#338ced"/>
+<text x="37.0" y="82.0" text-anchor="start" font-size="11">top 5 survivors</text>
+<circle cx="162.0" cy="78.0" r="4" fill="#00a888"/>
+<text x="175.0" y="82.0" text-anchor="start" font-size="11">best blend</text>
+<circle cx="267.0" cy="78.0" r="4" fill="#e76624"/>
+<text x="280.0" y="82.0" text-anchor="start" font-size="11">best template</text>
+<line x1="383.8" y1="78.0" x2="399.8" y2="78.0" stroke="#8b949e" stroke-width="1.5" stroke-dasharray="5 3"/>
+<text x="404.8" y="82.0" text-anchor="start" font-size="11">hold SPY</text>
+<circle cx="483.6" cy="78.0" r="4" fill="#338ced"/>
+<text x="496.6" y="82.0" text-anchor="start" font-size="11">right: 1 day late</text>
+<circle cx="634.8" cy="78.0" r="4" fill="#e76624"/>
+<text x="647.8" y="82.0" text-anchor="start" font-size="11">right: 2 days late</text>
+<text x="74.0" y="110.0" text-anchor="start" font-size="12" font-weight="bold">Sharpe vs added cost (bps per side)</text>
+<line x1="74.0" y1="120.0" x2="74.0" y2="420.0" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<text x="74.0" y="434.0" text-anchor="middle" font-size="10">0</text>
+<line x1="114.0" y1="120.0" x2="114.0" y2="420.0" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<text x="114.0" y="434.0" text-anchor="middle" font-size="10">5</text>
+<line x1="154.0" y1="120.0" x2="154.0" y2="420.0" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<text x="154.0" y="434.0" text-anchor="middle" font-size="10">10</text>
+<line x1="274.0" y1="120.0" x2="274.0" y2="420.0" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<text x="274.0" y="434.0" text-anchor="middle" font-size="10">25</text>
+<line x1="474.0" y1="120.0" x2="474.0" y2="420.0" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<text x="474.0" y="434.0" text-anchor="middle" font-size="10">50</text>
+<line x1="74.0" y1="396.2" x2="474.0" y2="396.2" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<text x="69.0" y="399.7" text-anchor="end" font-size="10">0.2</text>
+<line x1="74.0" y1="311.1" x2="474.0" y2="311.1" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<text x="69.0" y="314.6" text-anchor="end" font-size="10">0.4</text>
+<line x1="74.0" y1="226.1" x2="474.0" y2="226.1" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<text x="69.0" y="229.6" text-anchor="end" font-size="10">0.6</text>
+<line x1="74.0" y1="141.1" x2="474.0" y2="141.1" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<text x="69.0" y="144.6" text-anchor="end" font-size="10">0.8</text>
+<line x1="74.0" y1="120.0" x2="74.0" y2="420.0" stroke="#8b949e" stroke-width="1"/>
+<line x1="74.0" y1="420.0" x2="474.0" y2="420.0" stroke="#8b949e" stroke-width="1"/>
+<text x="274.0" y="450.0" text-anchor="middle" font-size="11">added cost, bps per side</text>
+<text x="32.0" y="270.0" text-anchor="middle" font-size="11" transform="rotate(-90 32.0 270.0)">mean OOS Sharpe</text>
+<polyline points="74.0,161.7 114.0,177.1 154.0,192.4 274.0,238.2 474.0,314.4" fill="none" stroke="#338ced" stroke-width="1.5" stroke-opacity="0.8"/>
+<circle cx="74.0" cy="161.7" r="2.5" fill="#338ced"/>
+<circle cx="114.0" cy="177.1" r="2.5" fill="#338ced"/>
+<circle cx="154.0" cy="192.4" r="2.5" fill="#338ced"/>
+<circle cx="274.0" cy="238.2" r="2.5" fill="#338ced"/>
+<circle cx="474.0" cy="314.4" r="2.5" fill="#338ced"/>
+<text x="480.0" y="317.9" text-anchor="start" font-size="10" font-weight="bold">1</text>
+<polyline points="74.0,174.1 114.0,182.3 154.0,190.6 274.0,215.3 474.0,256.5" fill="none" stroke="#338ced" stroke-width="1.5" stroke-opacity="0.8"/>
+<circle cx="74.0" cy="174.1" r="2.5" fill="#338ced"/>
+<circle cx="114.0" cy="182.3" r="2.5" fill="#338ced"/>
+<circle cx="154.0" cy="190.6" r="2.5" fill="#338ced"/>
+<circle cx="274.0" cy="215.3" r="2.5" fill="#338ced"/>
+<circle cx="474.0" cy="256.5" r="2.5" fill="#338ced"/>
+<text x="480.0" y="260.0" text-anchor="start" font-size="10" font-weight="bold">2</text>
+<polyline points="74.0,174.8 114.0,179.9 154.0,185.5 274.0,202.3 474.0,230.3" fill="none" stroke="#338ced" stroke-width="1.5" stroke-opacity="0.8"/>
+<circle cx="74.0" cy="174.8" r="2.5" fill="#338ced"/>
+<circle cx="114.0" cy="179.9" r="2.5" fill="#338ced"/>
+<circle cx="154.0" cy="185.5" r="2.5" fill="#338ced"/>
+<circle cx="274.0" cy="202.3" r="2.5" fill="#338ced"/>
+<circle cx="474.0" cy="230.3" r="2.5" fill="#338ced"/>
+<text x="480.0" y="233.8" text-anchor="start" font-size="10" font-weight="bold">3</text>
+<polyline points="74.0,177.4 114.0,191.8 154.0,206.1 274.0,249.7 474.0,321.1" fill="none" stroke="#338ced" stroke-width="1.5" stroke-opacity="0.8"/>
+<circle cx="74.0" cy="177.4" r="2.5" fill="#338ced"/>
+<circle cx="114.0" cy="191.8" r="2.5" fill="#338ced"/>
+<circle cx="154.0" cy="206.1" r="2.5" fill="#338ced"/>
+<circle cx="274.0" cy="249.7" r="2.5" fill="#338ced"/>
+<circle cx="474.0" cy="321.1" r="2.5" fill="#338ced"/>
+<text x="480.0" y="334.6" text-anchor="start" font-size="10" font-weight="bold">4</text>
+<polyline points="74.0,180.6 114.0,202.4 154.0,224.2 274.0,289.7 474.0,398.7" fill="none" stroke="#338ced" stroke-width="1.5" stroke-opacity="0.8"/>
+<circle cx="74.0" cy="180.6" r="2.5" fill="#338ced"/>
+<circle cx="114.0" cy="202.4" r="2.5" fill="#338ced"/>
+<circle cx="154.0" cy="224.2" r="2.5" fill="#338ced"/>
+<circle cx="274.0" cy="289.7" r="2.5" fill="#338ced"/>
+<circle cx="474.0" cy="398.7" r="2.5" fill="#338ced"/>
+<text x="480.0" y="402.2" text-anchor="start" font-size="10" font-weight="bold">5</text>
+<polyline points="74.0,141.3 114.0,152.9 154.0,164.5 274.0,199.3 474.0,257.4" fill="none" stroke="#00a888" stroke-width="2" stroke-opacity="1"/>
+<circle cx="74.0" cy="141.3" r="2.5" fill="#00a888"/>
+<circle cx="114.0" cy="152.9" r="2.5" fill="#00a888"/>
+<circle cx="154.0" cy="164.5" r="2.5" fill="#00a888"/>
+<circle cx="274.0" cy="199.3" r="2.5" fill="#00a888"/>
+<circle cx="474.0" cy="257.4" r="2.5" fill="#00a888"/>
+<text x="480.0" y="270.9" text-anchor="start" font-size="10" font-weight="bold">6</text>
+<polyline points="74.0,149.3 114.0,161.6 154.0,174.0 274.0,211.2 474.0,273.0" fill="none" stroke="#e76624" stroke-width="2" stroke-opacity="1"/>
+<circle cx="74.0" cy="149.3" r="2.5" fill="#e76624"/>
+<circle cx="114.0" cy="161.6" r="2.5" fill="#e76624"/>
+<circle cx="154.0" cy="174.0" r="2.5" fill="#e76624"/>
+<circle cx="274.0" cy="211.2" r="2.5" fill="#e76624"/>
+<circle cx="474.0" cy="273.0" r="2.5" fill="#e76624"/>
+<text x="480.0" y="286.5" text-anchor="start" font-size="10" font-weight="bold">7</text>
+<polyline points="74.0,307.3 114.0,307.3 154.0,307.3 274.0,307.3 474.0,307.3" fill="none" stroke="#8b949e" stroke-width="2" stroke-opacity="1" stroke-dasharray="5 3"/>
+<circle cx="74.0" cy="307.3" r="2.5" fill="#8b949e"/>
+<circle cx="114.0" cy="307.3" r="2.5" fill="#8b949e"/>
+<circle cx="154.0" cy="307.3" r="2.5" fill="#8b949e"/>
+<circle cx="274.0" cy="307.3" r="2.5" fill="#8b949e"/>
+<circle cx="474.0" cy="307.3" r="2.5" fill="#8b949e"/>
+<text x="480.0" y="350.8" text-anchor="start" font-size="10" font-weight="bold">8</text>
+<text x="594.0" y="110.0" text-anchor="start" font-size="12" font-weight="bold">Sharpe lost to late execution</text>
+<line x1="594.0" y1="416.1" x2="994.0" y2="416.1" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<text x="589.0" y="419.6" text-anchor="end" font-size="10">-0.02</text>
+<line x1="594.0" y1="312.2" x2="994.0" y2="312.2" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<text x="589.0" y="315.7" text-anchor="end" font-size="10">0</text>
+<line x1="594.0" y1="208.3" x2="994.0" y2="208.3" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<text x="589.0" y="211.8" text-anchor="end" font-size="10">0.02</text>
+<line x1="594.0" y1="120.0" x2="594.0" y2="420.0" stroke="#8b949e" stroke-width="1"/>
+<line x1="594.0" y1="420.0" x2="994.0" y2="420.0" stroke="#8b949e" stroke-width="1"/>
+<text x="794.0" y="450.0" text-anchor="middle" font-size="11">group (median of its rows)</text>
+<text x="552.0" y="270.0" text-anchor="middle" font-size="11" transform="rotate(-90 552.0 270.0)">Sharpe lost (on time - late)</text>
+<line x1="594.0" y1="312.2" x2="994.0" y2="312.2" stroke="#8b949e" stroke-width="1"/>
+<rect x="606.0" y="312.2" width="26.0" height="0.5" fill="#338ced"/>
+<text x="619.0" y="309.2" text-anchor="middle" font-size="9">0</text>
+<rect x="634.0" y="312.2" width="26.0" height="0.5" fill="#e76624"/>
+<text x="647.0" y="309.2" text-anchor="middle" font-size="9">0</text>
+<text x="634.0" y="434.0" text-anchor="middle" font-size="10">SPY, QQQ</text>
+<rect x="686.0" y="285.7" width="26.0" height="26.5" fill="#338ced"/>
+<text x="699.0" y="282.7" text-anchor="middle" font-size="9">0.01</text>
+<rect x="714.0" y="236.9" width="26.0" height="75.3" fill="#e76624"/>
+<text x="727.0" y="233.9" text-anchor="middle" font-size="9">0.01</text>
+<text x="714.0" y="434.0" text-anchor="middle" font-size="10">top 5 surv.</text>
+<rect x="766.0" y="245.2" width="26.0" height="67.0" fill="#338ced"/>
+<text x="779.0" y="242.2" text-anchor="middle" font-size="9">0.01</text>
+<rect x="794.0" y="242.1" width="26.0" height="70.1" fill="#e76624"/>
+<text x="807.0" y="239.1" text-anchor="middle" font-size="9">0.01</text>
+<text x="794.0" y="434.0" text-anchor="middle" font-size="10">all surv.</text>
+<rect x="846.0" y="312.2" width="26.0" height="3.9" fill="#338ced"/>
+<text x="859.0" y="327.1" text-anchor="middle" font-size="9">0</text>
+<rect x="874.0" y="223.9" width="26.0" height="88.3" fill="#e76624"/>
+<text x="887.0" y="220.9" text-anchor="middle" font-size="9">0.02</text>
+<text x="874.0" y="434.0" text-anchor="middle" font-size="10">blends</text>
+<rect x="926.0" y="284.2" width="26.0" height="28.1" fill="#338ced"/>
+<text x="939.0" y="281.2" text-anchor="middle" font-size="9">0.01</text>
+<rect x="954.0" y="232.2" width="26.0" height="80.0" fill="#e76624"/>
+<text x="967.0" y="229.2" text-anchor="middle" font-size="9">0.02</text>
+<text x="954.0" y="434.0" text-anchor="middle" font-size="10">templates</text>
+<text x="74.0" y="482.0" text-anchor="start" font-size="10">1 gen_4957 (survivor): 0.75 at +0, 0.39 at +50</text>
+<text x="74.0" y="496.0" text-anchor="start" font-size="10">2 gen_5157 (survivor): 0.72 at +0, 0.53 at +50</text>
+<text x="74.0" y="510.0" text-anchor="start" font-size="10">3 gen_6416 (survivor): 0.72 at +0, 0.59 at +50</text>
+<text x="74.0" y="524.0" text-anchor="start" font-size="10">4 gen_5115 (survivor): 0.71 at +0, 0.38 at +50</text>
+<text x="74.0" y="538.0" text-anchor="start" font-size="10">5 gen_5113 (survivor): 0.71 at +0, 0.19 at +50</text>
+<text x="74.0" y="552.0" text-anchor="start" font-size="10">6 gen-family (blend): 0.8 at +0, 0.53 at +50</text>
+<text x="74.0" y="566.0" text-anchor="start" font-size="10">7 survivor-pool-top-30-equal-weight (template): 0.78 at +0, 0.49 at +50</text>
+<text x="74.0" y="580.0" text-anchor="start" font-size="10">8 hold-spy (reference): 0.41 at +0, 0.41 at +50</text>
+<text x="594.0" y="482.0" text-anchor="start" font-size="10">Right: median Sharpe lost (on time minus late)</text>
+<text x="594.0" y="496.0" text-anchor="start" font-size="10">when every trade fills 1 or 2 days late, +0 bps.</text>
+<text x="594.0" y="510.0" text-anchor="start" font-size="10">Rules that trade options have no delayed number.</text>
+<text x="594.0" y="524.0" text-anchor="start" font-size="10">Both panels: the 120 screening paths, OOS halves.</text>
+<text x="16.0" y="618.0" text-anchor="start" font-size="10">Source: docs/lab/generated/costs.csv (bm-lab generate --costs). SYNTHETIC: generated prices, not market data.</text>
+</svg>

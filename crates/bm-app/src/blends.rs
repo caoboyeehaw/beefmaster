@@ -126,11 +126,11 @@ pub(crate) fn backtest_symbols(b: &Blend, bench: &str) -> (Vec<String>, Vec<Stri
     (all, required)
 }
 
-/// True when a catalog strategy trades options (its sleeve is the agents' to place).
+/// True when a sleeve's strategy (catalog or generated, the blend engine's lookup) trades
+/// options (its sleeve is the agents' to place).
 fn is_options(s: &SleeveSpec) -> bool {
-    bm_backtest::catalog()
-        .iter()
-        .any(|c| c.id == s.strategy && c.category == StrategyCategory::Options)
+    bm_backtest::strategy(&s.strategy, &HashMap::new())
+        .is_ok_and(|(c, _)| c.category == StrategyCategory::Options)
 }
 
 /// What an allocating blend's live decision asks of its pool sleeve: `None` keeps the current
@@ -196,10 +196,18 @@ fn strategy_weights(
 /// What the Blend tab needs to build allocating blends: the starter templates and the catalog
 /// strategies that trade puts (tagged in the strategy picker, left out of the search by default).
 pub fn blend_kit() -> Value {
+    use bm_blend::templates::{POOL_DEFAULT, POOL_MAX, POOL_MIN};
     json!({
         "templates": allocator_templates(),
         "puts": bm_blend::PUT_STRATEGIES,
+        "survivor_pool": {"min": POOL_MIN, "max": POOL_MAX, "default": POOL_DEFAULT},
     })
+}
+
+/// `blend_survivor_pool {n}`: the survivor pool template with `n` survivors (20 to 50), an
+/// unsaved allocating blend (`id` empty) for the editor.
+pub fn survivor_pool_blend(n: usize) -> Result<Blend, String> {
+    bm_blend::templates::survivor_pool(n)?.blend()
 }
 
 /// Aggressive allocating blends to start from (no puts). Each is a regime switch on SPY. The
@@ -1230,7 +1238,21 @@ mod tests {
                 "Core and satellite (60/40)",
                 "Aggressive with diversified risk-off",
                 "Guarded aggressive",
-                "Guarded core and satellite (60/40)"
+                "Guarded core and satellite (60/40)",
+                "Crash-aware leverage",
+                "Crash-aware core and satellite (60/40)",
+                "Crash-aware capped",
+                "Generated survivors core and satellite (60/40)",
+                "Slow levered trend rider",
+                "Slow family-balanced aggressive",
+                "Slow generated survivors core and satellite",
+                "Survivor pool (top 30, equal weight)",
+                "Survivor pool with SPY core (40/60)",
+                "Survivor pool, idle cash in SPY trend (top 30)",
+                "Levered survivor pool (braked)",
+                "Survivor pool with covered-call core (40/60)",
+                "Survivor pool, concentrated (top 30, cap 2x)",
+                "Survivor breadth-timed SPY (top 30)"
             ]
         );
         // The market-signal templates declare their signal data (optional) and say what it means.
@@ -1417,6 +1439,102 @@ mod tests {
             }
         }
         assert!(t[11].sleeves().len() <= bm_blend::MAX_SLEEVES);
+        // Crash-aware leverage: the seven crash-aware strategies on their defaults, equal money
+        // per family (five), the diversified risk-off side. Capped: the same with caps. Core and
+        // satellite: the same core, a 40% crash-aware satellite.
+        let crash = bm_blend::search::CRASH_AWARE;
+        let ca = allocs(&t[12]);
+        assert_eq!(ca.len(), dv.len());
+        for ((id, sleeves, w), (id2, sleeves2, w2)) in ca.iter().zip(&dv) {
+            assert_eq!(id, id2);
+            if id.starts_with("off") {
+                assert_eq!((sleeves, w), (sleeves2, w2), "the same risk-off side");
+                continue;
+            }
+            assert_eq!(
+                w.as_ref().map(|w| (w.mode, w.rebalance)),
+                Some((WeightMode::Family, Cadence::Monthly))
+            );
+            let ids: Vec<&str> = sleeves.iter().map(|x| x.strategy.as_str()).collect();
+            let mut want = crash.to_vec();
+            let mut got = ids.clone();
+            want.sort_unstable();
+            got.sort_unstable();
+            assert_eq!(got, want);
+            assert!(sleeves.iter().all(|x| x.params.is_empty()));
+            let mut parts: BTreeMap<&str, f64> = BTreeMap::new();
+            for x in sleeves {
+                *parts.entry(bm_blend::family(&x.strategy)).or_default() += x.weight;
+            }
+            assert_eq!(parts.len(), 5, "{parts:?}");
+            assert!(parts.values().all(|w| (w - 0.2).abs() < 1e-3), "{parts:?}");
+        }
+        let cc = &t[14];
+        assert_eq!(cc.sleeves(), t[12].sleeves());
+        match first_alloc(&cc.nodes) {
+            Some(bm_blend::Node::Allocate { caps, .. }) => assert_eq!(
+                *caps,
+                Some(Caps {
+                    max_per_symbol: 0.25,
+                    max_per_sector: 0.40
+                })
+            ),
+            _ => panic!("an ALLOCATE"),
+        }
+        assert!(first_alloc(&t[12].nodes)
+            .is_some_and(|n| matches!(n, bm_blend::Node::Allocate { caps: None, .. })));
+        let cac = allocs(&t[13]);
+        assert_eq!(cac.len(), cs.len());
+        for ((id, sleeves, w), (_, sleeves2, w2)) in cac.iter().zip(&cs) {
+            assert_eq!(w, w2);
+            let core = |v: &[SleeveSpec]| -> Vec<SleeveSpec> {
+                v.iter()
+                    .filter(|x| core_ids.contains(&x.strategy))
+                    .cloned()
+                    .collect()
+            };
+            assert_eq!(core(sleeves), core(sleeves2), "{id}: the same core");
+            let sat: Vec<&SleeveSpec> = sleeves
+                .iter()
+                .filter(|x| !core_ids.contains(&x.strategy))
+                .collect();
+            if id == "on" {
+                assert_eq!(sat.len(), 4);
+                assert!((sat.iter().map(|x| x.weight).sum::<f64>() - 0.4).abs() < 1e-9);
+            }
+            assert!(sat.iter().all(|x| crash.contains(&x.strategy.as_str())));
+        }
+        assert!(t[13].sleeves().len() <= bm_blend::MAX_SLEEVES);
+        // Generated survivors core and satellite: the same core, a satellite of the four
+        // generated rules at 10% each.
+        let gen = allocs(&t[15]);
+        assert_eq!(gen.len(), cs.len());
+        for ((id, sleeves, w), (_, sleeves2, w2)) in gen.iter().zip(&cs) {
+            assert_eq!(w, w2);
+            let core = |v: &[SleeveSpec]| -> Vec<SleeveSpec> {
+                v.iter()
+                    .filter(|x| core_ids.contains(&x.strategy))
+                    .cloned()
+                    .collect()
+            };
+            assert_eq!(core(sleeves), core(sleeves2), "{id}: the same core");
+            let sat: Vec<&str> = sleeves
+                .iter()
+                .filter(|x| !core_ids.contains(&x.strategy))
+                .map(|x| x.strategy.as_str())
+                .collect();
+            if id == "on" {
+                assert_eq!(sat, bm_blend::templates::GENERATED_SATELLITE);
+                assert!(sleeves
+                    .iter()
+                    .filter(|x| x.strategy.starts_with("gen_"))
+                    .all(|x| x.weight == 0.1));
+            } else {
+                assert!(sat.is_empty(), "{id}: {sat:?}");
+            }
+        }
+        assert!(t[15].sleeves().len() <= bm_blend::MAX_SLEEVES);
+        assert!(t[15].sleeves().iter().all(|x| !is_options(x)));
         // The ten older templates have no guard param anywhere.
         for b in &t[..10] {
             assert!(
@@ -1437,10 +1555,9 @@ mod tests {
             assert!(required.iter().all(|s| !s.starts_with('^')), "{required:?}");
             for sl in v.sleeves() {
                 let syms = if sl.symbols.is_empty() {
-                    bm_backtest::catalog()
-                        .into_iter()
-                        .find(|c| c.id == sl.strategy)
+                    bm_backtest::strategy(&sl.strategy, &HashMap::new())
                         .unwrap()
+                        .0
                         .required_symbols
                 } else {
                     sl.symbols.clone()
@@ -1467,7 +1584,19 @@ mod tests {
         let _ = std::fs::remove_dir_all(&app_home);
         let app = AppService::open(&app_home).unwrap();
         let v = app.dispatch("blend_templates", json!({})).unwrap();
-        assert_eq!(v["templates"].as_array().map(Vec::len), Some(12));
+        assert_eq!(v["templates"].as_array().map(Vec::len), Some(26));
+        assert_eq!(v["survivor_pool"]["default"], 30);
+        let pool = app
+            .dispatch("blend_survivor_pool", json!({"n": 20}))
+            .unwrap();
+        let pool: Blend = serde_json::from_value(pool).unwrap();
+        assert_eq!(pool.sleeves().len(), 20);
+        assert!(pool.id.is_empty());
+        for bad in [19, 51] {
+            assert!(app
+                .dispatch("blend_survivor_pool", json!({"n": bad}))
+                .is_err());
+        }
         assert!(v["puts"]
             .as_array()
             .unwrap()
@@ -1478,15 +1607,60 @@ mod tests {
     /// The templates' JSON (names, order, empty ids, descriptions, trees) pinned by a
     /// fingerprint: moving the specs into `bm_blend::templates` changed none of it. An
     /// intended template change updates the constant.
+    ///
+    /// Round 12 appended three templates: the first twelve still hash to the round-11
+    /// constant (unchanged), and all fifteen have a constant of their own. Round 13 appended
+    /// one (generated survivors core and satellite): the first fifteen still hash to the
+    /// round-12 constant. Round 17 appended three slow templates and two optional engine fields
+    /// that are left out of the JSON when unset: the first sixteen still hash to the round-13
+    /// constant.
     #[test]
     fn allocator_templates_json_is_pinned() {
         let t = allocator_templates();
         assert!(t.iter().all(|b| b.id.is_empty()));
-        let json = serde_json::to_string(&t).unwrap();
-        let fnv = json.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
-            (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
-        });
-        assert_eq!(fnv, 0x25d28057600cc9d3, "{} bytes", json.len());
+        let fnv = |json: &str| {
+            json.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+                (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+            })
+        };
+        let json = serde_json::to_string(&t[..12]).unwrap();
+        assert_eq!(fnv(&json), 0x25d28057600cc9d3, "{} bytes", json.len());
+        let json = serde_json::to_string(&t[..15]).unwrap();
+        assert_eq!(fnv(&json), 0x7494037d4fdb6d9e, "{} bytes", json.len());
+        let json = serde_json::to_string(&t[..16]).unwrap();
+        assert_eq!(fnv(&json), 0x8a7ab12afd258859, "{} bytes", json.len());
+        let json = serde_json::to_string(&t[..19]).unwrap();
+        assert_eq!(fnv(&json), 0xc25d879d001d0aea, "{} bytes", json.len());
+        // Round 21 appended the survivor pool. Its members come from the lab's
+        // `survivors.csv` at build time, so it is pinned by construction, not by hash.
+        let pool = bm_blend::templates::survivor_pool(bm_blend::templates::POOL_DEFAULT)
+            .unwrap()
+            .blend()
+            .unwrap();
+        assert_eq!(
+            serde_json::to_string(&t[19]).unwrap(),
+            serde_json::to_string(&pool).unwrap()
+        );
+        // Round 22 appended four pool variants (SPY core, idle money in SPY trend, levered
+        // funds, covered-call core), built from the same survivors: pinned by name and order.
+        // The new optional `idle` field is left out of the JSON when unset, so the hashes above
+        // still hold.
+        // Round 23 appended two more (the concentrated pool, SPY timed by the survivors'
+        // breadth), pinned the same way; the new optional `members` field is left out of the
+        // JSON when unset.
+        assert_eq!(t.len(), 26);
+        let names: Vec<&str> = t[20..].iter().map(|b| b.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "Survivor pool with SPY core (40/60)",
+                "Survivor pool, idle cash in SPY trend (top 30)",
+                "Levered survivor pool (braked)",
+                "Survivor pool with covered-call core (40/60)",
+                "Survivor pool, concentrated (top 30, cap 2x)",
+                "Survivor breadth-timed SPY (top 30)",
+            ]
+        );
     }
 
     /// `bm-lab stress` crash-tests exactly the templates the app serves, same order and trees,
@@ -1744,6 +1918,55 @@ mod tests {
                 assert!(rp.blowups > 0, "{rp:?}");
                 assert!(rg.blowups < rp.blowups, "{} vs {}", rg.blowups, rp.blowups);
             }
+        }
+        let _ = std::fs::remove_dir_all(&h);
+    }
+
+    /// The three crash-aware templates (round 12) and the two references they compete with,
+    /// through the app's `blend_stress` (3 seeds, deterministic). Synthetic scenarios, not market
+    /// data.
+    #[test]
+    fn crash_aware_templates_in_the_crash_test() {
+        let h = std::env::temp_dir().join(format!("bm-tpl-crash-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&h);
+        let app = AppService::open(&h).unwrap();
+        let t = allocator_templates();
+        let mut out: Vec<crate::blend_stress::BlendStressReport> = Vec::new();
+        for name in [
+            "Aggressive with diversified risk-off",
+            "Guarded aggressive",
+            "Crash-aware leverage",
+            "Crash-aware core and satellite (60/40)",
+            "Crash-aware capped",
+        ] {
+            let b = t.iter().find(|b| b.name == name).unwrap().clone();
+            let b = app.save_blend(b).unwrap();
+            let r = app.blend_stress(&b.id, Some(3)).unwrap();
+            eprintln!(
+                "STRESS {name}: {} blow-ups, worst {} {:.3}; {}",
+                r.blowups,
+                r.worst_scenario,
+                r.worst_dd,
+                r.scenarios
+                    .iter()
+                    .map(|x| format!("{} {:.3}/{}", x.id, x.median_dd, x.blowups))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+            out.push(r);
+        }
+        let worst_ref = out[0].worst_dd.min(out[1].worst_dd);
+        for r in &out[2..] {
+            assert_eq!(r.seeds, 3);
+            assert_eq!(r.blowups, 0, "{}: {r:?}", r.blend_name);
+            assert!(
+                r.worst_dd < worst_ref,
+                "{}: worst median drawdown {:.3}, references {:.3} / {:.3}",
+                r.blend_name,
+                r.worst_dd,
+                out[0].worst_dd,
+                out[1].worst_dd
+            );
         }
         let _ = std::fs::remove_dir_all(&h);
     }

@@ -95,7 +95,13 @@ const USAGE: &str =
        bm-lab blend --help  (blend search, proof and paper replay on daily bars)
        bm-lab zoo --help  (every lab strategy x symbol ranked and blended walk-forward; --daily for bars)
        bm-lab study --help  (holdout, persistence, regime and interval studies on docs/lab folds)
-       bm-lab stress --help  (every no-put strategy through synthetic crash scenarios, no download)";
+       bm-lab stress --help  (every no-put strategy through synthetic crash scenarios, no download)
+       bm-lab generate --help  (about 7,200 generated rules screened on SYNTHETIC scenarios, no download;
+                               --blend blends the survivors, --robust tests their robustness,
+                               --walk-forward picks rules from the past only,
+                               --costs adds trading costs and late fills,
+                               --holdout scores them on new holdout shapes against a random draw)
+       bm-lab report --help  (draft research-report issue body from the lab CSVs, no network)";
 
 pub(crate) fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
@@ -337,6 +343,8 @@ pub fn main(args: Vec<String>) -> i32 {
         Some("zoo") => crate::zoo::main(&args[1..]),
         Some("study") => crate::study::main(&args[1..]),
         Some("stress") => crate::stress::main(&args[1..]),
+        Some("generate") => crate::generated::main(&args[1..]),
+        Some("report") => crate::research_report::main(&args[1..]),
         _ => real_main(&args),
     };
     match res {

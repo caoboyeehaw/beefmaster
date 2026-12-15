@@ -1,9 +1,12 @@
 //! The strategy catalog. Each entry is a `Def`: a `StrategyInfo` plus a builder.
 
 mod aggressive;
+pub(crate) mod consensus;
 mod crashaware;
 mod diversifiers;
 mod equity;
+/// Generated rules (`gen_0001`...): built by `resolve`, not listed in `catalog()`.
+pub(crate) mod generated;
 pub(crate) mod guard;
 mod options;
 mod riskmanaged;
@@ -30,6 +33,7 @@ pub(crate) fn defs() -> Vec<Def> {
     d.extend(riskmanaged::defs());
     d.extend(diversifiers::defs());
     d.extend(crashaware::defs());
+    d.extend(consensus::defs());
     d
 }
 
@@ -110,10 +114,18 @@ pub(crate) fn resolve(
     id: &str,
     overrides: &HashMap<String, f64>,
 ) -> Result<(StrategyInfo, Box<dyn Strategy>)> {
-    let def = defs()
-        .into_iter()
-        .find(|d| (d.info)().id == id)
-        .ok_or_else(|| BacktestError::UnknownStrategy(id.to_string()))?;
+    // The catalog first, then the generated rules (by id or label): a catalog id always wins.
+    let Some(def) = defs().into_iter().find(|d| (d.info)().id == id) else {
+        let spec = generated::spec_by_id(id)
+            .ok_or_else(|| BacktestError::UnknownStrategy(id.to_string()))?;
+        if let Some(k) = overrides.keys().next() {
+            return Err(BacktestError::InvalidParam {
+                key: k.clone(),
+                reason: "unknown parameter".into(),
+            });
+        }
+        return Ok((spec.info(), Box::new(spec.build())));
+    };
     let info = (def.info)();
     if let Some(k) = overrides
         .keys()

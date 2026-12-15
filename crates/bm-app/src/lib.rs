@@ -17,6 +17,7 @@ pub mod chat;
 pub mod clock;
 pub mod connections;
 pub mod feeds;
+pub mod generated;
 mod limits;
 pub mod market;
 mod market_map;
@@ -392,6 +393,7 @@ impl AppService {
                 self.blend_walk_forward(arg(a, "spec")?, opt_arg(a, "wf")?.unwrap_or_default())
             }
             "blend_templates" => Ok(blends::blend_kit()),
+            "blend_survivor_pool" => to_value(blends::survivor_pool_blend(arg(a, "n")?)?),
             "blend_history" => {
                 let id: Option<String> = opt_arg(a, "blend_id")?;
                 to_value(self.blend_history(id.as_deref().filter(|s| !s.is_empty())))
@@ -485,6 +487,7 @@ impl AppService {
             c if c.starts_with("sound") => self.sounds_dispatch(c, a),
             c if c.starts_with("speech_") => self.speech_dispatch(c, a),
             c if c.starts_with("zoo_") => zoo::dispatch(c, a, Some(&self.home)),
+            c if c.starts_with("generated_") => self.generated_dispatch(c, a),
             c if c.starts_with("catalog_sweep") => self.sweep_dispatch(c, a),
             "run_cycle" => self.run_cycle(),
             "run_solo" => {

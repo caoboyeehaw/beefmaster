@@ -12,8 +12,14 @@ Walk-forward research over the whole `bm-backtest` catalog: every single-symbol 
 ## Reports and progress
 
 Research progress and reports are posted as GitHub issues labelled `research report`
-(see the README). Each issue links the files here that hold the evidence; this document and
-`docs/lab/` stay the source of truth for the numbers.
+(see the README). Every report is a new issue, titled `Research report: round <N>, <topic>`;
+a report is never added as a comment on an earlier report's issue. (Rounds 12 to 21 were posted
+as comments on issue #3; from round 22 on, each report has its own issue.) Each issue links the files here that hold the evidence; this document and
+`docs/lab/` stay the source of truth for the numbers. `bm-lab report` drafts the issue body in the template's shape
+(`docs/lab/REPORT.md`, with `--pr` and `--next` for the Code and Next sections) from the lab's CSVs.
+Charts are required in every report as proof of work: `bm-lab report` writes them to
+`docs/lab/report/*.svg`, and `--image-base <raw.githubusercontent.com URL at a pushed commit>`
+with `--issue-out <file>` gives the issue body with the images embedded.
 
 ## Headline findings
 
@@ -1124,3 +1130,909 @@ financing. It tests reactions to crash shapes, not returns; it has no gaps or fa
   default tilt of 2 inside each family; the app's templates and the study's holdout split each
   family evenly (tilt 0). Rerun at tilt 0 on the same worlds they moved by at most 4.7 points
   (median return or drawdown); the published rows are unchanged.
+- **Out-of-sample check** (round 12; `bm-lab stress --unseen`, `docs/lab/stress/unseen.md` and
+  `unseen.csv`, still synthetic): the same rows on fresh seeds 1001-1020 of the six shapes and
+  on six perturbed shapes fixed before the run (a 2008 fall in half the bars, a slower and
+  deeper V of -45% in 60 bars, a front-loaded 2022 rates shock to a 5% 10-year, chop at 30% vol,
+  a tech crash that spreads to the market, a bull with a correction); SPY's median drawdown is
+  deeper in five of the six. S99-S105 held: 0 blow-ups in 420 in-sample runs, 0 in 840 on fresh
+  seeds, 2 in 840 unseen (`itm_leaps_trend` in the volatile chop, worst -77%), and the median of
+  their 42 rule-by-shape changes in median drawdown was 0 points (largest +8); `lev_trend_atr`
+  still fails to protect in the rates shock. Robust on every count (no blow-up anywhere,
+  protected in all eight crash shapes, no unseen shape more than 10 points deeper): 26 of 78
+  strategies, led by the trend core (`donchian`, `trend_ensemble`, `chandelier_breakout`,
+  `multi_tsmom_vol`, deepest unseen drawdown about -20%), `vol_regime_leverage`, the bond and
+  gold diversifiers and four of S99-S105, but only 2 of 12 templates (`guarded core and
+  satellite`, deepest -37%, and `call overwriter`). What fell apart: 38 rows had a median
+  drawdown over 10 points deeper in some unseen shape (`gap_go` +36 and monthly `golden_cross`
+  and `dual_momentum` +16 to +24 in the faster chop, `lev_dual_momentum` +28 in the bumpy bull,
+  covered-call, low-vol and seasonal rules +17 to +19 when the tech crash spread), the three
+  aggressive templates that blew up in-sample did so again on fresh seeds, and the deepest
+  drawdown grew for 8 of 12 templates, by 11 to 19 points for five (`risk-balanced-momentum`
+  -54% to -73%; twice the seeds, so partly more draws). These are new paths from the same model
+  (normal days, no gaps, a modelled VIX), so they rule out tuning to seeds and shapes, not to
+  the model.
+
+## Round 17: low-turnover templates
+
+**SYNTHETIC.** Every number below comes from the generated paths of `bm-lab generate --costs`
+(`docs/lab/generated/costs.md`, section "Turnover by source") and the generated crash worlds of
+`bm-lab stress` (`docs/lab/stress/stress.md`). None of it is market data.
+
+**Where turnover comes from.** The rows are yearly turnover on the 120 screening paths at +0 bps.
+"own" is each sleeve's own trading, weighted by the capital it holds. The other columns are moves
+by the allocator: trend switches (SPY vs its SMA), VIX switches, other signal switches (credit
+spreads, the three-state regime), cadence rebalances, and guard trips or releases.
+
+| template | total | own | trend | VIX | signals | rebalance | guard |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `levered-trend-rider` | 8323% | 6435% | 1454% | 434% | 0 | 0 | 0 |
+| `family-balanced-aggressive` | 3240% | 1295% | 1919% | 0 | 0 | 25% | 0 |
+| `core-and-satellite-60-40` | 4464% | 3664% | 758% | 0 | 0 | 43% | 0 |
+| `credit-confirmed-trend` | 4233% | 1311% | 969% | 0 | 1944% | 0 | 10% |
+| `aggressive-with-diversified-risk-off` | 8410% | 6432% | 1459% | 442% | 0 | 77% | 0 |
+| `three-state-market-regime` | 8601% | 3018% | 0 | 0 | 5583% | 0 | 0 |
+| `generated-survivors-core-and-satellite-60-40` | 1749% | 963% | 768% | 0 | 0 | 19% | 0 |
+| `guarded-core-and-satellite-60-40` | 3583% | 2776% | 765% | 0 | 0 | 41% | 0 |
+| `crash-aware-core-and-satellite-60-40` | 1871% | 1077% | 766% | 0 | 0 | 27% | 0 |
+| `call-overwriter` | 1108% | 148% | 960% | 0 | 0 | 0 | 0 |
+| `crash-aware-leverage` | 2815% | 818% | 1459% | 442% | 0 | 95% | 0 |
+| `momentum-basket` | 3082% | 1193% | 1454% | 434% | 0 | 0 | 0 |
+| `guarded-aggressive` | 6550% | 4572% | 1459% | 442% | 0 | 77% | 0 |
+| `capped-family-balanced` | 2864% | 926% | 1919% | 0 | 0 | 19% | 0 |
+| `crash-aware-capped` | 2894% | 900% | 1459% | 442% | 0 | 93% | 0 |
+| `risk-balanced-momentum` | 3219% | 1237% | 1913% | 0 | 0 | 55% | 14% |
+
+In 9 of the 16 templates, regime switches are the larger share. Trend switches run about 750%
+to 1,900% a year, VIX switches about 440%, and credit and three-state signals 1,900% to 5,600%.
+Sleeve trading dominates the leveraged templates and the 60/40 cores: in a separate one-seed
+scratch run, `daily_momentum` alone turned over about 30,000% a year at its template settings. Rebalances are small (95% or less)
+and guard trips are negligible. No hysteresis band around the SMA was added; confirmation
+attacks the same whipsaw.
+
+**Engine options** (`crates/bm-blend`; all default to off, and the 16 templates and every
+earlier result reproduce exactly):
+- `confirm_days` on an ALLOCATE node: the node is left only after the tree has picked a
+  different split at that many closes in a row. It is causal (tested for no lookahead).
+- `band` on a weighting: a cadence rebalance trades only when a share is more than this far
+  off its target. A regime switch always trades.
+- On `RegimeSpec`: `confirm_days` applies to every node, `reentry_days` to every node but the
+  risk-on one (exits stay at the first close; only the way back in waits), and
+  `rebalance_band`.
+- The Blend tab edits `confirm_days` and `band`.
+- On the exploration paths, symmetric confirmation cost Sharpe at +0 bps because exits came
+  late; re-entry confirmation did not.
+
+**Three new templates** (appended to `allocator_specs`; no puts):
+- **Slow levered trend rider**: re-entry after 5 closes; slower sleeves (`levered_trend`
+  SMA 50 / lookback 21, `daily_momentum` lookback 20 / hold 20, `trend_ensemble` on TQQQ
+  63/126).
+- **Slow family-balanced aggressive**: re-entry after 10 closes; 5-point band; slower
+  `levered_trend` and default `vrp_timing`.
+- **Slow generated survivors core and satellite**: re-entry after 5 closes; 5-point band.
+
+| template | turnover | Sharpe +0 / +10 / +25 bps | break-even vs SPY (chained) | 2008 window | V crash window / max DD | chop max DD (worst) | blow-ups |
+|---|---:|---|---:|---:|---:|---:|---:|
+| `levered-trend-rider` | 8323% | 0.36 / 0.14 / -0.18 | 4 bps | -24% | -39% / -47% | -65% (-77%) | 2 of 60 |
+| slow levered trend rider | 2027% | 0.34 / 0.29 / 0.20 | 17 bps | -23% | -41% / -52% | -65% (-67%) | 0 |
+| `family-balanced-aggressive` | 3240% | 0.35 / 0.18 / -0.08 | 0 bps | -9% | -33% / -36% | -33% (-41%) | 0 |
+| slow family-balanced | 1666% | 0.33 / 0.25 / 0.12 | below | -5% | -36% / -40% | -31% (-37%) | 0 |
+| `generated-survivors-core-and-satellite-60-40` | 1749% | 0.24 / 0.04 / -0.26 | 3 bps | +4% | -13% / -16% | -17% (-22%) | 0 |
+| slow generated core and satellite | 1301% | 0.23 / 0.07 / -0.15 | 3 bps | +5% | -14% / -16% | -17% (-22%) | 0 |
+
+How to read the table:
+- Turnover and the Sharpe columns are from the screening paths; SPY scores 0.41 there. On those
+  paths all six rows are below SPY at every cost level.
+- On the chained 20-year paths (SPY 0.02), the slow templates score at +0 / +10 / +25 bps:
+  - slow levered trend rider: 0.11 / 0.06 / -0.02 (original 0.11 / -0.12 / -0.47)
+  - slow family-balanced: 0.01 / -0.06 / -0.18 (original 0.02 / -0.14 / -0.39)
+  - slow generated core and satellite: 0.06 / -0.08 / -0.29 (original 0.07 / -0.13 / -0.45)
+- Slow levered trend rider is the only one of the 19 templates above SPY at +10 bps on the
+  chained paths. Before this round, none of the 16 was.
+- Even after the cut, own trading remains 56% to 73% of the slow templates' turnover.
+- In stress, the slow levered trend rider made +49% in the steady bull (SPY +44%) and had no
+  blow-ups, where the original blew up in 2 of 10 chop seeds. Its V crash is worse (-41% vs
+  -39% window, -52% vs -47% max drawdown), because waiting to re-enter after the crash costs
+  some of the rebound.
+
+**Caveats:**
+- The settings (5 and 10 closes, the 5-point band, the slower sleeves) were picked on
+  screening seeds 1-3 and chained seeds 9001-9004 and 9101-9108. Seeds 1-3 and 9001-9004 are
+  among the evaluation paths, so both tables flatter the slow templates a little.
+- The chained paths are drawn from the same model.
+- The cost model charges each dollar moved; it has no market impact and no tax.
+
+## Round 18: cost-aware walk-forward
+
+**SYNTHETIC.** Every number below comes from `bm-lab generate --walk-forward`
+(`docs/lab/generated/walkforward.md`, chart `docs/lab/report/walkforward.svg`): 50 chained
+20-year paths (seeds 7001-7050), 4,170 generated rules, 900 held path-years. None of it is market
+data.
+
+**Question.** Round 17 found that picking rules from the past only (trailing 2 years) did no
+better than holding every rule. Does it work if the picker accounts for trading costs and reads
+more history?
+
+**New scores** (all on the plain Sharpe, each with the same six picks as round 17: top 1, 5, 10,
+20, best per entry family, decorrelated 8):
+- `net-sharpe`: each day's return minus 10 bps per side times the rule's own turnover that day.
+- `sharpe-5y`: trailing 5 years (2 to 4 in the first held years).
+- `sharpe-exp`: every past year of the path.
+- `sharpe-cap`: only rules under 300% turnover a year over the trailing 2 years are eligible.
+- `net-sharpe-5y-cap`: all three together.
+
+The constants were fixed from first principles before the run and not tuned: 10 bps per side is
+the switching cost the study already charges and the middle of the `costs.md` grid; 5 years is
+about one business cycle; 300% a year costs about 0.36% a year at 10 + 2 bps per side. Every
+round-17 row reproduces exactly (1,122 rows, every number). A new "+10 bps" view also charges
+every held rule 10 bps per side on its own trading, so busy picks pay for their trades. Option
+legs are not counted as turnover; the engine already charges them per contract plus half the
+spread.
+
+Family medians over the six picks (range in brackets). Skill is the share of held path-years
+that beat the all-rules average at the same cost:
+
+| family | Sharpe | Sharpe +10 bps | skill +10 bps | excess / yr +10 bps | rule turnover / yr |
+|---|---:|---:|---:|---:|---:|
+| `wf-sharpe` (round 17) | 0.05 (-0.01 to 0.08) | -0.07 | 53.8% | -0.1 pt | 526% |
+| `wf-sharpe-dd` (round 17) | 0.06 (0.01 to 0.08) | -0.05 | 54.7% | -0.1 pt | 499% |
+| `wf-net-sharpe` | 0.05 (0.01 to 0.09) | -0.03 | 55.4% | +0.1 pt | 448% |
+| `wf-sharpe-5y` | 0.16 (0.07 to 0.20) | 0.07 | 57.2% | +0.5 pt | 479% |
+| `wf-sharpe-exp` | 0.20 (0.15 to 0.23) | 0.10 | 59.6% | +0.7 pt | 457% |
+| `wf-sharpe-cap` | 0.08 (0.01 to 0.11) | 0.02 | 58.3% | +0.3 pt | 308% |
+| `wf-net-sharpe-5y-cap` | 0.14 (0.12 to 0.20) | 0.10 (0.07 to 0.15) | 60.9% | +0.8 pt | 231% |
+| `all-rules` | 0.05 | -0.02 | - | - | 448% |
+| `consensus_trend` | 0.17 | 0.14 | 58.7% | +1.4 pt | 272% |
+| `static-top-10` (hindsight) | 0.31 | 0.25 | 72.8% | +2.1 pt | 446% |
+| `static-50` (hindsight) | 0.28 | 0.21 | 70.6% | +1.8 pt | 497% |
+
+CAGR barely moves. The median is +2.5% for all rules, +2.9% to +3.4% for the 5-year,
+expanding and combined top-10/20 picks, and +4.6% for `static-top-10`. For the picks of 5 or
+more rules in those three families, worst drawdowns are -20% to -31%, against -24% for all
+rules. Their top-1 picks reach -36% to -46%.
+
+**Conclusion.**
+- **More history helps most.** With 5 years or every past year, picking beats holding every
+  rule in Sharpe (0.16 to 0.20 vs 0.05) and in 57% to 63% of path-years, at about +0.5 to
+  +0.8 pt a year.
+- **Cost-awareness alone adds little.** The net score cuts the picks' turnover from about
+  520% to 450% a year but leaves Sharpe at 0.05. The cap alone gives a little more.
+- **The combination is the most robust after costs.** It holds the least turnover (230% a
+  year). At +10 bps per side, its median Sharpe is 0.10 against -0.02 for all rules, and its
+  skill is 61%.
+- **The edge is small and still short of hindsight.**
+  - Every walk-forward family stays well below the hindsight survivors (Sharpe 0.31, +2.1 pt
+    a year).
+  - None beats `consensus_trend`, a fixed panel vote with no picking (0.17, and 0.14 at
+    +10 bps).
+  - Skill of 60% sits outside the 50% +/- 3.3 point coin-flip band. Years on one path are not
+    independent, so the true band is wider.
+  - 42 walk-forward methods were tried, so the best row is flattered.
+  - These are the same 50 paths round 17 already reported on.
+- **Answer:** walk-forward picking can be made to beat holding everything, mainly by reading
+  more history. It does not beat a simple consensus rule or the hindsight survivors, and the
+  margin over all rules (under 1 pt of return a year) is too small to trust before it is seen
+  on fresh seeds and real bars.
+
+## Round 19: holdout
+
+**SYNTHETIC.** Every number below comes from `bm-lab generate --holdout`
+(`docs/lab/generated/holdout.md`, `holdout.csv`, chart `docs/lab/report/gen_holdout.svg`):
+generated prices, not market data.
+
+**Question.** The screen keeps improving round over round (best rule Sharpe 0.76, best blend
+0.81), while the chained long-run numbers stay near 0.3 and 0 of 5,243 rules pass the
+deflated Sharpe test. Are the 50 survivors and their blends genuinely good, or the lucky best
+of 5,243 tries?
+
+**The holdout.** Seven new market shapes, fixed from first principles before the first run and
+without looking at any survivor's result on them: a sideways decade with sharp rallies, a
+1970s-style stagflation grind, a melt-up then a 1929/2000-style collapse, a whipsaw high-vol
+bull, a slow-bleed bear, a Japan-style long decline, and a trend that flips every year. Each
+runs on 12 seeds from 13001 (84 paths, 5.9 to 11.3 years each, median 8.7). Each seed jitters
+its shape (phase lengths and moves x0.8 to x1.2). No earlier step used these shapes or seeds.
+**Nothing may select on them**: no rule, blend, template or setting may be picked, tuned or
+dropped by its numbers here, or the test stops being a holdout.
+
+**The control.** 50 rules drawn at random from all 5,243 (fixed seed; 2 happen to be
+survivors), and every rule. The survivors, the random 50 and all rules also run as equal-weight
+portfolios (traded back every 21 bars). Sharpe is over the cash yield, median over paths.
+
+| row | Sharpe median (p10 to p90) | CAGR median | CAGR p10 | worst DD | blow-ups |
+|---|---:|---:|---:|---:|---:|
+| `gen-top-5` (blend) | 0.09 (-0.40 to 0.84) | +3% | -3% | 41% | 0/84 |
+| `gen-family` (blend) | 0.08 (-0.43 to 0.82) | +4% | -3% | 47% | 0/84 |
+| `gen-top-10` (blend) | 0.07 (-0.38 to 0.80) | +3% | -2% | 36% | 0/84 |
+| survivors, equal weight | 0.07 (-0.44 to 0.79) | +4% | -2% | 29% | 0/84 |
+| median survivor | 0.06 (-0.42 to 0.69) | +3% | -2% | 78% | 1 of 50 rules |
+| `gen-top-20` (blend) | 0.06 (-0.39 to 0.81) | +4% | -2% | 32% | 0/84 |
+| `slow-levered-trend-rider` (best template) | 0.00 (-0.64 to 0.61) | -3% | -17% | 95% | 27/84 |
+| `gen-decorrelated` (blend) | -0.01 (-0.49 to 0.72) | +3% | -2% | 37% | 0/84 |
+| `consensus_lev_braked` (best consensus) | -0.03 (-0.59 to 0.45) | +1% | -8% | 83% | 1/84 |
+| median random rule | -0.03 (-0.55 to 0.48) | +2% | -2% | 89% | 5 of 50 rules |
+| median rule (all 5,243) | -0.05 (-0.56 to 0.47) | +2% | -2% | 98% | 258 of 5,243 rules |
+| `consensus_trend` | -0.08 (-0.63 to 0.48) | +3% | -2% | 34% | 0/84 |
+| hold SPY | -0.10 (-0.48 to 0.41) | -3% | -10% | 85% | 20/84 |
+| hold QQQ | -0.11 (-0.48 to 0.40) | -4% | -11% | 89% | 21/84 |
+| random 50, equal weight | -0.16 (-0.86 to 0.47) | +2% | -2% | 27% | 0/84 |
+| all rules, equal weight | -0.17 (-0.84 to 0.44) | +2% | -2% | 24% | 0/84 |
+| `gen-core-satellite` (blend) | -0.20 (-0.73 to 0.22) | +1% | -2% | 32% | 0/84 |
+| `gen-risk-off` (blend) | -0.23 (-0.80 to 0.38) | +1% | -3% | 38% | 0/84 |
+
+The other 16 templates score -0.11 to -0.43, and the other consensus rules -0.03 to -0.17.
+The diversified equal-weight portfolios earn +2% a year but sit mostly near cash. Bills reach
+9.5% in the stagflation shape, so their Sharpe over cash is below that of a single median rule.
+
+**Survivors vs random:**
+
+| test | result |
+|---|---|
+| paired path bootstrap: survivors' mean Sharpe minus the random 50's, per path | **+0.18** (95% +0.16 to +0.20), p < 0.001 |
+| the same for the equal-weight portfolios | +0.30 (95% +0.28 to +0.33), p < 0.001 |
+| survivors' mean holdout Sharpe vs 10,000 random 50-rule subsets | 0.07 vs -0.13 to -0.04 (95% of subsets), p < 0.001 |
+| the drawn random 50 in the same test (sanity check) | -0.08, p 0.48 |
+| per shape (survivors minus random) | +0.06 (Japan) to +0.33 (whipsaw bull); positive in all 7 |
+| Spearman screen vs holdout Sharpe | 0.58 all rules; 0.52 survivors + random; **-0.05 within the survivors** |
+| median holdout Sharpe of the top 50 / 100 / 500 / 1,000 by screen | 0.07 / 0.06 / 0.06 / 0.04; bottom half -0.12 |
+| survivors' percentile among all rules | 99 on the screen, 83 on the holdout; 19 of 50 stay in the top 10% |
+
+**Conclusion (SYNTHETIC).**
+- **The survivors are not just lucky picks.** On paths nothing was chosen on, they beat 50
+  random rules by +0.18 Sharpe per path, far outside the bootstrap noise and in every one of
+  the seven shapes. No random 50-rule subset in 10,000 came close. The screen carries real
+  information: it ranks all rules with a Spearman of 0.58 against the holdout.
+- **The edge is in the kind of rule, not in the pick.** Within the survivors the screen order
+  says nothing (Spearman -0.05). The top 50, top 100 and top 500 by screen score about the same
+  on the holdout. The screen's headline numbers are luck-inflated: best rule 0.76 and best
+  blend 0.81 on the screen, against a median survivor of 0.06 and a best blend of 0.09 here.
+  Picking harder from the top of the screen, or ranking blends by their screen Sharpe, does
+  not pay. Of the 0.18 margin, most is the gap between the top of the screen and the median
+  rule, not between survivors and the next 450 rules.
+- **Absolute numbers are modest.** Equal-weight survivors make +4% a year (p10 -2%) with a
+  worst drawdown of 29%, against SPY's -3% (p10 -10%), 85% and 20 blow-ups. Most of the win is
+  losing less in the six flat or falling shapes, but they also beat SPY in the whipsaw bull
+  (Sharpe 0.82 vs 0.46). All 50 survivors beat SPY's holdout Sharpe; 31 of the random 50 do
+  too, because SPY has a bad time here.
+- **Blends.** The plain top-k and family blends are the best rows (0.06 to 0.09). Their
+  differences are small next to each row's p10-p90 spread, so their order should not be
+  trusted. The core-satellite and risk-off survivor blends do worse than the median rule, and the
+  levered templates blow up on a third of the paths (27 of 84).
+- **Caveats.** The holdout uses the same five-factor generator as the screen, so it tests new
+  shapes, not a new model. Each phase drifts at a constant rate, which favours trend rules
+  everywhere. Six of the seven shapes are flat or falling, so SPY's median CAGR is -3%. Seven
+  shapes is a small sample, and the bootstrap treats the 12 seeds of a shape as independent.
+  None of this is market data.
+- **Answer:** genuinely better than chance on new synthetic shapes, but only as a class.
+  Expect the median survivor (about 0.06 here, about 0.3 on the chained paths), not the
+  screen's 0.76. Use the survivors as a pool (equal weight or top-k) and stop ranking within
+  it.
+
+## Round 19: aggressive survivor blends
+
+**SYNTHETIC.** Every number below comes from `bm-lab generate --blend`
+(`docs/lab/generated/blends.md`: 120 screen paths, 12 scenarios x 10 seeds, scored on each path's
+out-of-sample half) and `bm-lab generate --robust` (`docs/lab/generated/robust.md`, chart
+`docs/lab/report/robust.svg`: 50 chained 20-year paths, seeds 5001-5050, scored over the whole 20
+years). None of it is market data, and the survivors were picked on the screen paths.
+
+**Question.** The survivor blends are smooth (screen OOS Sharpe about 0.8, worst drawdown 20% to
+29%) but earn only +8% to +11% a year. Does leverage turn them into a high-return blend worth its
+drawdown?
+
+**Levered twins do not exist.** None of the top-10 survivors has a twin in the 5,243 rules with the
+same entry, filter, sizing, exit and cadence on a 2x or 3x fund (the Latin squares rotate the
+triples across vehicles). Their sizing is vol target or ATR risk on the traded fund, so a twin
+would hold about the same index exposure anyway. Leverage has to come from the blend.
+
+**New allocator option.** An ALLOCATE may carry `lever` (`bm_blend::Lever`, off by default; old
+blends serialise and run exactly as before). It scales the node's split by a multiple: a constant,
+or a volatility target on the unscaled split's trailing 63-day returns. The multiple is capped at
+2x (`MAX_LEVER`), rounded down to 0.05, trued up weekly when gross exposure is 10 points off, and
+read only from bars up to the close it trades at. An optional brake holds at most `brake_to` for a
+cooldown after the blend falls `brake_dd` from its peak, then restarts the peak.
+
+The paper broker refuses margin (`bm-risk`: cash after an order must stay at or above zero), so
+`Blend::validate` refuses leverage above 1x and these blends run in the lab only. The lab models the
+loan as borrowing at the cash yield plus 1% a year. That is about the cost of holding each member's
+index exposure through QLD or SSO instead of shares, which needs no margin. That is why the
+members are share-vehicle survivors only: each holds at most 100% of its capital in shares, so 2x
+fits in a 2x fund. Real 2x funds reset daily; the lab trues the multiple up weekly.
+
+**Rows** (members: the first 10 survivors traded as SPY or QQQ shares: gen_4957, gen_5115,
+gen_5113, gen_5111, gen_5097, gen_4178, gen_3469, gen_4501, gen_4947, gen_4943; equal weight,
+monthly). The settings were fixed before the run: 2x is the 2x funds' multiple; 25% and 20% are
+the vol targets asked for; the 20% brake, 1x floor and 63-day cooldown are those of
+`consensus_lev_braked`.
+- `gen-shares`: the same members at 1x (the baseline, valid in the app).
+- `gen-lev2`: a constant 2x.
+- `gen-lev2-brake`: 2x, cut to 1x for 63 closes after a 20% drawdown.
+- `gen-vol25-brake`: vol target 25% up to 2x, with the same brake.
+- `gen-vol20`: vol target 20% up to 2x, no brake.
+
+The 1x split runs at only about 8% to 10% volatility, so both vol targets sit at the 2x cap most of
+the time. On 34 sample worlds the mean multiple was 1.92 for `gen-vol20` (at the cap 72% of days)
+and 1.91 for `gen-vol25-brake`. The brakes tripped about 2.3 times per world.
+
+| row | screen OOS Sharpe | screen OOS CAGR | screen worst DD | chained CAGR median / p10 | chained Sharpe | chained worst DD / median DD | 10%+ under water | blow-ups (screen, chained) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `hold-spy` | 0.41 | +4% | -68% | +1% / -4% | 0.03 | -93% / -68% | 80% | 0, 14/50 |
+| `hold-qqq` | 0.43 | +6% | -70% | -0% / -4% | 0.04 | -94% / -70% | 85% | 0, 16/50 |
+| `gen-top-10` (round 18) | 0.78 | +11% | -22% | +4.9% / +3.0% | 0.32 | -33% / -20% | 21% | 0, 0 |
+| `gen-family` (round 18) | 0.81 | +11% | -29% | +5% / +3% | 0.30 | -43% / -25% | 32% | 0, 0 |
+| `gen-shares` (1x) | 0.77 | +10% | -20% | +4.6% / +2.9% | 0.31 | -32% / -19% | 17% | 0, 0 |
+| `gen-lev2` | 0.72 | +16% | -41% | +4.8% / +2.1% | 0.26 | -59% / -41% | 65% | 0, 0 |
+| `gen-lev2-brake` | 0.68 | +16% | -42% | +5.2% / +2.2% | 0.26 | -63% / -40% | 65% | 0, 0 |
+| `gen-vol25-brake` | 0.69 | +17% | -42% | +5.1% / +2.1% | 0.27 | -63% / -39% | 65% | 0, 0 |
+| `gen-vol20` | 0.72 | +16% | -41% | +4.9% / +2.1% | 0.25 | -59% / -38% | 63% | 0, 0 |
+
+"10%+ under water" is the median share of the 20 chained years spent 10% or more below the peak.
+For every levered row, the longest such stretch on some path was 20.3 years: it never came back.
+The seven round-18 rows reproduce exactly on both runs, every column. The exception is
+`blends.csv`'s deflated Sharpe, which now deflates for 5,255 trials instead of 5,250 (it moves by
+0.0003 at most).
+
+**Verdict.**
+- **On the screen paths, leverage buys return at a worse price.**
+  - 2x lifts OOS CAGR from +10% to +16% or +17%.
+  - It doubles the worst drawdown (-20% to about -41%) and the worst-scenario median drawdown
+    (-13% to -29%, in sideways chop).
+  - Sharpe falls from 0.77 to 0.68 to 0.72, because the 1% spread, the doubled trading costs and
+    volatility drag take a share of each extra point.
+- **On the fresh chained paths, the extra return disappears.**
+  - Median CAGR is +4.8% to +5.2% against +4.6% at 1x, but the 10th percentile falls from +2.9%
+    to +2.1%.
+  - Sharpe falls from 0.31 to about 0.26, and the worst drawdown nearly doubles (-32% to -59% or
+    -63%).
+  - The levered blends spend about two thirds of the 20 years 10% or more under water.
+  - At a Sharpe near 0.3, 2x at the cash yield plus 1% earns little more than its cost.
+- **The brake does not help.**
+  - It cuts to 1x after the loss has happened and re-levers a quarter later, often into the next
+    leg down.
+  - Its worst drawdowns are no shallower (screen -42% vs -41%; chained -63% vs -59%).
+- **The vol target adds nothing over a constant 2x.** At these blends' volatility it sits at the
+  cap, so `gen-vol20` is `gen-lev2` by another name.
+- **Answer: not worth it.** These blends are aggressive in drawdown, not in risk-adjusted return.
+  On the screen, about +6 points of CAGR cost about 20 points of extra worst drawdown. On paths the
+  survivors were not chosen on, the extra return mostly vanishes while the drawdowns stay.
+  - None blew up (75% drawdown), but none should be paper-traded as it stands, and the broker would
+    refuse the margin anyway.
+  - The 1x blends (`gen-top-10`, `gen-shares`) remain the better trade-off.
+  - Higher returns would need a better underlying edge, not leverage on this one.
+  - `--costs` reads the new rows through `chain_rows` but was not rerun this round. Its delayed
+    replays (`alloc::replay`) do not charge the borrow spread.
+
+## Round 20: balanced holdout and pool size
+
+**SYNTHETIC.** Every number below comes from `bm-lab generate --holdout`
+(`docs/lab/generated/holdout.md`, `holdout.csv`, charts `docs/lab/report/gen_holdout.svg` and
+`gen_holdout_pools.svg`): generated prices, not market data. Nothing may select on these paths.
+
+**Questions.** Round 19's holdout leaned bearish (6 of 7 shapes flat or falling) and every phase
+drifted at a constant rate, which favours trend rules. Does the survivors' edge hold on rising and
+mixed markets with rougher paths? And how many survivors should an equal-weight pool hold?
+
+**Five new shapes**, written from first principles before their first run (`new_shapes` in
+`crates/bm-lab/src/generated_holdout.rs`), 12 seeds each from 17001. No earlier step used that
+seed range, and compile-time asserts keep it clear of the others.
+- `nineties_bull`: a 1990s-style long bull (about +195%) with a flat rate-scare year and a sharp
+  45-bar -20% correction, then a V recovery and a tech-led late bull.
+- `low_vol_grind`: five +15% legs at 9% vol, each followed by a shallow -6% dip (about +60%).
+- `recovery_bull`: a 2009-2021-style bull after a crash, with three V dips of -17% to -19%, a QE
+  bull, a 25-bar -33% crash and a stimulus bull, with bills near zero (about +235%).
+- `rising_rates_bull`: hikes take the 10-year yield from 3% to 6.2% and bills from 1% to 5.8%.
+  Stocks still rise in three legs broken by two rate jumps (about +48%), while tech lags and long
+  bonds lose.
+- `rotation_led`: a tech unwind, then value and small caps lead while the tech factor keeps falling.
+  The market makes about +57% and QQQ only about +14%.
+
+**Randomness inside phases (new shapes only).** Each phase is cut into 1-4 month stretches. A
+stretch's drift wanders around the phase mean (an AR(1), about one phase vol a year per unit), and
+its vol switches between a calm and a stormy regime (x0.8 / x1.7, stormy stretches drift lower).
+Each phase keeps its total move, average variance and end levels. Adding this to the seven
+round-19 shapes would change their paths, so they run exactly as before and their numbers
+reproduce round 19 (survivors minus random +0.183, Spearman within survivors -0.05). As a
+separate check, the seven round-19 shapes also run with the noise on the fresh seeds ("noise
+check", 84 paths, not in "all shapes").
+
+**Shape groups**, fixed by design: rising (6: `whipsaw_bull` and the five new shapes), flat (2:
+`sideways_decade`, `trend_flip_yearly`), falling (4: `stagflation_grind`, `meltup_collapse`,
+`slow_bleed_bear`, `japan_decline`). All shapes: 12 shapes, 144 paths.
+
+**Survivors vs random by path set** (Sharpe over cash, median over paths; margins are paired per
+path with a 95% bootstrap interval, paths resampled within shape):
+
+| | all shapes (144) | round-19 shapes (84) | round-20 shapes (60) | rising (72) | flat (24) | falling (48) | noise check (84) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| hold SPY | 0.13 | -0.10 | 0.65 | 0.58 | 0.03 | -0.39 | -0.12 |
+| survivors, equal weight | 0.36 | 0.07 | 0.67 | 0.76 | 0.19 | -0.19 | -0.10 |
+| median survivor | 0.29 | 0.06 | 0.57 | 0.62 | 0.14 | -0.10 | -0.05 |
+| median random rule | 0.12 | -0.03 | 0.33 | 0.35 | 0.03 | -0.19 | -0.09 |
+| random 50, equal weight | 0.05 | -0.16 | 0.37 | 0.42 | -0.14 | -0.47 | -0.40 |
+| survivors - random 50, per path | **+0.22** (+0.21 to +0.24) | +0.18 (+0.16 to +0.20) | +0.28 (+0.26 to +0.31) | +0.29 (+0.27 to +0.31) | +0.20 (+0.16 to +0.24) | +0.14 (+0.11 to +0.17) | +0.15 (+0.12 to +0.17) |
+| EW survivors - EW random 50 | +0.31 (+0.29 to +0.33) | +0.30 (+0.28 to +0.33) | +0.32 (+0.29 to +0.35) | +0.34 (+0.31 to +0.36) | +0.29 (+0.23 to +0.34) | +0.28 (+0.24 to +0.33) | +0.29 (+0.26 to +0.32) |
+| Spearman screen vs holdout, all rules | 0.63 | 0.58 | 0.51 | 0.59 | 0.62 | 0.42 | 0.43 |
+| Spearman, within the survivors | 0.14 | -0.05 | -0.02 | 0.09 | -0.06 | 0.06 | 0.17 |
+
+CAGR median / p10 and worst drawdown: SPY makes +11% / +6% (worst DD 45%) in the rising shapes
+and -5% / -12% (85%) in the falling ones. Equal-weight survivors make +9% / +3% (19%) and
++1% / -2% (29%). The survivors beat 50 random rules in each of the 12 shapes (+0.06 Japan to
++0.33 whipsaw and recovery bulls).
+
+**Pool size** (all 144 paths). Equal money in k rules, traded back every 21 bars:
+- top k: the first k survivors by screen score (`survivors.csv` order);
+- family k: survivors round-robin across entry families;
+- random survivors and random k: 200 draws each, of survivors or of all 5,243 rules. A random
+  kind shows the median draw, with the draws' 10th-90th percentile in brackets.
+
+| k | top k: Sharpe (p10) | top k: CAGR med / p10 | top k: worst DD | family k | k survivors at random | k rules at random | random k: worst DD | top k - random k (95%) | top k - random survivors (95%) |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 0.29 (-0.37) | +5% / -4% | 72% | 0.29 | 0.29 (0.18 to 0.35) | 0.09 (-0.11 to 0.26) | 36% | +0.23 (+0.20 to +0.27) | +0.02 (-0.01 to +0.05) |
+| 3 | 0.28 (-0.30) | +5% / -1% | 48% | 0.28 | 0.32 (0.25 to 0.39) | 0.08 (-0.11 to 0.24) | 32% | +0.28 (+0.25 to +0.30) | +0.03 (+0.01 to +0.04) |
+| 5 | 0.32 (-0.31) | +5% / -1% | 41% | 0.30 | 0.33 (0.28 to 0.39) | 0.09 (-0.10 to 0.21) | 29% | +0.28 (+0.25 to +0.30) | +0.01 (+0.00 to +0.03) |
+| 10 | 0.36 (-0.32) | +6% / -1% | 36% | 0.33 | 0.34 (0.30 to 0.38) | 0.06 (-0.08 to 0.17) | 29% | +0.31 (+0.28 to +0.33) | +0.02 (+0.01 to +0.03) |
+| 20 | 0.37 (-0.34) | +5% / -1% | 32% | 0.36 | 0.35 (0.32 to 0.37) | 0.06 (-0.05 to 0.15) | 26% | +0.31 (+0.29 to +0.33) | +0.02 (+0.01 to +0.03) |
+| 50 | 0.36 (-0.38) | +5% / -1% | 29% | 0.36 | 0.36 | 0.06 (-0.01 to 0.12) | 25% | +0.29 (+0.27 to +0.31) | 0 (the same pool) |
+
+By shape group, Sharpe of top k vs the median random-k draw (top k - random k, 95%):
+
+| k | rising (72 paths) | flat (24 paths) | falling (48 paths) | round-19 shapes (84 paths) |
+|---:|---:|---:|---:|---:|
+| 1 | 0.77 vs 0.32 (+0.39, +0.35 to +0.44) | 0.19 vs 0.01 (+0.14, +0.05 to +0.22) | -0.18 vs -0.17 (+0.04, -0.01 to +0.09) | -0.05 vs -0.04 (+0.16, +0.12 to +0.20) |
+| 3 | 0.79 vs 0.36 (+0.32) | 0.21 vs -0.04 (+0.30) | -0.15 vs -0.26 (+0.21) | 0.13 vs -0.10 (+0.29) |
+| 5 | 0.77 vs 0.38 (+0.32) | 0.16 vs -0.04 (+0.28) | -0.17 vs -0.30 (+0.21) | 0.09 vs -0.11 (+0.28) |
+| 10 | 0.76 vs 0.37 (+0.35) | 0.15 vs -0.07 (+0.30) | -0.16 vs -0.37 (+0.25) | 0.07 vs -0.15 (+0.30) |
+| 20 | 0.79 vs 0.37 (+0.36) | 0.19 vs -0.09 (+0.29) | -0.17 vs -0.38 (+0.25) | 0.06 vs -0.16 (+0.30) |
+| 50 | 0.76 vs 0.38 (+0.33) | 0.19 vs -0.10 (+0.28) | -0.19 vs -0.39 (+0.25) | 0.07 vs -0.16 (+0.29) |
+
+For k of 3 or more, every group's interval is clear of zero (the full intervals are in
+`holdout.md`).
+
+**Conclusion (SYNTHETIC).**
+- **The edge survives a balanced holdout.** With six rising shapes added, the survivors beat 50
+  random rules by +0.22 Sharpe per path over all 144 paths. They do so in every group and in all
+  12 shapes. The margin is largest in rising markets (+0.29) and smallest in falling ones (+0.14).
+  Round 19's bearish tilt did not create the edge.
+- **Constant drift flattered absolute numbers, not the margin.** With noise inside the phases,
+  the round-19 shapes give a margin of +0.15 instead of +0.18, and the equal-weight margin stays
+  at +0.29. Absolute Sharpe falls for everyone, though: equal-weight survivors drop from 0.07 to
+  -0.10 and SPY from -0.10 to -0.12. Rougher paths hurt every rule, survivors included.
+- **In bull markets the survivors trade return for drawdown.** Their equal-weight Sharpe beats
+  SPY's in the rising shapes (0.76 vs 0.58), but their CAGR is lower (+9% vs +11%). They lose to
+  SPY on Sharpe in `rising_rates_bull` (0.23 vs 0.29) and `rotation_led` (0.13 vs 0.26). Expect
+  to lag a strong bull, with a worst drawdown of 19% against SPY's 45%.
+- **Ranking within the survivors is still noise.** The Spearman within the survivors is 0.14 over
+  all shapes, -0.06 to 0.09 by group and 0.17 in the noise check. Top k beats k survivors drawn
+  at random by only 0.00 to 0.03 Sharpe at every k. The single best survivor by screen (k = 1)
+  scores -0.05 on the round-19 shapes, no better than a random rule.
+- **Pool size: at least 10, and 20 to 50 is the range to use.**
+  - Sharpe rises from 0.29 (k = 1) to 0.36-0.37 at k = 10-20 and stays flat at 50. The differences
+    above k = 10 sit inside the intervals.
+  - The worst drawdown keeps falling as the pool grows: 72% at k = 1, 41% at 5, 32% at 20 and 29%
+    at 50. The CAGR p10 improves from -4% to about -1% from k = 10.
+  - Picking survivors at random is a real risk only in small pools. Their Sharpe spans 0.18 to
+    0.35 at k = 1 and narrows to 0.32 to 0.37 at k = 20.
+  - In falling markets a single survivor does not beat a random rule (+0.04, interval -0.01 to
+    +0.09), while pools of 3 or more do (+0.21 to +0.25).
+  - So pool 20 to 50 survivors, equal weight, without ranking. With all 50 survivors, the worst
+    drawdown is lowest and there is no ranking step to get wrong. Family balancing adds nothing
+    over top k (within 0.04 at every k).
+- **Caveats.** It is still the same five-factor generator as the screen, so this tests new shapes,
+  not a new market model. Twelve shapes is still a small sample. The bootstrap treats a shape's 12
+  seeds as independent. Pool intervals resample paths only: each top-k pool is a single pool. The
+  shape groups were fixed by design, not from results. The five new shapes and the noise settings
+  were fixed before their first run, and nothing was tuned on them. None of this is market data.
+
+## Round 21: rotation drawdowns
+
+**SYNTHETIC.** Every number below comes from generated prices (`bm-lab` worlds), not market
+data. No market data was downloaded.
+
+**Question.** In the round-20 holdout the 954 multi-asset rotation rules (`gen_5244` to
+`gen_6197`) had a median worst drawdown of 71% over the 144 holdout paths, and 326 of them blew
+up (75%+ drawdown) on at least one path, 1,695 path blow-ups in all. They are long-only,
+unlevered rotations among SPY, IWM, EFA, EEM, VNQ, TLT, GLD, DBC and cash or bonds, which should
+rarely lose that much.
+
+**What was ruled out.**
+- *The rules and the engine.* A new test runs every ninth rotation rule on three holdout paths
+  and checks that, from each close to the next, the equity grows no faster and falls no further
+  than the best and worst of its funds (or cash) could make a long-only, at most fully invested
+  book, less one full turnover's slippage. It holds on every bar. Allowing 1.3x gross makes it
+  fail at once. The existing test that targets and holdings never exceed 100% gross also holds.
+  Funds never price at zero, and every symbol has a bar on every date.
+- *Each fund's level of risk.* Per shape, the mean annual vol is SPY 10-29%, EEM 15-36%,
+  TLT 9-16%, IEF 4-7%, GLD 11-19% and DBC 14-23%. Daily correlation with SPY is 0.80-0.91 for EFA
+  and 0.74-0.87 for EEM. Only the designed collapses (1929- and Japan-style) take equities near
+  -90%, and bonds and gold never come close. `holdout_funds_stay_in_realistic_bands` now checks
+  these bands (run it with `--nocapture` for the table). One simplification stays: TLT and gold
+  are uncorrelated with SPY day to day (about 0.00), and they rally only through each phase's
+  designed yield and commodity moves.
+
+**Cause: each fund's own noise was pinned to zero per phase.** The generator demeaned every
+fund's idiosyncratic noise inside each phase, as it does for the factors, so that the noise
+summed to exactly zero over a phase. In the round-20 shapes each phase is cut into 1-4 month
+stretches, and each stretch was pinned. A fund that had pulled ahead of its peers by its own
+noise therefore had to give the whole lead back before the phase or stretch ended. Real markets
+do not do this, and it turns relative strength into a losing bet. Across the rotation funds, the
+correlation of a fund's trailing 63-day lead over the others' mean with its next 21 days
+ranged from +0.03 to -0.22 by shape, and from 0.00 to -0.32 for a 126-day lead. Top-1 and top-2
+momentum picks bought the fund about to lag. For funds with identical factor loadings, so that
+only their own noise differs, the 63-day lead's correlation with the next 63 days was -0.44.
+
+**Fix** (`crates/bm-lab/src/stress.rs`, `idio_walk`). A fund's own noise is now a plain random
+walk across phases: the same draws, not demeaned. The factors (market, tech, commodities) and the
+yield and spread levels still hit each phase's designed endpoints, so every shape keeps its
+design. A fund now lands near, not exactly on, its factor-implied move. Two tests that relied on
+exact landing were widened: SOXX in the tech crash is now -60% within 10 points instead of 1, and
+the fast 2008 trough now comes in under 70% of the slow one's bars instead of 60%. The
+twin-fund correlation is now above -0.12 (a new test, which fails on the old generator at -0.44),
+and by shape the 126-day correlation now runs from +0.04 to -0.21. The leftover reversal comes
+from the pinned factors acting on funds with different betas, mostly in `whipsaw_bull`.
+
+**Before and after** (all 954 rotation rules on the 144 holdout paths, rule-level drawdowns only;
+the rest of the lab was not rerun):
+
+| | before | after |
+|---|---:|---:|
+| median worst drawdown (over paths) | 70.8% | 65.0% |
+| median of each rule's median drawdown | 32.0% | 28.3% |
+| rules with a blow-up (75%+) on any path | 326 | 126 |
+| path blow-ups (rule x path) | 1,695 | 307 |
+| median worst drawdown, `low_vol_grind` | 31.6% | 22.6% |
+| median worst drawdown, `whipsaw_bull` | 65.9% | 57.0% |
+| median worst drawdown, `rotation_led` | 35.6% | 28.9% |
+| sample of 210 other rules: median worst drawdown | 36.1% | 35.7% |
+| SPY worst / median drawdown | 85% / 37% | 86% / 37% |
+
+**What is left is the shapes, not a bug.** The worst-path drawdown is the maximum over 144 paths.
+These include a 1929-style collapse where every risky fund falls 63-90%, a Japan-style decade,
+and a whipsaw bull at 29% SPY vol. On the same paths a static equal-weight hold of all eight
+funds has a worst drawdown of about 62%, and a plain 63-day trend rule on SPY (`gen_0001`) about
+68%. Concentrated top-1 rotations over eight correlated equity-heavy funds trade weekly and get
+whipsawed by design.
+
+**What changes.** Every synthetic world changes slightly, because each fund's own noise is no
+longer demeaned. So the screen, the survivors and every earlier synthetic table need a rerun
+before they are compared again. The survivor thresholds, the risk limits and the seeds are
+unchanged.
+
+## Round 21: survivor pool and in-the-money calls
+
+**SYNTHETIC.** Every number below comes from generated prices (`bm-lab stress` worlds), not
+market data. The lab pipeline was not rerun this round; the numbers are a quick sanity run.
+
+**Survivor pool template** (`bm_blend::templates::survivor_pool`, the 20th allocator template,
+"Survivor pool (top 30, equal weight)"). Round 20's answer as an app blend: equal money in the
+first N survivors of `docs/lab/generated/survivors.csv` (the screen's order, read at compile
+time, so a lab rerun that rewrites the file changes the template on the next build), always on,
+traded back to equal shares monthly, the same tree as the lab's `gen-top-N` rows. N is 20 to 50,
+default 30. `Blend::validate` used to cap an allocating blend at 12 strategies; it now allows up
+to `MAX_POOL_SLEEVES` (50) when every strategy is a generated rule, and 12 otherwise, so the
+search, the zoo and every mixed blend keep the old cap. One consequence for the lab: `gen-top-20`
+now validates in the app, so its `app` column reads `yes` on the next rerun (same tree, same
+numbers). The Blend tab has a "Survivor pool" size field and Open button next to the template
+list (`blend_survivor_pool {n}`); the blend saves, backtests and records history like any other.
+
+**`consensus_itm_calls` (S111).** The panel vote of `consensus_trend`; while it is at or above
+0.25, long SPY calls at 0.8 delta about 90 days out, sized for a delta-adjusted notional of 1.5x
+equity, rolled at 21 days to expiry or when the delta drifts 0.1 from target, closed when the vote
+turns off. The premium is paid in full from cash (the engine never buys more than the cash on
+hand, and the rule caps the premium at half of equity), so the most it can lose is what it paid.
+Long calls only: no puts, no short options, no margin. `bm-risk` accepts such an order (cash after
+the order at or above zero, defined risk; a test pins it) and refuses it for cash, not loosened,
+when the premium is more than the cash; its live position and order-size limits still apply. The
+holdout (`generate --holdout`) now runs it beside the other consensus rules, and `holdout.md`
+gains a line comparing it with `gen-lev2-brake` and `consensus_trend`.
+
+Sanity run (6 stress scenarios x 3 seeds, whole run, Sharpe without the cash yield; medians over
+the 18 paths):
+
+| row | CAGR | Sharpe | worst DD |
+|---|---:|---:|---:|
+| hold SPY | +3.3% | 0.26 | 68% |
+| `consensus_trend` | +4.7% | 0.61 | 20% |
+| `consensus_lev_braked` | +4.9% | 0.33 | 56% |
+| `consensus_itm_calls` | +0.5% | 0.13 | 65% |
+| `gen-lev2-brake` (lab only, needs margin) | +9.5% | 0.69 | 42% |
+| survivor pool, top 30 | +5.7% | 0.85 | 15% |
+
+- **The calls do not pay here.** They trade about 4 to 10 times a year (vote flips at the
+  threshold, delta-drift rolls, expiry rolls), each round trip costing about 5% of the premium in
+  the model's spread, and every roll buys new time value priced off 0.9 x VIX. In sideways chop
+  they lose 18% a year, and even in the steady bull they make +0.3% against SPY's +15%. A
+  wider delta band (0.25) lifts the median to +2.9% (Sharpe 0.24): turnover is most of the drag.
+  The defaults were not tuned on these numbers.
+- **The survivor pool is the best row** on these worlds, with the shallowest worst drawdown,
+  consistent with round 20's holdout. These are the screen's own scenario families, so this is a
+  plumbing check, not new evidence.
+- The real comparison comes from the next `bm-lab generate --holdout` run.
+
+## Round 22: new entry types
+
+**SYNTHETIC.** The numbers below are from one sanity run of `bm-lab generate` (the screen's
+own scenario families, generated prices, not market data). The lab outputs were not committed,
+and the full pipeline (blends, robustness, walk-forward, holdout) was not rerun.
+
+**What was added.** Eight long-only entry types the grammar did not have, appended after the
+rotations as `gen_6198` to `gen_7228` (1,031 rules, 7,228 in all). Every earlier rule keeps its id,
+label, description, parameters and trades (a new pin test over `gen_0001` to `gen_6197`, taken
+before the change, holds; the round-22 block has its own pin). The candidates the grammar already
+had were left out: the RSI(2) dip with its 5-day SMA exit, the Donchian 55/20 breakout, the
+52-week breakout, the 21/126 dual-speed momentum and the volatility-contraction breakout.
+
+| entry | source | kind | family | rules |
+|---|---|---|---|---:|
+| SuperTrend 10/3 ATR trend | Seban (2006) | state | trend | 154 |
+| Parabolic SAR 0.02/0.2 trend | Wilder (1978) | state | trend | 155 |
+| Vortex(14) VI+ over VI- (VI+ above 1 to enter) | Botes & Siepman (2010) | state | trend | 153 |
+| NR7 narrow-range breakout (20-bar low exit) | Crabel (1990) | state | breakout | 149 |
+| Bollinger squeeze: 126-bar bandwidth low in the 5 bars before a close over the upper 20/2 band | Bollinger (2001) | state | breakout | 155 |
+| Within 5% of the 52-week closing high (out at 10% under it) | George & Hwang (2004) | state | momentum | 154 |
+| Turn of the month above the 200-bar SMA (bought at the month's last close, held 3 days) | Ariel (1987), Lakonishok & Smidt (1988) | event | seasonal | 55 |
+| Double 7s dip above the 200-bar SMA | Connors & Alvarez (2009) | event | mean reversion | 56 |
+
+The states run on the twelve single-index vehicles in round 18's half Latin rectangle, with
+the same cadence rotation: every triple on one slow cadence, and every fourth triple also
+daily. The two events run on SPY, QQQ and their 2x and 3x funds, daily only, like the dips of
+round 15. No new filter, sizing, exit, vehicle or cadence. The catalog's leverage rules hold
+(3x funds carry a filter and vol or ATR sizing, 2x funds vol or ATR sizing). There are no puts,
+no short options and no margin. The turn of the month reads the engine's calendar flags, as
+the monthly rules do; every other signal reads bars up to the close. Tests show the signals
+and whole-rule equity are unchanged when every bar after a cut is scrambled.
+
+**Sanity screen** (`bm-lab generate`, 7,228 rules, 253 s):
+
+| | rules | no blow-up | beat SPY's OOS Sharpe | survivors (of 50) | median OOS Sharpe |
+|---|---:|---:|---:|---:|---:|
+| `gen_0001` to `gen_6197` | 6,197 | 6,149 | 1,307 | 23 | 0.25 |
+| round 22 | 1,031 | 1,030 | 286 | 27 | 0.23 |
+| SuperTrend | 154 | 154 | 81 | 10 | 0.42 |
+| Vortex | 153 | 153 | 78 | 7 | 0.42 |
+| Parabolic SAR | 155 | 154 | 69 | 7 | 0.36 |
+| NR7 breakout | 149 | 149 | 57 | 3 | 0.36 |
+| Double 7s | 56 | 56 | 0 | 0 | 0.19 |
+| Turn of the month | 55 | 55 | 0 | 0 | 0.20 |
+| Within 5% of the high | 154 | 154 | 0 | 0 | 0.10 |
+| Bollinger squeeze | 155 | 155 | 1 | 0 | 0.09 |
+
+- **The three trend followers and the NR7 breakout took 27 of the 50 survivor places.** This is
+  the screen's in-sample pick on its own scenario families. Round 20 found that ranking within the
+  survivors is noise, so it is not yet evidence. The synthetic generator is factor-driven and has
+  favoured trend states before. The holdout must confirm these rules before anything reads them.
+- **The squeeze and the 52-week-high rules rarely trade, and do little when they do.** The
+  calendar and dip events never beat SPY's OOS Sharpe: they are in the market a few days a month.
+- **What the next round must rerun.** Adding rules changes the screen's survivors
+  (`survivors.csv`, and so the survivor pool template at compile time), the deflated-Sharpe trial
+  count (N = 7,228) and the holdout's control draw of 50 random rules, which draws from all rules.
+  So every survivor and holdout table needs a rerun before it is compared with round 21.
+
+## Round 22: keeping the upside
+
+**SYNTHETIC.** Every number below comes from generated prices (the round-20 holdout: 12 shapes x
+12 seeds = 144 paths), not market data. No market data was downloaded. Defaults were picked before
+the run and not tuned on the holdout.
+
+**Question.** The round-21 survivor pool (top 30, equal weight) has a far smaller worst drawdown
+than SPY but gives up much of SPY's gain in rising markets. Why, and can a template keep more of
+the upside?
+
+**Diagnosis.** The holdout output now has `exposure`, `up_capture`, `down_capture` and `beta`
+columns (CSV, `part=capture`) and a markdown section "Exposure and capture vs SPY". Exposure is
+time in market weighted by each strategy's capital share (the new `Run::time_in_market`, also a
+note on every allocating blend backtest). Capture uses 21-bar months, pooled over the paths of a
+group: up capture is the blend's summed return in SPY's up months over SPY's, down capture the
+same for down months. `bm-lab generate --holdout --pool-only` runs just SPY, QQQ, the equal-weight
+survivors and the pool templates (about a minute).
+
+| pool, top 30 | time in market | up capture | down capture | beta |
+|---|---:|---:|---:|---:|
+| all | 51% | 42% | 27% | 0.33 |
+| rising | 56% | 50% | 33% | 0.40 |
+| flat | 47% | 39% | 29% | 0.32 |
+| falling | 44% | 34% | 22% | 0.27 |
+
+The pool is out of the market about half the time, and when it is in, its rules' vol and ATR
+sizing holds only about two thirds of their capital. The missing upside is low beta, not bad
+timing: down capture is well below up capture in every group. Its idle cash is its crash
+protection.
+
+**Candidates** (`crates/bm-blend/src/templates.rs`, all pass `Blend::validate`, run through the
+normal allocator and show in Blend mode; no margin, no puts, lever 1x):
+
+- *Survivor pool with SPY core (40/60).* Buy-and-hold SPY at 40%, the top 30 survivors at 2%
+  each, fixed weights, monthly rebalance.
+- *Survivor pool, idle cash in SPY trend (top 30).* The pool, with a new ALLOCATE option `idle`:
+  money a member strategy leaves in cash waits in another strategy instead, here a 10-month SPY
+  trend rule (`faber_gtaa`). Only on a blend's single ALLOCATE, never a put strategy; the backtest
+  charges the blend's cost on each switch. The Blend tab has a "Park in SPY trend" / "Cash
+  instead" toggle on the ALLOCATE options.
+- *Levered survivor pool (braked).* Equal weight over the survivors that trade 2x or 3x funds
+  (26 of the 50), with a drawdown guard to cash at 25% that comes back after 10% recovery and 63
+  bars.
+- *Survivor pool with covered-call core (40/60).* As the SPY core, with SPY covered calls at
+  delta 0.2 as the core.
+
+A pool may now hold up to 50 sleeves when all but at most 2 are generated rules (was: all
+generated), so the core fits. `--costs` refuses a blend with an idle strategy.
+
+**Results** (median CAGR / median Sharpe over cash / worst drawdown on any path of the group):
+
+| | rising | flat | falling | all |
+|---|---|---|---|---|
+| SPY | +11% / 0.60 / 45% | +1% / 0.02 / 48% | -6% / -0.39 / 86% | +3% / 0.14 / 86% |
+| pool, top 30 | +9% / 0.78 / 19% | +3% / 0.15 / 22% | +2% / -0.19 / 30% | +5% / 0.31 / 30% |
+| SPY core 40/60 | +10% / 0.64 / 27% | +3% / 0.10 / 28% | -1% / -0.35 / 54% | +4% / 0.20 / 54% |
+| idle cash in SPY trend | +7% / 0.51 / 45% | +0% / -0.07 / 41% | -2% / -0.34 / 59% | +3% / 0.10 / 59% |
+| levered pool, braked | +9% / 0.78 / 22% | +3% / 0.20 / 19% | +2% / -0.19 / 28% | +5% / 0.37 / 28% |
+| covered-call core 40/60 | +8% / 0.65 / 26% | +1% / -0.03 / 28% | -1% / -0.47 / 52% | +4% / 0.15 / 52% |
+
+Capture (time in market / up / down / beta, all paths): SPY core 70% / 65% / 56% / 0.60; idle
+cash in SPY trend 76% / 63% / 56% / 0.57 (rising: 86% / 76% / 78%); levered pool 47% / 41% / 24% /
+0.30; covered-call core 70% / 54% / 48% / 0.49.
+
+**Reading.** No candidate keeps most of SPY's upside and the pool's crash protection. The SPY core
+buys one point of rising-market CAGR for nearly twice the worst drawdown. Parking idle cash in a
+SPY trend rule is the worst of the four: the survivors go to cash exactly when SPY's trend is
+still on but turning, so the parked money takes the first leg of each fall (down capture 78% in
+rising markets). The levered-fund pool has the same beta as the share pool, because the rules'
+vol targeting sizes the 2x and 3x funds down, and it has the best Sharpe overall with no extra
+upside. The covered-call core trails the plain SPY core. The pool stays the default. (QQQ, for
+reference: +11% / 0.53 / 50% rising, +2% / 0.06 / 90% over all paths.)
+
+## Round 23: putting the pool's idle cash to work
+
+**SYNTHETIC.** Every number below comes from generated prices (the round-20 holdout: 12 shapes x
+12 seeds = 144 paths, `bm-lab generate --holdout --pool-only`), not market data. No market data
+was downloaded. Defaults were picked before the run and not tuned on the holdout. The lab
+outputs were not committed and the full pipeline was not rerun.
+
+**Question.** The survivor pool is in the market about half the time (beta 0.35). Round 22's
+ways to raise that (a 40% SPY core, idle cash in a SPY trend rule) bought little upside for a
+much deeper drawdown, because SPY's trend and the survivors exit together. Can the pool raise
+its exposure only while its own members say the market is good, with no margin?
+
+**What was added** (`bm_blend::Members`, a new optional ALLOCATE field `members`, absent = off and
+left out of the JSON; only on a blend's single ALLOCATE, not with `idle` or `lever`):
+
+- *Concentrated pool* (`{"kind":"concentrate","cap":2}`). At each close the shares of members
+  holding nothing go pro rata to the members holding a position, each to at most `cap` times its
+  own share; what none can take, and everything while no member is in, is cash. Gross exposure
+  never exceeds the node's total (at most 100%). Template "Survivor pool, concentrated (top 30,
+  cap 2x)": the top 30 survivors, equal shares traded back monthly, cap 2x (at most 2/30 of the
+  blend in one survivor; with half the pool in, all the money is at work).
+- *Breadth timing* (`{"kind":"breadth","signals":[..],"full_at":0.6,"half_at":0.3,"band":0.1}`).
+  The node's strategies are held in full while at least 60% of the signal strategies hold a
+  position, at half from 30%, else cash; a level is left downwards only 10 points under its
+  threshold (hysteresis), raised at the first close breadth reaches a higher one, read at every
+  close. The signals run for their positions only and hold no money. Template "Survivor
+  breadth-timed SPY (top 30)": SPY shares timed by the top 30 survivors. SPY, not QQQ, picked up
+  front: capture and beta are measured against SPY, and SPY had the smaller worst drawdown and
+  the better Sharpe of the two on round 22's holdout.
+
+Both read a member as "in" for the next bar when it holds a position after the orders it sent at
+that close (filled at the next open: `alloc::positioned`, the reading round 22's idle money
+makes); the money moves at that close and pays the backtest's cost on every dollar moved, both
+sides. A test scrambles every bar after a cut and checks that the splits and equity up to it do
+not change; others check gross at most 100%, the caps, cash with every member out, the breadth
+levels and that the cost equals turnover times the bps. Backtests now note the allocator's
+turnover. `bm-lab --costs` refuses a blend with a `members` rule (its replays would not follow
+the positions). The Blend tab's ALLOCATE options have a POSITIONS row (Concentrate with its cap,
+the breadth thresholds and band, Off).
+
+**Results** (median CAGR / median Sharpe over cash / worst drawdown on any path of the group):
+
+| | rising | flat | falling | all |
+|---|---|---|---|---|
+| SPY | +11% / 0.60 / 45% | +1% / 0.02 / 48% | -6% / -0.39 / 86% | +3% / 0.14 / 86% |
+| pool, top 30 | +10% / 0.80 / 19% | +3% / 0.18 / 25% | +1% / -0.17 / 34% | +6% / 0.34 / 34% |
+| pool, concentrated (cap 2x) | +11% / 0.80 / 25% | +3% / 0.15 / 36% | -0% / -0.22 / 54% | +6% / 0.31 / 54% |
+| SPY timed by survivor breadth | +10% / 0.68 / 32% | +4% / 0.23 / 45% | +0% / -0.18 / 62% | +6% / 0.28 / 62% |
+| SPY core 40/60 (round 22) | +10% / 0.66 / 27% | +3% / 0.10 / 30% | -1% / -0.35 / 56% | +4% / 0.20 / 56% |
+
+Time in market / up capture / down capture / beta:
+
+| | rising | flat | falling | all |
+|---|---|---|---|---|
+| pool, top 30 | 58% / 52% / 34% / 0.41 | 50% / 42% / 31% / 0.35 | 47% / 37% / 25% / 0.29 | 53% / 45% / 29% / 0.35 |
+| pool, concentrated | 76% / 69% / 50% / 0.58 | 69% / 58% / 50% / 0.52 | 66% / 51% / 40% / 0.42 | 72% / 61% / 45% / 0.52 |
+| SPY timed by breadth | 70% / 70% / 54% / 0.60 | 61% / 66% / 54% / 0.60 | 57% / 62% / 48% / 0.53 | 64% / 66% / 51% / 0.57 |
+
+Turnover (one seed per shape): the concentrated pool trades about 17-22x the blend a year
+(dollars bought plus sold over its value; 50-60 moves a year), about 0.4% a year at the default
+2 bps; breadth timing 6-8x a year (11-15 level changes), about 0.15%; the plain pool 0.2-0.3x.
+
+**Reading.**
+- *Both raise exposure, neither beats the pool.* The concentrated pool goes from 53% to 72% in the
+  market and from 45% to 61% up capture, and adds a point of rising-market CAGR at the same
+  Sharpe (0.80), but down capture rises from 29% to 45% and the worst drawdown from 34% to 54%.
+  When the market turns, the members still in hold twice their money through the first leg; the
+  pool's idle cash was its crash protection, as round 22 found.
+- *Breadth timing has a small timing edge and a deep worst drawdown.* At 64% average exposure it
+  takes 66% of SPY's up months and 51% of its down months (a constant 64% would take 64% of
+  both), and it has the best flat-market Sharpe (0.23), but breadth is still high at the start of
+  a fast fall, so the worst path loses 62%.
+- *If more exposure is wanted, concentration beats a SPY core.* Against round 22's 40/60 SPY core
+  the concentrated pool has a higher CAGR (+6% vs +4%), Sharpe (0.31 vs 0.20) and a slightly
+  smaller worst drawdown (54% vs 56%) with lower down capture (45% vs 57%), for a little less up
+  capture (61% vs 67%).
+- The plain pool stays the default. These defaults were not tuned on these numbers; a lower cap
+  (say 1.5x) or a faster breadth exit would be new candidates for a fresh holdout, not this one.
+
+## Round 23: a fresh holdout
+
+**SYNTHETIC.** Every number below comes from `bm-lab generate --holdout --fresh`
+(`docs/lab/generated/holdout_fresh.md`, `holdout_fresh.csv`, chart
+`docs/lab/report/gen_holdout_fresh.svg`): generated prices, not market data. The lab outputs
+were not committed.
+
+**Why.** Rounds 19 to 22 looked at the holdout (seeds 13001 and 17001 up) again while choosing
+what to build next: the pool size (20 to 50), the survivor pool template and its variants. It is
+no longer untouched, and its best row, the equal-weight survivor pool (Sharpe 0.345 against
+SPY's 0.138), is flattered by those choices.
+
+**The fresh holdout** (`crates/bm-lab/src/holdout_fresh.rs`):
+- *Design.* The same 12 shapes with the same treatment on seeds no earlier step used: the 7
+  round-19 shapes with the per-seed jitter on seeds 23001-23012, and the 5 round-20 shapes with
+  the jitter and the in-phase noise on 27001-27012. That makes 144 paths. A test asserts these
+  seeds overlap no seed of the screen and full seeds, the stress runs, robust, walk-forward,
+  costs or the main holdout (at any `--holdout-seeds`).
+- *What runs.* Only what the comparisons read: SPY, the template, the 50 survivors, the main
+  holdout's 50 random rules and the top 5/20/50 pools. That is about 100 strategies instead of
+  7,228, so the run takes 42 s, not about 35 minutes.
+- *A check of the shortcut.* Run on the main holdout's seeds, the same code reproduces every
+  row of `holdout.csv` to four decimals.
+- *Pre-registration.* The comparisons and their pass rules are constants in the code
+  (`PREREGISTERED`), committed (c6a4b18) before the full run. The markdown prints them before
+  any number.
+- *One leak.* A 1-seed smoke run (12 of the 144 paths) was seen before the full run. Nothing in
+  the pre-registration changed after it; only the quoted round-22 reference numbers were
+  corrected.
+
+| pre-registered comparison (all 144 fresh paths) | main holdout (reused) | fresh holdout | claim |
+|---|---|---|---|
+| (a) EW survivors - EW random 50, mean Sharpe per path (95%) | +0.32 (+0.29 to +0.34) | **+0.27 (+0.25 to +0.30)**, p < 0.001 | holds |
+| (b) survivor pool (top 30) vs SPY: median Sharpe | 0.345 vs 0.138 | **0.27 vs 0.08** (+0.19; per path +0.17, +0.14 to +0.20) | holds |
+| (b) worst drawdown, pool vs SPY | 34% vs 86% | **37% vs 83%** (SPY 16 blow-ups of 144, pool 0) | holds |
+| (c) median Sharpe top 5 / 20 / 50 | 0.33 / 0.34 / 0.32 | **0.27 / 0.28 / 0.26** | |
+| (c) worst drawdown top 5 / 20 / 50 | 45% / 35% / 31% | **49% / 39% / 37%** | |
+| (c) mean Sharpe per path, top 20 - top 5 | +0.00 (-0.01 to +0.02) | **-0.01 (-0.02 to +0.01)** | |
+| (c) top 50 - top 5 | -0.02 (-0.04 to -0.00) | **-0.03 (-0.04 to -0.01)** | fails |
+| (c) top 50 - top 20 | -0.02 (-0.03 to -0.02) | **-0.02 (-0.03 to -0.01)** | |
+
+(c) was registered as: top 20 and top 50 each have a lower worst drawdown than top 5, and a mean
+per-path Sharpe margin over top 5 at or above zero. The reused holdout fails the same rule.
+
+**Reading (SYNTHETIC).**
+- **The survivors' edge over random rules replicates.** On fresh seeds the margin is +0.27,
+  well clear of zero and about 0.05 below the reused holdout's +0.32. Some of the old number
+  was luck of the seeds, but most of it survives.
+- **The pool still beats SPY, with lower numbers all round.** Its median Sharpe is 0.27 against
+  0.08, with a worst drawdown of 37% against 83% and no blow-ups. Both rows score lower on these
+  seeds (SPY 0.08 vs 0.14), but the pool's lead over SPY (+0.19) is about the same as on the
+  reused paths (+0.21).
+- **Pool size: bigger pools buy a smaller drawdown at a small Sharpe cost.**
+  - The worst drawdown falls from 49% (top 5) to 39% (top 20) and 37% (top 50), as round 20
+    found.
+  - The mean Sharpe per path falls slightly as the pool grows. The top 20 is level with the top
+    5 within noise (-0.01, interval -0.02 to +0.01). The top 50 trails the top 5 by 0.03 and
+    the top 20 by 0.02, both intervals below zero.
+  - So the claim "20 to 50 is free" fails as registered. The trade is about 0.01 (top 20) to
+    0.03 (top 50) Sharpe for 10 to 12 points of worst drawdown.
+  - The top 30 template sits between the top 20 and the top 50 (0.27, 37%), which still looks
+    like a fair middle. This is a reading, not a re-tuning: the template stays at 30.
+- **Sealed.** Nothing may be picked or tuned on these paths. The next round that chooses
+  anything by them spends this holdout too.
+
+**Walk-forward pool (code only, not run in full).** `generated_wf` gains two methods. Each holds
+an equal-weight pool of the top 30 rules by the trailing window's score at every yearly refit,
+so it picks without hindsight:
+- `wf-net-sharpe-pool-30`: round 18's net-of-cost Sharpe over 2 years.
+- `wf-net-sharpe-5y-cap-pool-30`: round 18's most robust score after costs (net, 5 years,
+  turnover under 300% a year).
+
+They form their own round-23 families, so the round-18 family medians are unchanged. A new
+`walkforward.md` section sets them against `static-50` and `static-top-10` (hindsight),
+`all-rules` and SPY, at the engine's costs and at +10 bps. A test checks that each pool holds
+exactly the top 30 of its score, and that scrambling every day from the refit on changes
+nothing it holds. The next full `--walk-forward` run gives the numbers. A 1-path smoke run
+(seed 7001) works end to end and is not evidence.

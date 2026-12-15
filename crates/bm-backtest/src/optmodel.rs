@@ -96,6 +96,18 @@ pub(crate) fn mid_price(
     price(&input(right, spot, strike, t, atm, rate)).price
 }
 
+/// Model delta of one option (calls 0 to 1, puts -1 to 0).
+pub(crate) fn delta(
+    right: OptionRight,
+    spot: f64,
+    strike: f64,
+    t: f64,
+    atm: f64,
+    rate: f64,
+) -> f64 {
+    price(&input(right, spot, strike, t, atm, rate)).delta
+}
+
 /// Unrounded strike whose absolute delta is `target`.
 pub(crate) fn strike_for_delta(
     right: OptionRight,

@@ -411,11 +411,18 @@ impl AppService {
                 let id = info.id.clone();
                 let mine: Vec<&(String, String, String)> =
                     entries.iter().filter(|(e, _, _)| *e == id).collect();
-                let entry = mine
+                let mut entry = mine
                     .iter()
                     .map(|(_, t, _)| t.as_str())
                     .collect::<Vec<_>>()
                     .join("\n\n");
+                if entry.is_empty() {
+                    // Not written up in RESEARCH.md yet: the catalog's own description.
+                    entry = format!(
+                        "**{} (`{id}`)**\n- Rule: {}\n- Src: {}",
+                        info.name, info.description, info.citation
+                    );
+                }
                 let mut sources = links(&entry);
                 for (_, _, pre) in &mine {
                     for l in links(pre) {

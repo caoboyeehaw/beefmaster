@@ -35,7 +35,9 @@
 //! in equal shares and in inverse-volatility shares. Every risk-on set meets every risk-off side
 //! once (a pair); past [`MAX_PAIRS`] pairs every pair of a one- or two-strategy set with cash or
 //! a single defensive strategy is kept and the rest sampled at an even stride, so a wider
-//! risk-off side never costs more than the old one-defensive search at its [`MAX_SETS`] cap.
+//! risk-off side never costs more than the old one-defensive search at its [`MAX_SETS`] cap
+//! (when those pairs alone pass the cap, as with round 12's pool of 42, only singles with such
+//! a side and twos with cash are always kept).
 //!
 //! `core_shares` (off by default) adds core-plus-satellite blends: that share of the money sits
 //! in a diversifying core ([`core_sleeves`]: up to [`MAX_CORE`] defensive strategies, equal money
@@ -303,6 +305,14 @@ pub const GUARDED: [&str; 7] = [
 /// (set, risk-off side) pairs stay capped at [`MAX_PAIRS`], so a default search tries at most
 /// 4,096 sets (3,682 before, all of them) plus seven more single-strategy backtests. A set may
 /// hold a strategy and its guarded twin; the ranking sorts that out like any overlap.
+///
+/// Round 12: the seven [`CRASH_AWARE`] strategies (round 11's leveraged rules with their own
+/// trend gates, vol sizing and exits, and the call-only deep ITM LEAPS), each on its defaults,
+/// appended after the 35, so the first entries stay the same. 42 strategies up to three at a
+/// time make 12,383 sets: the 903 ones and twos are all kept and the threes sampled evenly to
+/// 4,096 sets in all, under the same [`MAX_SETS`] / [`MAX_PAIRS`] caps as before (seven more
+/// single-strategy backtests; see `capped_pairs` for the pairs). Leveraged risk parity adds a
+/// seventh family (allocation).
 pub fn aggressive_pool() -> Vec<SleeveSpec> {
     let mut pool = unguarded_pool();
     let guarded: Vec<SleeveSpec> = pool
@@ -315,8 +325,26 @@ pub fn aggressive_pool() -> Vec<SleeveSpec> {
         })
         .collect();
     pool.extend(guarded);
+    pool.extend(
+        CRASH_AWARE
+            .iter()
+            .map(|id| SleeveSpec::new(id, &[], &[], 1.0)),
+    );
     pool
 }
+
+/// Round 11's crash-aware strategies (S99 to S105, `bm_backtest`'s `strategies/crashaware.rs`),
+/// in the aggressive pool since round 12: six leveraged or high-beta rules and one call-only
+/// option rule. They carry their own crash controls, so they take no `guard` twin.
+pub const CRASH_AWARE: [&str; 7] = [
+    "lev_sector_momentum",
+    "lev_trend_atr",
+    "lev_dip_contango",
+    "lev_dual_speed",
+    "lev_risk_parity",
+    "beta_momentum_brake",
+    "itm_leaps_trend",
+];
 
 /// The round-3 to round-8 pool, before the guarded variants.
 fn unguarded_pool() -> Vec<SleeveSpec> {
@@ -597,11 +625,25 @@ fn off_sides(n: usize, k: usize) -> Vec<Side> {
 /// For each risk-on set (by its size), the risk-off sides it meets (by index into `offs`, of
 /// those sizes): every pair while there are at most `cap`, else every pair of a set of one or
 /// two with a side of at most one (cash or one strategy) and the rest sampled at an even
-/// stride through set-major order.
+/// stride through set-major order. When those alone pass `cap` (round 12's pool of 42 makes
+/// 903 ones and twos, 9,030 such pairs with cash and nine single defensives), only a set of
+/// one with such a side, or a set of two with cash, is always kept, so the cap still holds and
+/// some threes are still tried; under the cap nothing changes.
 fn capped_pairs(set_lens: &[usize], off_lens: &[usize], cap: usize) -> Vec<Vec<usize>> {
+    let small_sets = set_lens.iter().filter(|&&a| a <= 2).count();
+    let small_sides = off_lens.iter().filter(|&&b| b <= 1).count();
+    let tight = small_sets * small_sides > cap;
     let small: Vec<bool> = set_lens
         .iter()
-        .flat_map(|&a| off_lens.iter().map(move |&b| a <= 2 && b <= 1))
+        .flat_map(|&a| {
+            off_lens.iter().map(move |&b| {
+                if tight {
+                    (a == 1 && b <= 1) || (a <= 2 && b == 0)
+                } else {
+                    a <= 2 && b <= 1
+                }
+            })
+        })
         .collect();
     let keep = stride_keep(&small, cap);
     let m = off_lens.len();
@@ -693,6 +735,7 @@ fn rebalanced(spec: &SearchSpec) -> Weighting {
         lookback: spec.lookback.clamp(2, crate::MAX_LOOKBACK),
         rebalance: spec.rebalance,
         tilt: 0.0,
+        band: None,
     }
 }
 
@@ -720,6 +763,7 @@ fn weighting_of(spec: &SearchSpec, mode: WeightMode) -> Option<Weighting> {
         } else {
             Weighting::default().tilt
         },
+        band: None,
     })
 }
 
@@ -1136,6 +1180,8 @@ impl Pool {
                 Vec::new()
             },
             caps,
+            lever: None,
+            members: None,
         };
         Plan {
             nodes: vec![
@@ -1465,7 +1511,7 @@ fn pool_notes(spec: &SearchSpec, pool: &Pool) -> Vec<String> {
     }
     let modes = &pool.modes;
     if modes.contains(&WeightMode::Family) {
-        notes.push("Family weights give each strategy family (trend, momentum, mean reversion, seasonal, risk-managed, calls) the same money and split it evenly inside the family; tried where a blend holds two or more families and two strategies share one.".into());
+        notes.push("Family weights give each strategy family (trend, momentum, mean reversion, seasonal, risk-managed, allocation, calls) the same money and split it evenly inside the family; tried where a blend holds two or more families and two strategies share one.".into());
     }
     if modes
         .iter()

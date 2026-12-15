@@ -15,8 +15,10 @@
 //!   high-yield spread, are level paths that hit each phase's end level exactly, with noise.
 //!
 //! Each fund or stock is `betas x factors - duration x yield change - credit duration x spread
-//! change + carry + idiosyncratic noise` (noise demeaned per phase, so every phase lands on its
-//! shape). Correlations come only from shared factors, and rise in crashes because factor vol
+//! change + carry + idiosyncratic noise`. The factors hit each phase's target exactly; the
+//! idiosyncratic noise is a plain random walk (not demeaned: pinning it to zero per phase made
+//! every fund's lead over its peers revert, round 21), so a fund lands near, not on, its
+//! factor-implied move. Correlations come only from shared factors, and rise in crashes because factor vol
 //! rises faster than idiosyncratic vol. Leveraged funds are built from their index's daily
 //! simple return times 2 or 3, less a 0.95% fee and the borrowing cost at the bill rate.
 //! `^VIX` is 1.1 x the EWMA vol of the synthetic SPY plus 2.5 points; `^VIX3M` follows a slower
@@ -131,7 +133,7 @@ pub struct Phase {
 }
 
 #[allow(clippy::too_many_arguments)]
-const fn ph(
+pub(crate) const fn ph(
     name: &'static str,
     days: usize,
     market: f64,
@@ -531,6 +533,20 @@ fn factor(rng: &mut Rng, phases: &[Phase], f: impl Fn(&Phase) -> (f64, f64)) -> 
     out
 }
 
+/// Idiosyncratic daily log returns: per phase `days` normal draws at `vol`, *not* demeaned, so
+/// a fund's own noise is a random walk across phases. Round 21: demeaning it like the factors
+/// (so each phase's idiosyncratic total was exactly zero) made every fund's lead over the others
+/// revert by the end of its phase, or of its 1-4 month stretch in the roughened holdout shapes:
+/// relative strength turned into a losing bet (see docs/STRATEGY-LAB.md, "Round 21").
+fn idio_walk(rng: &mut Rng, phases: &[Phase], vol: impl Fn(&Phase) -> f64) -> Vec<f64> {
+    let mut out = Vec::new();
+    for p in phases {
+        let sd = vol(p) / 252f64.sqrt();
+        out.extend((0..p.days).map(|_| rng.normal() * sd));
+    }
+    out
+}
+
 /// A level path (percent) from `start` that ends each phase exactly on `end(p)`.
 fn level(
     rng: &mut Rng,
@@ -712,7 +728,7 @@ pub fn generate(sc: &Scenario, seed: u64, extra: &[String]) -> World {
     let mut bars: HashMap<String, Vec<Bar>> = HashMap::new();
     for (sym, pr) in &profiles {
         let mut r = stream(seed, sc.id, sym);
-        let idio = factor(&mut r, &phases, |p| (0.0, pr.idio * stress(p)));
+        let idio = idio_walk(&mut r, &phases, |p| pr.idio * stress(p));
         let mut prev = 100.0;
         let mut v = Vec::with_capacity(n);
         for i in 0..n {
@@ -910,7 +926,7 @@ pub(crate) struct RowDef {
     pub(crate) params: Vec<(String, f64)>,
 }
 
-const BLEND: &str = "zoo_equal_weight";
+pub(crate) const BLEND: &str = "zoo_equal_weight";
 
 pub(crate) fn rows(only: Option<&[String]>) -> Vec<RowDef> {
     let lev = |s: &[String]| s.iter().any(|x| LEVERED.iter().any(|l| l.0 == x.as_str()));
@@ -960,6 +976,7 @@ struct Opts {
 const USAGE: &str = "usage: bm-lab stress [--out docs/lab/stress] [--seeds 10] [--seed 1] \
 [--threads N] [--strategies a,b] [--scenarios steady_bull,slow_crash_2008,...] \
 [--zoo docs/lab/zoo] [--no-blends] [--no-guard]
+       bm-lab stress --unseen [--help]  (out-of-sample check: fresh seeds and perturbed shapes)
 Runs every no-put catalog strategy (default parameters) through six SYNTHETIC crash scenarios
 (generated prices, not market data) and writes stress.md and stress.csv; then each strategy with
 a crash guard at guard 0 to 4 (stress_guard.csv and a Crash guard section near the top of
@@ -1003,6 +1020,10 @@ fn parse(args: &[String]) -> Result<Opts, String> {
 }
 
 pub fn main(args: &[String]) -> Result<(), String> {
+    if args.iter().any(|a| a == "--unseen") {
+        let rest: Vec<String> = args.iter().filter(|a| *a != "--unseen").cloned().collect();
+        return crate::stress_unseen::main(&rest);
+    }
     let o = match parse(args) {
         Err(e) if e.is_empty() => {
             println!("{USAGE}");
@@ -1725,7 +1746,8 @@ fn markdown(
          the 10-year yield - bill duration x change in the bill yield - credit duration x change \
          in the high-yield spread + carry + idiosyncratic noise. Each phase of a scenario fixes \
          the total move of the three return factors and the end level of the yields and the \
-         spread; the noise in a phase is demeaned so every seed hits the same phase endpoints. \
+         spread; the factor noise in a phase is demeaned so every seed hits the same phase \
+         endpoints, while each fund's idiosyncratic noise is a random walk (not demeaned). \
          Phase vol sets factor vol; idiosyncratic and commodity vol scale with its square root.\n\
          - Bonds: TLT duration 17, IEF 7.5, AGG 6, SHY 1.9 to the bill yield, HYG 4 to yields and \
          4 to the spread plus 0.15 market beta; each earns its yield as carry. Gold: 0.3 \
@@ -1913,7 +1935,8 @@ mod tests {
             let w = generate(&sc("tech_crash"), seed, &[]);
             let (a, b) = span(&w, "tech_crash");
             let chg = |s: &str| close(&w, s, b) / close(&w, s, a - 1) - 1.0;
-            assert!((chg("SOXX") + 0.6).abs() < 0.01, "SOXX {}", chg("SOXX"));
+            // The factors land exactly; SOXX's own noise (a random walk) moves it a little.
+            assert!((chg("SOXX") + 0.6).abs() < 0.1, "SOXX {}", chg("SOXX"));
             assert!(chg("QQQ") < -0.3 && chg("SOXL") < -0.9);
             assert!(chg("VTV") > -0.1 && chg("XLP") > -0.1);
             // Bull up, chop flat.
@@ -2044,5 +2067,74 @@ mod tests {
         let st = analyse(&on_calendar(&res, &w, &index), 1.0, &w, Some(("SPY", c)));
         assert_eq!(st.cut(), Some(false), "{st:?}");
         assert!((st.crash_ret.unwrap() - c.ret).abs() < 0.02);
+    }
+
+    /// Round 21: a fund's own noise is a random walk, not pinned to zero per phase. Pinned, a
+    /// fund's lead over its peers always reverted by the end of its phase, so relative-strength
+    /// rotations bought the funds about to give their lead back.
+    #[test]
+    fn idiosyncratic_noise_is_a_random_walk_not_pinned_per_phase() {
+        // The draws themselves: phase totals have the full random-walk spread, and the first
+        // half of a phase says nothing about the second (pinned, the halves cancel exactly).
+        let phases: Vec<Phase> = (0..400)
+            .map(|_| ph("p", 126, 0.0, 0.0, 0.0, 3.0, 2.0, 3.5, 0.16, 0.10))
+            .collect();
+        let vol = 0.2;
+        let z = idio_walk(&mut stream(7, "test", "idio"), &phases, |_| vol);
+        assert_eq!(z.len(), 400 * 126);
+        let halves: Vec<(f64, f64)> = z
+            .chunks(126)
+            .map(|c| (c[..63].iter().sum(), c[63..].iter().sum()))
+            .collect();
+        let tot: Vec<f64> = halves.iter().map(|(a, b)| a + b).collect();
+        let sd = (tot.iter().map(|x| x * x).sum::<f64>() / tot.len() as f64).sqrt();
+        let want = vol * (126.0f64 / 252.0).sqrt();
+        assert!(
+            (sd / want - 1.0).abs() < 0.15,
+            "phase total sd {sd} vs {want}"
+        );
+        let n = halves.len() as f64;
+        let cov = halves.iter().map(|(a, b)| a * b).sum::<f64>() / n;
+        let var = halves.iter().map(|(a, _)| a * a).sum::<f64>() / n;
+        assert!((cov / var).abs() < 0.15, "halves correlate {}", cov / var);
+
+        // In a world: funds with the same factor loadings (the generic stock profile) differ
+        // only by their own noise, so a lead over the others must not predict a give-back.
+        // Short phases make a pinned walk revert hard (a correlation near -0.5).
+        let sc = Scenario {
+            id: "idio_test",
+            title: "",
+            about: "",
+            levels: (3.0, 2.0, 3.5),
+            phases: (0..24)
+                .map(|_| ph("p", 126, 0.02, 0.0, 0.0, 3.0, 2.0, 3.5, 0.16, 0.10))
+                .collect(),
+            crash: None,
+        };
+        let twins: Vec<String> = (0..8).map(|k| format!("ZZTWIN{k}")).collect();
+        let (mut past, mut next) = (Vec::new(), Vec::new());
+        for seed in 1..=4 {
+            let w = generate(&sc, seed, &twins);
+            assert_eq!(w.fallback, twins);
+            let lc: Vec<Vec<f64>> = twins
+                .iter()
+                .map(|s| w.bars[s].iter().map(|b| b.close.ln()).collect())
+                .collect();
+            let mut i = WARMUP + 63;
+            while i + 63 < w.t.len() {
+                let p: Vec<f64> = lc.iter().map(|c| c[i] - c[i - 63]).collect();
+                let f: Vec<f64> = lc.iter().map(|c| c[i + 63] - c[i]).collect();
+                let (mp, mf) = (p.iter().sum::<f64>() / 8.0, f.iter().sum::<f64>() / 8.0);
+                past.extend(p.iter().map(|x| x - mp));
+                next.extend(f.iter().map(|x| x - mf));
+                i += 21;
+            }
+        }
+        let n = past.len() as f64;
+        let sxy = past.iter().zip(&next).map(|(a, b)| a * b).sum::<f64>() / n;
+        let sxx = past.iter().map(|a| a * a).sum::<f64>() / n;
+        let syy = next.iter().map(|b| b * b).sum::<f64>() / n;
+        let corr = sxy / (sxx * syy).sqrt();
+        assert!(corr > -0.12, "a 63-day lead reverts: correlation {corr}");
     }
 }

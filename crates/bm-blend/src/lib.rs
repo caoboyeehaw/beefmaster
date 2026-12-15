@@ -39,6 +39,28 @@ pub const MAX_PERIOD: u32 = 400;
 pub const MAX_PROMPT: usize = 2_000;
 /// Distinct strategies one allocating blend may hold (each is a full backtest).
 pub const MAX_SLEEVES: usize = 12;
+/// Distinct strategies an allocating blend of generated rules (`gen_NNNN`, small
+/// single-symbol rules) may hold: room for the round-21 survivor pool of 20 to 50 screen
+/// survivors (`templates::survivor_pool`), with at most [`MAX_POOL_EXTRA`] catalog strategies
+/// beside them (round 22: a core or an idle-money strategy). A blend with more catalog
+/// strategies keeps [`MAX_SLEEVES`].
+pub const MAX_POOL_SLEEVES: usize = 50;
+/// Catalog strategies a pool of generated rules may hold and keep [`MAX_POOL_SLEEVES`].
+pub const MAX_POOL_EXTRA: usize = 2;
+
+/// Most strategies `sleeves` may hold in one allocating blend: [`MAX_POOL_SLEEVES`] when at
+/// least one is a generated rule and at most [`MAX_POOL_EXTRA`] are not, else [`MAX_SLEEVES`].
+pub fn max_sleeves(sleeves: &[SleeveSpec]) -> usize {
+    let catalog = sleeves
+        .iter()
+        .filter(|s| bm_backtest::generated_spec(&s.strategy).is_none())
+        .count();
+    if catalog < sleeves.len() && catalog <= MAX_POOL_EXTRA {
+        MAX_POOL_SLEEVES
+    } else {
+        MAX_SLEEVES
+    }
+}
 
 /// Catalog strategies that buy or sell puts. The user's standing preference is to avoid
 /// them, so the blend search leaves them out unless asked (`SearchSpec::allow_puts`).
@@ -68,7 +90,8 @@ pub fn uses_puts(id: &str) -> bool {
 /// Strategy family of a catalog id, by what the strategy is designed to do: the groups the
 /// `family` weighting gives equal money. Same names as the lab's study families (`trend`,
 /// `momentum`, `mean reversion`, `seasonal`, `risk-managed`, `allocation`, `calls`), plus the
-/// round-3 no-put strategies; put strategies are `puts`, anything unlisted is `other`.
+/// round-3 no-put strategies; put strategies are `puts`, generated rules (`gen_0001`...) the
+/// family of their entry block ([`generated_family`]), anything unlisted is `other`.
 pub fn family(strategy: &str) -> &'static str {
     if uses_puts(strategy) {
         return "puts";
@@ -94,7 +117,12 @@ pub fn family(strategy: &str) -> &'static str {
         | "managed_futures_trend"
         | "value_dividend_trend"
         | "lev_trend_atr"
-        | "lev_dual_speed" => "trend",
+        | "lev_dual_speed"
+        | "consensus_trend"
+        | "consensus_lev"
+        | "consensus_lev_braked"
+        | "consensus_slow"
+        | "consensus_itm_calls" => "trend",
         "xs_momentum"
         | "high52_momentum"
         | "sector_rotation"
@@ -150,9 +178,60 @@ pub fn family(strategy: &str) -> &'static str {
         | "nontech_covered_calls"
         | "itm_leaps_trend"
         | "momentum_overwrite"
-        | "trend_call_overlay" => "calls",
-        _ => "other",
+        | "trend_call_overlay"
+        | "consensus_calls" => "calls",
+        id => generated_family(id).unwrap_or("other"),
     }
+}
+
+/// Family of a generated rule (`gen_0001`..., see `bm_backtest::generated_specs`), from its
+/// entry block: time-series momentum is `momentum`, the SMA crosses `trend`, Donchian and
+/// 52-week-high breakouts `breakout`, the RSI(2) and IBS dips `mean reversion`, dual momentum
+/// against bonds, sector momentum and round 20's multi-asset rotations (`gen_5244` onward)
+/// `rotation`. Round 22 (`gen_6198` onward): the SuperTrend, parabolic SAR and vortex are
+/// `trend`, the NR7 and Bollinger squeeze breakouts `breakout`, the 52-week-high proximity
+/// `momentum`, the Double 7s dip `mean reversion` and the turn of the month `seasonal` (the
+/// catalog's family for calendar rules). `None` for anything else.
+pub fn generated_family(id: &str) -> Option<&'static str> {
+    use bm_backtest::GenEntry as E;
+    let spec = bm_backtest::generated_spec(id)?;
+    if spec.entry.is_rotation() {
+        return Some("rotation");
+    }
+    Some(match spec.entry {
+        E::Tsmom63
+        | E::Tsmom126
+        | E::Tsmom252
+        | E::DualSpeed
+        | E::Mom12x1
+        | E::RocAccel
+        | E::Osc310
+        | E::NearHigh => "momentum",
+        E::Sma20x100
+        | E::Sma50x200
+        | E::Macd
+        | E::Breadth
+        | E::Adx
+        | E::Aroon
+        | E::Ichimoku
+        | E::HeikinAshi
+        | E::Kama
+        | E::Supertrend
+        | E::Psar
+        | E::Vortex => "trend",
+        E::Donch55
+        | E::High252
+        | E::Keltner
+        | E::Squeeze
+        | E::Bollinger
+        | E::Nr7
+        | E::BbSqueeze => "breakout",
+        E::Rsi2Dip | E::IbsDip | E::Double7 => "mean reversion",
+        E::TurnOfMonth => "seasonal",
+        E::DualMom126 | E::DualMom252 | E::XsMom63 | E::XsMom126 | E::XsMom12x1 => "rotation",
+        // Every round-22 entry returned above; anything newer is unmapped.
+        _ => return None,
+    })
 }
 
 /// Family-balanced shares of strategies by catalog id: 1 / (families) per family, split
@@ -226,6 +305,32 @@ pub enum Node {
         #[serde(default)]
         #[ts(optional = nullable)]
         caps: Option<Caps>,
+        /// Leave this node only after the tree has picked a different split at this many
+        /// closes in a row (0 or 1 = at the first close; absent = 0). Damps regime whipsaws.
+        #[serde(default)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional = nullable)]
+        confirm_days: Option<u32>,
+        /// Leverage overlay on the split (absent = off; above 1x is lab-only, see [`Lever`]).
+        #[serde(default)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional = nullable)]
+        lever: Option<Lever>,
+        /// Where the money of this node's strategies waits while one of them holds nothing
+        /// (round 22; absent = in cash): it earns this strategy's return instead, as if that
+        /// money were held in it, and pays the backtest's costs each time it moves in or out.
+        /// Its `weight` is not used. Only a blend's single ALLOCATE may carry one.
+        #[serde(default)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional = nullable)]
+        idle: Option<Box<SleeveSpec>>,
+        /// The split set by the strategies' own positions (round 23; absent = off): a
+        /// concentrated pool or breadth timing ([`Members`]). Only a blend's single ALLOCATE
+        /// may carry one, and not with `idle` or `lever`.
+        #[serde(default)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional = nullable)]
+        members: Option<Members>,
     },
 }
 
@@ -290,6 +395,10 @@ pub const MAX_LOOKBACK: u32 = 252;
 /// Daily volatility floor for inverse-vol weights, so a strategy sitting in cash (near-zero
 /// volatility) does not take the whole split.
 pub const VOL_FLOOR: f64 = 0.001;
+/// Widest no-trade band of a [`Weighting`] (50 points).
+pub const MAX_BAND: f64 = 0.5;
+/// Most closes an ALLOCATE's `confirm_days` may ask for (one year).
+pub const MAX_CONFIRM_DAYS: u32 = 252;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -301,6 +410,12 @@ pub struct Weighting {
     pub rebalance: Cadence,
     /// Momentum only: how hard to lean on the trailing return (0 = the fixed shares).
     pub tilt: f64,
+    /// No-trade band on the cadence's rebalances, 0..0.5: trade back to target only when some
+    /// strategy's share is more than this far (as a share of the blend, 0.05 = 5 points) from
+    /// its target. Absent or 0 = always trade back. Switches between nodes always trade.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub band: Option<f64>,
 }
 
 impl Default for Weighting {
@@ -310,6 +425,7 @@ impl Default for Weighting {
             lookback: 63,
             rebalance: Cadence::Monthly,
             tilt: 2.0,
+            band: None,
         }
     }
 }
@@ -322,7 +438,15 @@ impl Weighting {
         if !self.tilt.is_finite() || !(0.0..=10.0).contains(&self.tilt) {
             return Err("momentum tilt is 0 to 10".into());
         }
+        if !(0.0..=MAX_BAND).contains(&self.band()) {
+            return Err("a rebalance band is 0% to 50%".into());
+        }
         Ok(())
+    }
+
+    /// The no-trade band (0 = none).
+    pub fn band(&self) -> f64 {
+        self.band.unwrap_or(0.0)
     }
 
     /// `inverse-vol over 63 days, rebalanced monthly`.
@@ -349,7 +473,15 @@ impl Weighting {
             Cadence::Monthly => "rebalanced monthly",
             Cadence::Quarterly => "rebalanced quarterly",
         };
-        format!("{how}, {when}")
+        if self.band() > 0.0 && self.rebalance != Cadence::Never {
+            let pts = format!("{:.1}", self.band() * 100.0);
+            format!(
+                "{how}, {when} when a share is over {} points off",
+                pts.trim_end_matches(".0")
+            )
+        } else {
+            format!("{how}, {when}")
+        }
     }
 
     /// True when the weighting does anything beyond the fixed shares moved on switches.
@@ -435,6 +567,216 @@ impl Guard {
             self.max_drawdown * 100.0,
             back.join(" or ")
         )
+    }
+}
+
+/// Most leverage a [`Lever`] may take: the multiple of the 2x index funds (QLD, SSO). The
+/// paper broker refuses margin (`bm-risk`: cash after an order must stay at or above 0), so
+/// leverage above 1 is only reachable by holding a strategy's index exposure through a 2x fund
+/// in place of shares; it is modelled here as borrowing at the cash yield plus
+/// [`Lever::borrow_spread`]. A blend asking for more than 1 does not validate in the app.
+pub const MAX_LEVER: f64 = 2.0;
+
+/// Leverage overlay of an ALLOCATE (round 19): the node's split, as its weighting sets it, is
+/// scaled by a multiple `L` in `0..=max`. With `target_vol` > 0, `L` = `target_vol` / the
+/// annualised volatility of the unscaled split's daily returns over the trailing `lookback`
+/// closes (the same weights applied to each strategy's own returns, the rest at the cash
+/// yield), capped at `max` and rounded down to 0.05 (1 while there are under `lookback` / 2
+/// returns); with `target_vol` 0, `L` = `max` throughout. The brake: when the blend's equity
+/// is `brake_dd` (> 0) or more under its running peak, `L` is held at most `brake_to` for
+/// `cooldown_days` closes, then the peak restarts from that close. `L` is read at a close from
+/// bars up to that close and traded at it, like every split. It is recomputed whenever the
+/// node sets its split, and at the first close of each week, when it trades if the blend's
+/// gross exposure is more than `band` from the wanted one; a brake trip or release trades at
+/// once. Money borrowed (a negative cash balance) pays the cash yield plus `borrow_spread` a
+/// year. Absent = off (the old behavior).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(default)]
+pub struct Lever {
+    /// Annualised volatility the split is scaled to (0.25 = 25%); 0 = hold `max` throughout.
+    pub target_vol: f64,
+    /// Highest multiple, 0..=[`MAX_LEVER`]; above 1 is lab-only (see [`MAX_LEVER`]).
+    pub max: f64,
+    /// Trailing closes of the volatility estimate.
+    pub lookback: u32,
+    /// Brake at this drawdown of the blend's equity from its peak (0 = no brake).
+    pub brake_dd: f64,
+    /// Most leverage while braked (1 = unlevered, 0 = cash).
+    pub brake_to: f64,
+    /// Closes the brake holds.
+    pub cooldown_days: u32,
+    /// Yearly cost over the cash yield on money borrowed (leveraged-fund fees and financing).
+    pub borrow_spread: f64,
+    /// Gross-exposure gap that makes a weekly check trade (0.1 = 10 points of equity).
+    pub band: f64,
+}
+
+impl Default for Lever {
+    fn default() -> Self {
+        Self {
+            target_vol: 0.0,
+            max: 1.0,
+            lookback: 63,
+            brake_dd: 0.0,
+            brake_to: 1.0,
+            cooldown_days: 63,
+            borrow_spread: 0.01,
+            band: 0.1,
+        }
+    }
+}
+
+impl Lever {
+    /// Ranges only; [`Blend::validate`] also refuses `max` above 1 (margin).
+    pub fn check(&self) -> Result<(), String> {
+        let within = |x: f64, lo: f64, hi: f64| x.is_finite() && (lo..=hi).contains(&x);
+        if !within(self.target_vol, 0.0, 2.0) {
+            return Err("a leverage overlay's target volatility is 0% to 200%".into());
+        }
+        if !within(self.max, 0.0, MAX_LEVER) {
+            return Err(format!("leverage is 0 to {MAX_LEVER}"));
+        }
+        if !(5..=MAX_LOOKBACK).contains(&self.lookback) {
+            return Err(format!(
+                "a leverage overlay's lookback is 5 to {MAX_LOOKBACK} days"
+            ));
+        }
+        if !within(self.brake_dd, 0.0, 0.95) || !within(self.brake_to, 0.0, MAX_LEVER) {
+            return Err("a leverage brake trips at 0% to 95% and holds 0 to 2x".into());
+        }
+        if self.cooldown_days > 2_520 || (self.brake_dd > 0.0 && self.cooldown_days == 0) {
+            return Err("a leverage brake holds 1 to 2520 trading days".into());
+        }
+        if !within(self.borrow_spread, 0.0, 0.2) || !within(self.band, 0.0, 1.0) {
+            return Err("a borrow spread is 0% to 20% and a band 0 to 1".into());
+        }
+        Ok(())
+    }
+
+    /// `leverage: vol target 25% up to 2x, brake to 1x at 20% below the peak for 63 days`.
+    pub fn text(&self) -> String {
+        let fmt_num = |x: f64| {
+            let s = format!("{x:.2}");
+            s.trim_end_matches('0').trim_end_matches('.').to_string()
+        };
+        let mut s = if self.target_vol > 0.0 {
+            format!(
+                "leverage: vol target {:.0}% up to {}x",
+                self.target_vol * 100.0,
+                fmt_num(self.max)
+            )
+        } else {
+            format!("leverage: {}x", fmt_num(self.max))
+        };
+        if self.brake_dd > 0.0 {
+            s.push_str(&format!(
+                ", brake to {}x at {:.0}% below the peak for {} days",
+                fmt_num(self.brake_to),
+                self.brake_dd * 100.0,
+                self.cooldown_days
+            ));
+        }
+        s
+    }
+}
+
+/// Highest [`Members::Concentrate`] cap: a strategy holds at most this many times its own share.
+pub const MAX_CONCENTRATE: f64 = 10.0;
+
+/// An ALLOCATE's split set by its strategies' own positions (round 23). At each close it reads
+/// which strategies hold a position for the next bar: those holding one after the orders sent
+/// at that close, which the engine fills at the next open (`alloc::held` of the next bar). It
+/// applies on top of the node's weighting and caps; the money moves at that close and pays the
+/// backtest's cost on every dollar moved. Gross exposure never exceeds the node's total (at
+/// most 100%), so no margin.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Members {
+    /// Concentrated pool: the shares of the node's strategies that hold nothing go pro rata
+    /// (to their shares) to those that hold a position, each held to at most `cap` times its
+    /// own share; what no strategy can take, and everything while none holds a position, is
+    /// cash.
+    Concentrate { cap: f64 },
+    /// Breadth timing: the node's strategies are held at their full shares while at least
+    /// `full_at` of the `signals` strategies hold a position, at half while at least
+    /// `half_at` do, else not at all (cash). A level is left downwards only once breadth is
+    /// `band` below that level's threshold (hysteresis against whipsaws); it is raised at the
+    /// first close breadth reaches a higher threshold. The signals run for their positions
+    /// only and hold no money.
+    Breadth {
+        signals: Vec<SleeveSpec>,
+        full_at: f64,
+        half_at: f64,
+        band: f64,
+    },
+}
+
+impl Members {
+    /// Ranges; the signal strategies are checked (and normalised) by [`Blend::validate`].
+    pub fn check(&self) -> Result<(), String> {
+        let within = |x: f64, lo: f64, hi: f64| x.is_finite() && (lo..=hi).contains(&x);
+        match self {
+            Members::Concentrate { cap } => {
+                if !within(*cap, 1.0, MAX_CONCENTRATE) {
+                    return Err(format!(
+                        "a concentrated pool holds each strategy at 1 to {MAX_CONCENTRATE} times its share"
+                    ));
+                }
+            }
+            Members::Breadth {
+                signals,
+                full_at,
+                half_at,
+                band,
+            } => {
+                if signals.is_empty() || signals.len() > MAX_POOL_SLEEVES {
+                    return Err(format!(
+                        "breadth timing reads 1 to {MAX_POOL_SLEEVES} strategies"
+                    ));
+                }
+                if !within(*half_at, 0.01, 1.0) || !within(*full_at, *half_at, 1.0) {
+                    return Err(
+                        "breadth thresholds: the half one above 0%, the full one from it to 100%"
+                            .into(),
+                    );
+                }
+                if !within(*band, 0.0, 0.5) || *band >= *half_at {
+                    return Err("a breadth band is 0% to 50% and below the half threshold".into());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The signal strategies of a breadth rule (none for a concentrated pool).
+    pub fn signals(&self) -> &[SleeveSpec] {
+        match self {
+            Members::Breadth { signals, .. } => signals,
+            Members::Concentrate { .. } => &[],
+        }
+    }
+
+    /// One line for the prompt and the backtest notes.
+    pub fn text(&self) -> String {
+        match self {
+            Members::Concentrate { cap } => format!(
+                "money a strategy leaves idle goes pro rata to the strategies holding a position, each at most {cap}x its share; all cash while none holds one"
+            ),
+            Members::Breadth {
+                signals,
+                full_at,
+                half_at,
+                band,
+            } => format!(
+                "held in full while {:.0}% or more of {} strategies hold a position, at half from {:.0}%, else cash; a level is left only {:.0} points under its threshold",
+                full_at * 100.0,
+                signals.len(),
+                half_at * 100.0,
+                band * 100.0
+            ),
+        }
     }
 }
 
@@ -1050,8 +1392,15 @@ impl Blend {
     pub fn sleeves(&self) -> Vec<SleeveSpec> {
         let mut out: Vec<SleeveSpec> = Vec::new();
         for n in self.all_nodes() {
-            if let Node::Allocate { sleeves, .. } = n {
-                for s in sleeves {
+            if let Node::Allocate {
+                sleeves,
+                idle,
+                members,
+                ..
+            } = n
+            {
+                let signals = members.as_ref().map_or(&[][..], Members::signals);
+                for s in sleeves.iter().chain(idle.as_deref()).chain(signals) {
                     if !out.iter().any(|o| o.key() == s.key()) {
                         out.push(s.clone());
                     }
@@ -1090,15 +1439,30 @@ impl Blend {
         (req, opt)
     }
 
-    /// True when an ALLOCATE re-weights its strategies over time, has a drawdown guard or
-    /// concentration caps: its current split then depends on the strategies' recent equity (or
-    /// the caps), not just today's walk.
+    /// True when an ALLOCATE re-weights its strategies over time, has a drawdown guard,
+    /// concentration caps, a switch confirmation or a strategy for idle money (each strategy's
+    /// current position then moves money): its current split then depends on the
+    /// strategies' recent equity (or the caps, or past walks), not just today's walk.
     pub fn is_dynamic(&self) -> bool {
         self.all_nodes().iter().any(|n| {
-            matches!(n, Node::Allocate { weighting, guard, caps, .. }
+            matches!(n, Node::Allocate { weighting, guard, caps, confirm_days, lever, idle, members, .. }
                 if guard.is_some()
+                    || lever.is_some()
+                    || idle.is_some()
+                    || members.is_some()
+                    || confirm_days.is_some_and(|d| d > 1)
                     || caps.is_some_and(|c| c.is_on())
                     || weighting.as_ref().is_some_and(Weighting::is_dynamic))
+        })
+    }
+
+    /// The first ALLOCATE's split set by the strategies' positions (round 23), if any.
+    pub fn members_rule(&self) -> Option<&Members> {
+        self.all_nodes().into_iter().find_map(|n| match n {
+            Node::Allocate {
+                members: Some(m), ..
+            } => Some(m),
+            _ => None,
         })
     }
 
@@ -1151,10 +1515,44 @@ impl Blend {
             {
                 return Err("an allocating blend uses ALLOCATE, SELL (all cash) and HOLD; BUY belongs to per-symbol blends".into());
             }
-            if self.sleeves().len() > MAX_SLEEVES {
+            let sleeves = self.sleeves();
+            if sleeves.len() > max_sleeves(&sleeves) {
                 return Err(format!(
-                    "an allocating blend holds at most {MAX_SLEEVES} different strategies"
+                    "an allocating blend holds at most {MAX_SLEEVES} different strategies ({MAX_POOL_SLEEVES} when all but at most {MAX_POOL_EXTRA} are generated rules)"
                 ));
+            }
+            let idles = self
+                .all_nodes()
+                .iter()
+                .filter(|n| matches!(n, Node::Allocate { idle: Some(_), .. }))
+                .count();
+            let allocs_n = self
+                .all_nodes()
+                .iter()
+                .filter(|n| matches!(n, Node::Allocate { .. }))
+                .count();
+            if idles > 0 && allocs_n > 1 {
+                return Err("a strategy for idle money goes on a blend's only ALLOCATE".into());
+            }
+            for n in self.all_nodes() {
+                if let Node::Allocate {
+                    members: Some(m),
+                    idle,
+                    lever,
+                    ..
+                } = n
+                {
+                    if allocs_n > 1 {
+                        return Err(
+                            "a split set by the strategies' positions goes on a blend's only ALLOCATE"
+                                .into(),
+                        );
+                    }
+                    if idle.is_some() || lever.is_some() {
+                        return Err("a split set by the strategies' positions takes no idle-money strategy and no leverage".into());
+                    }
+                    m.check()?;
+                }
             }
             let nodes = self.all_nodes();
             let allocs: Vec<&str> = nodes
@@ -1168,9 +1566,22 @@ impl Blend {
                     weighting,
                     guard,
                     caps,
+                    confirm_days,
+                    lever,
                     ..
                 } = n
                 {
+                    if let Some(l) = lever {
+                        l.check()?;
+                        if l.max > 1.0 || l.brake_to > 1.0 {
+                            return Err("leverage above 1x needs margin, which the paper broker refuses (no margin): it runs in the lab only".into());
+                        }
+                    }
+                    if confirm_days.is_some_and(|d| d > MAX_CONFIRM_DAYS) {
+                        return Err(format!(
+                            "a switch confirmation is at most {MAX_CONFIRM_DAYS} closes"
+                        ));
+                    }
                     if let Some(w) = weighting {
                         w.check()?;
                     }
@@ -1276,9 +1687,40 @@ fn check_sleeves(nodes: &mut [Node]) -> Result<(), String> {
             }
             Node::Prompt { children, .. } => check_sleeves(children)?,
             Node::Action { .. } => {}
-            Node::Allocate { sleeves, .. } => {
+            Node::Allocate {
+                sleeves,
+                idle,
+                members,
+                ..
+            } => {
                 for s in sleeves.iter_mut() {
                     s.check()?;
+                }
+                if let Some(Members::Breadth { signals, .. }) = members.as_mut() {
+                    // Read for their positions only: no money, no weight of their own.
+                    for x in signals.iter_mut() {
+                        x.weight = 1.0;
+                        let info = x.check()?;
+                        x.weight = 0.0;
+                        if uses_puts(&x.strategy) {
+                            return Err(format!(
+                                "{}: breadth timing does not read put strategies",
+                                info.name
+                            ));
+                        }
+                    }
+                }
+                if let Some(x) = idle.as_mut() {
+                    // Its share is whatever the node's strategies leave idle: no weight of its own.
+                    x.weight = 1.0;
+                    let info = x.check()?;
+                    x.weight = 0.0;
+                    if uses_puts(&x.strategy) {
+                        return Err(format!(
+                            "{}: idle money may not go to a put strategy",
+                            info.name
+                        ));
+                    }
                 }
                 let total: f64 = sleeves.iter().map(|s| s.weight).sum();
                 if total > 1.0 + 1e-9 {
@@ -1384,11 +1826,32 @@ fn lines(nodes: &[Node], prefix: &str, depth: usize, out: &mut String) {
                 weighting,
                 guard,
                 caps,
+                confirm_days,
+                lever,
+                idle,
+                members,
             } => {
                 out.push_str(&format!(
                     "{pad}{num}. [{id}] {}",
                     alloc_rules_text(sleeves, weighting.as_ref(), guard.as_ref(), caps.as_ref())
                 ));
+                if let Some(l) = lever {
+                    out.push_str(&format!(" [{}]", l.text()));
+                }
+                if let Some(x) = idle {
+                    out.push_str(&format!(
+                        " [money a strategy leaves idle waits in {} instead of cash]",
+                        x.label()
+                    ));
+                }
+                if let Some(m) = members {
+                    out.push_str(&format!(" [{}]", m.text()));
+                }
+                if let Some(d) = confirm_days.filter(|d| *d > 1) {
+                    out.push_str(&format!(
+                        " [held until the tree picks another split {d} closes in a row]"
+                    ));
+                }
                 if !note.trim().is_empty() {
                     out.push_str(&format!(" ({})", note.trim()));
                 }

@@ -140,7 +140,11 @@ ALLOCATE until the left split, followed on paper, is up `recover` or `cooldown_d
 their index, and `max_per_sector` over an explicit map of semis, tech, broad, bonds and commodities;
 a sleeve counts an equal part on each of its own or catalog-default symbols, unknown = `broad`;
 after the weighting at each set, shares over a cap are trimmed and the excess goes pro rata to
-sleeves with room, iterated until stable, else cash). All are optional (`null` = the old
+sleeves with room, iterated until stable, else cash), a weighting `band` (a cadence rebalance trades only
+when a share is more than that far off; a switch always trades) and the node's `confirm_days` (leave this
+node only after the tree picks another split that many closes in a row; `alloc::confirmed`, causal;
+`RegimeSpec` sets it with `confirm_days`, `reentry_days` for every node but risk-on, and
+`rebalance_band`). All are optional (`null` = the old
 behavior, so saved blends load unchanged). Live, `blend_eval` runs such a
 blend over the last two years and its trace carries the split that run ends on, so the pool's
 rebalance and the agents' brief use the backtest's own weights. `blend_search` takes
@@ -204,6 +208,25 @@ Round 9: `aggressive_pool()` appends a `guard` = 1 twin of each of its seven cra
 (`search::GUARDED`, 35 strategies, sampled to `MAX_SETS` three at a time), the templates add "Guarded
 aggressive" and "Guarded core and satellite (60/40)", and the Blend tab has a "Crash-safe 50%" filter
 preset and a guard toggle on every ALLOCATE strategy whose catalog params include `guard`.
+Round 12: `aggressive_pool()` appends the seven crash-aware strategies (`search::CRASH_AWARE`, 42 in all,
+same `MAX_SETS`/`MAX_PAIRS` caps) and the templates add "Crash-aware leverage", "Crash-aware core and
+satellite (60/40)" and "Crash-aware capped" (family-weighted, core-and-satellite and capped blends of them).
+Round 19: an ALLOCATE may carry `lever` (`bm_blend::Lever`, absent = off and not serialised): its split
+times a multiple, constant or a trailing-63-day vol target, capped at `MAX_LEVER` (2), trued up weekly,
+with an optional drawdown brake (at most `brake_to` for `cooldown_days` after `brake_dd` below the peak);
+cash below zero pays the cash yield plus `borrow_spread`. Leverage above 1x is margin, which `bm-risk`
+refuses, so `Blend::validate` rejects it and only the lab runs it (`generated_blends` round-19 rows).
+Round 21: the "Survivor pool" template holds the first N (20 to 50, default 30) screen survivors of
+`docs/lab/generated/survivors.csv` (read at compile time) at equal weight, always on, monthly
+(`templates::survivor_pool`, app command `blend_survivor_pool {n}`); an allocating blend of generated
+rules only may hold up to `MAX_POOL_SLEEVES` (50) strategies, any other `MAX_SLEEVES` (12).
+Round 23: an ALLOCATE may carry `members` (`bm_blend::Members`, absent = off, a blend's single ALLOCATE only,
+not with `idle` or `lever`): its split set by its strategies' own positions after each close's orders
+(`alloc::positioned`), either `concentrate` (the shares of members holding nothing go pro rata to those
+holding a position, each at most `cap` times its share, gross at most 100%) or `breadth` (the node held in
+full, at half or not at all by the share of `signals` strategies holding a position, with a hysteresis
+band); every move pays the cost per dollar moved (`Simulated::member_moves`, `turnover`). Templates
+"Survivor pool, concentrated (top 30, cap 2x)" and "Survivor breadth-timed SPY (top 30)".
 The allocator templates have one source, `bm_blend::templates::allocator_specs()`: the app's
 `blend_templates` and `bm-lab stress` both build from it (the lab adds a shape label per name), and a
 `bm-app` test fails if the lab's stressed set drifts from the app's list.

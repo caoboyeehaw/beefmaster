@@ -35,7 +35,11 @@ pub const DIVERSIFIED_OFF: &str = "regime switch, diversified risk-off";
 pub const CORE_SATELLITE: &str = "core and satellite";
 pub const ZOO_ALWAYS_ON: &str = "always on, zoo picks";
 pub const FAMILY_ALWAYS_ON: &str = "always on, family-balanced picks";
-const SHAPES: [&str; 7] = [
+pub const SURVIVOR_POOL: &str = "always on, survivor pool";
+pub const POOL_PLUS_SPY: &str = "always on, survivor pool plus SPY";
+/// Round 23: SPY shares timed by the survivors' breadth (the survivors only signal).
+pub const POOL_TIMED_INDEX: &str = "index timed by survivor breadth";
+const SHAPES: [&str; 10] = [
     LEVERED_SWITCH,
     CALLS_SWITCH,
     FAMILY_SWITCH,
@@ -43,6 +47,9 @@ const SHAPES: [&str; 7] = [
     CORE_SATELLITE,
     ZOO_ALWAYS_ON,
     FAMILY_ALWAYS_ON,
+    SURVIVOR_POOL,
+    POOL_PLUS_SPY,
+    POOL_TIMED_INDEX,
 ];
 
 /// One blend of the report.
@@ -89,7 +96,7 @@ fn monthly(mode: WeightMode) -> Weighting {
 
 /// Each app template's shape, by name. A template missing here is labelled [`UNMAPPED`] (a test
 /// fails on it) and still runs.
-const TEMPLATE_SHAPES: [(&str, &str); 12] = [
+const TEMPLATE_SHAPES: [(&str, &str); 26] = [
     ("Levered trend rider", LEVERED_SWITCH),
     ("Call overwriter", CALLS_SWITCH),
     ("Momentum basket", LEVERED_SWITCH),
@@ -102,6 +109,35 @@ const TEMPLATE_SHAPES: [(&str, &str); 12] = [
     ("Aggressive with diversified risk-off", DIVERSIFIED_OFF),
     ("Guarded aggressive", DIVERSIFIED_OFF),
     ("Guarded core and satellite (60/40)", CORE_SATELLITE),
+    ("Crash-aware leverage", DIVERSIFIED_OFF),
+    ("Crash-aware core and satellite (60/40)", CORE_SATELLITE),
+    ("Crash-aware capped", DIVERSIFIED_OFF),
+    (
+        "Generated survivors core and satellite (60/40)",
+        CORE_SATELLITE,
+    ),
+    ("Slow levered trend rider", LEVERED_SWITCH),
+    ("Slow family-balanced aggressive", FAMILY_SWITCH),
+    (
+        "Slow generated survivors core and satellite",
+        CORE_SATELLITE,
+    ),
+    ("Survivor pool (top 30, equal weight)", SURVIVOR_POOL),
+    ("Survivor pool with SPY core (40/60)", POOL_PLUS_SPY),
+    (
+        "Survivor pool, idle cash in SPY trend (top 30)",
+        POOL_PLUS_SPY,
+    ),
+    ("Levered survivor pool (braked)", SURVIVOR_POOL),
+    (
+        "Survivor pool with covered-call core (40/60)",
+        POOL_PLUS_SPY,
+    ),
+    (
+        "Survivor pool, concentrated (top 30, cap 2x)",
+        SURVIVOR_POOL,
+    ),
+    ("Survivor breadth-timed SPY (top 30)", POOL_TIMED_INDEX),
 ];
 /// Shape of a template [`TEMPLATE_SHAPES`] does not name.
 pub const UNMAPPED: &str = "unmapped template";

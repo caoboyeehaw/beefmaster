@@ -55,8 +55,8 @@ fn aggressive_pool_has_the_round_3_no_put_strategies_and_no_puts() {
     let pool = aggressive_pool();
     assert_eq!(
         pool.len(),
-        35,
-        "18 before round 5, plus 10, plus 7 guarded twins"
+        42,
+        "18 before round 5, plus 10, plus 7 guarded twins, plus 7 crash-aware"
     );
     let cat = bm_backtest::catalog();
     let mut keys = std::collections::HashSet::new();
@@ -86,11 +86,14 @@ fn aggressive_pool_has_the_round_3_no_put_strategies_and_no_puts() {
     ] {
         assert!(pool.iter().any(|s| s.strategy == id), "{id} missing");
     }
-    // Six families to balance across.
+    for id in CRASH_AWARE {
+        assert!(pool.iter().any(|s| s.strategy == id), "{id} missing");
+    }
+    // Seven families to balance across (round 12's leveraged risk parity adds allocation).
     let mut fams: Vec<&str> = pool.iter().map(|s| family(&s.strategy)).collect();
     fams.sort_unstable();
     fams.dedup();
-    assert_eq!(fams.len(), 6, "{fams:?}");
+    assert_eq!(fams.len(), 7, "{fams:?}");
 }
 
 #[test]
@@ -102,7 +105,8 @@ fn aggressive_pool_holds_a_guarded_twin_of_every_guardable_member_after_the_old_
             .find(|i| i.id == id)
             .is_some_and(|i| i.params.iter().any(|p| p.key == "guard"))
     };
-    let (old, twins) = pool.split_at(28);
+    let (old, rest) = pool.split_at(28);
+    let (twins, crash) = rest.split_at(GUARDED.len());
     // The old 28 keep their order and defaults: nothing guarded among them.
     assert_eq!(old[0].strategy, "levered_trend");
     assert_eq!(old[27].strategy, "trend_call_overlay");
@@ -119,6 +123,22 @@ fn aggressive_pool_holds_a_guarded_twin_of_every_guardable_member_after_the_old_
         assert_eq!(plain.key(), o.key(), "a twin differs only in its guard");
         assert!(t.label().contains("guard=1"), "{}", t.label());
     }
+    // Round 12: the crash-aware strategies come last, on their defaults, after the twins (the
+    // first 35 entries unchanged), and none takes the guard (their crash control is built in).
+    let ids: Vec<&str> = crash.iter().map(|s| s.strategy.as_str()).collect();
+    assert_eq!(ids, CRASH_AWARE);
+    for s in crash {
+        assert!(s.symbols.is_empty() && s.params.is_empty(), "{}", s.label());
+        assert!(!has_guard(&s.strategy), "{}", s.strategy);
+    }
+    assert_eq!(
+        bm_backtest::catalog()
+            .iter()
+            .find(|i| i.id == "itm_leaps_trend")
+            .map(|i| i.category),
+        Some(bm_backtest::StrategyCategory::Options),
+        "the one option rule: calls only (no puts, checked above)"
+    );
     // Daily reversal and gap-and-go take the guard too but are not in the pool.
     for id in ["daily_reversal", "gap_go"] {
         assert!(has_guard(id) && !pool.iter().any(|s| s.strategy == id));
@@ -131,6 +151,17 @@ fn aggressive_pool_holds_a_guarded_twin_of_every_guardable_member_after_the_old_
     assert_eq!(sets.iter().filter(|s| s.len() == 2).count(), 595);
     // Every guarded twin appears in some sampled set of three.
     for k in 28..35 {
+        assert!(sets.iter().any(|s| s.len() == 3 && s.contains(&k)), "{k}");
+    }
+    // Round 12's pool of 42 (the crash-aware seven appended): still 4,096 sets, every single
+    // and pair kept, each crash-aware member in some sampled three.
+    assert_eq!(aggressive_pool().len(), 42);
+    assert_eq!(n_subsets(42, 3), 12_383);
+    let sets = capped_subsets(42, 3, MAX_SETS);
+    assert_eq!(sets.len(), MAX_SETS);
+    assert_eq!(sets.iter().filter(|s| s.len() == 1).count(), 42);
+    assert_eq!(sets.iter().filter(|s| s.len() == 2).count(), 861);
+    for k in 35..42 {
         assert!(sets.iter().any(|s| s.len() == 3 && s.contains(&k)), "{k}");
     }
 }
@@ -203,12 +234,15 @@ fn family_weighting_splits_a_nodes_total_equally_per_family() {
             lookback: 5,
             rebalance: Cadence::Monthly,
             tilt,
+            band: None,
         }),
         guard: None,
         fallback: None,
         family,
         caps: None,
         exposure: Vec::new(),
+        lever: None,
+        members: None,
     };
     let total = 0.8;
     let sum = |w: &[f64]| w.iter().sum::<f64>();
@@ -367,8 +401,8 @@ fn risk_off_sides_and_set_side_pairs_stay_under_the_cap_deterministically() {
     let off_lens: Vec<usize> = std::iter::once(0)
         .chain(sides.iter().map(|x| x.set.len()))
         .collect();
-    // The default pool (35 with the guarded twins), three at a time and sampled to 4,096 sets,
-    // against cash and 249 sides: 1,024,000 pairs.
+    // The round-9 pool (35 with the guarded twins), three at a time and sampled to 4,096 sets,
+    // against cash and 249 sides.
     let sets = capped_subsets(35, 3, MAX_SETS);
     let set_lens: Vec<usize> = sets.iter().map(Vec::len).collect();
     let kept = capped_pairs(&set_lens, &off_lens, MAX_PAIRS);
@@ -386,6 +420,28 @@ fn risk_off_sides_and_set_side_pairs_stay_under_the_cap_deterministically() {
         }
     }
     assert!(kept.iter().flatten().any(|&j| off_lens[j] == 3));
+    // Round 12's pool of 42: 903 ones and twos against cash and nine single defensives would
+    // be 9,030 pairs, past the cap, so only singles with each of those and twos with cash are
+    // always kept (1,281) and the rest sampled: still exactly the cap, some threes included.
+    for sides in [off_lens.clone(), (0..10).map(|j| j.min(1)).collect()] {
+        let sets = capped_subsets(42, 3, MAX_SETS);
+        let set_lens: Vec<usize> = sets.iter().map(Vec::len).collect();
+        let kept = capped_pairs(&set_lens, &sides, MAX_PAIRS);
+        let total: usize = kept.iter().map(Vec::len).sum();
+        assert_eq!(total, MAX_PAIRS);
+        assert_eq!(kept, capped_pairs(&set_lens, &sides, MAX_PAIRS));
+        for (l, k) in set_lens.iter().zip(&kept) {
+            match l {
+                1 => assert!((0..10).all(|j| k.contains(&j)), "{k:?}"),
+                2 => assert!(k.contains(&0), "{k:?}"),
+                _ => {}
+            }
+        }
+        assert!(set_lens
+            .iter()
+            .zip(&kept)
+            .any(|(l, k)| *l == 3 && !k.is_empty()));
+    }
     // With one defensive strategy the old capped search keeps every pair it had.
     let old = capped_subsets(28, 4, MAX_SETS);
     let old_lens: Vec<usize> = old.iter().map(Vec::len).collect();

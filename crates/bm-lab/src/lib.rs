@@ -9,26 +9,52 @@
 //! `zoo_daily`). `bm-lab stress` runs every no-put strategy through synthetic crash
 //! scenarios (see `stress`; generated prices, not market data), and the allocating blends
 //! with it (see `stress_blends`) and each crash-guarded strategy at guard 0 to 4 (see
-//! `stress_guard`).
+//! `stress_guard`). `bm-lab generate` screens the generated rules on the same synthetic worlds
+//! (see `generated`), `--blend` blends its survivors (see `generated_blends`) and `--robust`
+//! tests them on parameter neighbours and chained-regime paths (see `generated_robust`, chart in
+//! `robust_charts`) and `--walk-forward` picks rules each year from the trailing two years only
+//! on fresh chained paths (see `generated_wf`, chart in `wf_charts`) and `--costs` reruns the
+//! survivors, blends and templates with added trading costs and late fills (see
+//! `generated_costs`, chart in `cost_charts`) and `--holdout` scores the survivors, their blends,
+//! the templates and a random control on new holdout shapes and seeds nothing may select on (see
+//! `generated_holdout`, its pool-size study in `holdout_pools`, charts in `holdout_charts`), and
+//! `--holdout --fresh` replays that holdout on fresh sealed seeds with pre-registered comparisons
+//! (see `holdout_fresh`).
 
 pub mod caps;
 pub mod check;
 pub mod ci;
 pub mod cli;
+pub mod cost_charts;
 pub mod daily;
 pub mod foldblend;
+pub mod generated;
+pub mod generated_blends;
+pub mod generated_costs;
+pub mod generated_holdout;
+pub mod generated_robust;
+pub mod generated_wf;
 pub mod grid;
+pub mod holdout_capture;
+pub mod holdout_charts;
+pub mod holdout_fresh;
+pub mod holdout_pools;
 pub mod lab;
 pub mod proof;
 pub mod report;
+pub mod report_charts;
+pub mod research_report;
 pub mod robust;
+pub mod robust_charts;
 pub mod stats;
 pub mod stress;
 pub mod stress_blends;
 pub mod stress_guard;
+pub mod stress_unseen;
 pub mod study;
 pub mod target;
 pub mod universe;
 pub mod wf;
+pub mod wf_charts;
 pub mod zoo;
 pub mod zoo_daily;

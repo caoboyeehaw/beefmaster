@@ -1,0 +1,23 @@
+round,strategies_in_catalog,strategy_rows_tested,templates,notes
+1,,,,
+2,,,,
+3,,,,
+4,,,,
+5,,,,
+6,,,,
+7,,,,
+8,,,,
+9,,,12,
+10,,,,
+11,,,,S99-S105 crash-aware rules (stress_unseen::ROUND11)
+12,94,1564,15,catalog = bm_backtest::catalog() length; rows = zoo/leaderboard.csv data rows
+13,94,1564,16,plus 1064 generated rules (gen_0001..gen_1064) screened on SYNTHETIC scenarios; real-data rows unchanged
+14,94,1564,16,generated survivors tested on 534 nudged-setting neighbours and 50 chained 20-year SYNTHETIC paths; Generated view in the app
+15,94,1564,16,generator grown to 2682 rules; walk-forward picking (past only) vs holding all rules on 50 fresh 20-year SYNTHETIC paths
+16,97,1564,16,3 consensus strategies (S106-S108); cost and delay study of survivors, blends and templates on SYNTHETIC paths
+17,99,1564,19,3 low-turnover templates; S109-S110 braked and slow consensus; generator grown to 4170 rules (1488 weekly or biweekly check twins); full SYNTHETIC pipeline rerun
+18,99,1564,19,generator grown to 5243 rules (7 new entries: Bollinger, ADX, Aroon, Ichimoku, Heikin-Ashi, 3/10 oscillator, KAMA); cost-aware and longer-history walk-forward picking (42 methods); full SYNTHETIC pipeline rerun
+19,99,1564,19,SYNTHETIC holdout of the survivors on 7 unseen shapes (84 paths); 5 levered survivor blends (lab only, margin not allowed in the app)
+20,99,1564,19,generator grown to 6197 rules (954 multi-asset rotation rules); holdout balanced with 5 rising shapes (144 paths) and a pool-size study; full SYNTHETIC pipeline rerun
+21,100,1564,20,price generator fix (each fund's own noise no longer pinned per phase); survivor pool template in the app; S111 deep in-the-money calls; full SYNTHETIC pipeline rerun
+22,100,1564,24,1031 new rules from 8 entry types (7228 in all); 4 survivor pool variants to keep the upside; holdout exposure and capture columns; full SYNTHETIC pipeline rerun
