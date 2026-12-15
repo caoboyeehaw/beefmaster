@@ -1054,7 +1054,8 @@ and the crash-aware core and satellite template, and writes blends.csv and blend
 SYNTHETIC paths, runs survivors, blends, templates, SPY and QQQ on 20-year chained-regime paths
 (fresh seeds), and writes robust.csv, robust.md and the chart. --walk-forward runs every generated
 rule on 20-year chained paths from fresh seeds, picks rules each year from the trailing two years
-only (top 1/5/10/20, family-balanced, decorrelated; Sharpe and Sharpe minus drawdown), holds them a
+only (top 1/5/10/20, family-balanced, decorrelated; Sharpe and Sharpe minus drawdown; round 23 adds
+equal-weight pools of the top 30 by two cost-aware scores), holds them a
 year at 10 bps per unit of turnover against SPY, QQQ, the static survivor blends and all rules, and
 writes walkforward.csv, walkforward.md and the chart. --costs reruns the survivors, their blends, the
 templates, SPY and QQQ on the screening paths and fresh chained paths with 0-50 bps added per side and

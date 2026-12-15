@@ -659,7 +659,7 @@ pub fn main(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::generated_costs::{COST_SEED, COST_SEEDS};
     use crate::stress_unseen::{TUNED_SEEDS, UNSEEN_SEED, UNSEEN_SEEDS};
@@ -740,13 +740,9 @@ mod tests {
         }
     }
 
-    #[test]
-    fn preregistration_is_fixed_and_comes_before_any_number() {
-        assert_eq!(PREREGISTERED.map(|c| c.id), ["a", "b", "c"]);
-        let pre = preregistration(FRESH_SEEDS);
-        assert!(pre.contains("seeds 23001-23012") && pre.contains("seeds 27001-27012"));
-        assert!(pre.contains(POOL_TEMPLATE) && pre.contains("[5, 20, 50]"));
-        let f = Fresh {
+    /// A small `Fresh` whose three claims hold (also for the report tests).
+    pub(crate) fn fixture() -> Fresh {
+        Fresh {
             paths: 144,
             rows: vec![
                 (
@@ -813,7 +809,21 @@ mod tests {
                     )
                 })
                 .collect(),
-        };
+        }
+    }
+
+    /// `holdout_fresh.csv` of [`fixture`].
+    pub(crate) fn csv_fixture() -> String {
+        csv(&fixture(), FRESH_SEEDS)
+    }
+
+    #[test]
+    fn preregistration_is_fixed_and_comes_before_any_number() {
+        assert_eq!(PREREGISTERED.map(|c| c.id), ["a", "b", "c"]);
+        let pre = preregistration(FRESH_SEEDS);
+        assert!(pre.contains("seeds 23001-23012") && pre.contains("seeds 27001-27012"));
+        assert!(pre.contains(POOL_TEMPLATE) && pre.contains("[5, 20, 50]"));
+        let f = fixture();
         assert!(f.holds_a() && f.holds_b() && f.holds_c());
         let md = markdown(&f, FRESH_SEEDS, 1.0, "bm-lab generate --holdout --fresh");
         let pre_at = md.find("## Pre-registered comparisons").unwrap();

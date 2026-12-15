@@ -13,7 +13,7 @@
 
 use std::fmt::Write as _;
 
-use crate::generated_wf::{LONG_LOOKBACK_YEARS, RULE_COST, TURNOVER_CAP};
+use crate::generated_wf::{LONG_LOOKBACK_YEARS, POOL_TOP, RULE_COST, TURNOVER_CAP};
 use crate::report_charts::{AQUA, BLUE, ORANGE, SYNTH, TEXT};
 use crate::research_report::Table;
 
@@ -162,14 +162,20 @@ const GOLD: &str = "#c69026";
 const TAN: &str = "#b08968";
 const GREEN: &str = "#5f9e3a";
 const CRIMSON: &str = "#d6336c";
+// The round-23 walk-forward pools.
+const YELLOW: &str = "#d4a72c";
+const INDIGO: &str = "#6e7bf2";
 
-/// The group of a row: a walk-forward method's score (`wf-<score>-<pick>` -> `<score>`), or
-/// its kind for the rest.
+/// The group of a row: a walk-forward method's score (`wf-<score>-<pick>` -> `<score>`; a
+/// round-23 pool `wf-<score>-pool-<k>` -> `<score>-pool`), or its kind for the rest.
 fn group_of(method: &str, kind: &str) -> String {
     if kind != "walk-forward" {
         return kind.to_string();
     }
     let rest = method.strip_prefix("wf-").unwrap_or(method);
+    if let Some(i) = rest.rfind("-pool-") {
+        return format!("{}-pool", &rest[..i]);
+    }
     for pick in ["-top-", "-family-", "-decor-"] {
         if let Some(i) = rest.rfind(pick) {
             return rest[..i].to_string();
@@ -182,6 +188,7 @@ fn group_of(method: &str, kind: &str) -> String {
 fn row_label(method: &str, kind: &str) -> String {
     if kind == "walk-forward" {
         let g = group_of(method, kind);
+        let g = g.strip_suffix("-pool").unwrap_or(&g);
         if let Some(p) = method.strip_prefix(&format!("wf-{g}-")) {
             return p.to_string();
         }
@@ -216,6 +223,14 @@ fn group_style(group: &str) -> (String, &'static str) {
         "net-sharpe-5y-cap" => (
             format!("walk-forward: Sharpe {net}, {long}, {cap} (round 18)"),
             CRIMSON,
+        ),
+        "net-sharpe-pool" => (
+            format!("walk-forward pool: top {POOL_TOP} by Sharpe {net}, 2 years (round 23)"),
+            YELLOW,
+        ),
+        "net-sharpe-5y-cap-pool" => (
+            format!("walk-forward pool: top {POOL_TOP} by Sharpe {net}, {long}, {cap} (round 23)"),
+            INDIGO,
         ),
         "reference" => ("buy and hold".into(), TEXT),
         "consensus" => ("consensus rules (panel vote, no picking)".into(), TEXT),
@@ -579,6 +594,18 @@ pub(crate) mod tests {
         );
         assert_eq!(group_of("hold-spy", "reference"), "reference");
         assert_eq!(row_label("wf-sharpe-exp-top-20", "walk-forward"), "top-20");
+        assert_eq!(
+            group_of("wf-net-sharpe-5y-cap-pool-30", "walk-forward"),
+            "net-sharpe-5y-cap-pool"
+        );
+        assert_eq!(
+            group_of("wf-net-sharpe-pool-30", "walk-forward"),
+            "net-sharpe-pool"
+        );
+        assert_eq!(
+            row_label("wf-net-sharpe-pool-30", "walk-forward"),
+            "pool-30"
+        );
         assert_eq!(row_label("consensus_trend", "consensus"), "consensus_trend");
         // Every round-18 family has its own colour.
         let colours: Vec<&str> = [
@@ -589,6 +616,8 @@ pub(crate) mod tests {
             "sharpe-exp",
             "sharpe-cap",
             "net-sharpe-5y-cap",
+            "net-sharpe-pool",
+            "net-sharpe-5y-cap-pool",
             "static",
         ]
         .iter()

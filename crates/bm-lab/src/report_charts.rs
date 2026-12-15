@@ -191,8 +191,27 @@ pub fn draw(lab: &Path) -> Vec<Chart> {
                 }
             },
         },
+        Chart {
+            file: crate::holdout_fresh::CHART,
+            caption: format!(
+                "Fresh sealed holdout (round 23): the three pre-registered comparisons on new seeds ({SYNTH})"
+            ),
+            svg: {
+                let p = lab.join(GENERATED_HOLDOUT_FRESH);
+                match std::fs::read_to_string(&p) {
+                    Ok(csv) => crate::holdout_charts::fresh_chart(
+                        &csv,
+                        &format!("docs/lab/{GENERATED_HOLDOUT_FRESH}"),
+                    ),
+                    Err(_) => Err(format!("`{}`: missing, not read", p.display())),
+                }
+            },
+        },
     ]
 }
+
+/// The fresh sealed holdout file `bm-lab generate --holdout --fresh` writes (round 23).
+pub const GENERATED_HOLDOUT_FRESH: &str = "generated/holdout_fresh.csv";
 
 /// The holdout file `bm-lab generate --holdout` writes.
 pub const GENERATED_HOLDOUT: &str = "generated/holdout.csv";
