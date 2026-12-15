@@ -33,6 +33,7 @@ pub mod generated_holdout;
 pub mod generated_robust;
 pub mod generated_wf;
 pub mod grid;
+pub mod holdout_capture;
 pub mod holdout_charts;
 pub mod holdout_pools;
 pub mod lab;

@@ -60,4 +60,9 @@ reentry_days: number,
  * No-trade band on the scheduled rebalances of `weighting` and `risk_off_weighting`
  * (0..0.5 of the blend; 0 = always trade back to target). See [`Weighting::band`].
  */
-rebalance_band: number, };
+rebalance_band: number, 
+/**
+ * Strategy for the money the risk-on strategies leave idle (round 22; absent = cash). Only
+ * a spec with a single ALLOCATE (no switch: `sma` and `vix_max` 0, no filters) may set it.
+ */
+idle?: SleeveSpec | null, };

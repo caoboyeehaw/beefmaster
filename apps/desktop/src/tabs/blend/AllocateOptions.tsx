@@ -7,13 +7,15 @@
 // blend's money in one underlying symbol and in one sector, trimmed after the weighting, the
 // excess moved pro rata to strategies with room, else cash); a no-trade band that skips a
 // scheduled rebalance while every share is close to target; and a switch confirmation that
-// holds the node until the tree has picked another split several closes in a row. The backtest,
+// holds the node until the tree has picked another split several closes in a row; and (round 22)
+// a strategy that holds the money of strategies that hold nothing, instead of cash. The backtest,
 // the live check and the pool's rebalance all apply them the same way (bm-blend `alloc::simulate`).
 import { For, Show } from "solid-js";
 import type { Cadence } from "../../lib/bindings/Cadence";
 import type { Caps } from "../../lib/bindings/Caps";
 import type { Guard } from "../../lib/bindings/Guard";
 import type { Node } from "../../lib/bindings/Node";
+import type { SleeveSpec } from "../../lib/bindings/SleeveSpec";
 import type { WeightMode } from "../../lib/bindings/WeightMode";
 import type { Weighting } from "../../lib/bindings/Weighting";
 import "./allocate-options.css";
@@ -36,6 +38,8 @@ const CADENCES: [Cadence, string][] = [
 const FIXED: Weighting = { mode: "fixed", lookback: 63, rebalance: "never", tilt: 2 };
 const GUARD: Guard = { max_drawdown: 0.15, recover: 0.05, cooldown_days: 20, fallback: "" };
 const NO_CAPS: Caps = { max_per_symbol: 0, max_per_sector: 0 };
+/** The round-22 template's idle-money rule: SPY while above its 10-month average, checked monthly. */
+const IDLE_TREND: SleeveSpec = { strategy: "faber_gtaa", symbols: ["SPY"], params: { lookback_months: 10 }, weight: 0 };
 
 /** Ids (and notes) of every ALLOCATE in the tree, depth first. */
 function allocs(nodes: Node[], out: { id: string; note: string }[] = []): { id: string; note: string }[] {
@@ -150,6 +154,23 @@ export function AllocateOptions(p: { node: AllocNode; nodes: Node[]; tid: string
                   onChange={(e) => { const v = int(e.currentTarget.value, 0, 2520); if (v !== null) setG({ cooldown_days: v }); }} />
                 days
               </label>
+            </>
+          )}
+        </Show>
+      </div>
+      <div class="bl-row">
+        <span class="al-tag" classList={{ "al-off": !p.node.idle }}>IDLE</span>
+        <Show when={p.node.idle} fallback={
+          <Show when={others().length === 0} fallback={<span class="dim small">only on a blend's single ALLOCATE</span>}>
+            <span class="dim small">money a strategy leaves idle sits in cash</span>
+            <button class="btn" data-testid={`${p.tid}-idle-on`} data-tip="Hold the money of strategies that hold nothing in a slow SPY trend rule (SPY while above its 10-month average, checked monthly) instead of cash; each move in or out pays the backtest's costs"
+              onClick={() => p.edit((n) => { n.idle = { ...IDLE_TREND, symbols: [...IDLE_TREND.symbols], params: { ...IDLE_TREND.params } }; })}>Park in SPY trend</button>
+          </Show>
+        }>
+          {(x) => (
+            <>
+              <span class="small" data-testid={`${p.tid}-idle`}>money a strategy leaves idle waits in {x().strategy}{x().symbols.length ? ` on ${x().symbols.join(", ")}` : ""}</span>
+              <button class="btn" data-testid={`${p.tid}-idle-off`} onClick={() => p.edit((n) => { n.idle = null; })}>Cash instead</button>
             </>
           )}
         </Show>

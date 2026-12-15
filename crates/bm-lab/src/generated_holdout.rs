@@ -70,11 +70,12 @@ use bm_backtest::stats::rf_series;
 
 use crate::cli::write;
 use crate::generated::{cut, f4, md_label};
-use crate::generated_blends::{equity, read_survivors, Item, RowDef, Survivor};
+use crate::generated_blends::{equity_weighted, read_survivors, Item, RowDef, Survivor};
 use crate::generated_robust::{
     chain_rows, chain_stats, decor_from_blends, quantile, ChainStats, CHAIN_SEED, CHAIN_SEEDS,
 };
 use crate::generated_wf::{rules, survivor_columns, WfRule, CONSENSUS, WF_SEED, WF_SEEDS};
+use crate::holdout_capture::{capture, spy_curve, Capture};
 use crate::holdout_pools::Pool;
 use crate::research_report::Table;
 use crate::stress::{generate, pct, ph, Phase, Scenario, World, BLOWUP_DD, LEAD, WARMUP};
@@ -735,6 +736,10 @@ pub struct Study {
     pub rule_errors: Vec<(usize, Option<String>)>,
     /// The equal-weight rows of [`EW_IDS`]: `[ew][path]`.
     pub ew: Vec<Vec<Option<ChainStats>>>,
+    /// Round 22: each row's time in market and capture vs SPY, `[row][path]`
+    /// (`holdout_capture`), and the same for the equal-weight rows of [`EW_IDS`].
+    pub row_caps: Vec<Vec<Option<Capture>>>,
+    pub ew_caps: Vec<Vec<Option<Capture>>>,
     /// The equal-weight pools of the pool-size study and their runs, `[pool][path]`.
     pub pools: Vec<Pool>,
     pub pool_runs: Vec<Vec<Option<ChainStats>>>,
@@ -850,6 +855,8 @@ pub fn run(
     let mut row_errors: Vec<(usize, Option<String>)> = vec![(0, None); nr];
     let mut rule_errors: Vec<(usize, Option<String>)> = vec![(0, None); nu];
     let mut ew = vec![Vec::new(); EW_IDS.len()];
+    let mut row_caps = vec![Vec::new(); nr];
+    let mut ew_caps = vec![Vec::new(); EW_IDS.len()];
     let mut pool_runs = vec![Vec::new(); pools.len()];
     let mut paths = Vec::new();
     let in_surv: BTreeSet<usize> = surv.iter().copied().collect();
@@ -864,20 +871,22 @@ pub fn run(
             let w: World = generate(&sc, seed, &need);
             let rf = rf_series(&w.t, w.bars.get("^IRX").map(Vec::as_slice));
             let index: HashMap<i64, usize> = w.t.iter().enumerate().map(|(i, t)| (*t, i)).collect();
+            let spy = spy_curve(&w, &index);
             let res = parallel(nr + nu, threads, |j| {
                 let d = if j < nr { &rows[j] } else { &rule_defs[j - nr] };
-                equity(d, &w, &index).map(|(eq, _)| {
+                equity_weighted(d, &w, &index).map(|(eq, exposure)| {
                     let st = chain_stats(&eq, &rf, &w.t, w.start);
-                    let rel = if j >= nr {
-                        relative(&eq, w.start)
+                    let (rel, cap) = if j >= nr {
+                        (relative(&eq, w.start), None)
                     } else {
-                        None
+                        (None, Some(capture(&eq, &spy, w.start, exposure)))
                     };
-                    (st, rel)
+                    (st, rel, cap, exposure)
                 })
             });
             let len = w.t.len() - w.start;
-            let mut sums = vec![(vec![0.0; len], 0usize); EW_IDS.len()];
+            // Per equal-weight row: summed relatives, members, summed time in market.
+            let mut sums = vec![(vec![0.0; len], 0usize, 0.0); EW_IDS.len()];
             let mut rels: Vec<Option<Vec<f64>>> = vec![None; nu];
             for (j, r) in res.into_iter().enumerate() {
                 let (runs, errs) = if j < nr {
@@ -886,8 +895,11 @@ pub fn run(
                     (&mut rule_runs[j - nr], &mut rule_errors[j - nr])
                 };
                 match r {
-                    Ok((st, rel)) => {
+                    Ok((st, rel, cap, exposure)) => {
                         runs.push(Some(st));
+                        if j < nr {
+                            row_caps[j].push(cap);
+                        }
                         if let Some(rel) = rel {
                             let i = j - nr;
                             let sets = [in_surv.contains(&i), in_rand.contains(&i), true];
@@ -897,6 +909,7 @@ pub fn run(
                                         *a += b;
                                     }
                                     sums[e].1 += 1;
+                                    sums[e].2 += exposure;
                                 }
                             }
                             rels[i] = Some(rel);
@@ -904,14 +917,18 @@ pub fn run(
                     }
                     Err(e) => {
                         runs.push(None);
+                        if j < nr {
+                            row_caps[j].push(None);
+                        }
                         errs.0 += 1;
                         errs.1.get_or_insert(e);
                     }
                 }
             }
-            for (e, (s, c)) in sums.iter().enumerate() {
+            for (e, (s, c, x)) in sums.iter().enumerate() {
                 let eq = ew_curve(s, *c, w.start, w.t.len());
                 ew[e].push((*c > 0).then(|| chain_stats(&eq, &rf, &w.t, w.start)));
+                ew_caps[e].push((*c > 0).then(|| capture(&eq, &spy, w.start, x / *c as f64)));
             }
             let pooled = parallel(pools.len(), threads, |q| {
                 let mut sum = vec![0.0; len];
@@ -958,6 +975,8 @@ pub fn run(
         rule_runs,
         rule_errors,
         ew,
+        row_caps,
+        ew_caps,
         pools,
         pool_runs,
         surv,
@@ -1364,7 +1383,7 @@ fn csv_field(s: &str) -> String {
     }
 }
 
-pub const CSV_COLUMNS: [&str; 29] = [
+pub const CSV_COLUMNS: [&str; 33] = [
     "part",
     "row",
     "kind",
@@ -1393,6 +1412,10 @@ pub const CSV_COLUMNS: [&str; 29] = [
     "draws",
     "draw_p10",
     "draw_p90",
+    "exposure",
+    "up_capture",
+    "down_capture",
+    "beta",
     "note",
 ];
 
@@ -1536,7 +1559,7 @@ fn groups(st: &Study) -> Vec<(&'static str, String, Vec<usize>)> {
 /// `holdout.csv`: the main study `st` (with `d` over all its paths) and, if given, the noise
 /// check `noise`.
 pub fn csv(st: &Study, d: &Derived, noise: Option<&Study>) -> String {
-    let mut s = format!("# SYNTHETIC scenarios, not market data: holdout of the generated survivors (bm-lab generate --holdout). {} shapes x {} seeds (the 7 round-19 shapes from seed {}, the round-20 shapes from seed {} with in-phase noise) that no earlier step used and nothing may select on; every row scored over its whole trading window per path. part=row: over all paths (sharpe = median over paths); part=shape: per shape; part=rule: every generated rule (screen_sharpe = generate's screen OOS Sharpe, sharpe_median = holdout); part=test: the survivors-vs-random tests (shape = the path set); part=set: rows and groups over a path set (r19 = the round-19 shapes as round 19 ran them, new = the round-20 shapes, rising/flat/falling = shape groups, r19_noise = the round-19 shapes with in-phase noise on fresh seeds, not in all); part=pool / pool_test: the pool-size study (k = pool size, draws = random pools, draw_p10/p90 = their median Sharpe percentiles).\n", st.shapes.len(), st.seeds, st.first, st.first + NEW_OFFSET);
+    let mut s = format!("# SYNTHETIC scenarios, not market data: holdout of the generated survivors (bm-lab generate --holdout). {} shapes x {} seeds (the 7 round-19 shapes from seed {}, the round-20 shapes from seed {} with in-phase noise) that no earlier step used and nothing may select on; every row scored over its whole trading window per path. part=row: over all paths (sharpe = median over paths); part=shape: per shape; part=rule: every generated rule (screen_sharpe = generate's screen OOS Sharpe, sharpe_median = holdout); part=test: the survivors-vs-random tests (shape = the path set); part=set: rows and groups over a path set (r19 = the round-19 shapes as round 19 ran them, new = the round-20 shapes, rising/flat/falling = shape groups, r19_noise = the round-19 shapes with in-phase noise on fresh seeds, not in all); part=pool / pool_test: the pool-size study (k = pool size, draws = random pools, draw_p10/p90 = their median Sharpe percentiles); part=capture: round 22's time in market (exposure, capital-weighted, mean over paths), up/down capture vs SPY over 21-bar months (pooled over the set's paths) and beta (median) of every row over a path set.\n", st.shapes.len(), st.seeds, st.first, st.first + NEW_OFFSET);
     s.push_str(&CSV_COLUMNS.join(","));
     s.push('\n');
     let full: HashMap<&str, f64> = st
@@ -1649,6 +1672,7 @@ pub fn csv(st: &Study, d: &Derived, noise: Option<&Study>) -> String {
     if let Some(n) = noise {
         s.push_str(&set_lines(n, "all", SET_NOISE));
     }
+    s.push_str(&crate::holdout_capture::csv_lines(st));
     s
 }
 
@@ -1824,7 +1848,7 @@ fn group_list(st: &Study, g: &str) -> String {
 }
 
 /// One row of a study over a path set: a report row by id, or a group row (`group-...`).
-fn row_on(st: &Study, id: &str, set: &str) -> Option<Sum> {
+pub(crate) fn row_on(st: &Study, id: &str, set: &str) -> Option<Sum> {
     let keep = |p: &PathInfo| st.in_set(p, set);
     if let Some((_, _, g)) = groups(st).into_iter().find(|g| g.0 == id) {
         return Some(group_sum(st, &g, keep).0);
@@ -2119,6 +2143,7 @@ pub fn markdown(st: &Study, d: &Derived, noise: Option<&Study>, command: &str) -
     let _ = writeln!(md);
 
     md.push_str(&by_group(st, noise));
+    md.push_str(&crate::holdout_capture::markdown(st));
     let by: Vec<(&str, &str)> = GROUPS.iter().map(|g| (*g, *g)).collect();
     md.push_str(&crate::holdout_pools::markdown(st, &by));
     if let Some(n) = noise {
@@ -2957,7 +2982,31 @@ mod tests {
                 "{set}"
             );
         }
+        // Round 22's capture lines: every row over the path sets, SPY capturing itself.
+        let spy_all = t
+            .rows
+            .iter()
+            .find(|r| {
+                t.get(r, "part") == "capture"
+                    && t.get(r, "row") == "hold-spy"
+                    && t.get(r, "shape") == "all"
+            })
+            .expect("SPY's capture line");
+        for (col, want) in [
+            ("exposure", 1.0),
+            ("up_capture", 1.0),
+            ("down_capture", 1.0),
+            ("beta", 1.0),
+        ] {
+            let v: f64 = t.get(spy_all, col).parse().unwrap();
+            assert!((v - want).abs() < 0.02, "{col} {v}");
+        }
+        assert!(t
+            .rows
+            .iter()
+            .any(|r| t.get(r, "part") == "capture" && t.get(r, "row") == "ew-survivors"));
         let md = markdown(&st, &d, Some(&noise), "test");
+        assert!(md.contains("## Exposure and capture vs SPY (SYNTHETIC scenarios)"));
         assert!(md.contains("## Pool size (SYNTHETIC scenarios)"));
         assert!(md.contains("## By shape group (SYNTHETIC scenarios)"));
         for l in md.lines().filter(|l| l.starts_with('#')) {

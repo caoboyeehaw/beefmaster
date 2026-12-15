@@ -446,6 +446,10 @@ pub struct BlendPrep {
 }
 
 pub fn prep_blend(b: &Blend, base: &BacktestRequest, w: &World) -> Result<BlendPrep, String> {
+    if bm_blend::alloc::idle_plan(b, &b.sleeves()).is_some() {
+        // Its replays would rebuild the strategies' growth without the idle-money rule.
+        return Err("--costs does not model a strategy for idle money (round 22)".into());
+    }
     let frame = Frame::new(b, base, &w.bars)?;
     if frame.is_empty() {
         return Err("no bars in the requested window".into());

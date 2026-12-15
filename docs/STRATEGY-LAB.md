@@ -1744,3 +1744,76 @@ the 18 paths):
   consistent with round 20's holdout. These are the screen's own scenario families, so this is a
   plumbing check, not new evidence.
 - The real comparison comes from the next `bm-lab generate --holdout` run.
+
+## Round 22: keeping the upside
+
+**SYNTHETIC.** Every number below comes from generated prices (the round-20 holdout: 12 shapes x
+12 seeds = 144 paths), not market data. No market data was downloaded. Defaults were picked before
+the run and not tuned on the holdout.
+
+**Question.** The round-21 survivor pool (top 30, equal weight) has a far smaller worst drawdown
+than SPY but gives up much of SPY's gain in rising markets. Why, and can a template keep more of
+the upside?
+
+**Diagnosis.** The holdout output now has `exposure`, `up_capture`, `down_capture` and `beta`
+columns (CSV, `part=capture`) and a markdown section "Exposure and capture vs SPY". Exposure is
+time in market weighted by each strategy's capital share (the new `Run::time_in_market`, also a
+note on every allocating blend backtest). Capture uses 21-bar months, pooled over the paths of a
+group: up capture is the blend's summed return in SPY's up months over SPY's, down capture the
+same for down months. `bm-lab generate --holdout --pool-only` runs just SPY, QQQ, the equal-weight
+survivors and the pool templates (about a minute).
+
+| pool, top 30 | time in market | up capture | down capture | beta |
+|---|---:|---:|---:|---:|
+| all | 51% | 42% | 27% | 0.33 |
+| rising | 56% | 50% | 33% | 0.40 |
+| flat | 47% | 39% | 29% | 0.32 |
+| falling | 44% | 34% | 22% | 0.27 |
+
+The pool is out of the market about half the time, and when it is in, its rules' vol and ATR
+sizing holds only about two thirds of their capital. The missing upside is low beta, not bad
+timing: down capture is well below up capture in every group. Its idle cash is its crash
+protection.
+
+**Candidates** (`crates/bm-blend/src/templates.rs`, all pass `Blend::validate`, run through the
+normal allocator and show in Blend mode; no margin, no puts, lever 1x):
+
+- *Survivor pool with SPY core (40/60).* Buy-and-hold SPY at 40%, the top 30 survivors at 2%
+  each, fixed weights, monthly rebalance.
+- *Survivor pool, idle cash in SPY trend (top 30).* The pool, with a new ALLOCATE option `idle`:
+  money a member strategy leaves in cash waits in another strategy instead, here a 10-month SPY
+  trend rule (`faber_gtaa`). Only on a blend's single ALLOCATE, never a put strategy; the backtest
+  charges the blend's cost on each switch. The Blend tab has a "Park in SPY trend" / "Cash
+  instead" toggle on the ALLOCATE options.
+- *Levered survivor pool (braked).* Equal weight over the survivors that trade 2x or 3x funds
+  (26 of the 50), with a drawdown guard to cash at 25% that comes back after 10% recovery and 63
+  bars.
+- *Survivor pool with covered-call core (40/60).* As the SPY core, with SPY covered calls at
+  delta 0.2 as the core.
+
+A pool may now hold up to 50 sleeves when all but at most 2 are generated rules (was: all
+generated), so the core fits. `--costs` refuses a blend with an idle strategy.
+
+**Results** (median CAGR / median Sharpe over cash / worst drawdown on any path of the group):
+
+| | rising | flat | falling | all |
+|---|---|---|---|---|
+| SPY | +11% / 0.60 / 45% | +1% / 0.02 / 48% | -6% / -0.39 / 86% | +3% / 0.14 / 86% |
+| pool, top 30 | +9% / 0.78 / 19% | +3% / 0.15 / 22% | +2% / -0.19 / 30% | +5% / 0.31 / 30% |
+| SPY core 40/60 | +10% / 0.64 / 27% | +3% / 0.10 / 28% | -1% / -0.35 / 54% | +4% / 0.20 / 54% |
+| idle cash in SPY trend | +7% / 0.51 / 45% | +0% / -0.07 / 41% | -2% / -0.34 / 59% | +3% / 0.10 / 59% |
+| levered pool, braked | +9% / 0.78 / 22% | +3% / 0.20 / 19% | +2% / -0.19 / 28% | +5% / 0.37 / 28% |
+| covered-call core 40/60 | +8% / 0.65 / 26% | +1% / -0.03 / 28% | -1% / -0.47 / 52% | +4% / 0.15 / 52% |
+
+Capture (time in market / up / down / beta, all paths): SPY core 70% / 65% / 56% / 0.60; idle
+cash in SPY trend 76% / 63% / 56% / 0.57 (rising: 86% / 76% / 78%); levered pool 47% / 41% / 24% /
+0.30; covered-call core 70% / 54% / 48% / 0.49.
+
+**Reading.** No candidate keeps most of SPY's upside and the pool's crash protection. The SPY core
+buys one point of rising-market CAGR for nearly twice the worst drawdown. Parking idle cash in a
+SPY trend rule is the worst of the four: the survivors go to cash exactly when SPY's trend is
+still on but turning, so the parked money takes the first leg of each fall (down capture 78% in
+rising markets). The levered-fund pool has the same beta as the share pool, because the rules'
+vol targeting sizes the 2x and 3x funds down, and it has the best Sharpe overall with no extra
+upside. The covered-call core trails the plain SPY core. The pool stays the default. (QQQ, for
+reference: +11% / 0.53 / 50% rising, +2% / 0.06 / 90% over all paths.)

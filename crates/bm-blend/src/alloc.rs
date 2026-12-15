@@ -1107,6 +1107,75 @@ pub fn decision(t: &Trace, sleeves: &[SleeveSpec]) -> Decision {
     }
 }
 
+/// Whether a strategy's run holds anything at the close of each bar of `f`: a stock or option
+/// trade is held from its entry fill's day up to, not including, its exit fill's day (a trade
+/// still open at the end, through the last bar).
+pub fn held(f: &Frame, run: &BacktestResult) -> Vec<bool> {
+    let mut out = vec![false; f.len()];
+    for tr in &run.trades {
+        let lo = f.days.partition_point(|d| *d < day(tr.entry_t));
+        let hi = if tr.open {
+            f.len()
+        } else {
+            f.days.partition_point(|d| *d < day(tr.exit_t))
+        };
+        for x in out.iter_mut().take(hi).skip(lo) {
+            *x = true;
+        }
+    }
+    out
+}
+
+/// A strategy's growth per bar (`own`, as [`Frame::ratios`]) with the money it leaves idle held
+/// in another strategy (`park`, round 22): over each bar it holds nothing at either close (its
+/// own growth is then the cash yield's) it grows as `park` does instead. The money moves at the
+/// close before such a stretch and at the close it ends, paying `cost_bps` when `park` holds
+/// something at that close (into a flat `park` it waits as `park`'s cash, which `park`'s own
+/// trades then pay for). Causal: whether a strategy holds anything at a close is set by the
+/// orders it sent at the close before.
+pub fn idle_ratios(
+    own: &[f64],
+    own_held: &[bool],
+    park: &[f64],
+    park_held: &[bool],
+    cost_bps: f64,
+) -> Vec<f64> {
+    let mut out = own.to_vec();
+    let mut parked = false;
+    for k in 1..out.len() {
+        let flat = !own_held[k - 1] && !own_held[k];
+        if flat {
+            out[k] = park[k];
+        }
+        if flat != parked {
+            if park_held[k - 1] {
+                out[k] *= 1.0 - cost_bps / 10_000.0;
+            }
+            parked = flat;
+        }
+    }
+    out
+}
+
+/// The blend's strategy for idle money (round 22), by index into `sleeves`, and the strategies
+/// whose idle money it holds (the members of the ALLOCATE carrying it, itself excluded).
+pub fn idle_plan(b: &Blend, sleeves: &[SleeveSpec]) -> Option<(usize, Vec<usize>)> {
+    let pos = |s: &SleeveSpec| sleeves.iter().position(|x| x.key() == s.key());
+    b.all_nodes().into_iter().find_map(|n| match n {
+        Node::Allocate {
+            sleeves: own,
+            idle: Some(x),
+            ..
+        } => {
+            let j = pos(x)?;
+            let mut members: Vec<usize> = own.iter().filter_map(pos).filter(|i| *i != j).collect();
+            members.dedup();
+            Some((j, members))
+        }
+        _ => None,
+    })
+}
+
 /// An allocating blend run on one window: the timeline, its strategies' own runs and the
 /// combined simulation.
 pub struct Run {
@@ -1115,6 +1184,46 @@ pub struct Run {
     pub runs: Vec<BacktestResult>,
     pub plan: Plan,
     pub sim: Simulated,
+    /// Per sleeve: does its run hold anything at each close ([`held`]).
+    pub held: Vec<Vec<bool>>,
+    /// The strategy for idle money and the strategies it holds idle money of ([`idle_plan`]).
+    pub idle: Option<(usize, Vec<usize>)>,
+}
+
+impl Run {
+    /// Capital-weighted time in market: the mean, over the window's closes, of the blend's
+    /// share in strategies that hold something at that close (each at its share as last set;
+    /// a strategy's idle money parked in the idle-money strategy counts while that one holds
+    /// something). Cash and the shares of flat strategies count as out of the market.
+    pub fn time_in_market(&self) -> f64 {
+        let n = self.frame.len();
+        if n == 0 {
+            return 0.0;
+        }
+        let mut parked = vec![false; self.sleeves.len()];
+        if let Some((_, members)) = &self.idle {
+            for &i in members {
+                parked[i] = true;
+            }
+        }
+        let park = self.idle.as_ref().map(|x| x.0);
+        let mut w: Vec<f64> = vec![0.0; self.sleeves.len()];
+        let mut sets = self.sim.sets.iter().peekable();
+        let mut sum = 0.0;
+        for k in 0..n {
+            while let Some((at, split)) = sets.next_if(|(at, _)| *at <= k) {
+                debug_assert!(*at <= k);
+                w.clone_from(split);
+            }
+            for (s, x) in w.iter().enumerate() {
+                let on = self.held[s][k] || (parked[s] && park.is_some_and(|j| self.held[j][k]));
+                if on {
+                    sum += x;
+                }
+            }
+        }
+        sum / n as f64
+    }
 }
 
 /// Run every strategy of `b` on `req`'s dates and combine them as the tree (and each node's
@@ -1137,9 +1246,17 @@ pub fn run(
         ratios.push(frame.ratios(&r));
         runs.push(r);
     }
+    let held: Vec<Vec<bool>> = runs.iter().map(|r| held(&frame, r)).collect();
+    let cost = req.slippage_bps + req.commission_bps;
+    let idle = idle_plan(b, &sleeves);
+    if let Some((j, members)) = &idle {
+        let park = ratios[*j].clone();
+        for &i in members {
+            ratios[i] = idle_ratios(&ratios[i], &held[i], &park, &held[*j], cost);
+        }
+    }
     let plan = Plan::of(b, &sleeves, &frame);
     let labels: Vec<String> = sleeves.iter().map(SleeveSpec::label).collect();
-    let cost = req.slippage_bps + req.commission_bps;
     let sim = simulate(&frame, &ratios, &plan, &labels, req.initial_cash, cost);
     Ok(Run {
         frame,
@@ -1147,6 +1264,8 @@ pub fn run(
         runs,
         plan,
         sim,
+        held,
+        idle,
     })
 }
 
@@ -1161,13 +1280,17 @@ pub fn backtest(
     req: &BacktestRequest,
     data: &HashMap<String, Vec<Bar>>,
 ) -> Result<BacktestResult, String> {
+    let blend_run = run(b, req, data)?;
+    let in_market = blend_run.time_in_market();
     let Run {
         frame: f,
         sleeves,
         runs,
         plan,
         sim,
-    } = run(b, req, data)?;
+        idle,
+        ..
+    } = blend_run;
     let cost = req.slippage_bps + req.commission_bps;
     let c = sim.combined;
     let mut r = bm_backtest::with_equity(&f.base, c.equity, f.rf(), c.trades, c.exposure)
@@ -1210,6 +1333,17 @@ pub fn backtest(
             ));
         }
     }
+    if let Some((j, members)) = &idle {
+        notes.push(format!(
+            "Idle money: while any of {} strategies holds nothing, its money is held in {} instead of cash, paying the same cost per dollar each time it moves in or out of a position.",
+            members.len(),
+            sleeves[*j].label()
+        ));
+    }
+    notes.push(format!(
+        "Time in market, weighted by each strategy's share: {:.0}% of the closes' capital sat in strategies holding a position.",
+        in_market * 100.0
+    ));
     if sim.rebalances > 0 {
         notes.push(format!(
             "{} scheduled rebalances back to target, at the same cost per dollar moved.",
@@ -1271,13 +1405,40 @@ pub fn live(
         sleeves,
         plan,
         sim,
+        held,
+        idle,
         ..
     } = run(b, req, data)?;
     let st = &sim.state;
     let node = st.held.flatten().map(|i| plan.nodes[i].id.clone());
+    // Strategies for idle money: the shares of strategies that hold nothing at the last close
+    // are held in it (the backtest's own idle-money rule, read at its last close).
+    let mut target = st.target.clone();
+    let mut idle_fact = None;
+    if let (Some((j, members)), Some(last)) = (&idle, f.len().checked_sub(1)) {
+        let flat: Vec<usize> = members
+            .iter()
+            .copied()
+            .filter(|&i| target.get(i).is_some_and(|w| *w > 1e-9) && !held[i][last])
+            .collect();
+        let moved: f64 = flat.iter().map(|&i| target[i]).sum();
+        for &i in &flat {
+            target[i] = 0.0;
+        }
+        if let Some(w) = target.get_mut(*j) {
+            *w += moved;
+        }
+        idle_fact = Some(format!(
+            "{} of {} strategies hold nothing at the last close: their {:.0}% waits in {}",
+            flat.len(),
+            members.len(),
+            moved * 100.0,
+            sleeves[*j].label()
+        ));
+    }
     let split: Vec<SleeveSpec> = sleeves
         .iter()
-        .zip(&st.target)
+        .zip(&target)
         .filter(|(_, w)| **w > 1e-9)
         .map(|(s, w)| SleeveSpec {
             weight: *w,
@@ -1306,6 +1467,9 @@ pub fn live(
             facts.push(format!("holding ALLOCATE `{id}`{rule}{since}"));
         }
         _ => {}
+    }
+    if st.held.flatten().is_some() {
+        facts.extend(idle_fact);
     }
     if let Some(g) = st.decided.and_then(|i| plan.nodes[i].guard.as_ref()) {
         facts.push(if st.tripped {
@@ -1378,6 +1542,10 @@ pub struct RegimeSpec {
     /// No-trade band on the scheduled rebalances of `weighting` and `risk_off_weighting`
     /// (0..0.5 of the blend; 0 = always trade back to target). See [`Weighting::band`].
     pub rebalance_band: f64,
+    /// Strategy for the money the risk-on strategies leave idle (round 22; absent = cash). Only
+    /// a spec with a single ALLOCATE (no switch: `sma` and `vix_max` 0, no filters) may set it.
+    #[ts(optional = nullable)]
+    pub idle: Option<SleeveSpec>,
 }
 
 /// A market-condition filter for a two-state regime switch: risk is on only while it holds.
@@ -1547,6 +1715,9 @@ impl RegimeSpec {
             updated: 0,
         };
         set_caps(&mut b.nodes, "on", self.caps);
+        if self.idle.is_some() {
+            set_idle(&mut b.nodes, "on", self.idle.clone());
+        }
         set_weighting_where(&mut b.nodes, &is_off_id, self.risk_off_weighting.clone());
         if self.rebalance_band > 0.0 {
             set_band(&mut b.nodes, self.rebalance_band);
@@ -1591,6 +1762,7 @@ fn alloc_node(id: &str, s: &[SleeveSpec], note: &str) -> Node {
         caps: None,
         confirm_days: None,
         lever: None,
+        idle: None,
     }
 }
 
@@ -1608,6 +1780,25 @@ pub fn set_caps(nodes: &mut [Node], id: &str, caps: Option<Caps>) {
                 set_caps(otherwise, id, caps);
             }
             Node::Prompt { children, .. } => set_caps(children, id, caps),
+            _ => {}
+        }
+    }
+}
+
+/// Set the strategy for idle money of every ALLOCATE `id` in `nodes` (at any depth).
+pub fn set_idle(nodes: &mut [Node], id: &str, idle: Option<SleeveSpec>) {
+    for n in nodes {
+        match n {
+            Node::Allocate {
+                id: own, idle: x, ..
+            } if own == id => *x = idle.clone().map(Box::new),
+            Node::If {
+                then, otherwise, ..
+            } => {
+                set_idle(then, id, idle.clone());
+                set_idle(otherwise, id, idle.clone());
+            }
+            Node::Prompt { children, .. } => set_idle(children, id, idle.clone()),
             _ => {}
         }
     }
@@ -1720,6 +1911,7 @@ pub fn regime_nodes_full(
         caps: None,
         confirm_days: None,
         lever: None,
+        idle: None,
     };
     for f in fs.iter().rev() {
         inner = Node::If {
@@ -1828,6 +2020,7 @@ pub fn regime_nodes3(
             caps: None,
             confirm_days: None,
             lever: None,
+            idle: None,
         },
         at(
             "bear",
@@ -1849,3 +2042,7 @@ mod turnover_tests;
 #[cfg(test)]
 #[path = "alloc_lever_tests.rs"]
 mod lever_tests;
+
+#[cfg(test)]
+#[path = "alloc_idle_tests.rs"]
+mod idle_tests;

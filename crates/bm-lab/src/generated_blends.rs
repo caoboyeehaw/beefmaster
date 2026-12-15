@@ -634,6 +634,26 @@ pub(crate) fn equity(
     w: &World,
     index: &HashMap<i64, usize>,
 ) -> Result<(Vec<f64>, f64), String> {
+    equity_with(d, w, index, false)
+}
+
+/// [`equity`], with a blend's time in market weighted by capital (`alloc::Run::time_in_market`:
+/// the share of the blend in strategies holding a position) instead of the share of closes it
+/// holds any strategy at all (round 22's holdout capture table).
+pub(crate) fn equity_weighted(
+    d: &RowDef,
+    w: &World,
+    index: &HashMap<i64, usize>,
+) -> Result<(Vec<f64>, f64), String> {
+    equity_with(d, w, index, true)
+}
+
+fn equity_with(
+    d: &RowDef,
+    w: &World,
+    index: &HashMap<i64, usize>,
+    weighted: bool,
+) -> Result<(Vec<f64>, f64), String> {
     let req = BacktestRequest {
         start: Some(w.t[w.start]),
         ..BacktestRequest::default()
@@ -671,7 +691,12 @@ pub(crate) fn equity(
                     eq[i] = *e;
                 }
             }
-            Ok((eq, run.sim.combined.exposure))
+            let exposure = if weighted {
+                run.time_in_market()
+            } else {
+                run.sim.combined.exposure
+            };
+            Ok((eq, exposure))
         }
     }
 }

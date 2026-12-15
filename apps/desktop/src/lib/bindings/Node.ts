@@ -34,4 +34,11 @@ confirm_days?: number | null,
 /**
  * Leverage overlay on the split (absent = off; above 1x is lab-only, see [`Lever`]).
  */
-lever?: Lever | null, };
+lever?: Lever | null, 
+/**
+ * Where the money of this node's strategies waits while one of them holds nothing
+ * (round 22; absent = in cash): it earns this strategy's return instead, as if that
+ * money were held in it, and pays the backtest's costs each time it moves in or out.
+ * Its `weight` is not used. Only a blend's single ALLOCATE may carry one.
+ */
+idle?: SleeveSpec | null, };
