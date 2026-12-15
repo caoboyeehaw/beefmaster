@@ -17,7 +17,9 @@
 //! survivors, blends and templates with added trading costs and late fills (see
 //! `generated_costs`, chart in `cost_charts`) and `--holdout` scores the survivors, their blends,
 //! the templates and a random control on new holdout shapes and seeds nothing may select on (see
-//! `generated_holdout`, its pool-size study in `holdout_pools`, charts in `holdout_charts`).
+//! `generated_holdout`, its pool-size study in `holdout_pools`, charts in `holdout_charts`), and
+//! `--holdout --fresh` replays that holdout on fresh sealed seeds with pre-registered comparisons
+//! (see `holdout_fresh`).
 
 pub mod caps;
 pub mod check;
@@ -35,6 +37,7 @@ pub mod generated_wf;
 pub mod grid;
 pub mod holdout_capture;
 pub mod holdout_charts;
+pub mod holdout_fresh;
 pub mod holdout_pools;
 pub mod lab;
 pub mod proof;

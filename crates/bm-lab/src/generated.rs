@@ -1017,7 +1017,16 @@ struct Opts {
     /// With `holdout`: only SPY, QQQ, the survivors' equal weight and the survivor-pool
     /// templates, printed, nothing written (round 22's quick check, `holdout_capture::quick`).
     pool_only: bool,
+    /// With `holdout`: the fresh sealed holdout instead (`holdout_fresh`, round 23).
+    fresh: bool,
+    /// `--holdout-seed` was given (the fresh holdout's seeds are fixed).
+    holdout_seed_set: bool,
 }
+
+/// Seeds per scenario of the screen (`--screen-seeds`), from seed 1 and `UNSEEN_SEED`.
+pub const SCREEN_SEEDS: u64 = 3;
+/// Seeds per scenario the finalists run on (`--seeds`), the screening seeds included.
+pub const FULL_SEEDS: u64 = 10;
 
 const USAGE: &str =
     "usage: bm-lab generate [--out docs/lab/generated] [--screen-seeds 3] [--seeds 10] \
@@ -1032,6 +1041,8 @@ const USAGE: &str =
                         [--chart docs/lab/report/costs.svg] [--threads N] [--scenarios a,b]
        bm-lab generate --holdout [--out docs/lab/generated] [--holdout-seed 13001] [--holdout-seeds 12]
                         [--chart docs/lab/report/gen_holdout.svg] [--threads N] [--pool-only]
+       bm-lab generate --holdout --fresh [--out docs/lab/generated] [--holdout-seeds 12]
+                        [--chart docs/lab/report/gen_holdout_fresh.svg] [--threads N]
 Screens every generated rule on the SYNTHETIC crash scenarios (no download), in-sample first half,
 out-of-sample second half, deflated Sharpe over all rules. --only reruns a few rules (spot checks;
 writes to --out). --real loads daily bars through the lab's Yahoo cache and runs real walk-forward
@@ -1052,13 +1063,17 @@ survivors, their blends, the templates, the consensus rules, 50 rules drawn at r
 seven new SYNTHETIC holdout shapes and fresh seeds that nothing may select on, tests survivors against
 the random draw, and writes holdout.csv, holdout.md and the chart. --holdout --pool-only runs only SPY,
 QQQ, the survivors' equal weight and the survivor-pool templates on those paths and prints their
-exposure, capture and per-group tables; it writes nothing.";
+exposure, capture and per-group tables; it writes nothing. --holdout --fresh is round 23's sealed
+holdout: the same 12 shapes on fresh seeds (23001 and 27001 up) that no earlier step used, only SPY,
+the survivor pool template, the survivors, the random 50 and the top 5/20/50 pools, scored on the three
+pre-registered comparisons; it writes holdout_fresh.csv, holdout_fresh.md and the chart and leaves
+holdout.csv and holdout.md alone.";
 
 fn parse(args: &[String]) -> Result<Opts, String> {
     let mut o = Opts {
         out: PathBuf::new(),
-        screen_seeds: 3,
-        seeds: 10,
+        screen_seeds: SCREEN_SEEDS,
+        seeds: FULL_SEEDS,
         finalists: 100,
         threads: std::thread::available_parallelism().map_or(4, |n| n.get()),
         scenarios: None,
@@ -1080,6 +1095,8 @@ fn parse(args: &[String]) -> Result<Opts, String> {
         holdout_seed: crate::generated_holdout::HOLDOUT_SEED,
         holdout_seeds: crate::generated_holdout::HOLDOUT_SEEDS,
         pool_only: false,
+        fresh: false,
+        holdout_seed_set: false,
     };
     let list = |v: &str| -> Vec<String> {
         v.split(',')
@@ -1116,9 +1133,13 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "--cost-seed" => o.cost_seed = num(val()?)?,
             "--cost-seeds" => o.cost_seeds = num(val()?)?,
             "--holdout" => o.holdout = true,
-            "--holdout-seed" => o.holdout_seed = num(val()?)?,
+            "--holdout-seed" => {
+                o.holdout_seed = num(val()?)?;
+                o.holdout_seed_set = true;
+            }
             "--holdout-seeds" => o.holdout_seeds = num(val()?)?,
             "--pool-only" => o.pool_only = true,
+            "--fresh" => o.fresh = true,
             "--from" => {
                 let v = val()?;
                 let p: Vec<i64> = v.split('-').filter_map(|x| x.parse().ok()).collect();
@@ -1150,6 +1171,19 @@ fn parse(args: &[String]) -> Result<Opts, String> {
     }
     if o.pool_only && !o.holdout {
         return Err("--pool-only goes with --holdout".into());
+    }
+    if o.fresh && !o.holdout {
+        return Err("--fresh goes with --holdout".into());
+    }
+    if o.fresh && o.pool_only {
+        return Err("--fresh and --pool-only are separate runs; pick one".into());
+    }
+    if o.fresh && o.holdout_seed_set {
+        return Err(format!(
+            "--fresh runs the pre-registered seeds ({} and {} up); drop --holdout-seed",
+            crate::holdout_fresh::FRESH_SEED,
+            crate::holdout_fresh::FRESH_NEW_SEED
+        ));
     }
     if o.screen_seeds == 0
         || o.seeds == 0
@@ -1416,6 +1450,13 @@ pub fn main(args: &[String]) -> Result<(), String> {
             o.threads,
             &command,
         );
+    }
+    if o.holdout && o.fresh {
+        let chart = o
+            .chart
+            .clone()
+            .unwrap_or_else(|| PathBuf::from("docs/lab/report").join(crate::holdout_fresh::CHART));
+        return crate::holdout_fresh::main(&o.out, &chart, o.holdout_seeds, o.threads, &command);
     }
     if o.holdout && o.pool_only {
         return crate::holdout_capture::quick(&o.out, o.holdout_seed, o.holdout_seeds, o.threads);

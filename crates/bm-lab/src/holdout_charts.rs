@@ -868,6 +868,280 @@ pub fn pools_chart(csv: &str, source: &str) -> Result<String, String> {
     )))
 }
 
+/// The fresh sealed holdout chart (`gen_holdout_fresh.svg`, round 23) from the text of
+/// `holdout_fresh.csv`: the median Sharpe (p10 to p90) and the worst drawdown of every row the
+/// pre-registered comparisons read, and each paired margin with its 95% interval, the three
+/// verdicts printed under the panels. Deterministic: the same CSV gives byte-identical SVG.
+pub fn fresh_chart(csv: &str, source: &str) -> Result<String, String> {
+    let t = Table::parse(csv);
+    for c in [
+        "part",
+        "id",
+        "label",
+        "paths",
+        "sharpe_median",
+        "sharpe_p10",
+        "sharpe_p90",
+        "worst_dd",
+        "value",
+        "ci_lo",
+        "ci_hi",
+        "verdict",
+    ] {
+        if t.col(c).is_none() {
+            return Err(format!("{source}: no `{c}` column"));
+        }
+    }
+    let tt = &t;
+    let part = |p: &'static str| -> Vec<&Vec<String>> {
+        tt.rows.iter().filter(|r| tt.get(r, "part") == p).collect()
+    };
+    let color = |id: &str| match id {
+        "hold-spy" => TEXT,
+        "ew-random-50" => ORANGE,
+        "ew-survivors" => BLUE,
+        id if id.starts_with("top-") => BLUE,
+        _ => AQUA,
+    };
+    // (label, color, median, p10, p90, worst DD)
+    let rows: Vec<(String, &str, f64, f64, f64, f64)> = part("row")
+        .into_iter()
+        .filter_map(|r| {
+            Some((
+                t.get(r, "label").to_string(),
+                color(t.get(r, "id")),
+                t.num(r, "sharpe_median")?,
+                t.num(r, "sharpe_p10").unwrap_or(f64::NAN),
+                t.num(r, "sharpe_p90").unwrap_or(f64::NAN),
+                t.num(r, "worst_dd").unwrap_or(f64::NAN),
+            ))
+        })
+        .collect();
+    if rows.is_empty() {
+        return Err(format!("{source}: no `row` lines"));
+    }
+    // (label, value, lo, hi)
+    let tests: Vec<(String, f64, f64, f64)> = part("test")
+        .into_iter()
+        .filter_map(|r| {
+            Some((
+                t.get(r, "label").to_string(),
+                t.num(r, "value")?,
+                t.num(r, "ci_lo")?,
+                t.num(r, "ci_hi")?,
+            ))
+        })
+        .collect();
+    let notes: Vec<String> = part("verdict")
+        .into_iter()
+        .map(|r| {
+            format!(
+                "({}) {}: the claim holds if {}",
+                t.get(r, "id"),
+                t.get(r, "verdict"),
+                t.get(r, "label")
+            )
+        })
+        .collect();
+    let paths = rows_paths(&t);
+
+    let (top, left, row_h) = (112.0, 16.0, 18.0);
+    let label_w = rows
+        .iter()
+        .map(|r| text_w(&r.0, 10.0))
+        .chain(tests.iter().map(|x| text_w(&x.0, 10.0)))
+        .fold(0.0, f64::max);
+    let vals: Vec<f64> = rows
+        .iter()
+        .flat_map(|r| [r.2, r.3, r.4])
+        .chain([0.0])
+        .collect();
+    let (s0, s1) = span(&vals, 0.05);
+    let ph = rows.len() as f64 * row_h;
+    let p1 = Plot {
+        x: left + label_w + 8.0,
+        y: top,
+        w: 300.0,
+        h: ph,
+        x0: s0,
+        x1: s1,
+        y0: 0.0,
+        y1: 1.0,
+    };
+    let dd_hi = rows.iter().map(|r| r.5).fold(0.0, f64::max).max(0.1) * 1.1;
+    let p2 = Plot {
+        x: p1.x + p1.w + 60.0,
+        y: top,
+        w: 220.0,
+        h: ph,
+        x0: 0.0,
+        x1: dd_hi,
+        y0: 0.0,
+        y1: 1.0,
+    };
+    let t_top = top + ph + 76.0;
+    let tv: Vec<f64> = tests
+        .iter()
+        .flat_map(|x| [x.1, x.2, x.3])
+        .chain([0.0])
+        .collect();
+    let (m0, m1) = span(&tv, 0.05);
+    let p3 = Plot {
+        x: p1.x,
+        y: t_top,
+        w: 300.0,
+        h: (tests.len().max(1) as f64) * row_h,
+        x0: m0,
+        x1: m1,
+        y0: 0.0,
+        y1: 1.0,
+    };
+    let notes_top = p3.y + p3.h + 52.0;
+    let w =
+        (p2.x + p2.w + 70.0).max(left + notes.iter().map(|n| text_w(n, 10.0)).fold(0.0, f64::max));
+    let hgt = notes_top + notes.len() as f64 * 14.0 + 30.0;
+    let title = "Fresh sealed holdout: do the pre-registered claims hold on new seeds?";
+    let sub2 = format!("12 shapes, {paths} paths on seeds no earlier step used (23001 and 27001 up); only comparisons (a), (b) and (c) were computed.");
+    let mut svg = Svg::new(w, hgt, title, &[SYNTH, &sub2]);
+    svg.legend(
+        16.0,
+        82.0,
+        &[
+            (BLUE, false, "survivors (equal weight, top-k pools)"),
+            (AQUA, false, "survivor pool template"),
+            (ORANGE, false, "random 50"),
+            (TEXT, false, "hold SPY"),
+        ],
+    );
+
+    // Sharpe.
+    svg.text(
+        p1.x,
+        p1.y - 10.0,
+        "start",
+        12.0,
+        true,
+        "Sharpe (dot median, bar p10 to p90)",
+    );
+    let b1 = p1.y + p1.h;
+    for v in ticks(p1.x0, p1.x1, 5.0) {
+        svg.grid(p1.sx(v), p1.y, p1.sx(v), b1);
+        svg.text(p1.sx(v), b1 + 14.0, "middle", 10.0, false, &num2(v));
+    }
+    svg.line(p1.sx(0.0), p1.y, p1.sx(0.0), b1, TEXT, 1.0, "");
+    svg.line(p1.x, b1, p1.x + p1.w, b1, TEXT, 1.0, "");
+    svg.text(
+        p1.x + p1.w / 2.0,
+        b1 + 30.0,
+        "middle",
+        11.0,
+        false,
+        "Sharpe over the cash yield, per path",
+    );
+    // Worst drawdown.
+    svg.text(
+        p2.x,
+        p2.y - 10.0,
+        "start",
+        12.0,
+        true,
+        "Worst drawdown, any path",
+    );
+    let b2 = p2.y + p2.h;
+    for v in ticks(0.0, p2.x1, 4.0) {
+        svg.grid(p2.sx(v), p2.y, p2.sx(v), b2);
+        svg.text(
+            p2.sx(v),
+            b2 + 14.0,
+            "middle",
+            10.0,
+            false,
+            &format!("{:.0}%", v * 100.0),
+        );
+    }
+    svg.line(p2.x, p2.y, p2.x, b2, TEXT, 1.0, "");
+    svg.line(p2.x, b2, p2.x + p2.w, b2, TEXT, 1.0, "");
+    for (i, (label, c, med, lo, hi, dd)) in rows.iter().enumerate() {
+        let y = p1.y + row_h * (i as f64 + 0.5);
+        svg.text(p1.x - 8.0, y + 3.5, "end", 10.0, false, label);
+        if lo.is_finite() && hi.is_finite() {
+            svg.line(p1.sx(*lo), y, p1.sx(*hi), y, c, 2.0, "");
+        }
+        svg.dot(p1.sx(*med), y, 3.5, c);
+        svg.text(
+            p1.x + p1.w + 6.0,
+            y + 3.5,
+            "start",
+            10.0,
+            false,
+            &num2(*med),
+        );
+        if dd.is_finite() {
+            svg.line(p2.x, y, p2.sx(*dd), y, c, 8.0, "");
+            svg.text(
+                p2.sx(*dd) + 6.0,
+                y + 3.5,
+                "start",
+                10.0,
+                false,
+                &format!("{:.0}%", dd * 100.0),
+            );
+        }
+    }
+    // Margins.
+    svg.text(
+        p3.x,
+        p3.y - 10.0,
+        "start",
+        12.0,
+        true,
+        "Paired margins, mean per path (dot), 95% interval (bar)",
+    );
+    let b3 = p3.y + p3.h;
+    for v in ticks(p3.x0, p3.x1, 5.0) {
+        svg.grid(p3.sx(v), p3.y, p3.sx(v), b3);
+        svg.text(p3.sx(v), b3 + 14.0, "middle", 10.0, false, &num2(v));
+    }
+    svg.line(p3.sx(0.0), p3.y, p3.sx(0.0), b3, TEXT, 1.5, "5 3");
+    svg.line(p3.x, b3, p3.x + p3.w, b3, TEXT, 1.0, "");
+    svg.text(
+        p3.x + p3.w / 2.0,
+        b3 + 30.0,
+        "middle",
+        11.0,
+        false,
+        "Sharpe difference per path",
+    );
+    for (i, (label, v, lo, hi)) in tests.iter().enumerate() {
+        let y = p3.y + row_h * (i as f64 + 0.5);
+        svg.text(p3.x - 8.0, y + 3.5, "end", 10.0, false, label);
+        svg.line(p3.sx(*lo), y, p3.sx(*hi), y, AQUA, 2.0, "");
+        svg.dot(p3.sx(*v), y, 3.5, AQUA);
+        svg.text(
+            p3.x + p3.w + 6.0,
+            y + 3.5,
+            "start",
+            10.0,
+            false,
+            &format!("{v:+.2} ({lo:+.2} to {hi:+.2})"),
+        );
+    }
+    for (i, n) in notes.iter().enumerate() {
+        svg.text(left, notes_top + 14.0 * i as f64, "start", 10.0, false, n);
+    }
+    Ok(svg.finish(&format!(
+        "Source: {source} (bm-lab generate --holdout --fresh). SYNTHETIC: generated prices, not market data."
+    )))
+}
+
+/// Paths of the first `row` line of `holdout_fresh.csv`.
+fn rows_paths(t: &Table) -> String {
+    t.rows
+        .iter()
+        .find(|r| t.get(r, "part") == "row")
+        .map_or("?".into(), |r| t.get(r, "paths").to_string())
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
