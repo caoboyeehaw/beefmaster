@@ -19,3 +19,4 @@ round,strategies_in_catalog,strategy_rows_tested,templates,notes
 18,99,1564,19,generator grown to 5243 rules (7 new entries: Bollinger, ADX, Aroon, Ichimoku, Heikin-Ashi, 3/10 oscillator, KAMA); cost-aware and longer-history walk-forward picking (42 methods); full SYNTHETIC pipeline rerun
 19,99,1564,19,SYNTHETIC holdout of the survivors on 7 unseen shapes (84 paths); 5 levered survivor blends (lab only, margin not allowed in the app)
 20,99,1564,19,generator grown to 6197 rules (954 multi-asset rotation rules); holdout balanced with 5 rising shapes (144 paths) and a pool-size study; full SYNTHETIC pipeline rerun
+21,100,1564,20,price generator fix (each fund's own noise no longer pinned per phase); survivor pool template in the app; S111 deep in-the-money calls; full SYNTHETIC pipeline rerun

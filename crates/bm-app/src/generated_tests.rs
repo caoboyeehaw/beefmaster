@@ -105,7 +105,7 @@ fn lists_every_rule_with_the_labs_synthetic_metrics() {
         "TSMOM 63d | no filter | equal weight | signal flip | SPY shares"
     );
     let lab = r.lab.as_ref().unwrap();
-    assert!((lab.oos_sharpe - 0.3887).abs() < 1e-9 && lab.blowups == 0 && !lab.survivor);
+    assert!((lab.oos_sharpe - 0.4263).abs() < 1e-9 && lab.blowups == 0 && !lab.survivor);
     // Block lists come in the grammar's order.
     // 28 single-index, dual and sector entries, then round 20's 53 rotations.
     assert_eq!(l.blocks.entry.len(), 28 + 53);
