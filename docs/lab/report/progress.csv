@@ -22,3 +22,4 @@ round,strategies_in_catalog,strategy_rows_tested,templates,notes
 21,100,1564,20,price generator fix (each fund's own noise no longer pinned per phase); survivor pool template in the app; S111 deep in-the-money calls; full SYNTHETIC pipeline rerun
 22,100,1564,24,1031 new rules from 8 entry types (7228 in all); 4 survivor pool variants to keep the upside; holdout exposure and capture columns; full SYNTHETIC pipeline rerun
 23,100,1564,26,concentrated pool and breadth-timed SPY templates; sealed fresh holdout (seeds 23001 and 27001); walk-forward pool picked without hindsight; full SYNTHETIC pipeline rerun
+24,100,1564,26,five walk-forward pools picked without hindsight (consistency, shrunk by trading days, all history, pool of 60, growth under a 35% drawdown cap); SYNTHETIC walk-forward rerun
