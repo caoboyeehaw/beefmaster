@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1045 606" width="1045" height="606" font-family="monospace" font-size="11" fill="#8b949e">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1045 686" width="1045" height="686" font-family="monospace" font-size="11" fill="#8b949e">
 <title>Allocator templates under 6 synthetic crash scenarios</title>
 <text x="16.0" y="22.0" text-anchor="start" font-size="15" font-weight="bold">Allocator templates under 6 synthetic crash scenarios</text>
 <text x="16.0" y="40.0" text-anchor="start" font-size="11" font-weight="bold">SYNTHETIC scenarios, not market data</text>
@@ -9,36 +9,40 @@
 <text x="247.6" y="86.0" text-anchor="start" font-size="11">blow-up seeds (of all seeds)</text>
 <line x1="450.4" y1="82.0" x2="466.4" y2="82.0" stroke="#8b949e" stroke-width="2" stroke-dasharray="5 3"/>
 <text x="471.4" y="86.0" text-anchor="start" font-size="11">SPY, worst scenario</text>
-<text x="304.4" y="150.0" text-anchor="end" font-size="11">survivor-pool-top-30-equal-weight</text>
-<text x="304.4" y="170.0" text-anchor="end" font-size="11">slow-generated-survivors-core-and-satellite</text>
-<text x="304.4" y="190.0" text-anchor="end" font-size="11">generated-survivors-core-and-satellite-60-40</text>
-<text x="304.4" y="210.0" text-anchor="end" font-size="11">crash-aware-core-and-satellite-60-40</text>
-<text x="304.4" y="230.0" text-anchor="end" font-size="11">crash-aware-capped</text>
-<text x="304.4" y="250.0" text-anchor="end" font-size="11">crash-aware-leverage</text>
-<text x="304.4" y="270.0" text-anchor="end" font-size="11">guarded-core-and-satellite-60-40</text>
-<text x="304.4" y="290.0" text-anchor="end" font-size="11">core-and-satellite-60-40</text>
-<text x="304.4" y="310.0" text-anchor="end" font-size="11">family-balanced-aggressive</text>
-<text x="304.4" y="330.0" text-anchor="end" font-size="11">call-overwriter</text>
-<text x="304.4" y="350.0" text-anchor="end" font-size="11">capped-family-balanced</text>
-<text x="304.4" y="370.0" text-anchor="end" font-size="11">slow-family-balanced-aggressive</text>
-<text x="304.4" y="390.0" text-anchor="end" font-size="11">risk-balanced-momentum</text>
-<text x="304.4" y="410.0" text-anchor="end" font-size="11">credit-confirmed-trend</text>
-<text x="304.4" y="430.0" text-anchor="end" font-size="11">momentum-basket</text>
-<text x="304.4" y="450.0" text-anchor="end" font-size="11">three-state-market-regime</text>
-<text x="304.4" y="470.0" text-anchor="end" font-size="11">guarded-aggressive</text>
-<text x="304.4" y="490.0" text-anchor="end" font-size="11">slow-levered-trend-rider</text>
-<text x="304.4" y="510.0" text-anchor="end" font-size="11">levered-trend-rider</text>
-<text x="304.4" y="530.0" text-anchor="end" font-size="11">aggressive-with-diversified-risk-off</text>
+<text x="304.4" y="150.0" text-anchor="end" font-size="11">levered-survivor-pool-braked</text>
+<text x="304.4" y="170.0" text-anchor="end" font-size="11">survivor-pool-top-30-equal-weight</text>
+<text x="304.4" y="190.0" text-anchor="end" font-size="11">slow-generated-survivors-core-and-satellite</text>
+<text x="304.4" y="210.0" text-anchor="end" font-size="11">generated-survivors-core-and-satellite-60-40</text>
+<text x="304.4" y="230.0" text-anchor="end" font-size="11">crash-aware-core-and-satellite-60-40</text>
+<text x="304.4" y="250.0" text-anchor="end" font-size="11">crash-aware-capped</text>
+<text x="304.4" y="270.0" text-anchor="end" font-size="11">crash-aware-leverage</text>
+<text x="304.4" y="290.0" text-anchor="end" font-size="11">survivor-pool-with-covered-call-core-40-60</text>
+<text x="304.4" y="310.0" text-anchor="end" font-size="11">guarded-core-and-satellite-60-40</text>
+<text x="304.4" y="330.0" text-anchor="end" font-size="11">survivor-pool-idle-cash-in-spy-trend-top-30</text>
+<text x="304.4" y="350.0" text-anchor="end" font-size="11">core-and-satellite-60-40</text>
+<text x="304.4" y="370.0" text-anchor="end" font-size="11">family-balanced-aggressive</text>
+<text x="304.4" y="390.0" text-anchor="end" font-size="11">survivor-pool-with-spy-core-40-60</text>
+<text x="304.4" y="410.0" text-anchor="end" font-size="11">call-overwriter</text>
+<text x="304.4" y="430.0" text-anchor="end" font-size="11">capped-family-balanced</text>
+<text x="304.4" y="450.0" text-anchor="end" font-size="11">slow-family-balanced-aggressive</text>
+<text x="304.4" y="470.0" text-anchor="end" font-size="11">risk-balanced-momentum</text>
+<text x="304.4" y="490.0" text-anchor="end" font-size="11">credit-confirmed-trend</text>
+<text x="304.4" y="510.0" text-anchor="end" font-size="11">momentum-basket</text>
+<text x="304.4" y="530.0" text-anchor="end" font-size="11">three-state-market-regime</text>
+<text x="304.4" y="550.0" text-anchor="end" font-size="11">guarded-aggressive</text>
+<text x="304.4" y="570.0" text-anchor="end" font-size="11">slow-levered-trend-rider</text>
+<text x="304.4" y="590.0" text-anchor="end" font-size="11">levered-trend-rider</text>
+<text x="304.4" y="610.0" text-anchor="end" font-size="11">aggressive-with-diversified-risk-off</text>
 <text x="314.4" y="114.0" text-anchor="start" font-size="12" font-weight="bold">Worst-scenario median max drawdown</text>
-<line x1="314.4" y1="132.0" x2="314.4" y2="536.0" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
-<text x="314.4" y="550.0" text-anchor="middle" font-size="10">0%</text>
+<line x1="314.4" y1="132.0" x2="314.4" y2="616.0" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<text x="314.4" y="630.0" text-anchor="middle" font-size="10">0%</text>
 <line x1="389.3" y1="132.0" x2="389.3" y2="139.5" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
 <line x1="389.3" y1="154.0" x2="389.3" y2="159.5" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
 <line x1="389.3" y1="174.0" x2="389.3" y2="179.5" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
-<line x1="389.3" y1="194.0" x2="389.3" y2="536.0" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
-<text x="389.3" y="550.0" text-anchor="middle" font-size="10">20%</text>
-<line x1="464.2" y1="132.0" x2="464.2" y2="139.5" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
-<line x1="464.2" y1="154.0" x2="464.2" y2="159.5" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<line x1="389.3" y1="194.0" x2="389.3" y2="199.5" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<line x1="389.3" y1="214.0" x2="389.3" y2="616.0" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<text x="389.3" y="630.0" text-anchor="middle" font-size="10">20%</text>
+<line x1="464.2" y1="132.0" x2="464.2" y2="159.5" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
 <line x1="464.2" y1="174.0" x2="464.2" y2="179.5" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
 <line x1="464.2" y1="194.0" x2="464.2" y2="199.5" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
 <line x1="464.2" y1="214.0" x2="464.2" y2="219.5" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
@@ -49,10 +53,13 @@
 <line x1="464.2" y1="314.0" x2="464.2" y2="319.5" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
 <line x1="464.2" y1="334.0" x2="464.2" y2="339.5" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
 <line x1="464.2" y1="354.0" x2="464.2" y2="359.5" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
-<line x1="464.2" y1="374.0" x2="464.2" y2="536.0" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
-<text x="464.2" y="550.0" text-anchor="middle" font-size="10">40%</text>
-<line x1="539.1" y1="132.0" x2="539.1" y2="239.5" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
-<line x1="539.1" y1="254.0" x2="539.1" y2="259.5" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<line x1="464.2" y1="374.0" x2="464.2" y2="379.5" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<line x1="464.2" y1="394.0" x2="464.2" y2="399.5" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<line x1="464.2" y1="414.0" x2="464.2" y2="419.5" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<line x1="464.2" y1="434.0" x2="464.2" y2="439.5" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<line x1="464.2" y1="454.0" x2="464.2" y2="616.0" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<text x="464.2" y="630.0" text-anchor="middle" font-size="10">40%</text>
+<line x1="539.1" y1="132.0" x2="539.1" y2="259.5" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
 <line x1="539.1" y1="274.0" x2="539.1" y2="279.5" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
 <line x1="539.1" y1="294.0" x2="539.1" y2="299.5" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
 <line x1="539.1" y1="314.0" x2="539.1" y2="319.5" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
@@ -63,20 +70,22 @@
 <line x1="539.1" y1="414.0" x2="539.1" y2="419.5" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
 <line x1="539.1" y1="434.0" x2="539.1" y2="439.5" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
 <line x1="539.1" y1="454.0" x2="539.1" y2="459.5" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
-<line x1="539.1" y1="474.0" x2="539.1" y2="536.0" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
-<text x="539.1" y="550.0" text-anchor="middle" font-size="10">60%</text>
-<line x1="614.0" y1="132.0" x2="614.0" y2="459.5" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
-<line x1="614.0" y1="474.0" x2="614.0" y2="479.5" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
-<line x1="614.0" y1="494.0" x2="614.0" y2="499.5" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
-<line x1="614.0" y1="514.0" x2="614.0" y2="519.5" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
-<line x1="614.0" y1="534.0" x2="614.0" y2="536.0" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
-<text x="614.0" y="550.0" text-anchor="middle" font-size="10">80%</text>
-<text x="479.4" y="566.0" text-anchor="middle" font-size="11">median max drawdown, worst scenario</text>
-<line x1="560.9" y1="132.0" x2="560.9" y2="259.5" stroke="#8b949e" stroke-width="1.5" stroke-dasharray="5 3"/>
-<line x1="560.9" y1="274.0" x2="560.9" y2="279.5" stroke="#8b949e" stroke-width="1.5" stroke-dasharray="5 3"/>
+<line x1="539.1" y1="474.0" x2="539.1" y2="479.5" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<line x1="539.1" y1="494.0" x2="539.1" y2="499.5" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<line x1="539.1" y1="514.0" x2="539.1" y2="519.5" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<line x1="539.1" y1="534.0" x2="539.1" y2="539.5" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<line x1="539.1" y1="554.0" x2="539.1" y2="616.0" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<text x="539.1" y="630.0" text-anchor="middle" font-size="10">60%</text>
+<line x1="614.0" y1="132.0" x2="614.0" y2="539.5" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<line x1="614.0" y1="554.0" x2="614.0" y2="559.5" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<line x1="614.0" y1="574.0" x2="614.0" y2="579.5" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<line x1="614.0" y1="594.0" x2="614.0" y2="599.5" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<line x1="614.0" y1="614.0" x2="614.0" y2="616.0" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<text x="614.0" y="630.0" text-anchor="middle" font-size="10">80%</text>
+<text x="479.4" y="646.0" text-anchor="middle" font-size="11">median max drawdown, worst scenario</text>
+<line x1="560.9" y1="132.0" x2="560.9" y2="279.5" stroke="#8b949e" stroke-width="1.5" stroke-dasharray="5 3"/>
 <line x1="560.9" y1="294.0" x2="560.9" y2="299.5" stroke="#8b949e" stroke-width="1.5" stroke-dasharray="5 3"/>
-<line x1="560.9" y1="314.0" x2="560.9" y2="319.5" stroke="#8b949e" stroke-width="1.5" stroke-dasharray="5 3"/>
-<line x1="560.9" y1="334.0" x2="560.9" y2="339.5" stroke="#8b949e" stroke-width="1.5" stroke-dasharray="5 3"/>
+<line x1="560.9" y1="314.0" x2="560.9" y2="339.5" stroke="#8b949e" stroke-width="1.5" stroke-dasharray="5 3"/>
 <line x1="560.9" y1="354.0" x2="560.9" y2="359.5" stroke="#8b949e" stroke-width="1.5" stroke-dasharray="5 3"/>
 <line x1="560.9" y1="374.0" x2="560.9" y2="379.5" stroke="#8b949e" stroke-width="1.5" stroke-dasharray="5 3"/>
 <line x1="560.9" y1="394.0" x2="560.9" y2="399.5" stroke="#8b949e" stroke-width="1.5" stroke-dasharray="5 3"/>
@@ -85,58 +94,70 @@
 <line x1="560.9" y1="454.0" x2="560.9" y2="459.5" stroke="#8b949e" stroke-width="1.5" stroke-dasharray="5 3"/>
 <line x1="560.9" y1="474.0" x2="560.9" y2="479.5" stroke="#8b949e" stroke-width="1.5" stroke-dasharray="5 3"/>
 <line x1="560.9" y1="494.0" x2="560.9" y2="499.5" stroke="#8b949e" stroke-width="1.5" stroke-dasharray="5 3"/>
-<line x1="560.9" y1="514.0" x2="560.9" y2="536.0" stroke="#8b949e" stroke-width="1.5" stroke-dasharray="5 3"/>
+<line x1="560.9" y1="514.0" x2="560.9" y2="519.5" stroke="#8b949e" stroke-width="1.5" stroke-dasharray="5 3"/>
+<line x1="560.9" y1="534.0" x2="560.9" y2="539.5" stroke="#8b949e" stroke-width="1.5" stroke-dasharray="5 3"/>
+<line x1="560.9" y1="554.0" x2="560.9" y2="559.5" stroke="#8b949e" stroke-width="1.5" stroke-dasharray="5 3"/>
+<line x1="560.9" y1="574.0" x2="560.9" y2="579.5" stroke="#8b949e" stroke-width="1.5" stroke-dasharray="5 3"/>
+<line x1="560.9" y1="594.0" x2="560.9" y2="616.0" stroke="#8b949e" stroke-width="1.5" stroke-dasharray="5 3"/>
 <text x="563.9" y="128.0" text-anchor="start" font-size="10">SPY 66% (slow_crash_2008)</text>
-<line x1="314.4" y1="132.0" x2="314.4" y2="536.0" stroke="#8b949e" stroke-width="1"/>
-<rect x="314.4" y="140.0" width="43.7" height="12.0" fill="#338ced"/>
-<text x="362.1" y="149.5" text-anchor="start" font-size="10">12% (sideways_chop)</text>
-<rect x="314.4" y="160.0" width="54.3" height="12.0" fill="#338ced"/>
-<text x="372.7" y="169.5" text-anchor="start" font-size="10">14% (rates_2022)</text>
-<rect x="314.4" y="180.0" width="54.9" height="12.0" fill="#338ced"/>
-<text x="373.3" y="189.5" text-anchor="start" font-size="10">15% (rates_2022)</text>
-<rect x="314.4" y="200.0" width="74.0" height="12.0" fill="#338ced"/>
-<text x="392.4" y="209.5" text-anchor="start" font-size="10">20% (sideways_chop)</text>
-<rect x="314.4" y="220.0" width="90.2" height="12.0" fill="#338ced"/>
-<text x="408.6" y="229.5" text-anchor="start" font-size="10">24% (sideways_chop)</text>
-<rect x="314.4" y="240.0" width="121.0" height="12.0" fill="#338ced"/>
-<text x="439.4" y="249.5" text-anchor="start" font-size="10">32% (sideways_chop)</text>
-<rect x="314.4" y="260.0" width="127.3" height="12.0" fill="#338ced"/>
-<text x="445.7" y="269.5" text-anchor="start" font-size="10">34% (sideways_chop)</text>
-<rect x="314.4" y="280.0" width="131.5" height="12.0" fill="#338ced"/>
-<text x="449.9" y="289.5" text-anchor="start" font-size="10">35% (sideways_chop)</text>
-<rect x="314.4" y="300.0" width="133.0" height="12.0" fill="#338ced"/>
-<text x="451.4" y="309.5" text-anchor="start" font-size="10">36% (v_crash_2020)</text>
-<rect x="314.4" y="320.0" width="144.3" height="12.0" fill="#338ced"/>
-<text x="462.7" y="329.5" text-anchor="start" font-size="10">39% (sideways_chop)</text>
-<rect x="314.4" y="340.0" width="145.0" height="12.0" fill="#338ced"/>
-<text x="463.4" y="349.5" text-anchor="start" font-size="10">39% (v_crash_2020)</text>
-<rect x="314.4" y="360.0" width="147.1" height="12.0" fill="#338ced"/>
-<text x="465.5" y="369.5" text-anchor="start" font-size="10">39% (v_crash_2020)</text>
-<rect x="314.4" y="380.0" width="159.1" height="12.0" fill="#338ced"/>
-<text x="477.5" y="389.5" text-anchor="start" font-size="10">42% (v_crash_2020)</text>
-<rect x="314.4" y="400.0" width="160.1" height="12.0" fill="#338ced"/>
-<text x="478.5" y="409.5" text-anchor="start" font-size="10">43% (v_crash_2020)</text>
-<rect x="314.4" y="420.0" width="163.3" height="12.0" fill="#338ced"/>
-<text x="481.7" y="429.5" text-anchor="start" font-size="10">44% (v_crash_2020)</text>
-<rect x="314.4" y="440.0" width="171.8" height="12.0" fill="#338ced"/>
-<text x="490.2" y="449.5" text-anchor="start" font-size="10">46% (tech_crash)</text>
-<rect x="314.4" y="460.0" width="222.2" height="12.0" fill="#338ced"/>
-<text x="540.6" y="469.5" text-anchor="start" font-size="10">59% (sideways_chop)</text>
-<rect x="314.4" y="480.0" width="231.8" height="12.0" fill="#338ced"/>
-<text x="550.2" y="489.5" text-anchor="start" font-size="10">62% (sideways_chop)</text>
-<rect x="314.4" y="500.0" width="236.4" height="12.0" fill="#338ced"/>
-<text x="554.8" y="509.5" text-anchor="start" font-size="10">63% (sideways_chop)</text>
-<rect x="314.4" y="520.0" width="253.8" height="12.0" fill="#338ced"/>
-<text x="572.2" y="529.5" text-anchor="start" font-size="10">68% (sideways_chop)</text>
+<line x1="314.4" y1="132.0" x2="314.4" y2="616.0" stroke="#8b949e" stroke-width="1"/>
+<rect x="314.4" y="140.0" width="37.4" height="12.0" fill="#338ced"/>
+<text x="355.8" y="149.5" text-anchor="start" font-size="10">10% (steady_bull)</text>
+<rect x="314.4" y="160.0" width="43.8" height="12.0" fill="#338ced"/>
+<text x="362.2" y="169.5" text-anchor="start" font-size="10">12% (sideways_chop)</text>
+<rect x="314.4" y="180.0" width="54.3" height="12.0" fill="#338ced"/>
+<text x="372.7" y="189.5" text-anchor="start" font-size="10">14% (rates_2022)</text>
+<rect x="314.4" y="200.0" width="54.9" height="12.0" fill="#338ced"/>
+<text x="373.3" y="209.5" text-anchor="start" font-size="10">15% (rates_2022)</text>
+<rect x="314.4" y="220.0" width="74.0" height="12.0" fill="#338ced"/>
+<text x="392.4" y="229.5" text-anchor="start" font-size="10">20% (sideways_chop)</text>
+<rect x="314.4" y="240.0" width="90.2" height="12.0" fill="#338ced"/>
+<text x="408.6" y="249.5" text-anchor="start" font-size="10">24% (sideways_chop)</text>
+<rect x="314.4" y="260.0" width="121.0" height="12.0" fill="#338ced"/>
+<text x="439.4" y="269.5" text-anchor="start" font-size="10">32% (sideways_chop)</text>
+<rect x="314.4" y="280.0" width="121.3" height="12.0" fill="#338ced"/>
+<text x="439.7" y="289.5" text-anchor="start" font-size="10">32% (slow_crash_2008)</text>
+<rect x="314.4" y="300.0" width="127.3" height="12.0" fill="#338ced"/>
+<text x="445.7" y="309.5" text-anchor="start" font-size="10">34% (sideways_chop)</text>
+<rect x="314.4" y="320.0" width="127.4" height="12.0" fill="#338ced"/>
+<text x="445.8" y="329.5" text-anchor="start" font-size="10">34% (v_crash_2020)</text>
+<rect x="314.4" y="340.0" width="131.5" height="12.0" fill="#338ced"/>
+<text x="449.9" y="349.5" text-anchor="start" font-size="10">35% (sideways_chop)</text>
+<rect x="314.4" y="360.0" width="133.0" height="12.0" fill="#338ced"/>
+<text x="451.4" y="369.5" text-anchor="start" font-size="10">36% (v_crash_2020)</text>
+<rect x="314.4" y="380.0" width="138.5" height="12.0" fill="#338ced"/>
+<text x="456.9" y="389.5" text-anchor="start" font-size="10">37% (slow_crash_2008)</text>
+<rect x="314.4" y="400.0" width="144.3" height="12.0" fill="#338ced"/>
+<text x="462.7" y="409.5" text-anchor="start" font-size="10">39% (sideways_chop)</text>
+<rect x="314.4" y="420.0" width="145.0" height="12.0" fill="#338ced"/>
+<text x="463.4" y="429.5" text-anchor="start" font-size="10">39% (v_crash_2020)</text>
+<rect x="314.4" y="440.0" width="147.1" height="12.0" fill="#338ced"/>
+<text x="465.5" y="449.5" text-anchor="start" font-size="10">39% (v_crash_2020)</text>
+<rect x="314.4" y="460.0" width="159.1" height="12.0" fill="#338ced"/>
+<text x="477.5" y="469.5" text-anchor="start" font-size="10">42% (v_crash_2020)</text>
+<rect x="314.4" y="480.0" width="160.1" height="12.0" fill="#338ced"/>
+<text x="478.5" y="489.5" text-anchor="start" font-size="10">43% (v_crash_2020)</text>
+<rect x="314.4" y="500.0" width="163.3" height="12.0" fill="#338ced"/>
+<text x="481.7" y="509.5" text-anchor="start" font-size="10">44% (v_crash_2020)</text>
+<rect x="314.4" y="520.0" width="171.8" height="12.0" fill="#338ced"/>
+<text x="490.2" y="529.5" text-anchor="start" font-size="10">46% (tech_crash)</text>
+<rect x="314.4" y="540.0" width="222.2" height="12.0" fill="#338ced"/>
+<text x="540.6" y="549.5" text-anchor="start" font-size="10">59% (sideways_chop)</text>
+<rect x="314.4" y="560.0" width="231.8" height="12.0" fill="#338ced"/>
+<text x="550.2" y="569.5" text-anchor="start" font-size="10">62% (sideways_chop)</text>
+<rect x="314.4" y="580.0" width="236.4" height="12.0" fill="#338ced"/>
+<text x="554.8" y="589.5" text-anchor="start" font-size="10">63% (sideways_chop)</text>
+<rect x="314.4" y="600.0" width="253.8" height="12.0" fill="#338ced"/>
+<text x="572.2" y="609.5" text-anchor="start" font-size="10">68% (sideways_chop)</text>
 <text x="734.4" y="114.0" text-anchor="start" font-size="12" font-weight="bold">Blow-ups</text>
-<line x1="734.4" y1="132.0" x2="734.4" y2="536.0" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
-<text x="734.4" y="550.0" text-anchor="middle" font-size="10">0</text>
-<line x1="811.3" y1="132.0" x2="811.3" y2="536.0" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
-<text x="811.3" y="550.0" text-anchor="middle" font-size="10">1</text>
-<line x1="888.2" y1="132.0" x2="888.2" y2="536.0" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
-<text x="888.2" y="550.0" text-anchor="middle" font-size="10">2</text>
-<text x="834.4" y="566.0" text-anchor="middle" font-size="11">seeds with drawdown &gt;= 75%</text>
-<line x1="734.4" y1="132.0" x2="734.4" y2="536.0" stroke="#8b949e" stroke-width="1"/>
+<line x1="734.4" y1="132.0" x2="734.4" y2="616.0" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<text x="734.4" y="630.0" text-anchor="middle" font-size="10">0</text>
+<line x1="811.3" y1="132.0" x2="811.3" y2="616.0" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<text x="811.3" y="630.0" text-anchor="middle" font-size="10">1</text>
+<line x1="888.2" y1="132.0" x2="888.2" y2="616.0" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<text x="888.2" y="630.0" text-anchor="middle" font-size="10">2</text>
+<text x="834.4" y="646.0" text-anchor="middle" font-size="11">seeds with drawdown &gt;= 75%</text>
+<line x1="734.4" y1="132.0" x2="734.4" y2="616.0" stroke="#8b949e" stroke-width="1"/>
 <rect x="734.4" y="140.0" width="0.0" height="12.0" fill="#e76624"/>
 <text x="738.4" y="149.5" text-anchor="start" font-size="10">0 of 60</text>
 <rect x="734.4" y="160.0" width="0.0" height="12.0" fill="#e76624"/>
@@ -171,11 +192,19 @@
 <text x="738.4" y="449.5" text-anchor="start" font-size="10">0 of 60</text>
 <rect x="734.4" y="460.0" width="0.0" height="12.0" fill="#e76624"/>
 <text x="738.4" y="469.5" text-anchor="start" font-size="10">0 of 60</text>
-<rect x="734.4" y="480.0" width="76.9" height="12.0" fill="#e76624"/>
-<text x="815.3" y="489.5" text-anchor="start" font-size="10">1 of 60</text>
-<rect x="734.4" y="500.0" width="76.9" height="12.0" fill="#e76624"/>
-<text x="815.3" y="509.5" text-anchor="start" font-size="10">1 of 60</text>
-<rect x="734.4" y="520.0" width="153.8" height="12.0" fill="#e76624"/>
-<text x="892.2" y="529.5" text-anchor="start" font-size="10">2 of 60</text>
-<text x="16.0" y="596.0" text-anchor="start" font-size="10">Source: docs/lab/stress/stress_blends.csv (bm-lab report)</text>
+<rect x="734.4" y="480.0" width="0.0" height="12.0" fill="#e76624"/>
+<text x="738.4" y="489.5" text-anchor="start" font-size="10">0 of 60</text>
+<rect x="734.4" y="500.0" width="0.0" height="12.0" fill="#e76624"/>
+<text x="738.4" y="509.5" text-anchor="start" font-size="10">0 of 60</text>
+<rect x="734.4" y="520.0" width="0.0" height="12.0" fill="#e76624"/>
+<text x="738.4" y="529.5" text-anchor="start" font-size="10">0 of 60</text>
+<rect x="734.4" y="540.0" width="0.0" height="12.0" fill="#e76624"/>
+<text x="738.4" y="549.5" text-anchor="start" font-size="10">0 of 60</text>
+<rect x="734.4" y="560.0" width="76.9" height="12.0" fill="#e76624"/>
+<text x="815.3" y="569.5" text-anchor="start" font-size="10">1 of 60</text>
+<rect x="734.4" y="580.0" width="76.9" height="12.0" fill="#e76624"/>
+<text x="815.3" y="589.5" text-anchor="start" font-size="10">1 of 60</text>
+<rect x="734.4" y="600.0" width="153.8" height="12.0" fill="#e76624"/>
+<text x="892.2" y="609.5" text-anchor="start" font-size="10">2 of 60</text>
+<text x="16.0" y="676.0" text-anchor="start" font-size="10">Source: docs/lab/stress/stress_blends.csv (bm-lab report)</text>
 </svg>
