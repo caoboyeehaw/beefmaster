@@ -914,6 +914,7 @@ Do not give the agents: `iron_condor`, `bull_put_spread`, `collar`, `protective_
 | `docs/lab/target-5pct.md`, `target_configs.csv`, `target_wf.csv` | Round four: the 5%-a-day scoreboard, every config by period, walk-forward picks |
 | `docs/lab/blend-proof/` | Blend-mode proof of profit: `fold-blend` output, and `daily/` from `bm-lab blend` |
 | `docs/lab/zoo/` | Strategy zoo: `zoo.md`, `leaderboard.csv` (every strategy x symbol row), `blends.csv`, `equity.csv`/`.svg`, `blends/<id>.json` and `history/<id>-folds.json` / `-daily.json` for the app's lab import |
+| `docs/lab/generated/walkforward.{csv,md}`, `walkforward_fresh.{csv,md}` | Walk-forward selection of the generated rules (rounds 17-25) and its fresh-path confirmation (round 25), SYNTHETIC |
 | `crates/bm-lab/` | The library (grid, walk-forward, stats, reports); `crates/bm-app/src/bin/bm-lab.rs` is the thin binary |
 
 CSV columns: `oos_*` the walk-forward result, `bh_*` the benchmark over the same windows, `default_*` the catalog defaults over the same windows; stats are `total, cagr, vol, sharpe, sortino, maxdd, calmar`.
@@ -2094,3 +2095,68 @@ and is not evidence. The new scores add about 4 s per path to the about 40 s eac
 - The aggressive growth pool fails: chasing the trailing 5-year CAGR, even with a 35% drawdown filter, scored 0.04 with a 49% worst drawdown. Past growth on these paths does not carry into the next year.
 - Every no-hindsight pool holds the 50 survivors only 1% to 3% of the time: the trailing window of one path cannot find the rules that 120 paths of out-of-sample testing found. The static survivor pool's edge is mostly that wider evidence, which a live portfolio would only have from long real history.
 - All the pools still beat SPY and the all-rules average on Sharpe and drawdown on these synthetic paths.
+
+## Round 25: a fresh-path confirmation of the walk-forward pools
+
+**SYNTHETIC.** Nothing below is a result yet: the full fresh run has not been made. The
+generator, the rules and every other lab output are unchanged from round 24.
+
+**Why.** Round 24's best no-hindsight pool (`wf-shrunk-5y-cap-pool-30`, median held-year Sharpe
+0.23 against round 23's 0.19) was the best of five pools tried on the same 50 paths (seeds 7001
+and up) that round 23 reported on, so it is flattered by that choice. Round 25 replays the same
+walk-forward machinery on paths no earlier run used and reads only checks fixed in code before
+the first run.
+
+**Command.** `bm-lab generate --walk-forward --fresh` (`wf_fresh`): 50 chained 20-year paths from
+seed 31001 (`WF_FRESH_SEED`; a test checks the range against every earlier one), the same rules,
+yearly refits and costs as `walkforward.md`. To keep it short it scores only the nine pools
+(round 23's two, round 24's five, round 25's two), `static-50`, `static-top-10`, `all-rules`,
+`hold-spy` and `hold-qqq`; no round-17 or round-18 top-k family and no consensus rule. It writes
+`docs/lab/generated/walkforward_fresh.{csv,md}` and `docs/lab/report/gen_walkforward_fresh.svg`
+(the 15th chart of `bm-lab report`), and leaves `walkforward.{csv,md}` alone. Each path takes
+about 34 s on 4 threads, so the run takes about 28 minutes.
+
+**Pre-registered checks** (written into the markdown before any number; median held-year Sharpe
+at the engine's costs):
+- (a) `wf-shrunk-5y-cap-pool-30` beats `wf-net-sharpe-5y-cap-pool-30`: holds if its median is
+  higher and the 95% paired bootstrap interval (10,000 resamples of the paths) of the mean
+  per-path difference is above zero.
+- (b) Every no-hindsight pool except growth (eight pools) beats both `all-rules` and `hold-spy`.
+- (c) `static-50`, picked with hindsight, still beats the best of the nine no-hindsight pools.
+
+Each pool's paired margin against round 23's pool is reported too, as description, not as a check.
+
+**Two follow-up pools** (in both the normal and the fresh run; constants fixed before their first
+run). Both were chosen **after** seeing round 24, which is why they are judged on the fresh paths;
+their rows in the next full `--walk-forward` run are flattered like round 24's best.
+- `wf-combo-5y-cap-pool-30`: each rule's rank under `shrunk-5y-cap` and under
+  `net-sharpe-exp-cap` (round 24's two best), averaged; only rules both rank; ties to the better
+  shrunk rank. Top 30.
+- `wf-shrunk60-5y-cap-pool-30`: the shrunk score with d / (d + 60) instead of d / (d + 20), to
+  show how sensitive the shrunk result is to the shrink strength. Top 30.
+
+**Status.** Tests check the seed range, the subset of methods, the rank averaging, the shrunk60
+score against a hand computation, that both new pools pick from the past only, and that the fresh
+markdown carries the three verdicts. 1-path and 2-path smoke runs (seeds 31001-31002, written to `/tmp`,
+marked "Not the pre-registered run") work end to end and are not evidence; nothing was changed
+after them. The full 50-path run is the next step.
+
+**Results** (`bm-lab generate --walk-forward --fresh`, seeds 31001 to 31050, 50 SYNTHETIC paths no earlier run used, 1692 s; `docs/lab/generated/walkforward_fresh.md`). Median held-year Sharpe / at +10 bps / worst drawdown:
+
+| pool | Sharpe | +10 bps | worst DD |
+|---|---:|---:|---:|
+| `wf-shrunk-5y-cap-pool-30` (round 24) | 0.27 | 0.23 | 19% |
+| `wf-combo-5y-cap-pool-30` (round 25) | 0.27 | 0.23 | 20% |
+| `wf-shrunk60-5y-cap-pool-30` (round 25) | 0.26 | 0.20 | 20% |
+| `wf-net-sharpe-5y-cap-pool-30` (round 23) | 0.21 | 0.17 | 26% |
+| `wf-growth-5y-cap-pool-30` (round 24) | 0.05 | 0.03 | 52% |
+| `static-50` (hindsight) | 0.38 | 0.31 | 28% |
+| `all-rules` | 0.13 | 0.04 | 29% |
+| SPY | 0.07 | 0.07 | 82% |
+
+The three checks, written in code before the run:
+- (a) the shrunk pool beats round 23's pool: **holds**, +0.061 Sharpe per path (95% interval +0.037 to +0.085). Round 24's best pick was not just luck of the choice.
+- (b) every pool but growth beats all rules and SPY: **holds** (the round-23 gross pool `wf-net-sharpe-pool-30` only ties all rules at two decimals, 0.13).
+- (c) the hindsight pool still beats the best no-hindsight pool: **holds**, 0.38 against 0.27.
+
+On the 50 original walk-forward paths the two follow-ups score 0.23 (combo, worst drawdown 19%) and 0.23 (shrunk60), the same as the shrunk pool. The shrink strength barely matters, and averaging the two best ranks gives the same Sharpe with a slightly smaller drawdown. The best pool to use without hindsight is now the shrunk or combo pool: about 0.27 Sharpe on fresh paths, against SPY's 0.07, with a fifth of SPY's worst drawdown, at a lower CAGR (+3% against +0%, synthetic).

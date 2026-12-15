@@ -15,7 +15,8 @@
 use std::fmt::Write as _;
 
 use crate::generated_wf::{
-    GROWTH_MAX_DD, LONG_LOOKBACK_YEARS, POOL_TOP, POOL_WIDE, RULE_COST, SHRINK_DAYS, TURNOVER_CAP,
+    GROWTH_MAX_DD, LONG_LOOKBACK_YEARS, POOL_TOP, POOL_WIDE, RULE_COST, SHRINK_DAYS,
+    SHRINK_DAYS_STRONG, TURNOVER_CAP,
 };
 use crate::report_charts::{AQUA, BLUE, ORANGE, SYNTH, TEXT};
 use crate::research_report::Table;
@@ -173,6 +174,9 @@ const OLIVE: &str = "#8a8f2b";
 const ROSE: &str = "#e8738a";
 const SLATE: &str = "#5c7c99";
 const MAGENTA: &str = "#c450c4";
+// The round-25 walk-forward pools (`shrunk60` a darker shade of round 24's `shrunk`).
+const BROWN: &str = "#b5651d";
+const DEEP_ROSE: &str = "#b04a5e";
 
 /// The group of a row: a walk-forward method's score (`wf-<score>-<pick>` -> `<score>`; a
 /// round-23 or round-24 pool `wf-<score>-pool-<k>` -> `<score>-pool`, so the pools of one score
@@ -259,6 +263,14 @@ fn group_style(group: &str) -> (String, &'static str) {
                 GROWTH_MAX_DD * 100.0
             ),
             MAGENTA,
+        ),
+        "combo-5y-cap-pool" => (
+            format!("walk-forward pool: top {POOL_TOP} by the mean rank under shrunk and all-past-years Sharpe {net}, {cap} (round 25)"),
+            BROWN,
+        ),
+        "shrunk60-5y-cap-pool" => (
+            format!("walk-forward pool: top {POOL_TOP} by Sharpe {net} shrunk by days traded (k = {SHRINK_DAYS_STRONG}), {long}, {cap} (round 25)"),
+            DEEP_ROSE,
         ),
         "reference" => ("buy and hold".into(), TEXT),
         "consensus" => ("consensus rules (panel vote, no picking)".into(), TEXT),
@@ -510,6 +522,217 @@ pub fn walkforward_chart(csv: &str, source: &str) -> Result<String, String> {
     )))
 }
 
+/// The fresh walk-forward chart (`gen_walkforward_fresh.svg`, round 25) from the text of
+/// `walkforward_fresh.csv`: one row per method with bars for the median held-year Sharpe, the
+/// same at +10 bps per side and the worst drawdown (the all-rules average a dashed line); the
+/// paired per-path margins against the round-23 pool with their 95% intervals; the three
+/// pre-registered verdicts printed under the panels. Deterministic: the same CSV gives
+/// byte-identical SVG.
+pub fn fresh_chart(csv: &str, source: &str) -> Result<String, String> {
+    let t = Table::parse(csv);
+    for c in [
+        "part",
+        "id",
+        "kind",
+        "paths",
+        "sharpe_median",
+        "sharpe_median_plus10bps",
+        "worst_dd",
+        "value",
+        "ci_lo",
+        "ci_hi",
+        "verdict",
+        "label",
+    ] {
+        if t.col(c).is_none() {
+            return Err(format!("{source}: no `{c}` column"));
+        }
+    }
+    let tt = &t;
+    let part = |p: &'static str| -> Vec<&Vec<String>> {
+        tt.rows.iter().filter(|r| tt.get(r, "part") == p).collect()
+    };
+    // (id, colour, [Sharpe, Sharpe +10 bps, worst DD])
+    let rows: Vec<(String, &str, [Option<f64>; 3])> = part("row")
+        .into_iter()
+        .map(|r| {
+            let (id, kind) = (t.get(r, "id"), t.get(r, "kind"));
+            (
+                id.to_string(),
+                group_style(&group_of(id, kind)).1,
+                [
+                    t.num(r, "sharpe_median"),
+                    t.num(r, "sharpe_median_plus10bps"),
+                    t.num(r, "worst_dd"),
+                ],
+            )
+        })
+        .collect();
+    if rows.is_empty() {
+        return Err(format!("{source}: no `row` lines"));
+    }
+    // (label, value, lo, hi): the margins with an interval.
+    let tests: Vec<(String, f64, f64, f64)> = part("test")
+        .into_iter()
+        .filter_map(|r| {
+            let id = t.get(r, "id");
+            let name = id.strip_prefix("desc:").map_or_else(
+                || "(a) shrunk pool, pre-registered".to_string(),
+                |x| x.to_string(),
+            );
+            Some((
+                name,
+                t.num(r, "value")?,
+                t.num(r, "ci_lo")?,
+                t.num(r, "ci_hi")?,
+            ))
+        })
+        .collect();
+    let notes: Vec<String> = part("verdict")
+        .into_iter()
+        .map(|r| {
+            format!(
+                "({}) {}: the check holds if {}",
+                t.get(r, "id"),
+                t.get(r, "verdict"),
+                t.get(r, "label")
+            )
+        })
+        .collect();
+    let paths = part("row")
+        .first()
+        .map_or("?".to_string(), |r| t.get(r, "paths").to_string());
+    let all_rules = rows.iter().find(|r| r.0 == "all-rules").map(|r| r.2);
+
+    let (row_h, top, left) = (16.0, 120.0, 16.0);
+    let label_w = rows
+        .iter()
+        .map(|r| text_w(&r.0, 10.0))
+        .chain(tests.iter().map(|x| text_w(&x.0, 10.0)))
+        .fold(0.0, f64::max);
+    let (pw, val_w, gap) = (150.0, 44.0, 16.0);
+    let x0 = left + label_w + 10.0;
+    let px = |k: usize| x0 + k as f64 * (pw + val_w + gap);
+    let titles = ["Sharpe", "Sharpe +10 bps", "worst DD"];
+    let fmts: [fn(f64) -> String; 3] = [num2, num2, pct0];
+    let doms: Vec<(f64, f64)> = (0..3)
+        .map(|k| {
+            let mut v: Vec<f64> = rows.iter().filter_map(|r| r.2[k]).collect();
+            v.push(0.0);
+            span(&v, 0.01)
+        })
+        .collect();
+    let bottom = top + rows.len() as f64 * row_h;
+    let t_top = bottom + 70.0;
+    let mut tv: Vec<f64> = tests.iter().flat_map(|x| [x.1, x.2, x.3]).collect();
+    tv.push(0.0);
+    let (m0, m1) = span(&tv, 0.02);
+    let mw = 2.0 * pw + val_w + gap;
+    let msx = |v: f64| x0 + (v - m0) / (m1 - m0) * mw;
+    let t_bottom = t_top + tests.len().max(1) as f64 * row_h;
+    let notes_top = t_bottom + 48.0;
+    let w =
+        (px(3) + 16.0).max(left + notes.iter().map(|n| text_w(n, 10.0)).fold(0.0, f64::max) + 16.0);
+    let hgt = notes_top + notes.len() as f64 * 14.0 + 30.0;
+    let title = "Walk-forward pools on fresh paths: do round 24's findings hold on new seeds?";
+    let sub2 = format!(
+        "{paths} chained 20-year paths on seeds no earlier run used (31001 and up); only the pools and the references were computed."
+    );
+    let sub3 = format!(
+        "Sharpe: median held-year Sharpe over cash. +10 bps: every held rule also pays {:.0} bps per side on its own trading. Dashed: all rules.",
+        RULE_COST * 10_000.0
+    );
+    let mut svg = Svg::new(w, hgt, title, &[SYNTH, &sub2, &sub3]);
+    svg.legend(
+        16.0,
+        96.0,
+        &[
+            (INDIGO, false, "round 23 pool"),
+            (ROSE, false, "round 24 shrunk pool"),
+            (BROWN, false, "round 25 pools"),
+            (ORANGE, false, "static survivors (hindsight)"),
+            (TEXT, false, "SPY, QQQ, all rules"),
+        ],
+    );
+    for (k, title) in titles.iter().enumerate() {
+        let (a, b) = doms[k];
+        let sx = |v: f64| px(k) + (v - a) / (b - a) * pw;
+        svg.text(px(k), top - 24.0, "start", 11.0, true, title);
+        for v in ticks(a, b, 4.0) {
+            svg.grid(sx(v), top - 4.0, sx(v), bottom);
+            svg.text(sx(v), top - 8.0, "middle", 9.0, false, &(fmts[k])(v));
+        }
+        svg.line(sx(0.0), top - 4.0, sx(0.0), bottom, TEXT, 1.0, "");
+        if k < 2 {
+            if let Some(v) = all_rules.and_then(|r| r[k]) {
+                svg.line(sx(v), top - 4.0, sx(v), bottom, TEXT, 1.2, "5 3");
+            }
+        }
+    }
+    for (i, (id, color, v)) in rows.iter().enumerate() {
+        let y = top + i as f64 * row_h;
+        svg.text(x0 - 8.0, y + 11.5, "end", 10.0, false, id);
+        for k in 0..3 {
+            let (a, b) = doms[k];
+            let sx = |v: f64| px(k) + (v - a) / (b - a) * pw;
+            let Some(x) = v[k] else {
+                svg.text(px(k) + pw + 4.0, y + 11.5, "start", 10.0, false, "-");
+                continue;
+            };
+            let (l, r) = (sx(0.0).min(sx(x)), sx(0.0).max(sx(x)));
+            svg.rect(l, y + 3.0, (r - l).max(1.0), row_h - 6.0, color);
+            svg.text(
+                px(k) + pw + 4.0,
+                y + 11.5,
+                "start",
+                10.0,
+                false,
+                &(fmts[k])(x),
+            );
+        }
+    }
+    svg.text(
+        x0,
+        t_top - 24.0,
+        "start",
+        11.0,
+        true,
+        "Each pool minus the round-23 pool, held-year Sharpe per path: mean (square), 95% interval (bar)",
+    );
+    for v in ticks(m0, m1, 6.0) {
+        svg.grid(msx(v), t_top - 4.0, msx(v), t_bottom);
+        svg.text(msx(v), t_top - 8.0, "middle", 9.0, false, &num2(v));
+    }
+    svg.line(msx(0.0), t_top - 4.0, msx(0.0), t_bottom, TEXT, 1.5, "5 3");
+    for (i, (label, v, lo, hi)) in tests.iter().enumerate() {
+        let y = t_top + i as f64 * row_h + row_h / 2.0;
+        let color = if label.starts_with("(a)") { ROSE } else { TEXT };
+        svg.text(x0 - 8.0, y + 3.5, "end", 10.0, false, label);
+        svg.rect(
+            msx(*lo),
+            y - 1.0,
+            (msx(*hi) - msx(*lo)).max(1.0),
+            2.0,
+            color,
+        );
+        svg.rect(msx(*v) - 3.5, y - 3.5, 7.0, 7.0, color);
+        svg.text(
+            x0 + mw + 6.0,
+            y + 3.5,
+            "start",
+            10.0,
+            false,
+            &format!("{v:+.2} ({lo:+.2} to {hi:+.2})"),
+        );
+    }
+    for (i, n) in notes.iter().enumerate() {
+        svg.text(left, notes_top + 14.0 * i as f64, "start", 10.0, false, n);
+    }
+    Ok(svg.finish(&format!(
+        "Source: {source} (bm-lab generate --walk-forward --fresh). SYNTHETIC: generated prices, not market data."
+    )))
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -653,6 +876,12 @@ pub(crate) mod tests {
                 "pool-60",
             ),
             ("wf-growth-5y-cap-pool-30", "growth-5y-cap-pool", "pool-30"),
+            ("wf-combo-5y-cap-pool-30", "combo-5y-cap-pool", "pool-30"),
+            (
+                "wf-shrunk60-5y-cap-pool-30",
+                "shrunk60-5y-cap-pool",
+                "pool-30",
+            ),
         ] {
             assert_eq!(group_of(m, "walk-forward"), g, "{m}");
             assert_eq!(row_label(m, "walk-forward"), l, "{m}");
@@ -674,6 +903,8 @@ pub(crate) mod tests {
             "shrunk-5y-cap-pool",
             "net-sharpe-exp-cap-pool",
             "growth-5y-cap-pool",
+            "combo-5y-cap-pool",
+            "shrunk60-5y-cap-pool",
             "static",
         ]
         .iter()
@@ -690,5 +921,40 @@ pub(crate) mod tests {
         assert!(walkforward_chart("scope,method\nall,x\n", "f").is_err());
         let header = CSV_COLUMNS.join(",") + "\n";
         assert!(walkforward_chart(&header, "f").is_err());
+    }
+
+    #[test]
+    fn fresh_chart_is_well_formed_labelled_and_deterministic() {
+        let text = crate::wf_fresh::tests::csv_fixture();
+        let src = "docs/lab/generated/walkforward_fresh.csv";
+        let a = fresh_chart(&text, src).unwrap();
+        assert_eq!(a, fresh_chart(&text, src).unwrap());
+        assert!(a.starts_with("<svg xmlns=\"http://www.w3.org/2000/svg\""));
+        assert!(a.ends_with("</svg>\n"));
+        assert_eq!(a.matches("<text").count(), a.matches("</text>").count());
+        assert!(a.contains("SYNTHETIC scenarios, not market data"));
+        assert!(a.contains(
+            "Source: docs/lab/generated/walkforward_fresh.csv (bm-lab generate --walk-forward --fresh)"
+        ));
+        assert!(!a.contains("NaN") && !a.contains("inf"));
+        for id in [
+            ">wf-shrunk-5y-cap-pool-30<",
+            ">wf-combo-5y-cap-pool-30<",
+            ">wf-shrunk60-5y-cap-pool-30<",
+            ">static-50<",
+            ">hold-spy<",
+            ">(a) shrunk pool, pre-registered<",
+        ] {
+            assert!(a.contains(id), "{id}");
+        }
+        assert_eq!(a.matches(": the check holds if ").count(), 3);
+        // Five legend squares, three bars per row (14 rows), and a bar and a square per margin
+        // (the pre-registered one and eight descriptive ones).
+        assert_eq!(a.matches("<rect").count(), 5 + 3 * 14 + 2 * 9);
+        // Flat and square: no circles, no rounded corners, no CSS.
+        assert!(!a.contains("<circle") && !a.contains(" rx=") && !a.contains("<style"));
+        assert!(fresh_chart("part,id\nrow,x\n", "f").is_err());
+        let header = crate::wf_fresh::CSV_COLUMNS.join(",") + "\n";
+        assert!(fresh_chart(&header, "f").is_err());
     }
 }

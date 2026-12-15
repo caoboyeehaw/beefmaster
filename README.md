@@ -213,6 +213,15 @@ of sample, by arithmetic or compounded mean; the best honest walk-forward result
 cargo run --release -p bm-app --bin bm-lab -- target --window 126 --holdout 42 --target-daily 0.05
 ```
 
+The generated-rule studies run on SYNTHETIC prices with no download (`bm-lab generate --help`
+lists them all); the walk-forward pools and their fresh-path confirmation (round 25, seeds 31001
+and up, about 28 minutes):
+
+```powershell
+cargo run --release -p bm-app --bin bm-lab -- generate --walk-forward
+cargo run --release -p bm-app --bin bm-lab -- generate --walk-forward --fresh
+```
+
 ### Research reports (GitHub issues)
 
 Reports and research progress live in this repo's [issues](https://github.com/caoboyeehaw/beefmaster/issues),
