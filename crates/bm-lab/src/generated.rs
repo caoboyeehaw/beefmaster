@@ -1024,6 +1024,9 @@ struct Opts {
     fresh: bool,
     /// `--holdout-seed` was given (the fresh holdout's seeds are fixed).
     holdout_seed_set: bool,
+    /// Day-trade the survivor blends on SYNTHETIC minute bars instead (`intraday`).
+    intraday: bool,
+    intraday_seeds: u64,
 }
 
 /// Seeds per scenario of the screen (`--screen-seeds`), from seed 1 and `UNSEEN_SEED`.
@@ -1048,6 +1051,8 @@ const USAGE: &str =
                         [--chart docs/lab/report/gen_holdout.svg] [--threads N] [--pool-only]
        bm-lab generate --holdout --fresh [--out docs/lab/generated] [--holdout-seeds 12]
                         [--chart docs/lab/report/gen_holdout_fresh.svg] [--threads N]
+       bm-lab generate --intraday [--out docs/lab/generated] [--intraday-seeds 10]
+                        [--chart docs/lab/report/gen_intraday.svg] [--threads N]
 Screens every generated rule on the SYNTHETIC crash scenarios (no download), in-sample first half,
 out-of-sample second half, deflated Sharpe over all rules. --only reruns a few rules (spot checks;
 writes to --out). --real loads daily bars through the lab's Yahoo cache and runs real walk-forward
@@ -1077,7 +1082,14 @@ exposure, capture and per-group tables; it writes nothing. --holdout --fresh is 
 holdout: the same 12 shapes on fresh seeds (23001 and 27001 up) that no earlier step used, only SPY,
 the survivor pool template, the survivors, the random 50 and the top 5/20/50 pools, scored on the three
 pre-registered comparisons; it writes holdout_fresh.csv, holdout_fresh.md and the chart and leaves
-holdout.csv and holdout.md alone.";
+holdout.csv and holdout.md alone. --intraday day-trades the survivor blends on SYNTHETIC minute bars:
+10 chained paths (seeds 41001 and up, 30 reserved; about 50 s a path on 4 cores) of two years, each daily bar turned into 390 one-minute bars
+(an overnight gap, then a Brownian bridge to the close), every survivor rule run on the minutes with
+each minute a bar, flat at every close and at most 20 entries a day, as the Workhorse (top 30, equal
+weight) and the Aggressive (top 5 of the 49 share-only survivors by trailing 20-day growth) at 0, 0.5,
+1 and 2 bps per side, against SPY held, SPY day-traded and the same blends on daily bars, plus a faster
+variant (windows / 5) when the rules trade under 10 times a day; --intraday-seeds runs 1 to 30 of the
+fixed seeds. It writes intraday.csv, intraday.md and the chart.";
 
 fn parse(args: &[String]) -> Result<Opts, String> {
     let mut o = Opts {
@@ -1108,6 +1120,8 @@ fn parse(args: &[String]) -> Result<Opts, String> {
         pool_only: false,
         fresh: false,
         holdout_seed_set: false,
+        intraday: false,
+        intraday_seeds: crate::intraday::INTRA_SEEDS,
     };
     let list = |v: &str| -> Vec<String> {
         v.split(',')
@@ -1154,6 +1168,8 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "--holdout-seeds" => o.holdout_seeds = num(val()?)?,
             "--pool-only" => o.pool_only = true,
             "--fresh" => o.fresh = true,
+            "--intraday" => o.intraday = true,
+            "--intraday-seeds" => o.intraday_seeds = num(val()?)?,
             "--from" => {
                 let v = val()?;
                 let p: Vec<i64> = v.split('-').filter_map(|x| x.parse().ok()).collect();
@@ -1166,22 +1182,39 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             x => return Err(format!("unknown option {x}")),
         }
     }
-    if o.real && (o.blend || o.robust || o.walk_forward || o.costs || o.holdout) {
+    if o.real && (o.blend || o.robust || o.walk_forward || o.costs || o.holdout || o.intraday) {
         return Err(
-            "--blend, --robust, --walk-forward, --costs and --holdout run on the SYNTHETIC scenarios; drop --real"
+            "--blend, --robust, --walk-forward, --costs, --holdout and --intraday run on the SYNTHETIC scenarios; drop --real"
                 .into(),
         );
     }
-    if [o.blend, o.robust, o.walk_forward, o.costs, o.holdout]
-        .iter()
-        .filter(|x| **x)
-        .count()
+    if [
+        o.blend,
+        o.robust,
+        o.walk_forward,
+        o.costs,
+        o.holdout,
+        o.intraday,
+    ]
+    .iter()
+    .filter(|x| **x)
+    .count()
         > 1
     {
         return Err(
-            "--blend, --robust, --walk-forward, --costs and --holdout are separate runs; pick one"
+            "--blend, --robust, --walk-forward, --costs, --holdout and --intraday are separate runs; pick one"
                 .into(),
         );
+    }
+    if o.intraday && (o.fresh || o.pool_only) {
+        return Err("--intraday takes neither --fresh nor --pool-only".into());
+    }
+    if o.intraday && (o.intraday_seeds == 0 || o.intraday_seeds > crate::intraday::PLANNED_SEEDS) {
+        return Err(format!(
+            "--intraday-seeds runs 1 to {} of the fixed seeds (got {})",
+            crate::intraday::PLANNED_SEEDS,
+            o.intraday_seeds
+        ));
     }
     if o.pool_only && !o.holdout {
         return Err("--pool-only goes with --holdout".into());
@@ -1433,6 +1466,13 @@ pub fn main(args: &[String]) -> Result<(), String> {
     for a in args {
         command.push(' ');
         command.push_str(a);
+    }
+    if o.intraday {
+        let chart = o
+            .chart
+            .clone()
+            .unwrap_or_else(|| PathBuf::from("docs/lab/report").join(crate::intraday::CHART));
+        return crate::intraday::main(&o.out, &chart, o.intraday_seeds, o.threads, &command);
     }
     if o.blend {
         return crate::generated_blends::main(&o.out, o.seeds, &o.scenarios, o.threads, &command);

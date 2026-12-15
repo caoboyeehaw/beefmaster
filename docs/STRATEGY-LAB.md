@@ -2160,3 +2160,70 @@ The three checks, written in code before the run:
 - (c) the hindsight pool still beats the best no-hindsight pool: **holds**, 0.38 against 0.27.
 
 On the 50 original walk-forward paths the two follow-ups score 0.23 (combo, worst drawdown 19%) and 0.23 (shrunk60), the same as the shrunk pool. The shrink strength barely matters, and averaging the two best ranks gives the same Sharpe with a slightly smaller drawdown. The best pool to use without hindsight is now the shrunk or combo pool: about 0.27 Sharpe on fresh paths, against SPY's 0.07, with a fifth of SPY's worst drawdown, at a lower CAGR (+3% against +0%, synthetic).
+
+## Day-trading check (synthetic)
+
+**SYNTHETIC.** Generated minute bars built from generated daily paths, not market data. This
+answers "if you day traded this logic, about 20 trades a day, how would the two blends do against
+SPY?", not "what did they do". The Aggressive blend's 26.5% a year on real daily prices is a
+different test.
+
+**Command.** `bm-lab generate --intraday` (`intraday`): chained-regime worlds from seed 41001
+(41001 to 41030 reserved; a test checks the range against every earlier one), the first 504
+trading days after the warm-up. Each daily bar becomes 390 one-minute bars: 30% of the day's
+variance is the overnight gap, the rest a Brownian bridge from the open to the close under a
+U-shaped volatility profile, so the minutes close exactly on the daily close; funds share minute
+shocks through their SPY and QQQ loadings, and the 2x/3x funds keep their daily reset. Every
+survivor rule runs on the minutes through the normal engine, each minute a bar (so windows, weekly
+checks and minimum holds count minutes), sold at the last minute's open every day and capped at
+20 entries a day. Costs 0, 0.5, 1 and 2 bps per side, commission 0. Every setting is a const fixed
+before the first run. It writes `docs/lab/generated/intraday.{csv,md}` and
+`docs/lab/report/gen_intraday.svg` (not part of `bm-lab report`).
+
+**Three changes before the full run, all reported in the markdown.** (1) The run uses **10 paths,
+not the planned 30**: one path took 48 s on 4 cores, so 30 would have taken about 24 minutes, over
+the 20-minute budget (`--intraday-seeds 30` runs all 30). (2) `gen_6318` (2x QQQ with a covered
+call, survivor 44) is left out of every variant, so the Aggressive picks from 49 rules. The engine
+prices options by calendar days, and on the minute calendar a minute is a day, so its "30-day"
+call expired in about 21 minutes and collected a month's premium each time. A one-path smoke run
+showed it at 257 times its money and the Aggressive at +70% a year, an artifact, not a result.
+(3) The same smoke run had `^VIX`/`^VIX3M` drawn in a straight line toward the day's close, which
+leaks the close to the VIX-term filter. They now hold the prior close until the last minute. The
+Workhorse (survivors 1 to 30) is unaffected by (2).
+
+**Rules trade about 6 times a day, not 20.** At 0 bps the Workhorse's sleeves averaged 5.9 round
+trips a day (178 for the whole 30-sleeve blend), under the pre-declared trigger of 10. So the
+faster variant ran too: every window divided by 5, 7.2 a day. The Aggressive's held sleeves made
+7.1 (9.9 with windows / 5). The 20 cap binds only for the busiest rules.
+
+**Results** (10 paths, 459 s; medians over paths, worst drawdown over all paths, on daily closes):
+
+| | cost/side | CAGR | Sharpe | worst DD | trips/sleeve/day | $100k after 2 yrs |
+|---|---:|---:|---:|---:|---:|---:|
+| SPY held | one buy | -2.1% | -0.10 | 69% | 0 | $96k |
+| SPY day-traded | 0 / 0.5 / 1 / 2 bps | -5.1% / -7.4% / -9.7% / -14.2% | -0.32 / -0.47 / -0.62 / -0.88 | 58-64% | 1 | $90k / $86k / $82k / $74k |
+| Workhorse, day-traded | 0 bps | -1.5% | -0.13 | 49% | 5.9 | $97k |
+| | 0.5 bps | -16.2% | -1.13 | 54% | 5.9 | $70k |
+| | 1 bps | -27.7% | -2.10 | 64% | 5.9 | $52k |
+| | 2 bps | -47.4% | -4.02 | 78% | 5.9 | $28k |
+| Workhorse, daily bars (reference) | 0 to 2 bps | 1.2% to 1.1% | 0.13 to 0.12 | 15% | 0.02 | $102k |
+| Aggressive, day-traded | 0 bps | 2.6% | 0.15 | 58% | 7.1 | $105k |
+| | 0.5 bps | -16.0% | -0.81 | 64% | 6.4 | $71k |
+| | 1 bps | -29.1% | -1.56 | 69% | 6.0 | $50k |
+| | 2 bps | -45.6% | -2.76 | 76% | 5.4 | $30k |
+| Aggressive, daily bars (reference) | 0 / 2 bps | 0.7% / -1.7% | 0.02 / -0.17 | 20-22% | 0.01 | $101k / $97k |
+
+The faster variant (windows / 5) did no better: Workhorse -3.6% at 0 bps and -53.5% at 2 bps, and
+Aggressive 0.2% at 0 bps and -33.5% at 2 bps.
+
+**Reading.** Before costs, day-trading either blend lands about where SPY does on these paths (the
+Workhorse $97k and the Aggressive $105k against SPY held at $96k, median). Its drawdowns are three
+times those of the same blends on daily bars (49-58% vs 15-20%). With costs it falls apart: half a basis point per side already costs the Workhorse 14.6 points of
+CAGR a year (46.7 at 2 bps). At 1 bps both blends lose 28 to 29% a year and end near $50k. On daily
+bars the same blends trade once every 50 to 100 days per sleeve,
+and their cost drag is 0.1% (Workhorse) to 2.3% (Aggressive) a year even at 2 bps. The rules were
+built for days-to-weeks holds. On minute bars their signals are noise, their vol-target and ATR
+sizing go to full weight (minute volatility annualised as daily is under 1%), and the edge, if
+any, is far smaller than the spread. Caveats: the minute paths have no intraday momentum, mean
+reversion, news or volume of their own, so real minute bars could be better or worse. 10 paths of
+2 years is a small sample, and SPY's own median here is negative.

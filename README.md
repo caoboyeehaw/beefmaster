@@ -220,6 +220,8 @@ and up, about 28 minutes):
 ```powershell
 cargo run --release -p bm-app --bin bm-lab -- generate --walk-forward
 cargo run --release -p bm-app --bin bm-lab -- generate --walk-forward --fresh
+# the survivor blends day-traded on SYNTHETIC minute bars (10 paths, about 8 minutes)
+cargo run --release -p bm-app --bin bm-lab -- generate --intraday
 ```
 
 ### Research reports (GitHub issues)

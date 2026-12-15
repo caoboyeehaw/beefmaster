@@ -20,7 +20,8 @@
 //! `generated_holdout`, its pool-size study in `holdout_pools`, charts in `holdout_charts`), and
 //! `--holdout --fresh` replays that holdout on fresh sealed seeds with pre-registered comparisons
 //! (see `holdout_fresh`), and `--walk-forward --fresh` replays the walk-forward pools on fresh
-//! chained paths with pre-registered checks (see `wf_fresh`, chart in `wf_charts`).
+//! chained paths with pre-registered checks (see `wf_fresh`, chart in `wf_charts`), and
+//! `--intraday` day-trades the survivor blends on SYNTHETIC minute bars (see `intraday`).
 
 pub mod caps;
 pub mod check;
@@ -40,6 +41,7 @@ pub mod holdout_capture;
 pub mod holdout_charts;
 pub mod holdout_fresh;
 pub mod holdout_pools;
+pub mod intraday;
 pub mod lab;
 pub mod proof;
 pub mod report;
