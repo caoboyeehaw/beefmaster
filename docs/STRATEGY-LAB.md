@@ -1957,3 +1957,82 @@ Turnover (one seed per shape): the concentrated pool trades about 17-22x the ble
   capture (61% vs 67%).
 - The plain pool stays the default. These defaults were not tuned on these numbers; a lower cap
   (say 1.5x) or a faster breadth exit would be new candidates for a fresh holdout, not this one.
+
+## Round 23: a fresh holdout
+
+**SYNTHETIC.** Every number below comes from `bm-lab generate --holdout --fresh`
+(`docs/lab/generated/holdout_fresh.md`, `holdout_fresh.csv`, chart
+`docs/lab/report/gen_holdout_fresh.svg`): generated prices, not market data. The lab outputs
+were not committed.
+
+**Why.** Rounds 19 to 22 looked at the holdout (seeds 13001 and 17001 up) again while choosing
+what to build next: the pool size (20 to 50), the survivor pool template and its variants. It is
+no longer untouched, and its best row, the equal-weight survivor pool (Sharpe 0.345 against
+SPY's 0.138), is flattered by those choices.
+
+**The fresh holdout** (`crates/bm-lab/src/holdout_fresh.rs`):
+- *Design.* The same 12 shapes with the same treatment on seeds no earlier step used: the 7
+  round-19 shapes with the per-seed jitter on seeds 23001-23012, and the 5 round-20 shapes with
+  the jitter and the in-phase noise on 27001-27012. That makes 144 paths. A test asserts these
+  seeds overlap no seed of the screen and full seeds, the stress runs, robust, walk-forward,
+  costs or the main holdout (at any `--holdout-seeds`).
+- *What runs.* Only what the comparisons read: SPY, the template, the 50 survivors, the main
+  holdout's 50 random rules and the top 5/20/50 pools. That is about 100 strategies instead of
+  7,228, so the run takes 42 s, not about 35 minutes.
+- *A check of the shortcut.* Run on the main holdout's seeds, the same code reproduces every
+  row of `holdout.csv` to four decimals.
+- *Pre-registration.* The comparisons and their pass rules are constants in the code
+  (`PREREGISTERED`), committed (c6a4b18) before the full run. The markdown prints them before
+  any number.
+- *One leak.* A 1-seed smoke run (12 of the 144 paths) was seen before the full run. Nothing in
+  the pre-registration changed after it; only the quoted round-22 reference numbers were
+  corrected.
+
+| pre-registered comparison (all 144 fresh paths) | main holdout (reused) | fresh holdout | claim |
+|---|---|---|---|
+| (a) EW survivors - EW random 50, mean Sharpe per path (95%) | +0.32 (+0.29 to +0.34) | **+0.27 (+0.25 to +0.30)**, p < 0.001 | holds |
+| (b) survivor pool (top 30) vs SPY: median Sharpe | 0.345 vs 0.138 | **0.27 vs 0.08** (+0.19; per path +0.17, +0.14 to +0.20) | holds |
+| (b) worst drawdown, pool vs SPY | 34% vs 86% | **37% vs 83%** (SPY 16 blow-ups of 144, pool 0) | holds |
+| (c) median Sharpe top 5 / 20 / 50 | 0.33 / 0.34 / 0.32 | **0.27 / 0.28 / 0.26** | |
+| (c) worst drawdown top 5 / 20 / 50 | 45% / 35% / 31% | **49% / 39% / 37%** | |
+| (c) mean Sharpe per path, top 20 - top 5 | +0.00 (-0.01 to +0.02) | **-0.01 (-0.02 to +0.01)** | |
+| (c) top 50 - top 5 | -0.02 (-0.04 to -0.00) | **-0.03 (-0.04 to -0.01)** | fails |
+| (c) top 50 - top 20 | -0.02 (-0.03 to -0.02) | **-0.02 (-0.03 to -0.01)** | |
+
+(c) was registered as: top 20 and top 50 each have a lower worst drawdown than top 5, and a mean
+per-path Sharpe margin over top 5 at or above zero. The reused holdout fails the same rule.
+
+**Reading (SYNTHETIC).**
+- **The survivors' edge over random rules replicates.** On fresh seeds the margin is +0.27,
+  well clear of zero and about 0.05 below the reused holdout's +0.32. Some of the old number
+  was luck of the seeds, but most of it survives.
+- **The pool still beats SPY, with lower numbers all round.** Its median Sharpe is 0.27 against
+  0.08, with a worst drawdown of 37% against 83% and no blow-ups. Both rows score lower on these
+  seeds (SPY 0.08 vs 0.14), but the pool's lead over SPY (+0.19) is about the same as on the
+  reused paths (+0.21).
+- **Pool size: bigger pools buy a smaller drawdown at a small Sharpe cost.**
+  - The worst drawdown falls from 49% (top 5) to 39% (top 20) and 37% (top 50), as round 20
+    found.
+  - The mean Sharpe per path falls slightly as the pool grows. The top 20 is level with the top
+    5 within noise (-0.01, interval -0.02 to +0.01). The top 50 trails the top 5 by 0.03 and
+    the top 20 by 0.02, both intervals below zero.
+  - So the claim "20 to 50 is free" fails as registered. The trade is about 0.01 (top 20) to
+    0.03 (top 50) Sharpe for 10 to 12 points of worst drawdown.
+  - The top 30 template sits between the top 20 and the top 50 (0.27, 37%), which still looks
+    like a fair middle. This is a reading, not a re-tuning: the template stays at 30.
+- **Sealed.** Nothing may be picked or tuned on these paths. The next round that chooses
+  anything by them spends this holdout too.
+
+**Walk-forward pool (code only, not run in full).** `generated_wf` gains two methods. Each holds
+an equal-weight pool of the top 30 rules by the trailing window's score at every yearly refit,
+so it picks without hindsight:
+- `wf-net-sharpe-pool-30`: round 18's net-of-cost Sharpe over 2 years.
+- `wf-net-sharpe-5y-cap-pool-30`: round 18's most robust score after costs (net, 5 years,
+  turnover under 300% a year).
+
+They form their own round-23 families, so the round-18 family medians are unchanged. A new
+`walkforward.md` section sets them against `static-50` and `static-top-10` (hindsight),
+`all-rules` and SPY, at the engine's costs and at +10 bps. A test checks that each pool holds
+exactly the top 30 of its score, and that scrambling every day from the refit on changes
+nothing it holds. The next full `--walk-forward` run gives the numbers. A 1-path smoke run
+(seed 7001) works end to end and is not evidence.

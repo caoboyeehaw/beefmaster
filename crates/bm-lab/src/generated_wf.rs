@@ -16,7 +16,9 @@
 //! * picks: the top 1, 5, 10 and 20; the best rule of each entry family (`bm_blend::family`),
 //!   at most [`FAMILY_TOP`]; a decorrelated pick of [`DECOR`] (greedy, as `generated_blends`
 //!   does it: the best rule, then the lowest mean trailing return correlation to those picked)
-//!   from the top [`DECOR_POOL`].
+//!   from the top [`DECOR_POOL`];
+//! * round 23: an equal-weight pool of the top [`POOL_TOP`] by two cost-aware scores
+//!   (`net-sharpe`, `net-sharpe-5y-cap`), the survivor pool chosen without hindsight.
 //!
 //! References over the same years, on the same paths and the same yearly rebalance and costs:
 //! buy-and-hold SPY and QQQ; the five consensus catalog rules ([`CONSENSUS`], rounds 16 and 17:
@@ -105,6 +107,17 @@ pub const LONG_LOOKBACK_YEARS: usize = 5;
 /// Most trailing turnover per year (buys plus sells over equity; 3.0 = 300%) for a rule to be
 /// eligible under a capped score.
 pub const TURNOVER_CAP: f64 = 3.0;
+
+// Round 23 (walk-forward pool). The holdout's answer was to hold the survivors as an
+// equal-weight pool (`bm_blend::templates::survivor_pool`, top 30) instead of ranking within
+// them, but the survivors were chosen with hindsight. The pool methods hold the top
+// [`POOL_TOP`] rules by the trailing window's score at each refit, so the pool is chosen
+// without hindsight. Two scores only, both cost-aware: `net-sharpe` (the round-18 net score
+// on 2 years) and `net-sharpe-5y-cap` (round 18's most robust after costs). Fixed before the
+// first run, not tuned.
+
+/// Rules in the round-23 walk-forward pool: the survivor pool template's default size.
+pub const POOL_TOP: usize = 30;
 
 // ------------------------------------------------------------------ methods
 
@@ -226,6 +239,11 @@ impl Score {
     pub fn round17() -> [Score; 2] {
         [ScoreKind::Sharpe.into(), ScoreKind::SharpeDd.into()]
     }
+    /// The round-23 pool scores: `net-sharpe` and `net-sharpe-5y-cap` (see [`POOL_TOP`]).
+    pub fn round23() -> [Score; 2] {
+        let [net, _, _, _, combo] = Score::round18();
+        [net, combo]
+    }
     /// The round-18 scores, all on the plain Sharpe so each changes one thing at a time: net
     /// of costs; five years; every past year; the turnover cap; and net, five years and the
     /// cap together.
@@ -254,6 +272,9 @@ pub enum PickKind {
     Top(usize),
     Family,
     Decor,
+    /// Round 23: an equal-weight pool of the top k, as the survivor pool holds them. Picks the
+    /// same rules as `Top(k)`; a separate kind so the pool methods form their own family.
+    Pool(usize),
 }
 
 impl PickKind {
@@ -262,6 +283,7 @@ impl PickKind {
             PickKind::Top(k) => format!("top-{k}"),
             PickKind::Family => format!("family-{FAMILY_TOP}"),
             PickKind::Decor => format!("decor-{DECOR}"),
+            PickKind::Pool(k) => format!("pool-{k}"),
         }
     }
     pub fn about(self) -> String {
@@ -270,6 +292,7 @@ impl PickKind {
             PickKind::Top(k) => format!("the top {k}"),
             PickKind::Family => format!("the best of each entry family (at most {FAMILY_TOP})"),
             PickKind::Decor => format!("decorrelated {DECOR} from the top {DECOR_POOL}"),
+            PickKind::Pool(k) => format!("a pool of the top {k} (round 23)"),
         }
     }
 }
@@ -319,6 +342,15 @@ pub fn methods(
                 rule: Rule::Pick(s, p),
             });
         }
+    }
+    for s in Score::round23() {
+        let p = PickKind::Pool(POOL_TOP);
+        v.push(Method {
+            id: format!("wf-{}-{}", s.id(), p.id()),
+            kind: "walk-forward",
+            about: format!("{} by {}, equal weight", p.about(), s.about()),
+            rule: Rule::Pick(s, p),
+        });
     }
     v.push(Method {
         id: "hold-spy".into(),
@@ -485,7 +517,7 @@ pub fn ranking(p: &PathRets, b: usize, score: impl Into<Score>) -> Vec<usize> {
 /// rules than the pick wants (a capped score), it holds what there is (cash when none).
 pub fn choose(p: &PathRets, order: &[usize], pick: PickKind, a: usize, b: usize) -> Vec<usize> {
     match pick {
-        PickKind::Top(k) => order.iter().take(k).copied().collect(),
+        PickKind::Top(k) | PickKind::Pool(k) => order.iter().take(k).copied().collect(),
         PickKind::Family => {
             let mut seen: Vec<&str> = Vec::new();
             let mut out = Vec::new();
@@ -1328,7 +1360,7 @@ pub struct Family {
     /// The score id (`sharpe`, `net-sharpe-5y-cap`, ...).
     pub id: String,
     pub about: String,
-    /// 17 for the round-17 scores, 18 for the round-18 ones.
+    /// 17 for the round-17 scores, 18 for the round-18 ones, 23 for the round-23 pools.
     pub round: u32,
     /// Method indices.
     pub methods: Vec<usize>,
@@ -1338,21 +1370,89 @@ pub fn families(st: &WfStudy) -> Vec<Family> {
     let r17 = Score::round17();
     let mut out: Vec<Family> = Vec::new();
     for (k, m) in st.methods.iter().enumerate() {
-        let Rule::Pick(score, _) = &m.rule else {
+        let Rule::Pick(score, pick) = &m.rule else {
             continue;
         };
-        let id = score.id();
+        // A round-23 pool is its own family: one method, apart from its score's six picks.
+        let (id, about, round) = match pick {
+            PickKind::Pool(n) => (
+                format!("{}-pool-{n}", score.id()),
+                format!("{}, a pool of the top {n}", score.about()),
+                23,
+            ),
+            _ => (
+                score.id(),
+                score.about(),
+                if r17.contains(score) { 17 } else { 18 },
+            ),
+        };
         match out.iter_mut().find(|f| f.id == id) {
             Some(f) => f.methods.push(k),
             None => out.push(Family {
                 id,
-                about: score.about(),
-                round: if r17.contains(score) { 17 } else { 18 },
+                about,
+                round,
                 methods: vec![k],
             }),
         }
     }
     out
+}
+
+/// Round 23: the walk-forward pools against the static survivors (hindsight), all rules and
+/// SPY, at the engine's costs and at +[`RULE_COST`] per side on the rules' own trading.
+pub fn pool_section(st: &WfStudy) -> String {
+    let mut md = String::new();
+    let pools: Vec<usize> = (0..st.methods.len())
+        .filter(|&k| matches!(st.methods[k].rule, Rule::Pick(_, PickKind::Pool(_))))
+        .collect();
+    if pools.is_empty() {
+        return md;
+    }
+    let _ = writeln!(
+        md,
+        "## Round 23: the pool without hindsight (SYNTHETIC scenarios, {} paths, held years only)\n",
+        st.seeds
+    );
+    let _ = writeln!(md, "Does the survivor pool idea survive when the pool is picked from the past only? Each year from the third, the top {POOL_TOP} rules by a cost-aware trailing score are held at equal weight for the year, against the static survivors (picked with hindsight on other synthetic paths), every rule, and SPY. \"+{} bps\" charges every held rule {} bps per side on its own trading.\n", RULE_COST * 10_000.0, RULE_COST * 10_000.0);
+    let _ = writeln!(md, "| method | Sharpe | CAGR median / p10 | worst DD | skill | excess / yr | rule turnover / yr | survivors held | Sharpe +{0} bps | CAGR +{0} bps | skill +{0} bps |", RULE_COST * 10_000.0);
+    let _ = writeln!(
+        md,
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"
+    );
+    let refs = [
+        format!("static-{}", st.survivors.len()),
+        format!("static-top-{STATIC_TOP}"),
+        "all-rules".to_string(),
+        "hold-spy".to_string(),
+    ];
+    let rows = pools
+        .iter()
+        .copied()
+        .chain(refs.iter().filter_map(|id| find(st, id)));
+    for k in rows {
+        let (a, n) = (&st.aggs[k], &st.net[k]);
+        let rel = st.methods[k].rule != Rule::All;
+        let r = |v: String| if rel { v } else { "-".into() };
+        let _ = writeln!(
+            md,
+            "| `{}` | {} | {} / {} | {} | {} | {} | {} | {} | {} | {} | {} |",
+            st.methods[k].id,
+            sh(a.sharpe_median()),
+            pct(a.cagr_median()),
+            pct(a.cagr_p10()),
+            pct(-a.worst_dd()),
+            r(share1(a.skill())),
+            r(pp(a.excess())),
+            share(a.rule_turnover()),
+            share(survivor_share(st, k)),
+            sh(n.sharpe_median()),
+            pct(n.cagr_median()),
+            r(share1(n.skill())),
+        );
+    }
+    let _ = writeln!(md, "\nSkill and excess are against the all-rules average at the same cost. \"Survivors held\" is the share of held rule-years in the {} survivors. The static rows hold rules picked with hindsight; the pools do not.\n", st.survivors.len());
+    md
 }
 
 pub fn markdown(st: &WfStudy, command: &str) -> String {
@@ -1511,7 +1611,7 @@ pub fn markdown(st: &WfStudy, command: &str) -> String {
         "## Score families (SYNTHETIC scenarios, {} paths, held years only)\n",
         st.seeds
     );
-    let _ = writeln!(md, "Each walk-forward family is one score with its six picks (top 1, 5, 10, 20, `family-{FAMILY_TOP}`, `decor-{DECOR}`); the columns give the median over the six picks and, in brackets, the lowest and highest. The reference rows are single methods. \"+{} bps\" charges every held rule {} bps per side on its own trading.\n", RULE_COST * 10_000.0, RULE_COST * 10_000.0);
+    let _ = writeln!(md, "Each walk-forward family is one score with its six picks (top 1, 5, 10, 20, `family-{FAMILY_TOP}`, `decor-{DECOR}`); the columns give the median over the six picks and, in brackets, the lowest and highest. The round-23 pools and the reference rows are single methods. \"+{} bps\" charges every held rule {} bps per side on its own trading.\n", RULE_COST * 10_000.0, RULE_COST * 10_000.0);
     let _ = writeln!(md, "| family | round | score | Sharpe | skill | excess | rule turnover / yr | Sharpe +{0} bps | skill +{0} bps | excess +{0} bps |", RULE_COST * 10_000.0);
     let _ = writeln!(md, "|---|---:|---|---:|---:|---:|---:|---:|---:|---:|");
     let spread = |ks: &[usize], f: &dyn Fn(usize) -> f64, fmt: &dyn Fn(f64) -> String| {
@@ -1531,7 +1631,11 @@ pub fn markdown(st: &WfStudy, command: &str) -> String {
         .iter()
         .map(|f| {
             (
-                format!("`wf-{}-*`", f.id),
+                if f.methods.len() == 1 {
+                    format!("`{}`", st.methods[f.methods[0]].id)
+                } else {
+                    format!("`wf-{}-*`", f.id)
+                },
                 f.round.to_string(),
                 f.about.clone(),
                 f.methods.clone(),
@@ -1565,6 +1669,9 @@ pub fn markdown(st: &WfStudy, command: &str) -> String {
         );
     }
     let _ = writeln!(md);
+
+    // ---- round 23: the pool without hindsight
+    md.push_str(&pool_section(st));
 
     // ---- table
     let _ = writeln!(
@@ -1846,9 +1953,15 @@ mod tests {
         ] {
             assert!(ids.iter().any(|x| x == id), "{id}");
         }
-        assert_eq!(ids.len(), 22 + 30);
-        // Without consensus columns the pre-registered 17 (and the 30 new) are unchanged.
-        assert_eq!(methods(30, 31, &[0], &[0, 1], &[]).len(), 17 + 30);
+        // Round 23 adds two pools (net-sharpe and net-sharpe-5y-cap, top 30) after them.
+        for id in ["wf-net-sharpe-pool-30", "wf-net-sharpe-5y-cap-pool-30"] {
+            assert!(ids.iter().any(|x| x == id), "{id}");
+        }
+        assert_eq!(ids[42], "wf-net-sharpe-pool-30");
+        assert_eq!(ids.len(), 22 + 30 + 2);
+        // Without consensus columns the pre-registered 17 (and the 30 + 2 new) are unchanged.
+        assert_eq!(methods(30, 31, &[0], &[0, 1], &[]).len(), 17 + 30 + 2);
+        assert_eq!(POOL_TOP, 30);
         // The round-17 methods keep their ids, descriptions and order.
         let ms = all_methods(30);
         assert_eq!(ids[11], "wf-sharpe-dd-decor-8");
@@ -2083,6 +2196,63 @@ mod tests {
     }
 
     #[test]
+    fn the_pool_holds_the_top_30_by_its_cost_aware_score_from_the_past_only() {
+        let p = fake(40, 6, 11);
+        let ms = all_methods(40);
+        let by_id = |id: &str| ms.iter().find(|m| m.id == id).unwrap();
+        let [net, combo] = Score::round23();
+        assert!(net.net && !net.cap && net.window == Window::Years(LOOKBACK_YEARS));
+        assert!(combo.net && combo.cap && combo.window == Window::Years(LONG_LOOKBACK_YEARS));
+        for (id, score) in [
+            ("wf-net-sharpe-pool-30", net),
+            ("wf-net-sharpe-5y-cap-pool-30", combo),
+        ] {
+            let m = by_id(id);
+            assert_eq!(m.rule, Rule::Pick(score, PickKind::Pool(POOL_TOP)));
+            for (b, held) in schedule(m, &p) {
+                let top: Vec<usize> = ranking(&p, b, score).into_iter().take(POOL_TOP).collect();
+                assert_eq!(held, top, "{id} at day {b}");
+                // Scrambling every day from the refit on changes nothing it holds.
+                let mut q = p.clone();
+                for r in q.r.iter_mut() {
+                    for x in r[b..].iter_mut() {
+                        *x = -*x * 3.0;
+                    }
+                }
+                let top_q: Vec<usize> = ranking(&q, b, score).into_iter().take(POOL_TOP).collect();
+                assert_eq!(held, top_q, "{id} read past day {b}");
+            }
+        }
+        // The pools leave the round-18 families' six picks alone.
+        let st_methods = ms.clone();
+        let fams = {
+            let st = WfStudy {
+                rules: Vec::new(),
+                methods: st_methods,
+                aggs: Vec::new(),
+                net: Vec::new(),
+                held: Vec::new(),
+                survivors: Vec::new(),
+                first: 7001,
+                seeds: 0,
+                years_held: 0,
+                errors: 0,
+                first_error: None,
+                secs: 0.0,
+            };
+            families(&st)
+        };
+        assert_eq!(fams.iter().filter(|f| f.round == 18).count(), 5);
+        assert!(fams
+            .iter()
+            .filter(|f| f.round != 23)
+            .all(|f| f.methods.len() == 6));
+        let pools: Vec<&Family> = fams.iter().filter(|f| f.round == 23).collect();
+        assert_eq!(pools.len(), 2);
+        assert!(pools.iter().all(|f| f.methods.len() == 1));
+    }
+
+    #[test]
     fn picks_are_deterministic_and_well_formed() {
         let p = fake(40, 6, 7);
         let ms = all_methods(40);
@@ -2107,6 +2277,9 @@ mod tests {
             for (_, held) in &s {
                 match &m.rule {
                     Rule::Pick(_, PickKind::Top(k)) => assert_eq!(held.len(), *k),
+                    Rule::Pick(_, PickKind::Pool(k)) => {
+                        assert!(!held.is_empty() && held.len() <= *k, "{}", m.id)
+                    }
                     Rule::Pick(_, PickKind::Family) => {
                         assert_eq!(held.len(), FAMILY_TOP);
                         let mut f: Vec<&str> = held.iter().map(|&i| p.family[i]).collect();
@@ -2308,7 +2481,7 @@ mod tests {
         let c = csv(&st);
         assert!(c.starts_with("# SYNTHETIC"));
         assert_eq!(c.lines().nth(1).unwrap(), CSV_COLUMNS.join(","));
-        assert_eq!(c.lines().count(), 2 + 50 + 50 * 3);
+        assert_eq!(c.lines().count(), 2 + 52 + 52 * 3);
         assert!(c.lines().all(|l| !l.contains("NaN")));
         let md = markdown(&st, "bm-lab generate --walk-forward");
         assert!(md.contains("SYNTHETIC scenarios, not market data"));
@@ -2320,6 +2493,21 @@ mod tests {
         assert!(md.contains("## At +10 bps per side on the rules' own trading"));
         assert!(md.contains("`wf-sharpe-exp-top-20`"));
         assert!(md.contains("## Most held by `wf-net-sharpe-5y-cap-top-10`"));
+        // Round 23: the pools are their own one-method families and have their own section.
+        assert!(md.contains("| `wf-net-sharpe-pool-30` | 23 |"));
+        assert!(md.contains("| `wf-net-sharpe-5y-cap-pool-30` | 23 |"));
+        let pools = &md[md.find("## Round 23: the pool without hindsight").unwrap()..];
+        let pools = &pools[..pools.find("\n## ").unwrap()];
+        for id in [
+            "`wf-net-sharpe-pool-30`",
+            "`wf-net-sharpe-5y-cap-pool-30`",
+            "`static-6`",
+            "`static-top-10`",
+            "`all-rules`",
+            "`hold-spy`",
+        ] {
+            assert!(pools.contains(&format!("| {id} |")), "{id}");
+        }
         assert!(!md.contains("NaN"));
         let svg = crate::wf_charts::walkforward_chart(&c, "walkforward.csv").unwrap();
         assert!(svg.contains("SYNTHETIC"));
