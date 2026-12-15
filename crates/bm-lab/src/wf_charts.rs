@@ -2,8 +2,9 @@
 //! from `walkforward.csv` alone so the research report can draw it from the file too.
 //!
 //! One row per method over the held years of the SYNTHETIC chained paths, grouped and coloured
-//! by score family (the round-17 and round-18 walk-forward scores, buy and hold, the consensus
-//! rules, the static survivor blends, the all-rules average), and one column of bars per
+//! by score family (the round-17 and round-18 walk-forward scores, the round-23 and round-24
+//! pools, buy and hold, the consensus rules, the static survivor blends, the all-rules
+//! average), and one column of bars per
 //! measure: CAGR 10th percentile, median Sharpe, worst drawdown, selection skill (the share of
 //! held path-years it beat the all-rules average, from the 50% coin flip), and, when the CSV
 //! has them, the Sharpe and skill with every held rule paying 10 bps per side on its own
@@ -13,7 +14,9 @@
 
 use std::fmt::Write as _;
 
-use crate::generated_wf::{LONG_LOOKBACK_YEARS, POOL_TOP, RULE_COST, TURNOVER_CAP};
+use crate::generated_wf::{
+    GROWTH_MAX_DD, LONG_LOOKBACK_YEARS, POOL_TOP, POOL_WIDE, RULE_COST, SHRINK_DAYS, TURNOVER_CAP,
+};
 use crate::report_charts::{AQUA, BLUE, ORANGE, SYNTH, TEXT};
 use crate::research_report::Table;
 
@@ -165,9 +168,15 @@ const CRIMSON: &str = "#d6336c";
 // The round-23 walk-forward pools.
 const YELLOW: &str = "#d4a72c";
 const INDIGO: &str = "#6e7bf2";
+// The round-24 walk-forward pools (the wide pool shares round 23's `net-sharpe-5y-cap-pool`).
+const OLIVE: &str = "#8a8f2b";
+const ROSE: &str = "#e8738a";
+const SLATE: &str = "#5c7c99";
+const MAGENTA: &str = "#c450c4";
 
 /// The group of a row: a walk-forward method's score (`wf-<score>-<pick>` -> `<score>`; a
-/// round-23 pool `wf-<score>-pool-<k>` -> `<score>-pool`), or its kind for the rest.
+/// round-23 or round-24 pool `wf-<score>-pool-<k>` -> `<score>-pool`, so the pools of one score
+/// and different sizes share a group, labelled by size), or its kind for the rest.
 fn group_of(method: &str, kind: &str) -> String {
     if kind != "walk-forward" {
         return kind.to_string();
@@ -229,8 +238,27 @@ fn group_style(group: &str) -> (String, &'static str) {
             YELLOW,
         ),
         "net-sharpe-5y-cap-pool" => (
-            format!("walk-forward pool: top {POOL_TOP} by Sharpe {net}, {long}, {cap} (round 23)"),
+            format!("walk-forward pool: top {POOL_TOP} (round 23) or {POOL_WIDE} (round 24) by Sharpe {net}, {long}, {cap}"),
             INDIGO,
+        ),
+        "persist-5y-cap-pool" => (
+            format!("walk-forward pool: top {POOL_TOP} by median yearly rank, Sharpe {net}, {long}, {cap} (round 24)"),
+            OLIVE,
+        ),
+        "shrunk-5y-cap-pool" => (
+            format!("walk-forward pool: top {POOL_TOP} by Sharpe {net} shrunk by days traded (k = {SHRINK_DAYS}), {long}, {cap} (round 24)"),
+            ROSE,
+        ),
+        "net-sharpe-exp-cap-pool" => (
+            format!("walk-forward pool: top {POOL_TOP} by Sharpe {net}, all past years, {cap} (round 24)"),
+            SLATE,
+        ),
+        "growth-5y-cap-pool" => (
+            format!(
+                "walk-forward pool: top {POOL_TOP} by CAGR {net}, max DD under {:.0}%, {long}, {cap} (round 24)",
+                GROWTH_MAX_DD * 100.0
+            ),
+            MAGENTA,
         ),
         "reference" => ("buy and hold".into(), TEXT),
         "consensus" => ("consensus rules (panel vote, no picking)".into(), TEXT),
@@ -395,7 +423,7 @@ pub fn walkforward_chart(csv: &str, source: &str) -> Result<String, String> {
     let notes = [
         "Each year from the third: rules scored on a trailing window (2 years; 5 or all past years where the family says so),",
         "held at equal weight for a year, 10 bps per unit of turnover between rules. Skill: share of held path-years beating all rules.",
-        "Static rows: survivors fixed, picked with hindsight on other paths. Round-18 constants fixed before the run, not tuned.",
+        "Static rows: survivors fixed, picked with hindsight on other paths. Round-18 and round-24 constants fixed before their runs, not tuned.",
     ];
     let w = px(panels.len()) + 16.0;
     let hgt = bottom + 40.0 + notes.len() as f64 * 14.0 + 30.0;
@@ -606,6 +634,30 @@ pub(crate) mod tests {
             row_label("wf-net-sharpe-pool-30", "walk-forward"),
             "pool-30"
         );
+        // Round 24: each new score is its own group; the wide pool joins round 23's group.
+        for (m, g, l) in [
+            (
+                "wf-persist-5y-cap-pool-30",
+                "persist-5y-cap-pool",
+                "pool-30",
+            ),
+            ("wf-shrunk-5y-cap-pool-30", "shrunk-5y-cap-pool", "pool-30"),
+            (
+                "wf-net-sharpe-exp-cap-pool-30",
+                "net-sharpe-exp-cap-pool",
+                "pool-30",
+            ),
+            (
+                "wf-net-sharpe-5y-cap-pool-60",
+                "net-sharpe-5y-cap-pool",
+                "pool-60",
+            ),
+            ("wf-growth-5y-cap-pool-30", "growth-5y-cap-pool", "pool-30"),
+        ] {
+            assert_eq!(group_of(m, "walk-forward"), g, "{m}");
+            assert_eq!(row_label(m, "walk-forward"), l, "{m}");
+            assert!(group_style(g).0.contains("pool"), "{g}");
+        }
         assert_eq!(row_label("consensus_trend", "consensus"), "consensus_trend");
         // Every round-18 family has its own colour.
         let colours: Vec<&str> = [
@@ -618,6 +670,10 @@ pub(crate) mod tests {
             "net-sharpe-5y-cap",
             "net-sharpe-pool",
             "net-sharpe-5y-cap-pool",
+            "persist-5y-cap-pool",
+            "shrunk-5y-cap-pool",
+            "net-sharpe-exp-cap-pool",
+            "growth-5y-cap-pool",
             "static",
         ]
         .iter()

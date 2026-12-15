@@ -2036,3 +2036,61 @@ They form their own round-23 families, so the round-18 family medians are unchan
 exactly the top 30 of its score, and that scrambling every day from the refit on changes
 nothing it holds. The next full `--walk-forward` run gives the numbers. A 1-path smoke run
 (seed 7001) works end to end and is not evidence.
+
+## Round 24: better pools without hindsight
+
+**SYNTHETIC.** Results are from the `--walk-forward` rerun on 50 synthetic 20-year paths (seeds 7001 and up); the generator, the rules and every other lab output are unchanged from round 23.
+
+**Question.** Round 23's walk-forward pool, picked from the past (`wf-net-sharpe-5y-cap-pool-30`,
+median held-year Sharpe 0.19, 0.15 at +10 bps), kept little of the static survivor pool
+(`static-50`, 0.34, picked with hindsight on other synthetic paths); SPY scored 0.02 and all rules
+0.06. Does a better no-hindsight selection close the gap?
+
+**Methods** (`generated_wf`, five one-method round-24 families). Each holds an equal-weight pool,
+refit at the start of every held year, at round 23's costs, and only from rules under 300%
+turnover a year over its window. The constants were fixed before the first run, not tuned:
+- `wf-persist-5y-cap-pool-30`: in each of the trailing 5 single years, every rule is ranked by
+  that year's Sharpe net of 10 bps per side. The score is the median of the five ranks (lower is
+  better; ties to the lower mean rank). It favours rules that were good every year over one
+  great year. The single-year rankings are cached, so each is made once per path-year.
+- `wf-shrunk-5y-cap-pool-30`: the trailing 5-year net Sharpe s, shrunk toward the eligible rules'
+  mean m: m + (s - m) x d / (d + 20), where d is the number of days in the window the rule traded
+  on. Every window has the same length, so a shrink by window length alone could not change the
+  ranking. A shrink by trading days does: it discounts a Sharpe earned on a few bets. Rules whose
+  trades are not recorded as share turnover (the option-leg rules) have d = 0 and score the mean.
+- `wf-net-sharpe-exp-cap-pool-30`: the net Sharpe over every past year of the path.
+- `wf-net-sharpe-5y-cap-pool-60`: round 23's score with a pool of 60, to test pool size without
+  hindsight.
+- `wf-growth-5y-cap-pool-30`: the trailing 5-year net CAGR, among rules whose net max drawdown
+  over the window is under 35%. This is the aggressive pool, for growth.
+
+A new `walkforward.md` section, "Round 24", sets them against the round-23 pools, `static-50`,
+`static-top-10`, `all-rules` and SPY. It shows the median held-year Sharpe (also at +10 bps), the
+share of the round-23-to-static Sharpe gap each pool closes, CAGR, the worst drawdown, rule
+turnover and the share of held rule-years in the survivors. Tests check that each new pool holds
+exactly the top of its score, and that scrambling returns, cash yield and turnover from the refit
+on changes nothing it holds. They also check that `persist` ranks a steady rule above one great
+year, that `shrunk` discounts a rule with no trading days, and that `growth` drops a rule over
+the drawdown cap. A 1-path smoke run (seed 7001, written outside `docs/lab`) works end to end
+and is not evidence. The new scores add about 4 s per path to the about 40 s each path takes.
+
+**Results** (median held-year Sharpe / at +10 bps / worst drawdown; `docs/lab/generated/walkforward.md`):
+
+| pool | Sharpe | +10 bps | worst DD | gap closed |
+|---|---:|---:|---:|---:|
+| `wf-shrunk-5y-cap-pool-30` | 0.23 | 0.18 | 21% | 27% |
+| `wf-net-sharpe-exp-cap-pool-30` | 0.21 | 0.17 | 22% | 11% |
+| `wf-net-sharpe-5y-cap-pool-30` (round 23) | 0.19 | 0.15 | 25% | 0% |
+| `wf-persist-5y-cap-pool-30` | 0.17 | 0.13 | 23% | -10% |
+| `wf-net-sharpe-5y-cap-pool-60` | 0.15 | 0.11 | 23% | -25% |
+| `wf-growth-5y-cap-pool-30` | 0.04 | 0.02 | 49% | -100% |
+| `static-50` (hindsight) | 0.34 | 0.27 | 28% | 100% |
+| `all-rules` | 0.06 | -0.02 | 24% | |
+| SPY | 0.02 | 0.02 | 87% | |
+
+**What it means.**
+- Discounting a Sharpe earned on few trading days (`shrunk`) is the best no-hindsight pick so far, but it closes only about a quarter of the gap to the hindsight pool, and it is the best of five tries on the same paths, so it is flattered by the choice.
+- Rank consistency (`persist`) and a bigger pool (60) do worse than round 23: without hindsight, a wider or steadier net catches more noise, not more skill.
+- The aggressive growth pool fails: chasing the trailing 5-year CAGR, even with a 35% drawdown filter, scored 0.04 with a 49% worst drawdown. Past growth on these paths does not carry into the next year.
+- Every no-hindsight pool holds the 50 survivors only 1% to 3% of the time: the trailing window of one path cannot find the rules that 120 paths of out-of-sample testing found. The static survivor pool's edge is mostly that wider evidence, which a live portfolio would only have from long real history.
+- All the pools still beat SPY and the all-rules average on Sharpe and drawdown on these synthetic paths.
