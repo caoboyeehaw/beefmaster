@@ -1101,7 +1101,9 @@ impl CostStudy {
                 self.cells[*a][0][0].sharpe(set),
                 self.cells[*b][0][0].sharpe(set),
             );
-            y.total_cmp(&x).then(a.cmp(b))
+            // Rows the cost study can't score (NaN) go last, so "best" names a scored row.
+            let key = |s: f64| if s.is_finite() { s } else { f64::NEG_INFINITY };
+            key(y).total_cmp(&key(x)).then(a.cmp(b))
         });
         v
     }

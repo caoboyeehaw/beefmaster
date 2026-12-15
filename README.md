@@ -216,8 +216,9 @@ cargo run --release -p bm-app --bin bm-lab -- target --window 126 --holdout 42 -
 ### Research reports (GitHub issues)
 
 Reports and research progress live in this repo's [issues](https://github.com/caoboyeehaw/beefmaster/issues),
-labelled `research report`. Each research round, study or batch of strategies gets an issue (or a
-comment on the current one) that says what was tried, what worked, what didn't, the numbers behind
+labelled `research report`. Every report is a new issue: each research round, study or batch of
+strategies gets its own issue, never a comment on an earlier report's issue. Title it
+`Research report: round <N>, <topic>`. The issue says what was tried, what worked, what didn't, the numbers behind
 it, and which PR holds the code. Use the "Research report" issue template. The raw evidence stays in
 the repo (`docs/lab/`, [docs/STRATEGY-LAB.md](docs/STRATEGY-LAB.md), [docs/RESEARCH.md](docs/RESEARCH.md));
 the issue is where progress is posted and discussed. Backtests, synthetic crash tests and paper

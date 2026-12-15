@@ -12,126 +12,129 @@
 <line x1="595.0" y1="78.0" x2="611.0" y2="78.0" stroke="#8b949e" stroke-width="1.5" stroke-dasharray="5 3"/>
 <text x="616.0" y="82.0" text-anchor="start" font-size="11">hold SPY</text>
 <text x="74.0" y="102.0" text-anchor="start" font-size="12" font-weight="bold">Screen OOS Sharpe vs holdout Sharpe, per rule</text>
-<line x1="182.3" y1="112.0" x2="182.3" y2="442.0" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
-<text x="182.3" y="456.0" text-anchor="middle" font-size="10">0</text>
-<line x1="339.6" y1="112.0" x2="339.6" y2="442.0" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
-<text x="339.6" y="456.0" text-anchor="middle" font-size="10">0.5</text>
-<line x1="74.0" y1="377.5" x2="494.0" y2="377.5" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
-<text x="69.0" y="381.0" text-anchor="end" font-size="10">-0.2</text>
-<line x1="74.0" y1="301.1" x2="494.0" y2="301.1" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
-<text x="69.0" y="304.6" text-anchor="end" font-size="10">0</text>
-<line x1="74.0" y1="224.7" x2="494.0" y2="224.7" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
-<text x="69.0" y="228.2" text-anchor="end" font-size="10">0.2</text>
-<line x1="74.0" y1="148.2" x2="494.0" y2="148.2" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
-<text x="69.0" y="151.7" text-anchor="end" font-size="10">0.4</text>
+<line x1="74.0" y1="112.0" x2="74.0" y2="442.0" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<text x="74.0" y="456.0" text-anchor="middle" font-size="10">-0.5</text>
+<line x1="213.8" y1="112.0" x2="213.8" y2="442.0" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<text x="213.8" y="456.0" text-anchor="middle" font-size="10">0</text>
+<line x1="353.6" y1="112.0" x2="353.6" y2="442.0" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<text x="353.6" y="456.0" text-anchor="middle" font-size="10">0.5</text>
+<line x1="493.4" y1="112.0" x2="493.4" y2="442.0" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<text x="493.4" y="456.0" text-anchor="middle" font-size="10">1</text>
+<line x1="74.0" y1="390.0" x2="494.0" y2="390.0" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<text x="69.0" y="393.5" text-anchor="end" font-size="10">-0.5</text>
+<line x1="74.0" y1="319.0" x2="494.0" y2="319.0" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<text x="69.0" y="322.5" text-anchor="end" font-size="10">-0.25</text>
+<line x1="74.0" y1="247.9" x2="494.0" y2="247.9" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<text x="69.0" y="251.4" text-anchor="end" font-size="10">0</text>
+<line x1="74.0" y1="176.9" x2="494.0" y2="176.9" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<text x="69.0" y="180.4" text-anchor="end" font-size="10">0.25</text>
 <line x1="74.0" y1="112.0" x2="74.0" y2="442.0" stroke="#8b949e" stroke-width="1"/>
 <line x1="74.0" y1="442.0" x2="494.0" y2="442.0" stroke="#8b949e" stroke-width="1"/>
 <text x="284.0" y="472.0" text-anchor="middle" font-size="11">screen out-of-sample Sharpe (bm-lab generate)</text>
 <text x="32.0" y="277.0" text-anchor="middle" font-size="11" transform="rotate(-90 32.0 277.0)">holdout Sharpe (median over paths)</text>
-<line x1="74.0" y1="248.2" x2="494.0" y2="248.2" stroke="#8b949e" stroke-width="1.5" stroke-dasharray="5 3"/>
-<text x="490.0" y="244.2" text-anchor="end" font-size="10">hold SPY</text>
-<polyline points="104.4,386.0 151.9,322.8 175.6,309.5 192.6,305.0 206.7,300.0 218.5,282.5 228.2,275.7 238.2,272.5 248.1,274.7 257.1,268.3 266.0,269.2 275.6,257.3 284.9,254.1 293.3,247.8 301.6,244.7 310.1,243.5 318.7,237.8 328.8,233.6 342.1,224.5 368.5,212.7" fill="none" stroke="#00a888" stroke-width="2"/>
-<text x="364.5" y="206.7" text-anchor="end" font-size="10">all rules, median by screen bin</text>
-<circle cx="307.9" cy="259.8" r="3" fill="#e76624"/>
-<circle cx="334.1" cy="172.6" r="3" fill="#e76624"/>
-<circle cx="137.5" cy="323.4" r="3" fill="#e76624"/>
-<circle cx="178.8" cy="244.5" r="3" fill="#e76624"/>
-<circle cx="347.4" cy="170.9" r="3" fill="#e76624"/>
-<circle cx="276.0" cy="316.8" r="3" fill="#e76624"/>
-<circle cx="324.7" cy="236.3" r="3" fill="#e76624"/>
-<circle cx="261.9" cy="271.8" r="3" fill="#e76624"/>
-<circle cx="263.2" cy="338.6" r="3" fill="#e76624"/>
-<circle cx="232.8" cy="330.5" r="3" fill="#e76624"/>
-<circle cx="334.8" cy="209.0" r="3" fill="#e76624"/>
-<circle cx="302.0" cy="206.2" r="3" fill="#e76624"/>
-<circle cx="239.8" cy="298.9" r="3" fill="#e76624"/>
-<circle cx="235.4" cy="315.7" r="3" fill="#e76624"/>
-<circle cx="322.8" cy="203.8" r="3" fill="#e76624"/>
-<circle cx="374.7" cy="175.0" r="3" fill="#e76624"/>
-<circle cx="281.4" cy="214.5" r="3" fill="#e76624"/>
-<circle cx="332.4" cy="233.8" r="3" fill="#e76624"/>
-<circle cx="381.2" cy="188.3" r="3" fill="#338ced"/>
-<circle cx="380.3" cy="179.7" r="3" fill="#338ced"/>
-<circle cx="220.7" cy="238.2" r="3" fill="#e76624"/>
-<circle cx="311.3" cy="176.1" r="3" fill="#e76624"/>
-<circle cx="165.1" cy="290.1" r="3" fill="#e76624"/>
-<circle cx="257.3" cy="231.1" r="3" fill="#e76624"/>
-<circle cx="382.9" cy="172.9" r="3" fill="#338ced"/>
-<circle cx="286.2" cy="212.2" r="3" fill="#e76624"/>
-<circle cx="279.6" cy="325.1" r="3" fill="#e76624"/>
-<circle cx="422.9" cy="196.2" r="3" fill="#e76624"/>
-<circle cx="428.7" cy="185.9" r="3" fill="#338ced"/>
-<circle cx="433.5" cy="260.7" r="3" fill="#338ced"/>
-<circle cx="103.0" cy="369.2" r="3" fill="#e76624"/>
-<circle cx="166.2" cy="271.4" r="3" fill="#e76624"/>
-<circle cx="191.2" cy="334.6" r="3" fill="#e76624"/>
-<circle cx="218.0" cy="302.8" r="3" fill="#e76624"/>
-<circle cx="391.6" cy="190.0" r="3" fill="#338ced"/>
-<circle cx="206.8" cy="213.1" r="3" fill="#e76624"/>
-<circle cx="228.8" cy="177.0" r="3" fill="#e76624"/>
-<circle cx="171.2" cy="252.6" r="3" fill="#e76624"/>
-<circle cx="398.9" cy="227.2" r="3" fill="#338ced"/>
-<circle cx="387.2" cy="219.8" r="3" fill="#338ced"/>
-<circle cx="379.7" cy="227.9" r="3" fill="#338ced"/>
-<circle cx="383.6" cy="186.4" r="3" fill="#338ced"/>
-<circle cx="410.3" cy="197.7" r="3" fill="#338ced"/>
-<circle cx="385.7" cy="191.3" r="3" fill="#338ced"/>
-<circle cx="398.4" cy="181.2" r="3" fill="#338ced"/>
-<circle cx="397.9" cy="200.8" r="3" fill="#338ced"/>
-<circle cx="368.2" cy="186.1" r="3" fill="#338ced"/>
-<circle cx="340.9" cy="200.6" r="3" fill="#e76624"/>
-<circle cx="424.3" cy="188.5" r="3" fill="#338ced"/>
-<circle cx="387.7" cy="200.6" r="3" fill="#338ced"/>
-<circle cx="372.5" cy="199.2" r="3" fill="#338ced"/>
-<circle cx="162.8" cy="419.2" r="3" fill="#e76624"/>
-<circle cx="410.6" cy="181.9" r="3" fill="#338ced"/>
-<circle cx="223.8" cy="323.7" r="3" fill="#e76624"/>
-<circle cx="370.4" cy="169.2" r="3" fill="#e76624"/>
-<circle cx="382.2" cy="134.8" r="3" fill="#338ced"/>
-<circle cx="409.0" cy="201.6" r="3" fill="#338ced"/>
-<circle cx="411.7" cy="227.8" r="3" fill="#338ced"/>
-<circle cx="412.3" cy="208.6" r="3" fill="#338ced"/>
-<circle cx="382.6" cy="161.7" r="3" fill="#338ced"/>
-<circle cx="404.7" cy="163.6" r="3" fill="#338ced"/>
-<circle cx="389.1" cy="159.7" r="3" fill="#338ced"/>
-<circle cx="183.1" cy="247.0" r="3" fill="#e76624"/>
-<circle cx="410.7" cy="168.3" r="3" fill="#338ced"/>
-<circle cx="235.4" cy="259.7" r="3" fill="#e76624"/>
-<circle cx="402.5" cy="206.4" r="3" fill="#338ced"/>
-<circle cx="408.0" cy="185.5" r="3" fill="#338ced"/>
-<circle cx="417.8" cy="218.0" r="3" fill="#338ced"/>
-<circle cx="389.9" cy="237.1" r="3" fill="#338ced"/>
-<circle cx="441.9" cy="207.1" r="3" fill="#338ced"/>
-<circle cx="392.1" cy="186.4" r="3" fill="#338ced"/>
-<circle cx="426.4" cy="176.1" r="3" fill="#338ced"/>
-<circle cx="396.7" cy="222.8" r="3" fill="#338ced"/>
-<circle cx="429.9" cy="215.7" r="3" fill="#338ced"/>
-<circle cx="398.4" cy="169.4" r="3" fill="#338ced"/>
-<circle cx="424.1" cy="186.4" r="3" fill="#338ced"/>
-<circle cx="390.1" cy="156.1" r="3" fill="#338ced"/>
-<circle cx="465.0" cy="187.7" r="3" fill="#338ced"/>
-<circle cx="432.2" cy="212.5" r="3" fill="#338ced"/>
-<circle cx="387.9" cy="178.7" r="3" fill="#338ced"/>
-<circle cx="410.3" cy="183.8" r="3" fill="#338ced"/>
-<circle cx="400.6" cy="198.6" r="3" fill="#338ced"/>
-<circle cx="376.5" cy="197.9" r="3" fill="#338ced"/>
-<circle cx="426.4" cy="168.5" r="3" fill="#338ced"/>
-<circle cx="410.1" cy="177.2" r="3" fill="#338ced"/>
-<circle cx="423.6" cy="234.7" r="3" fill="#338ced"/>
-<circle cx="403.4" cy="256.8" r="3" fill="#338ced"/>
-<circle cx="390.7" cy="256.2" r="3" fill="#338ced"/>
-<circle cx="302.7" cy="244.0" r="3" fill="#e76624"/>
-<circle cx="190.4" cy="250.2" r="3" fill="#e76624"/>
-<circle cx="287.6" cy="278.3" r="3" fill="#e76624"/>
-<circle cx="285.9" cy="295.0" r="3" fill="#e76624"/>
-<circle cx="281.2" cy="283.9" r="3" fill="#e76624"/>
-<circle cx="260.8" cy="333.3" r="3" fill="#e76624"/>
-<circle cx="152.7" cy="334.6" r="3" fill="#e76624"/>
-<circle cx="204.3" cy="312.8" r="3" fill="#e76624"/>
-<circle cx="207.4" cy="227.0" r="3" fill="#e76624"/>
-<circle cx="233.1" cy="289.3" r="3" fill="#e76624"/>
-<circle cx="229.3" cy="264.8" r="3" fill="#e76624"/>
-<circle cx="170.9" cy="245.3" r="3" fill="#e76624"/>
+<line x1="74.0" y1="208.6" x2="494.0" y2="208.6" stroke="#8b949e" stroke-width="1.5" stroke-dasharray="5 3"/>
+<text x="490.0" y="204.6" text-anchor="end" font-size="10">hold SPY</text>
+<polyline points="145.5,307.1 187.8,263.0 208.6,253.6 223.4,247.4 235.8,243.0 246.3,233.2 254.8,229.0 263.3,226.9 271.6,226.7 279.3,223.6 287.5,223.5 296.3,218.6 304.7,213.7 312.8,209.5 320.6,205.7 328.6,202.9 336.8,200.9 346.5,198.3 361.0,184.3 386.4,181.0" fill="none" stroke="#00a888" stroke-width="2"/>
+<text x="382.4" y="175.0" text-anchor="end" font-size="10">all rules, median by screen bin</text>
+<circle cx="347.8" cy="225.9" r="3" fill="#e76624"/>
+<circle cx="294.7" cy="230.1" r="3" fill="#e76624"/>
+<circle cx="290.9" cy="185.8" r="3" fill="#e76624"/>
+<circle cx="306.6" cy="274.8" r="3" fill="#e76624"/>
+<circle cx="254.2" cy="176.9" r="3" fill="#e76624"/>
+<circle cx="330.6" cy="222.4" r="3" fill="#e76624"/>
+<circle cx="239.3" cy="327.2" r="3" fill="#e76624"/>
+<circle cx="341.5" cy="200.9" r="3" fill="#e76624"/>
+<circle cx="304.4" cy="235.9" r="3" fill="#e76624"/>
+<circle cx="213.3" cy="260.6" r="3" fill="#e76624"/>
+<circle cx="266.4" cy="253.7" r="3" fill="#e76624"/>
+<circle cx="280.3" cy="267.5" r="3" fill="#e76624"/>
+<circle cx="271.9" cy="213.2" r="3" fill="#e76624"/>
+<circle cx="283.1" cy="159.5" r="3" fill="#e76624"/>
+<circle cx="307.3" cy="168.0" r="3" fill="#e76624"/>
+<circle cx="253.9" cy="194.5" r="3" fill="#e76624"/>
+<circle cx="277.6" cy="229.2" r="3" fill="#e76624"/>
+<circle cx="290.7" cy="220.3" r="3" fill="#e76624"/>
+<circle cx="336.4" cy="213.5" r="3" fill="#e76624"/>
+<circle cx="250.9" cy="296.0" r="3" fill="#e76624"/>
+<circle cx="432.8" cy="162.3" r="3" fill="#338ced"/>
+<circle cx="267.5" cy="272.0" r="3" fill="#e76624"/>
+<circle cx="303.0" cy="193.4" r="3" fill="#e76624"/>
+<circle cx="259.6" cy="248.6" r="3" fill="#e76624"/>
+<circle cx="217.0" cy="249.8" r="3" fill="#e76624"/>
+<circle cx="389.5" cy="210.6" r="3" fill="#e76624"/>
+<circle cx="308.0" cy="227.7" r="3" fill="#e76624"/>
+<circle cx="406.2" cy="193.0" r="3" fill="#338ced"/>
+<circle cx="395.9" cy="187.5" r="3" fill="#338ced"/>
+<circle cx="327.5" cy="211.1" r="3" fill="#e76624"/>
+<circle cx="262.5" cy="255.0" r="3" fill="#e76624"/>
+<circle cx="416.4" cy="171.1" r="3" fill="#338ced"/>
+<circle cx="405.4" cy="173.3" r="3" fill="#338ced"/>
+<circle cx="379.0" cy="162.4" r="3" fill="#338ced"/>
+<circle cx="428.8" cy="164.2" r="3" fill="#338ced"/>
+<circle cx="396.3" cy="173.2" r="3" fill="#338ced"/>
+<circle cx="245.0" cy="229.7" r="3" fill="#e76624"/>
+<circle cx="322.2" cy="166.0" r="3" fill="#e76624"/>
+<circle cx="306.9" cy="194.3" r="3" fill="#e76624"/>
+<circle cx="292.2" cy="179.5" r="3" fill="#e76624"/>
+<circle cx="418.2" cy="179.2" r="3" fill="#338ced"/>
+<circle cx="411.4" cy="145.7" r="3" fill="#338ced"/>
+<circle cx="397.6" cy="142.8" r="3" fill="#338ced"/>
+<circle cx="416.7" cy="149.2" r="3" fill="#338ced"/>
+<circle cx="414.3" cy="162.0" r="3" fill="#338ced"/>
+<circle cx="444.5" cy="178.0" r="3" fill="#338ced"/>
+<circle cx="400.2" cy="162.7" r="3" fill="#338ced"/>
+<circle cx="430.7" cy="155.0" r="3" fill="#338ced"/>
+<circle cx="433.8" cy="184.4" r="3" fill="#338ced"/>
+<circle cx="398.5" cy="140.1" r="3" fill="#338ced"/>
+<circle cx="465.0" cy="163.7" r="3" fill="#338ced"/>
+<circle cx="435.8" cy="182.1" r="3" fill="#338ced"/>
+<circle cx="407.7" cy="171.7" r="3" fill="#338ced"/>
+<circle cx="430.7" cy="149.4" r="3" fill="#338ced"/>
+<circle cx="416.2" cy="155.8" r="3" fill="#338ced"/>
+<circle cx="288.6" cy="184.9" r="3" fill="#e76624"/>
+<circle cx="218.4" cy="204.2" r="3" fill="#e76624"/>
+<circle cx="279.2" cy="265.8" r="3" fill="#e76624"/>
+<circle cx="224.1" cy="194.1" r="3" fill="#e76624"/>
+<circle cx="203.3" cy="247.7" r="3" fill="#e76624"/>
+<circle cx="248.4" cy="254.9" r="3" fill="#e76624"/>
+<circle cx="266.1" cy="207.0" r="3" fill="#e76624"/>
+<circle cx="405.1" cy="177.0" r="3" fill="#338ced"/>
+<circle cx="421.2" cy="172.9" r="3" fill="#338ced"/>
+<circle cx="414.8" cy="186.1" r="3" fill="#338ced"/>
+<circle cx="424.6" cy="184.1" r="3" fill="#338ced"/>
+<circle cx="426.1" cy="164.1" r="3" fill="#338ced"/>
+<circle cx="414.7" cy="187.9" r="3" fill="#338ced"/>
+<circle cx="412.7" cy="183.3" r="3" fill="#338ced"/>
+<circle cx="404.6" cy="193.6" r="3" fill="#338ced"/>
+<circle cx="420.5" cy="159.5" r="3" fill="#338ced"/>
+<circle cx="404.1" cy="203.0" r="3" fill="#338ced"/>
+<circle cx="208.0" cy="249.0" r="3" fill="#e76624"/>
+<circle cx="334.8" cy="242.6" r="3" fill="#e76624"/>
+<circle cx="402.4" cy="176.3" r="3" fill="#338ced"/>
+<circle cx="318.8" cy="227.5" r="3" fill="#e76624"/>
+<circle cx="391.1" cy="176.8" r="3" fill="#338ced"/>
+<circle cx="418.1" cy="177.4" r="3" fill="#338ced"/>
+<circle cx="419.7" cy="151.5" r="3" fill="#338ced"/>
+<circle cx="399.3" cy="170.9" r="3" fill="#338ced"/>
+<circle cx="403.7" cy="134.8" r="3" fill="#338ced"/>
+<circle cx="427.5" cy="150.5" r="3" fill="#338ced"/>
+<circle cx="103.0" cy="419.2" r="3" fill="#e76624"/>
+<circle cx="387.7" cy="171.5" r="3" fill="#338ced"/>
+<circle cx="412.7" cy="155.6" r="3" fill="#338ced"/>
+<circle cx="404.0" cy="183.2" r="3" fill="#338ced"/>
+<circle cx="421.3" cy="172.4" r="3" fill="#338ced"/>
+<circle cx="376.6" cy="181.3" r="3" fill="#338ced"/>
+<circle cx="415.4" cy="146.8" r="3" fill="#338ced"/>
+<circle cx="398.3" cy="181.4" r="3" fill="#338ced"/>
+<circle cx="263.6" cy="230.2" r="3" fill="#e76624"/>
+<circle cx="322.8" cy="204.1" r="3" fill="#e76624"/>
+<circle cx="406.6" cy="188.3" r="3" fill="#338ced"/>
+<circle cx="423.6" cy="153.1" r="3" fill="#338ced"/>
+<circle cx="380.6" cy="144.6" r="3" fill="#338ced"/>
+<circle cx="268.7" cy="190.5" r="3" fill="#e76624"/>
+<circle cx="155.2" cy="238.7" r="3" fill="#e76624"/>
+<circle cx="292.8" cy="223.4" r="3" fill="#e76624"/>
+<circle cx="250.4" cy="252.9" r="3" fill="#e76624"/>
 <text x="556.0" y="102.0" text-anchor="start" font-size="12" font-weight="bold">Holdout Sharpe by row (dot median, bar p10 to p90)</text>
 <line x1="810.9" y1="112.0" x2="810.9" y2="518.0" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
 <text x="810.9" y="532.0" text-anchor="middle" font-size="10">-0.5</text>
@@ -145,125 +148,125 @@
 <line x1="762.0" y1="518.0" x2="1062.0" y2="518.0" stroke="#8b949e" stroke-width="1"/>
 <line x1="897.5" y1="112.0" x2="897.5" y2="518.0" stroke="#8b949e" stroke-width="1.5" stroke-dasharray="5 3"/>
 <text x="912.0" y="548.0" text-anchor="middle" font-size="11">Sharpe over the cash yield, per path</text>
-<text x="754.0" y="122.5" text-anchor="end" font-size="10">gen-top-10</text>
-<line x1="839.0" y1="119.0" x2="1039.8" y2="119.0" stroke="#338ced" stroke-width="2"/>
-<circle cx="924.4" cy="119.0" r="3.5" fill="#338ced"/>
-<text x="1068.0" y="122.5" text-anchor="start" font-size="10">0.34</text>
-<text x="754.0" y="136.5" text-anchor="end" font-size="10">gen-top-20</text>
-<line x1="835.6" y1="133.0" x2="1040.7" y2="133.0" stroke="#338ced" stroke-width="2"/>
-<circle cx="923.0" cy="133.0" r="3.5" fill="#338ced"/>
-<text x="1068.0" y="136.5" text-anchor="start" font-size="10">0.33</text>
-<text x="754.0" y="150.5" text-anchor="end" font-size="10">ew-survivors</text>
-<line x1="827.7" y1="147.0" x2="1034.8" y2="147.0" stroke="#338ced" stroke-width="2"/>
-<circle cx="922.8" cy="147.0" r="3.5" fill="#338ced"/>
-<text x="1068.0" y="150.5" text-anchor="start" font-size="10">0.32</text>
-<text x="754.0" y="164.5" text-anchor="end" font-size="10">gen-decorrelated</text>
-<line x1="827.3" y1="161.0" x2="1023.2" y2="161.0" stroke="#338ced" stroke-width="2"/>
-<circle cx="921.3" cy="161.0" r="3.5" fill="#338ced"/>
-<text x="1068.0" y="164.5" text-anchor="start" font-size="10">0.31</text>
-<text x="754.0" y="178.5" text-anchor="end" font-size="10">survivor-pool-top-30-equal-weight</text>
-<line x1="831.5" y1="175.0" x2="1038.2" y2="175.0" stroke="#00a888" stroke-width="2"/>
-<circle cx="921.3" cy="175.0" r="3.5" fill="#00a888"/>
-<text x="1068.0" y="178.5" text-anchor="start" font-size="10">0.31</text>
-<text x="754.0" y="192.5" text-anchor="end" font-size="10">gen-shares</text>
-<line x1="827.7" y1="189.0" x2="1040.7" y2="189.0" stroke="#338ced" stroke-width="2"/>
-<circle cx="918.8" cy="189.0" r="3.5" fill="#338ced"/>
-<text x="1068.0" y="192.5" text-anchor="start" font-size="10">0.3</text>
-<text x="754.0" y="206.5" text-anchor="end" font-size="10">group-survivors</text>
-<line x1="831.4" y1="203.0" x2="1016.3" y2="203.0" stroke="#338ced" stroke-width="2"/>
-<circle cx="918.4" cy="203.0" r="3.5" fill="#338ced"/>
-<text x="1068.0" y="206.5" text-anchor="start" font-size="10">0.29</text>
-<text x="754.0" y="220.5" text-anchor="end" font-size="10">gen-family</text>
-<line x1="827.4" y1="217.0" x2="1041.3" y2="217.0" stroke="#338ced" stroke-width="2"/>
-<circle cx="916.0" cy="217.0" r="3.5" fill="#338ced"/>
-<text x="1068.0" y="220.5" text-anchor="start" font-size="10">0.28</text>
-<text x="754.0" y="234.5" text-anchor="end" font-size="10">gen-top-5</text>
-<line x1="838.3" y1="231.0" x2="1037.7" y2="231.0" stroke="#338ced" stroke-width="2"/>
-<circle cx="916.0" cy="231.0" r="3.5" fill="#338ced"/>
-<text x="1068.0" y="234.5" text-anchor="start" font-size="10">0.27</text>
-<text x="754.0" y="248.5" text-anchor="end" font-size="10">gen-lev2-brake</text>
-<line x1="815.9" y1="245.0" x2="1033.2" y2="245.0" stroke="#338ced" stroke-width="2"/>
-<circle cx="915.2" cy="245.0" r="3.5" fill="#338ced"/>
+<text x="754.0" y="122.5" text-anchor="end" font-size="10">gen-family</text>
+<line x1="839.9" y1="119.0" x2="1040.8" y2="119.0" stroke="#338ced" stroke-width="2"/>
+<circle cx="928.9" cy="119.0" r="3.5" fill="#338ced"/>
+<text x="1068.0" y="122.5" text-anchor="start" font-size="10">0.37</text>
+<text x="754.0" y="136.5" text-anchor="end" font-size="10">levered-survivor-pool-braked</text>
+<line x1="836.7" y1="133.0" x2="1030.3" y2="133.0" stroke="#00a888" stroke-width="2"/>
+<circle cx="926.0" cy="133.0" r="3.5" fill="#00a888"/>
+<text x="1068.0" y="136.5" text-anchor="start" font-size="10">0.35</text>
+<text x="754.0" y="150.5" text-anchor="end" font-size="10">survivor-pool-top-30-equal-weight</text>
+<line x1="834.3" y1="147.0" x2="1036.3" y2="147.0" stroke="#00a888" stroke-width="2"/>
+<circle cx="925.5" cy="147.0" r="3.5" fill="#00a888"/>
+<text x="1068.0" y="150.5" text-anchor="start" font-size="10">0.34</text>
+<text x="754.0" y="164.5" text-anchor="end" font-size="10">gen-top-20</text>
+<line x1="836.9" y1="161.0" x2="1041.3" y2="161.0" stroke="#338ced" stroke-width="2"/>
+<circle cx="925.2" cy="161.0" r="3.5" fill="#338ced"/>
+<text x="1068.0" y="164.5" text-anchor="start" font-size="10">0.34</text>
+<text x="754.0" y="178.5" text-anchor="end" font-size="10">gen-top-10</text>
+<line x1="836.1" y1="175.0" x2="1040.7" y2="175.0" stroke="#338ced" stroke-width="2"/>
+<circle cx="925.0" cy="175.0" r="3.5" fill="#338ced"/>
+<text x="1068.0" y="178.5" text-anchor="start" font-size="10">0.34</text>
+<text x="754.0" y="192.5" text-anchor="end" font-size="10">gen-top-5</text>
+<line x1="837.1" y1="189.0" x2="1040.6" y2="189.0" stroke="#338ced" stroke-width="2"/>
+<circle cx="922.6" cy="189.0" r="3.5" fill="#338ced"/>
+<text x="1068.0" y="192.5" text-anchor="start" font-size="10">0.32</text>
+<text x="754.0" y="206.5" text-anchor="end" font-size="10">ew-survivors</text>
+<line x1="833.7" y1="203.0" x2="1031.6" y2="203.0" stroke="#338ced" stroke-width="2"/>
+<circle cx="921.5" cy="203.0" r="3.5" fill="#338ced"/>
+<text x="1068.0" y="206.5" text-anchor="start" font-size="10">0.32</text>
+<text x="754.0" y="220.5" text-anchor="end" font-size="10">gen-decorrelated</text>
+<line x1="834.4" y1="217.0" x2="1040.5" y2="217.0" stroke="#338ced" stroke-width="2"/>
+<circle cx="918.6" cy="217.0" r="3.5" fill="#338ced"/>
+<text x="1068.0" y="220.5" text-anchor="start" font-size="10">0.29</text>
+<text x="754.0" y="234.5" text-anchor="end" font-size="10">gen-shares</text>
+<line x1="836.9" y1="231.0" x2="1040.9" y2="231.0" stroke="#338ced" stroke-width="2"/>
+<circle cx="917.3" cy="231.0" r="3.5" fill="#338ced"/>
+<text x="1068.0" y="234.5" text-anchor="start" font-size="10">0.28</text>
+<text x="754.0" y="248.5" text-anchor="end" font-size="10">group-survivors</text>
+<line x1="836.1" y1="245.0" x2="1017.6" y2="245.0" stroke="#338ced" stroke-width="2"/>
+<circle cx="915.1" cy="245.0" r="3.5" fill="#338ced"/>
 <text x="1068.0" y="248.5" text-anchor="start" font-size="10">0.27</text>
-<text x="754.0" y="262.5" text-anchor="end" font-size="10">gen-vol25-brake</text>
-<line x1="816.7" y1="259.0" x2="1034.5" y2="259.0" stroke="#338ced" stroke-width="2"/>
-<circle cx="915.0" cy="259.0" r="3.5" fill="#338ced"/>
-<text x="1068.0" y="262.5" text-anchor="start" font-size="10">0.27</text>
-<text x="754.0" y="276.5" text-anchor="end" font-size="10">gen-lev2</text>
-<line x1="819.6" y1="273.0" x2="1033.2" y2="273.0" stroke="#338ced" stroke-width="2"/>
-<circle cx="910.6" cy="273.0" r="3.5" fill="#338ced"/>
-<text x="1068.0" y="276.5" text-anchor="start" font-size="10">0.24</text>
-<text x="754.0" y="290.5" text-anchor="end" font-size="10">gen-vol20</text>
-<line x1="822.5" y1="287.0" x2="1036.8" y2="287.0" stroke="#338ced" stroke-width="2"/>
-<circle cx="910.6" cy="287.0" r="3.5" fill="#338ced"/>
-<text x="1068.0" y="290.5" text-anchor="start" font-size="10">0.23</text>
-<text x="754.0" y="304.5" text-anchor="end" font-size="10">capped-family-balanced</text>
-<line x1="835.0" y1="301.0" x2="1003.9" y2="301.0" stroke="#00a888" stroke-width="2"/>
-<circle cx="906.2" cy="301.0" r="3.5" fill="#00a888"/>
-<text x="1068.0" y="304.5" text-anchor="start" font-size="10">0.2</text>
-<text x="754.0" y="318.5" text-anchor="end" font-size="10">momentum-basket</text>
-<line x1="822.9" y1="315.0" x2="977.1" y2="315.0" stroke="#00a888" stroke-width="2"/>
-<circle cx="902.3" cy="315.0" r="3.5" fill="#00a888"/>
-<text x="1068.0" y="318.5" text-anchor="start" font-size="10">0.17</text>
+<text x="754.0" y="262.5" text-anchor="end" font-size="10">gen-lev2-brake</text>
+<line x1="821.4" y1="259.0" x2="1033.7" y2="259.0" stroke="#338ced" stroke-width="2"/>
+<circle cx="910.4" cy="259.0" r="3.5" fill="#338ced"/>
+<text x="1068.0" y="262.5" text-anchor="start" font-size="10">0.23</text>
+<text x="754.0" y="276.5" text-anchor="end" font-size="10">gen-vol20</text>
+<line x1="828.7" y1="273.0" x2="1034.9" y2="273.0" stroke="#338ced" stroke-width="2"/>
+<circle cx="910.2" cy="273.0" r="3.5" fill="#338ced"/>
+<text x="1068.0" y="276.5" text-anchor="start" font-size="10">0.23</text>
+<text x="754.0" y="290.5" text-anchor="end" font-size="10">gen-lev2</text>
+<line x1="827.7" y1="287.0" x2="1033.7" y2="287.0" stroke="#338ced" stroke-width="2"/>
+<circle cx="908.8" cy="287.0" r="3.5" fill="#338ced"/>
+<text x="1068.0" y="290.5" text-anchor="start" font-size="10">0.22</text>
+<text x="754.0" y="304.5" text-anchor="end" font-size="10">gen-vol25-brake</text>
+<line x1="822.8" y1="301.0" x2="1032.4" y2="301.0" stroke="#338ced" stroke-width="2"/>
+<circle cx="908.1" cy="301.0" r="3.5" fill="#338ced"/>
+<text x="1068.0" y="304.5" text-anchor="start" font-size="10">0.22</text>
+<text x="754.0" y="318.5" text-anchor="end" font-size="10">survivor-pool-with-spy-core-40-60</text>
+<line x1="824.2" y1="315.0" x2="1014.6" y2="315.0" stroke="#00a888" stroke-width="2"/>
+<circle cx="906.5" cy="315.0" r="3.5" fill="#00a888"/>
+<text x="1068.0" y="318.5" text-anchor="start" font-size="10">0.2</text>
 <text x="754.0" y="332.5" text-anchor="end" font-size="10">hold-spy</text>
-<line x1="817.6" y1="329.0" x2="993.6" y2="329.0" stroke="#8b949e" stroke-width="2"/>
+<line x1="817.6" y1="329.0" x2="993.5" y2="329.0" stroke="#8b949e" stroke-width="2"/>
 <circle cx="897.5" cy="329.0" r="3.5" fill="#8b949e"/>
 <text x="1068.0" y="332.5" text-anchor="start" font-size="10">0.14</text>
-<text x="754.0" y="346.5" text-anchor="end" font-size="10">group-random-50</text>
-<line x1="817.9" y1="343.0" x2="971.9" y2="343.0" stroke="#e76624" stroke-width="2"/>
-<circle cx="894.7" cy="343.0" r="3.5" fill="#e76624"/>
-<text x="1068.0" y="346.5" text-anchor="start" font-size="10">0.12</text>
-<text x="754.0" y="360.5" text-anchor="end" font-size="10">gen-core-satellite</text>
-<line x1="809.2" y1="357.0" x2="985.9" y2="357.0" stroke="#338ced" stroke-width="2"/>
-<circle cx="893.2" cy="357.0" r="3.5" fill="#338ced"/>
-<text x="1068.0" y="360.5" text-anchor="start" font-size="10">0.11</text>
-<text x="754.0" y="374.5" text-anchor="end" font-size="10">consensus_trend</text>
-<line x1="814.7" y1="371.0" x2="1001.2" y2="371.0" stroke="#00a888" stroke-width="2"/>
-<circle cx="891.5" cy="371.0" r="3.5" fill="#00a888"/>
-<text x="1068.0" y="374.5" text-anchor="start" font-size="10">0.09</text>
-<text x="754.0" y="388.5" text-anchor="end" font-size="10">group-all-rules</text>
-<line x1="815.1" y1="385.0" x2="972.5" y2="385.0" stroke="#00a888" stroke-width="2"/>
-<circle cx="891.2" cy="385.0" r="3.5" fill="#00a888"/>
-<text x="1068.0" y="388.5" text-anchor="start" font-size="10">0.09</text>
-<text x="754.0" y="402.5" text-anchor="end" font-size="10">ew-random-50</text>
-<line x1="801.9" y1="399.0" x2="992.7" y2="399.0" stroke="#e76624" stroke-width="2"/>
-<circle cx="890.4" cy="399.0" r="3.5" fill="#e76624"/>
-<text x="1068.0" y="402.5" text-anchor="start" font-size="10">0.09</text>
-<text x="754.0" y="416.5" text-anchor="end" font-size="10">consensus_slow</text>
-<line x1="818.1" y1="413.0" x2="983.0" y2="413.0" stroke="#00a888" stroke-width="2"/>
-<circle cx="890.0" cy="413.0" r="3.5" fill="#00a888"/>
-<text x="1068.0" y="416.5" text-anchor="start" font-size="10">0.08</text>
-<text x="754.0" y="430.5" text-anchor="end" font-size="10">consensus_lev_braked</text>
-<line x1="811.7" y1="427.0" x2="1001.3" y2="427.0" stroke="#00a888" stroke-width="2"/>
-<circle cx="889.7" cy="427.0" r="3.5" fill="#00a888"/>
-<text x="1068.0" y="430.5" text-anchor="start" font-size="10">0.08</text>
+<text x="754.0" y="346.5" text-anchor="end" font-size="10">consensus_trend</text>
+<line x1="814.7" y1="343.0" x2="1001.1" y2="343.0" stroke="#00a888" stroke-width="2"/>
+<circle cx="891.5" cy="343.0" r="3.5" fill="#00a888"/>
+<text x="1068.0" y="346.5" text-anchor="start" font-size="10">0.09</text>
+<text x="754.0" y="360.5" text-anchor="end" font-size="10">group-all-rules</text>
+<line x1="815.5" y1="357.0" x2="972.9" y2="357.0" stroke="#00a888" stroke-width="2"/>
+<circle cx="891.2" cy="357.0" r="3.5" fill="#00a888"/>
+<text x="1068.0" y="360.5" text-anchor="start" font-size="10">0.09</text>
+<text x="754.0" y="374.5" text-anchor="end" font-size="10">consensus_slow</text>
+<line x1="818.0" y1="371.0" x2="983.0" y2="371.0" stroke="#00a888" stroke-width="2"/>
+<circle cx="890.0" cy="371.0" r="3.5" fill="#00a888"/>
+<text x="1068.0" y="374.5" text-anchor="start" font-size="10">0.08</text>
+<text x="754.0" y="388.5" text-anchor="end" font-size="10">consensus_lev_braked</text>
+<line x1="811.7" y1="385.0" x2="1001.2" y2="385.0" stroke="#00a888" stroke-width="2"/>
+<circle cx="889.7" cy="385.0" r="3.5" fill="#00a888"/>
+<text x="1068.0" y="388.5" text-anchor="start" font-size="10">0.08</text>
+<text x="754.0" y="402.5" text-anchor="end" font-size="10">gen-core-satellite</text>
+<line x1="802.8" y1="399.0" x2="988.6" y2="399.0" stroke="#338ced" stroke-width="2"/>
+<circle cx="889.0" cy="399.0" r="3.5" fill="#338ced"/>
+<text x="1068.0" y="402.5" text-anchor="start" font-size="10">0.08</text>
+<text x="754.0" y="416.5" text-anchor="end" font-size="10">group-random-50</text>
+<line x1="815.3" y1="413.0" x2="972.3" y2="413.0" stroke="#e76624" stroke-width="2"/>
+<circle cx="888.8" cy="413.0" r="3.5" fill="#e76624"/>
+<text x="1068.0" y="416.5" text-anchor="start" font-size="10">0.07</text>
+<text x="754.0" y="430.5" text-anchor="end" font-size="10">gen-risk-off</text>
+<line x1="810.8" y1="427.0" x2="1006.3" y2="427.0" stroke="#338ced" stroke-width="2"/>
+<circle cx="888.8" cy="427.0" r="3.5" fill="#338ced"/>
+<text x="1068.0" y="430.5" text-anchor="start" font-size="10">0.07</text>
 <text x="754.0" y="444.5" text-anchor="end" font-size="10">consensus_lev</text>
-<line x1="807.8" y1="441.0" x2="995.9" y2="441.0" stroke="#00a888" stroke-width="2"/>
+<line x1="807.8" y1="441.0" x2="995.8" y2="441.0" stroke="#00a888" stroke-width="2"/>
 <circle cx="888.2" cy="441.0" r="3.5" fill="#00a888"/>
 <text x="1068.0" y="444.5" text-anchor="start" font-size="10">0.07</text>
 <text x="754.0" y="458.5" text-anchor="end" font-size="10">hold-qqq</text>
-<line x1="814.7" y1="455.0" x2="1005.1" y2="455.0" stroke="#8b949e" stroke-width="2"/>
+<line x1="814.7" y1="455.0" x2="1005.0" y2="455.0" stroke="#8b949e" stroke-width="2"/>
 <circle cx="887.3" cy="455.0" r="3.5" fill="#8b949e"/>
 <text x="1068.0" y="458.5" text-anchor="start" font-size="10">0.06</text>
-<text x="754.0" y="472.5" text-anchor="end" font-size="10">gen-risk-off</text>
-<line x1="809.6" y1="469.0" x2="993.0" y2="469.0" stroke="#338ced" stroke-width="2"/>
-<circle cx="883.5" cy="469.0" r="3.5" fill="#338ced"/>
-<text x="1068.0" y="472.5" text-anchor="start" font-size="10">0.04</text>
+<text x="754.0" y="472.5" text-anchor="end" font-size="10">ew-random-50</text>
+<line x1="794.0" y1="469.0" x2="980.8" y2="469.0" stroke="#e76624" stroke-width="2"/>
+<circle cx="881.9" cy="469.0" r="3.5" fill="#e76624"/>
+<text x="1068.0" y="472.5" text-anchor="start" font-size="10">0.02</text>
 <text x="754.0" y="486.5" text-anchor="end" font-size="10">ew-all-rules</text>
-<line x1="792.9" y1="483.0" x2="979.4" y2="483.0" stroke="#00a888" stroke-width="2"/>
-<circle cx="881.2" cy="483.0" r="3.5" fill="#00a888"/>
+<line x1="794.3" y1="483.0" x2="980.2" y2="483.0" stroke="#00a888" stroke-width="2"/>
+<circle cx="880.9" cy="483.0" r="3.5" fill="#00a888"/>
 <text x="1068.0" y="486.5" text-anchor="start" font-size="10">0.02</text>
 <text x="754.0" y="500.5" text-anchor="end" font-size="10">consensus_calls</text>
-<line x1="804.1" y1="497.0" x2="987.0" y2="497.0" stroke="#00a888" stroke-width="2"/>
+<line x1="804.1" y1="497.0" x2="986.9" y2="497.0" stroke="#00a888" stroke-width="2"/>
 <circle cx="869.6" cy="497.0" r="3.5" fill="#00a888"/>
 <text x="1068.0" y="500.5" text-anchor="start" font-size="10">-0.07</text>
 <text x="754.0" y="514.5" text-anchor="end" font-size="10">consensus_itm_calls</text>
 <line x1="782.7" y1="511.0" x2="939.2" y2="511.0" stroke="#00a888" stroke-width="2"/>
-<circle cx="863.8" cy="511.0" r="3.5" fill="#00a888"/>
+<circle cx="863.7" cy="511.0" r="3.5" fill="#00a888"/>
 <text x="1068.0" y="514.5" text-anchor="start" font-size="10">-0.11</text>
-<text x="74.0" y="570.0" text-anchor="start" font-size="10" font-weight="bold">Survivors minus random 50, mean Sharpe per path: +0.19 (95% +0.17 to +0.21), p &lt; 0.001</text>
-<text x="74.0" y="584.0" text-anchor="start" font-size="10">Same, equal-weight portfolios: +0.24 (95% +0.21 to +0.27), p &lt; 0.001</text>
-<text x="74.0" y="598.0" text-anchor="start" font-size="10">Survivors' mean holdout Sharpe +0.27 vs 95% of random 50-rule subsets +0.02 to +0.11: p &lt; 0.001</text>
-<text x="74.0" y="612.0" text-anchor="start" font-size="10">Spearman screen vs holdout Sharpe: survivors+random +0.61, all rules +0.61, within survivors -0.16</text>
+<text x="74.0" y="570.0" text-anchor="start" font-size="10" font-weight="bold">Survivors minus random 50, mean Sharpe per path: +0.24 (95% +0.22 to +0.26), p &lt; 0.001</text>
+<text x="74.0" y="584.0" text-anchor="start" font-size="10">Same, equal-weight portfolios: +0.32 (95% +0.29 to +0.34), p &lt; 0.001</text>
+<text x="74.0" y="598.0" text-anchor="start" font-size="10">Survivors' mean holdout Sharpe +0.28 vs 95% of random 50-rule subsets +0.02 to +0.11: p &lt; 0.001</text>
+<text x="74.0" y="612.0" text-anchor="start" font-size="10">Spearman screen vs holdout Sharpe: survivors+random +0.73, all rules +0.61, within survivors +0.07</text>
 <text x="16.0" y="646.0" text-anchor="start" font-size="10">Source: docs/lab/generated/holdout.csv (bm-lab generate --holdout). SYNTHETIC: generated prices, not market data.</text>
 </svg>

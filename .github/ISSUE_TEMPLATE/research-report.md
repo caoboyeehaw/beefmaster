@@ -1,6 +1,6 @@
 ---
 name: Research report
-about: Post a research round, study or strategy batch and what worked
+about: Post a research round, study or strategy batch and what worked (one new issue per report)
 title: "Research report: "
 labels: ["research report"]
 ---
