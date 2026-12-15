@@ -79,7 +79,17 @@
 //! Long only, unlevered, no options, at most 100% gross (targets sum to at most 1 and the
 //! engine cuts buys to the cash). One Latin square per (entry, universe) cell: the six (safe
 //! asset, sizing) pairs, each on one rotated cadence (see [`generated_specs`]); 954 rules,
-//! 6,197 in all. These are backtest rules only: they queue orders on the engine's simulated
+//! 6,197 in all.
+//!
+//! Round 22 (`gen_6198` onward) adds eight long-only entry types on the blocks of rounds 15
+//! to 18, appended after the rotations so no earlier id or rule moves: six states read on the
+//! unlevered index (the SuperTrend 10/3, Seban 2006; Wilder's 1978 parabolic SAR; the vortex
+//! indicator, Botes & Siepman 2010; an NR7 narrow-range breakout, Crabel 1990; a close within
+//! 5% of the 52-week high, George & Hwang 2004; Bollinger's 2001 bandwidth squeeze breakout) on
+//! the twelve single-index vehicles, mostly on the slow cadences as in round 18; and two daily
+//! events on SPY, QQQ and their 2x and 3x funds (the turn of the month above the 200-bar SMA,
+//! Ariel 1987 and Lakonishok & Smidt 1988; Connors & Alvarez's 2009 Double 7s dip). 1,031 rules,
+//! 7,228 in all. These are backtest rules only: they queue orders on the engine's simulated
 //! portfolio and nothing else.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -89,7 +99,7 @@ use super::riskmanaged::{above_sma, ann_vol, call, ret, MIN_CALL_SPOT};
 use crate::engine::{BarContext, Bars, OpenCombo, Sizing as ComboSizing, Strategy};
 use crate::indicators::{
     adx, aroon, atr, bollinger, ema_series, heikin_ashi, highest, ichimoku, kama, lowest,
-    oscillator, rsi, sma,
+    narrowest_range, oscillator, psar, rsi, sma, squeeze_low, supertrend, vortex,
 };
 use crate::types::{ParamSpec, StrategyCategory, StrategyInfo};
 use bm_core::OptionRight::Call;
@@ -189,6 +199,28 @@ const KAMA_TAIL: usize = 400;
 /// ADX is rebuilt each bar from this many of its windows (140 bars: the seeds' weight in the
 /// ADX is at most (13/14)^112, under 0.1%).
 const ADX_TAIL: usize = 10;
+// Round 22 entries (defaults from their sources).
+const ST_N: usize = 10;
+const ST_MULT: f64 = 3.0;
+/// Bars the SuperTrend and the parabolic SAR are rebuilt from each bar (bounded work; the ATR
+/// seed's weight is (9/10)^240, nil, and both reset their bands or stop on every reversal).
+const TREND_TAIL: usize = 250;
+const SAR_STEP: f64 = 0.02;
+const SAR_MAX: f64 = 0.2;
+const VORTEX_N: usize = 14;
+/// VI+ must be above this to enter (held while VI+ stays over VI-).
+const VORTEX_ON: f64 = 1.0;
+const NR_N: usize = 7;
+const NR_EXIT: usize = 20;
+/// In within 5% of the 52-week closing high, out more than 10% under it.
+const NEAR_IN: f64 = 0.05;
+const NEAR_OUT: f64 = 0.10;
+/// The squeeze: the bandwidth's 126-bar (6-month) low within the 5 bars before the breakout.
+const SQZ_LOOK: usize = 126;
+const SQZ_RECENT: usize = 5;
+/// Turn of the month: held through the close of this trading day of the new month.
+const TOM_DAYS: usize = 3;
+const D7_N: usize = 7;
 // Round 20 blocks.
 /// The rotation universes (every symbol is in every synthetic scenario of `bm-lab`, the
 /// stress, unseen and holdout shapes alike; a bm-lab test checks it).
@@ -362,6 +394,38 @@ block!(
         /// contribution), with equal weight the rebalanced equal-weight baseline. No timing, so the
         /// safe asset never takes a share (folded to cash).
         HoldAll => "All assets held (no timing)",
+        // Round 22 (gen_6198 onward): long-only entry types the grammar did not have, appended
+        // after the rotations, so every earlier entry keeps its place.
+        /// Seban (2006), *Tout le monde merite d'etre riche*: the SuperTrend, an ATR(10) band 3
+        /// ATRs either side of the bar's midpoint that only tightens; in while the trend is up
+        /// (a close above the upper band turns it up, a close below the lower band down).
+        Supertrend => "SuperTrend 10/3 ATR trend",
+        /// Wilder (1978), *New Concepts in Technical Trading Systems*: the parabolic stop and
+        /// reverse (step 0.02, maximum 0.2); in while it trails under the price.
+        Psar => "Parabolic SAR 0.02/0.2 trend",
+        /// Botes and Siepman (2010), "The Vortex Indicator", *Technical Analysis of Stocks &
+        /// Commodities*: in when VI+(14) is over VI-(14) and above 1, held while it stays over.
+        Vortex => "Vortex(14) VI+ over VI-",
+        /// Crabel (1990), *Day Trading with Short Term Price Patterns and Opening Range
+        /// Breakout*: in on a close above the high of an NR7 bar (the day before, the narrowest
+        /// high-low range of the last 7), held while the close stays at or above its 20-bar low.
+        Nr7 => "NR7 narrow-range breakout",
+        /// George and Hwang (2004), "The 52-Week High and Momentum Investing", *Journal of
+        /// Finance*: in on a close within 5% of the 252-bar closing high, held until it is more
+        /// than 10% below it.
+        NearHigh => "Within 5% of 52-week high",
+        /// Bollinger (2001), *Bollinger on Bollinger Bands*, "the squeeze": in on a close above
+        /// the upper 20/2 band when the bandwidth made its 126-bar low in the 5 bars before,
+        /// held while the close stays above the middle band.
+        BbSqueeze => "Bollinger squeeze 126d low breakout",
+        /// Ariel (1987), "A monthly effect in stock returns", and Lakonishok and Smidt (1988),
+        /// *Review of Financial Studies*: bought at the close of the month's last trading day,
+        /// sold after the close of the third trading day of the next, only above the 200-bar SMA.
+        TurnOfMonth => "Turn of the month in uptrend",
+        /// Connors and Alvarez (2009), *Short Term Trading Strategies That Work* ("Double 7s"):
+        /// above the 200-bar SMA, in on a close at a 7-bar closing low, out on a close at a 7-bar
+        /// closing high (or when the uptrend breaks).
+        Double7 => "Double 7s dip in uptrend",
     }
 );
 
@@ -553,7 +617,9 @@ impl Entry {
             return EntryKind::Rotation;
         }
         match self {
-            Entry::Rsi2Dip | Entry::IbsDip => EntryKind::Event,
+            Entry::Rsi2Dip | Entry::IbsDip | Entry::TurnOfMonth | Entry::Double7 => {
+                EntryKind::Event
+            }
             Entry::DualMom126 | Entry::DualMom252 => EntryKind::Dual,
             Entry::XsMom63 | Entry::XsMom126 | Entry::XsMom12x1 => EntryKind::Basket,
             _ => EntryKind::State,
@@ -561,14 +627,17 @@ impl Entry {
     }
     /// Whether this is a round-20 rotation entry.
     pub fn is_rotation(self) -> bool {
-        self as usize >= V4_ENTRIES
+        (V4_ENTRIES..V5_ENTRIES).contains(&(self as usize))
     }
     /// Method, lookback and holdings of a round-20 rotation entry (`None` before round 20).
     /// The entries come in a fixed order: the four ranked methods, each over the four
     /// lookbacks, each with top 1, 2 and 3; then the asset-class trend over the four lookbacks;
     /// then every asset held. A test checks every label against its decoded parts.
     pub fn rotation(self) -> Option<Rot> {
-        let i = (self as usize).checked_sub(V4_ENTRIES)?;
+        if !self.is_rotation() {
+            return None;
+        }
+        let i = self as usize - V4_ENTRIES;
         let per = LOOKS.len() * TOP_KS;
         let ranked = RANKED.len() * per;
         Some(if i < ranked {
@@ -608,9 +677,20 @@ impl Entry {
             _ => 252,
         }
     }
-    /// The source of a round-18 entry, appended to the rule's citation (`None` before).
+    /// The source of a round-18 or later entry, appended to the rule's citation (`None`
+    /// before).
     pub fn citation(self) -> Option<&'static str> {
         Some(match self {
+            Entry::Supertrend => "Seban (2006) SuperTrend",
+            Entry::Psar => "Wilder (1978) parabolic stop and reverse",
+            Entry::Vortex => "Botes & Siepman (2010) vortex indicator",
+            Entry::Nr7 => "Crabel (1990) NR7 narrow-range breakout",
+            Entry::NearHigh => "George & Hwang (2004) 52-week high momentum",
+            Entry::BbSqueeze => "Bollinger (2001) bandwidth squeeze",
+            Entry::TurnOfMonth => {
+                "Ariel (1987), Lakonishok & Smidt (1988) turn-of-the-month effect"
+            }
+            Entry::Double7 => "Connors & Alvarez (2009) Double 7s",
             Entry::Bollinger => "Bollinger (2001) Bollinger bands",
             Entry::Adx => "Wilder (1978) ADX and directional movement",
             Entry::Aroon => "Chande (1995) Aroon",
@@ -1080,6 +1160,52 @@ impl GenSpec {
                     k.lookback,
                 ));
             }
+            Entry::Supertrend => {
+                v.push(win(
+                    "entry_window",
+                    "SuperTrend ATR window (bars)",
+                    k.entry_win,
+                ));
+            }
+            // Wilder's step and maximum are fractions fixed by the source: no window.
+            Entry::Psar => {}
+            Entry::Vortex => {
+                v.push(win("entry_window", "vortex window (bars)", k.entry_win));
+            }
+            Entry::Nr7 => {
+                v.push(win(
+                    "entry_window",
+                    "narrow-range window (bars)",
+                    k.entry_win,
+                ));
+                v.push(win("exit_window", "exit low window (bars)", k.exit_win));
+            }
+            Entry::NearHigh => {
+                v.push(win(
+                    "entry_window",
+                    "closing-high window (bars)",
+                    k.entry_win,
+                ));
+            }
+            Entry::BbSqueeze => {
+                v.push(win(
+                    "entry_window",
+                    "Bollinger SMA and band window (bars)",
+                    k.entry_win,
+                ));
+                v.push(win("lookback", "bandwidth low window (bars)", k.lookback));
+            }
+            Entry::TurnOfMonth => {
+                v.push(win("uptrend_sma", "uptrend SMA (bars)", k.uptrend));
+            }
+            Entry::Double7 => {
+                v.push(win(
+                    "entry_window",
+                    "closing low and high window (bars)",
+                    k.entry_win,
+                ));
+                v.push(win("uptrend_sma", "uptrend SMA (bars)", k.uptrend));
+            }
             Entry::Donch55 | Entry::High252 => {
                 v.push(win("entry_window", "breakout window (bars)", k.entry_win));
                 v.push(win("exit_window", "exit low window (bars)", k.exit_win));
@@ -1229,6 +1355,12 @@ impl Knobs {
             Entry::Adx => (ADX_N, ADX_N),
             Entry::Aroon => (AROON_N, AROON_N),
             Entry::HeikinAshi => (HA_IN, HA_OUT),
+            Entry::Supertrend => (ST_N, ST_N),
+            Entry::Vortex => (VORTEX_N, VORTEX_N),
+            Entry::Nr7 => (NR_N, NR_EXIT),
+            Entry::NearHigh => (PEAK_WINDOW, PEAK_WINDOW),
+            Entry::BbSqueeze => (BB_N, BB_N),
+            Entry::Double7 => (D7_N, D7_N),
             _ => (55, 20),
         };
         let lookback = match s.entry {
@@ -1236,6 +1368,7 @@ impl Knobs {
             Entry::Tsmom126 => 126,
             Entry::Tsmom252 => 252,
             Entry::Kama => KAMA_N,
+            Entry::BbSqueeze => SQZ_LOOK,
             e => e.lookback(),
         };
         Knobs {
@@ -1289,6 +1422,11 @@ const SLOW: [Cadence; 3] = [Cadence::Weekly, Cadence::Biweekly, Cadence::HeldWee
 const SLOW_CYCLE: usize = 5;
 /// The rules of rounds 12 to 18 (`gen_0001`..`gen_5243`); round 20 appends after them.
 pub(crate) const V4_RULES: usize = 5_243;
+/// The rules of rounds 12 to 20 (`gen_0001`..`gen_6197`); round 22 appends after them.
+pub(crate) const V5_RULES: usize = 6_197;
+/// Entries before round 22: the 28 single-index, dual and sector entries, then round 20's 53
+/// rotations (round 22 appends its entries after them).
+const V5_ENTRIES: usize = 81;
 /// Entries, sizings and exits before round 20 (round 20 appends its own after them).
 const V4_ENTRIES: usize = 28;
 const V3_SIZINGS: usize = 4;
@@ -1386,8 +1524,27 @@ fn cells_v3() -> Vec<(usize, Entry, Vehicle)> {
 /// under every entry; with it, they move by one from entry to entry.
 fn cells_v4() -> Vec<(usize, Entry, Vehicle)> {
     let mut v = Vec::new();
-    for (ei, &e) in Entry::ALL[V4_ENTRIES..].iter().enumerate() {
+    for (ei, &e) in Entry::ALL[V4_ENTRIES..V5_ENTRIES].iter().enumerate() {
         v.extend(UNIVERSES.iter().map(|x| (ei, e, *x)));
+    }
+    v.into_iter()
+        .enumerate()
+        .map(|(k, (ei, e, x))| (k + ei, e, x))
+        .collect()
+}
+
+/// The cells of round 22, in id order (`gen_6198` onward): every round-22 entry on the vehicles
+/// its kind takes in round 15 (the trend states and breakouts on the twelve single-index
+/// vehicles, the two calendar and dip entries on the six share and leveraged funds), each with
+/// its cell number shifted by the entry's index in round 22, as in [`cells_v3`].
+fn cells_v5() -> Vec<(usize, Entry, Vehicle)> {
+    let mut v = Vec::new();
+    for (ei, &e) in Entry::ALL[V5_ENTRIES..].iter().enumerate() {
+        let vehicles: Vec<Vehicle> = match e.kind() {
+            EntryKind::State => v1_vehicles(e).into_iter().chain(NEW_VEHICLES).collect(),
+            _ => v1_vehicles(e),
+        };
+        v.extend(vehicles.into_iter().map(|x| (ei, e, x)));
     }
     v.into_iter()
         .enumerate()
@@ -1450,6 +1607,13 @@ fn push(out: &mut Vec<GenSpec>, seen: &mut BTreeSet<Blocks>, s: GenSpec) {
 /// safe asset meets all three cadences and every sizing two; the three cells of an entry cover
 /// all 18 triples. Holding one fund folds inverse vol into equal weight, and holding every fund
 /// always folds the safe asset into cash.
+///
+/// Round 22 appends eight new entry types (`gen_6198` onward, after the `V5_RULES` earlier
+/// rules) on the cells of [`cells_v5`], in round 18's half Latin rectangle with the same cell
+/// numbering: the six states (twelve vehicles each) on the rotated slow cadence with every
+/// fourth triple also daily, exactly as round 18; the two events (the turn of the month and
+/// Double 7s, on the six share and leveraged funds) daily only, as round 15's dips. No new
+/// filter, sizing, exit, vehicle or cadence.
 pub fn generated_specs() -> Vec<GenSpec> {
     let mut seen: BTreeSet<Blocks> = BTreeSet::new();
     let mut out = Vec::new();
@@ -1554,6 +1718,37 @@ pub fn generated_specs() -> Vec<GenSpec> {
                     cadence: ROT_CADENCES[(si + zi + ci) % ROT_CADENCES.len()],
                 };
                 push(&mut out, &mut seen, s);
+            }
+        }
+    }
+    debug_assert_eq!(out.len(), V5_RULES, "the rules of rounds 12 to 20 moved");
+    for (ci, entry, vehicle) in cells_v5() {
+        let mut j = 0;
+        for (fi, &filter) in Filter::ALL.iter().enumerate() {
+            for (zi, &sizing) in Sizing::ALL[..V3_SIZINGS].iter().enumerate() {
+                if (fi + zi + ci) % 2 != 0 {
+                    continue;
+                }
+                let s = GenSpec {
+                    index: 0,
+                    entry,
+                    filter,
+                    sizing,
+                    exit: Exit::ALL[(fi + 3 * (zi / 2) + ci) % nx],
+                    vehicle,
+                    cadence: Cadence::Daily,
+                };
+                // The calendar window and the dip last days: daily only, like round 15's dips.
+                if entry.kind() == EntryKind::Event {
+                    push(&mut out, &mut seen, s);
+                    continue;
+                }
+                if (j + ci) % DAILY_CYCLE == 0 {
+                    push(&mut out, &mut seen, s);
+                }
+                let cadence = SLOW[(j + ci) % SLOW.len()];
+                push(&mut out, &mut seen, GenSpec { cadence, ..s });
+                j += 1;
             }
         }
     }
@@ -1811,6 +2006,52 @@ fn signal_with(e: Entry, k: &Knobs, b: &Bars, rate: f64, on: bool) -> Option<boo
             let (before, now) = kama(&c[from..], k.lookback, KAMA_FAST, KAMA_SLOW)?;
             last > now && (on || now > before)
         }
+        Entry::Supertrend => {
+            let from = n.saturating_sub(TREND_TAIL.max(4 * k.entry_win));
+            let (h, l) = (&b.high[from..], &b.low[from..]);
+            supertrend(h, l, &c[from..], k.entry_win, ST_MULT)?.0
+        }
+        Entry::Psar => {
+            let from = n.saturating_sub(TREND_TAIL);
+            let (h, l) = (&b.high[from..], &b.low[from..]);
+            psar(h, l, &c[from..], SAR_STEP, SAR_MAX)?.0
+        }
+        Entry::Vortex => {
+            let (p, m) = vortex(b.high, b.low, c, k.entry_win)?;
+            p > m && (on || p > VORTEX_ON)
+        }
+        Entry::Nr7 if on => last >= lowest(prev, k.exit_win)?,
+        Entry::Nr7 => {
+            let (h, l) = (&b.high[..n - 1], &b.low[..n - 1]);
+            narrowest_range(h, l, k.entry_win)? && last > h[h.len() - 1]
+        }
+        Entry::NearHigh => {
+            let hi = highest(c, k.entry_win)?;
+            last >= (1.0 - if on { NEAR_OUT } else { NEAR_IN }) * hi
+        }
+        Entry::BbSqueeze => {
+            let (mid, upper) = bollinger(c, k.entry_win, BB_K)?;
+            if on {
+                last > mid
+            } else {
+                let look = k.lookback.max(SQZ_RECENT);
+                let from = n.saturating_sub(look + k.entry_win);
+                let quiet = squeeze_low(
+                    &prev[from.min(prev.len())..],
+                    k.entry_win,
+                    BB_K,
+                    look,
+                    SQZ_RECENT,
+                )?;
+                quiet && last > upper
+            }
+        }
+        Entry::Double7 => {
+            // A close at an n-bar closing low or high: against the n - 1 closes before it.
+            let w = k.entry_win.saturating_sub(1).max(1);
+            let (lo, hi) = (lowest(prev, w)?, highest(prev, w)?);
+            uptrend && if on { last < hi } else { last <= lo }
+        }
         Entry::Squeeze if on => last >= lowest(prev, k.exit_win)?,
         Entry::Squeeze => {
             let quiet = ann_vol(prev, k.entry_win)? < SQUEEZE_RATIO * ann_vol(prev, SQUEEZE_LONG)?;
@@ -1818,6 +2059,17 @@ fn signal_with(e: Entry, k: &Knobs, b: &Bars, rate: f64, on: bool) -> Option<boo
         }
         _ => return None,
     })
+}
+
+/// The turn-of-the-month window after this close: on at the close of the month's last trading
+/// day and of the first `TOM_DAYS - 1` trading days of the next, so the rule holds the first
+/// `TOM_DAYS` trading days (filled at the next open), and only while the close is above its
+/// `uptrend`-bar SMA. `month_end` and `day` are the engine's calendar flags, which the monthly
+/// rules read too (`BarContext::is_month_end`, `BarContext::day_of_month`); the SMA reads bars
+/// up to the close only.
+fn turn_of_month(c: &[f64], uptrend: usize, month_end: bool, day: usize) -> bool {
+    let up = c.len() > uptrend && above_sma(c, uptrend);
+    up && (month_end || day < TOM_DAYS)
 }
 
 /// Sector breadth after this close: on at `BREADTH_ON` of the sectors above their `n`-bar SMA,
@@ -1942,6 +2194,10 @@ impl EntryVoter {
                 }
             }
             _ if e == Entry::Breadth => breadth(ctx, self.k.uptrend, self.on),
+            _ if e == Entry::TurnOfMonth => {
+                let c = ctx.bars(base).close;
+                turn_of_month(c, self.k.uptrend, ctx.is_month_end(), ctx.day_of_month())
+            }
             _ => signal_with(e, &self.k, &ctx.bars(base), ctx.rate(), self.on).unwrap_or(false),
         };
         self.on
@@ -2405,6 +2661,9 @@ impl Strategy for GenStrategy {
             EntryKind::State | EntryKind::Event => {
                 self.on = if e == Entry::Breadth {
                     breadth(ctx, self.k.uptrend, self.on)
+                } else if e == Entry::TurnOfMonth {
+                    let c = ctx.bars(self.spec.vehicle.base()).close;
+                    turn_of_month(c, self.k.uptrend, ctx.is_month_end(), ctx.day_of_month())
                 } else {
                     let b = ctx.bars(self.spec.vehicle.base());
                     signal_with(e, &self.k, &b, rate, self.on).unwrap_or(false)
@@ -2724,6 +2983,103 @@ mod tests {
         assert_eq!(e, 0x9781_26ef_6710_ca1a, "an old rule trades differently");
     }
 
+    /// Round 22 appends: the first 6,197 rules (rounds 12 to 20) keep their ids, labels,
+    /// descriptions, parameters and behaviour. FNV-1a of "id label\n" per rule, of each rule's
+    /// `info()` and `param_specs()`, and of the equity curves of every 23rd of them on the test
+    /// series (all three pinned before the round-22 entries existed).
+    #[test]
+    fn the_first_6197_rules_keep_their_ids_labels_and_behaviour() {
+        let v = generated_specs();
+        let mut h = 0xcbf2_9ce4_8422_2325u64;
+        let mut f = 0xcbf2_9ce4_8422_2325u64;
+        for s in &v[..V5_RULES] {
+            fnv(&mut h, s.id().as_bytes());
+            fnv(&mut h, b" ");
+            fnv(&mut h, s.label().as_bytes());
+            fnv(&mut h, b"\n");
+            fnv(
+                &mut f,
+                format!("{:?} {:?}", s.info(), s.param_specs()).as_bytes(),
+            );
+        }
+        assert_eq!(v[V5_RULES - 1].id(), "gen_6197");
+        let d = data(420);
+        let req = BacktestRequest {
+            start: Some(d["SPY"][260].t),
+            ..BacktestRequest::default()
+        };
+        let mut e = 0xcbf2_9ce4_8422_2325u64;
+        for s in v[..V5_RULES].iter().step_by(23) {
+            let r = crate::run(
+                &BacktestRequest {
+                    strategy: s.id(),
+                    ..req.clone()
+                },
+                &d,
+            )
+            .unwrap();
+            for x in &r.equity {
+                fnv(&mut e, &x.to_bits().to_le_bytes());
+            }
+        }
+        assert_eq!(h, 0x7b90_7805_53e3_f52d, "the first 6,197 labels changed");
+        assert_eq!(
+            f, 0x30b0_42b6_3ffe_9dd6,
+            "an old rule's info or parameters changed"
+        );
+        assert_eq!(e, 0x2f8e_d2b8_04aa_5477, "an old rule trades differently");
+    }
+
+    /// The round-22 block (`gen_6198` onward) as first generated: ids, labels, descriptions,
+    /// parameters and behaviour, so a later round that appends must leave it as it is. FNV-1a as
+    /// above, the equity curves of every 23rd new rule.
+    #[test]
+    fn the_round_22_rules_keep_their_ids_labels_and_behaviour() {
+        let v = generated_specs();
+        let new = &v[V5_RULES..V5_RULES + 1_031];
+        let mut h = 0xcbf2_9ce4_8422_2325u64;
+        let mut f = 0xcbf2_9ce4_8422_2325u64;
+        for s in new {
+            fnv(&mut h, s.id().as_bytes());
+            fnv(&mut h, b" ");
+            fnv(&mut h, s.label().as_bytes());
+            fnv(&mut h, b"\n");
+            fnv(
+                &mut f,
+                format!("{:?} {:?}", s.info(), s.param_specs()).as_bytes(),
+            );
+        }
+        assert_eq!(new[new.len() - 1].id(), "gen_7228");
+        let d = data(420);
+        let req = BacktestRequest {
+            start: Some(d["SPY"][260].t),
+            ..BacktestRequest::default()
+        };
+        let mut e = 0xcbf2_9ce4_8422_2325u64;
+        for s in new.iter().step_by(23) {
+            let r = crate::run(
+                &BacktestRequest {
+                    strategy: s.id(),
+                    ..req.clone()
+                },
+                &d,
+            )
+            .unwrap();
+            for x in &r.equity {
+                fnv(&mut e, &x.to_bits().to_le_bytes());
+            }
+        }
+        assert_eq!(h, 0xde73_ec2a_5478_5960, "a round-22 label changed");
+        assert_eq!(
+            f, 0x789f_45a6_062a_92b2,
+            "a round-22 rule's info or parameters changed"
+        );
+        assert_eq!(
+            e, 0x3792_9bef_724e_6bb9,
+            "a round-22 rule trades differently"
+        );
+    }
+
     /// The round-18 entries in test order.
     fn round18() -> &'static [Entry] {
         &Entry::ALL[V3_ENTRIES..V4_ENTRIES]
@@ -3028,15 +3384,365 @@ mod tests {
         }
     }
 
+    /// The round-22 entries in test order.
+    fn round22() -> &'static [Entry] {
+        &Entry::ALL[V5_ENTRIES..]
+    }
+
+    #[test]
+    fn round_22_adds_eight_entry_types_on_the_old_blocks() {
+        let v = generated_specs();
+        let new = &v[V5_RULES..];
+        assert_eq!(new.len(), 1_031, "the round-22 block's size moved");
+        assert_eq!(new[0].id(), "gen_6198");
+        assert_eq!(round22().len(), 8);
+        assert!(new.iter().all(|s| round22().contains(&s.entry)));
+        assert!(v[..V5_RULES].iter().all(|s| !round22().contains(&s.entry)));
+        assert!(round22()
+            .iter()
+            .all(|e| e.citation().is_some() && !e.is_rotation() && e.rotation().is_none()));
+        // Six states on the twelve single-index vehicles, two daily events on the six funds.
+        let events = [Entry::TurnOfMonth, Entry::Double7];
+        for e in round22() {
+            let of: Vec<&GenSpec> = new.iter().filter(|s| s.entry == *e).collect();
+            let vs: BTreeSet<Vehicle> = of.iter().map(|s| s.vehicle).collect();
+            if events.contains(e) {
+                assert_eq!(e.kind(), EntryKind::Event, "{e:?}");
+                assert_eq!(vs.len(), 6, "{e:?}");
+                assert!(vs.iter().all(|x| SINGLE.contains(x)), "{e:?}");
+                assert!(of.iter().all(|s| s.cadence == Cadence::Daily), "{e:?}");
+                assert!((40..=90).contains(&of.len()), "{e:?} {}", of.len());
+            } else {
+                assert_eq!(e.kind(), EntryKind::State, "{e:?}");
+                assert_eq!(vs.len(), 12, "{e:?}");
+                assert!((130..=180).contains(&of.len()), "{e:?} {}", of.len());
+            }
+            assert!(vs
+                .iter()
+                .all(|x| !matches!(x.tier(), Tier::Basket | Tier::Rotation)));
+        }
+        // Only the blocks of rounds 15 to 18: no rotation filter, sizing, exit or cadence.
+        for s in new {
+            assert!(s.exit.safe_symbol().is_none() && s.sizing != Sizing::InvVol);
+            assert!(s.cadence != Cadence::Monthly, "{}", s.label());
+            if s.vehicle.leverage() > 1 {
+                assert_ne!(s.sizing, Sizing::Equal, "{}", s.label());
+            }
+            if s.vehicle.leverage() == 3 {
+                assert_ne!(s.filter, Filter::None, "{}", s.label());
+            }
+            let info = s.info();
+            assert!(info.citation.contains(s.entry.citation().unwrap()));
+            assert!(!s.label().contains(','), "{}", s.label());
+        }
+        // The states come mostly on the slow cadences, each daily rule just before its twin.
+        let states: Vec<&GenSpec> = new
+            .iter()
+            .filter(|s| s.entry.kind() == EntryKind::State)
+            .collect();
+        let daily = states
+            .iter()
+            .filter(|s| s.cadence == Cadence::Daily)
+            .count();
+        let share = daily as f64 / states.len() as f64;
+        assert!((0.15..0.25).contains(&share), "{share}");
+        for c in [Cadence::Daily].iter().chain(&SLOW) {
+            let of = |f: &dyn Fn(&GenSpec) -> bool| states.iter().any(|s| s.cadence == *c && f(s));
+            assert!(Filter::ALL.iter().all(|b| of(&|s| s.filter == *b)), "{c:?}");
+            let sizings = &Sizing::ALL[..V3_SIZINGS];
+            assert!(sizings.iter().all(|b| of(&|s| s.sizing == *b)), "{c:?}");
+            let exits = &Exit::ALL[..V3_EXITS];
+            assert!(exits.iter().all(|b| of(&|s| s.exit == *b)), "{c:?}");
+        }
+        for (k, s) in new.iter().enumerate() {
+            if s.cadence == Cadence::Daily && s.entry.kind() == EntryKind::State {
+                let t = new[k + 1];
+                assert_ne!(t.cadence, Cadence::Daily);
+                assert_eq!(
+                    GenSpec {
+                        cadence: s.cadence,
+                        ..t
+                    }
+                    .blocks(),
+                    s.blocks()
+                );
+            }
+        }
+        // Single-index voters (the consensus panels still read only rules up to gen_4170).
+        assert!(round22().iter().all(|e| EntryVoter::new(*e).is_some()));
+        // Defaults and their parameters.
+        let keys = |e: Entry| -> Vec<(String, f64)> {
+            GenSpec {
+                index: 0,
+                entry: e,
+                filter: Filter::None,
+                sizing: Sizing::Equal,
+                exit: Exit::Flip,
+                vehicle: Vehicle::Qqq,
+                cadence: Cadence::Daily,
+            }
+            .param_specs()
+            .into_iter()
+            .map(|p| (p.key, p.default))
+            .collect()
+        };
+        let p = |x: &[(&str, f64)]| -> Vec<(String, f64)> {
+            x.iter().map(|(k, d)| (k.to_string(), *d)).collect()
+        };
+        assert_eq!(keys(Entry::Supertrend), p(&[("entry_window", 10.0)]));
+        assert!(keys(Entry::Psar).is_empty());
+        assert_eq!(keys(Entry::Vortex), p(&[("entry_window", 14.0)]));
+        assert_eq!(
+            keys(Entry::Nr7),
+            p(&[("entry_window", 7.0), ("exit_window", 20.0)])
+        );
+        assert_eq!(keys(Entry::NearHigh), p(&[("entry_window", 252.0)]));
+        assert_eq!(
+            keys(Entry::BbSqueeze),
+            p(&[("entry_window", 20.0), ("lookback", 126.0)])
+        );
+        assert_eq!(keys(Entry::TurnOfMonth), p(&[("uptrend_sma", 200.0)]));
+        assert_eq!(
+            keys(Entry::Double7),
+            p(&[("entry_window", 7.0), ("uptrend_sma", 200.0)])
+        );
+    }
+
+    #[test]
+    fn round_22_signals_on_simple_series() {
+        let t: Vec<i64> = (0..300).collect();
+        let mk = |c: &[f64]| -> (Vec<f64>, Vec<f64>) {
+            (
+                c.iter().map(|x| x + 1.0).collect(),
+                c.iter().map(|x| x - 1.0).collect(),
+            )
+        };
+        // A steady climb: the trend followers and the 52-week high are on, held or not.
+        let up: Vec<f64> = (0..300).map(|k| 100.0 + k as f64).collect();
+        let (uh, ul) = mk(&up);
+        let climb = Bars {
+            t: &t,
+            open: &up,
+            high: &uh,
+            low: &ul,
+            close: &up,
+        };
+        for e in [
+            Entry::Supertrend,
+            Entry::Psar,
+            Entry::Vortex,
+            Entry::NearHigh,
+        ] {
+            assert_eq!(signal(e, &climb, 0.0, false), Some(true), "{e:?}");
+            assert_eq!(signal(e, &climb, 0.0, true), Some(true), "{e:?}");
+        }
+        // Every bar has the same range, so each is an NR7 (a tie counts), but each close only
+        // equals the high before it: no breakout until a jump. Held, the close stays above its
+        // 20-bar low.
+        assert_eq!(signal(Entry::Nr7, &climb, 0.0, false), Some(false));
+        assert_eq!(signal(Entry::Nr7, &climb, 0.0, true), Some(true));
+        let mut jump = up.clone();
+        jump[299] += 5.0;
+        let (mut jh, mut jl) = mk(&jump);
+        // The bar before is the narrowest of its 7.
+        jh[298] -= 0.5;
+        jl[298] += 0.5;
+        let breakout = Bars {
+            t: &t,
+            open: &jump,
+            high: &jh,
+            low: &jl,
+            close: &jump,
+        };
+        assert_eq!(signal(Entry::Nr7, &breakout, 0.0, false), Some(true));
+        // A straight line never closes above its upper band; a quiet stretch and a jump does.
+        assert_eq!(signal(Entry::BbSqueeze, &climb, 0.0, false), Some(false));
+        let mut sq: Vec<f64> = (0..300)
+            .map(|k| 100.0 + if k % 2 == 0 { 3.0 } else { -3.0 })
+            .collect();
+        for x in &mut sq[290..299] {
+            *x = 100.0;
+        }
+        sq[299] = 108.0;
+        let (sh, sl) = mk(&sq);
+        let squeeze = Bars {
+            t: &t,
+            open: &sq,
+            high: &sh,
+            low: &sl,
+            close: &sq,
+        };
+        assert_eq!(signal(Entry::BbSqueeze, &squeeze, 0.0, false), Some(true));
+        // The same jump after a wide stretch is a Bollinger breakout but no squeeze.
+        let mut wide = sq.clone();
+        for (k, x) in wide[290..299].iter_mut().enumerate() {
+            *x = if k % 2 == 0 { 92.0 } else { 108.0 };
+        }
+        wide[299] = 115.0;
+        let (wh, wl) = mk(&wide);
+        let loud = Bars {
+            t: &t,
+            open: &wide,
+            high: &wh,
+            low: &wl,
+            close: &wide,
+        };
+        assert_eq!(signal(Entry::Bollinger, &loud, 0.0, false), Some(true));
+        assert_eq!(signal(Entry::BbSqueeze, &loud, 0.0, false), Some(false));
+        // Double 7s: in an uptrend, a close at a 7-bar low buys; a 7-bar high sells.
+        let mut dip = up.clone();
+        dip[299] = dip[292] - 0.5;
+        let (dh, dl) = mk(&dip);
+        let d7 = Bars {
+            t: &t,
+            open: &dip,
+            high: &dh,
+            low: &dl,
+            close: &dip,
+        };
+        assert_eq!(signal(Entry::Double7, &d7, 0.0, false), Some(true));
+        assert_eq!(signal(Entry::Double7, &d7, 0.0, true), Some(true));
+        assert_eq!(signal(Entry::Double7, &climb, 0.0, false), Some(false));
+        assert_eq!(signal(Entry::Double7, &climb, 0.0, true), Some(false));
+        // A steady fall is off for every one, held or not (the turn of the month is read from
+        // the calendar, below).
+        let down: Vec<f64> = (0..300).map(|k| 400.0 - k as f64).collect();
+        let (dh, dl) = mk(&down);
+        let fall = Bars {
+            t: &t,
+            open: &down,
+            high: &dh,
+            low: &dl,
+            close: &down,
+        };
+        for e in round22().iter().filter(|e| **e != Entry::TurnOfMonth) {
+            assert_eq!(signal(*e, &fall, 0.0, false), Some(false), "{e:?}");
+            assert_eq!(signal(*e, &fall, 0.0, true), Some(false), "{e:?}");
+        }
+        // Too little history reads as no signal.
+        let short = Bars {
+            t: &t[..2],
+            open: &up[..2],
+            high: &uh[..2],
+            low: &ul[..2],
+            close: &up[..2],
+        };
+        for e in round22() {
+            assert_eq!(signal(*e, &short, 0.0, false), None, "{e:?}");
+        }
+        // The turn of the month: the month's last close and the next two, in an uptrend only.
+        assert!(turn_of_month(&up, 200, true, 21));
+        assert!(turn_of_month(&up, 200, false, 1));
+        assert!(turn_of_month(&up, 200, false, 2));
+        assert!(!turn_of_month(&up, 200, false, 3));
+        assert!(!turn_of_month(&up, 200, false, 12));
+        assert!(!turn_of_month(&down, 200, true, 21));
+        assert!(!turn_of_month(&up[..150], 200, true, 21));
+    }
+
+    #[test]
+    fn round_22_entries_do_not_look_ahead() {
+        let d = data(520);
+        let cut = 450;
+        let mut poisoned = d.clone();
+        for bars in poisoned.values_mut() {
+            for (k, b) in bars[cut..].iter_mut().enumerate() {
+                let f = if k % 3 == 0 { 0.5 } else { 1.8 };
+                b.open *= f;
+                b.high *= f * 1.1;
+                b.low *= f * 0.9;
+                b.close *= f;
+                b.adj_close *= f;
+            }
+        }
+        // The signal itself, bar by bar with its on/off state: the same up to the cut (the
+        // turn of the month reads the calendar, which the whole-rule runs below cover).
+        let cols = |bars: &[Bar]| -> [Vec<f64>; 4] {
+            [
+                bars.iter().map(|b| b.open).collect(),
+                bars.iter().map(|b| b.high).collect(),
+                bars.iter().map(|b| b.low).collect(),
+                bars.iter().map(|b| b.close).collect(),
+            ]
+        };
+        let t: Vec<i64> = d["QQQ"].iter().map(|b| b.t).collect();
+        let path = |e: Entry, bars: &[Bar]| -> Vec<bool> {
+            let [o, h, l, c] = cols(bars);
+            let mut on = false;
+            (1..=bars.len())
+                .map(|n| {
+                    let b = Bars {
+                        t: &t[..n],
+                        open: &o[..n],
+                        high: &h[..n],
+                        low: &l[..n],
+                        close: &c[..n],
+                    };
+                    on = signal(e, &b, 0.02, on).unwrap_or(false);
+                    on
+                })
+                .collect()
+        };
+        for e in round22().iter().filter(|e| **e != Entry::TurnOfMonth) {
+            let a = path(*e, &d["QQQ"]);
+            let b = path(*e, &poisoned["QQQ"]);
+            assert_eq!(a[..cut], b[..cut], "{e:?}");
+            let flips = a.windows(2).filter(|w| w[0] != w[1]).count();
+            assert!(a.iter().any(|x| *x) && flips >= 2, "{e:?} never trades");
+        }
+        // Whole rules: equity up to the cut is the same, and every entry is in the market.
+        let req = BacktestRequest {
+            start: Some(d["SPY"][300].t),
+            ..BacktestRequest::default()
+        };
+        for e in round22() {
+            // The series' 30% crash (bars 260 to 300) keeps it more than 5% under its 52-week
+            // high to the end, so the 52-week-high rules start just before it.
+            let from = if *e == Entry::NearHigh { 255 } else { 300 };
+            let req = BacktestRequest {
+                start: Some(d["SPY"][from].t),
+                ..req.clone()
+            };
+            let run = |id: &str, d: &HashMap<String, Vec<Bar>>| {
+                crate::run(
+                    &BacktestRequest {
+                        strategy: id.into(),
+                        ..req.clone()
+                    },
+                    d,
+                )
+                .unwrap()
+            };
+            let mut active = 0;
+            let mut n_runs = 0;
+            for s in generated_specs()[V5_RULES..]
+                .iter()
+                .filter(|s| s.entry == *e)
+                .step_by(5)
+            {
+                let a = run(&s.id(), &d);
+                let b = run(&s.id(), &poisoned);
+                let n = cut - from;
+                assert_eq!(a.equity[..n], b.equity[..n], "{}", s.label());
+                active += usize::from(a.metrics.exposure > 0.0);
+                n_runs += 1;
+            }
+            assert!(
+                active * 2 >= n_runs,
+                "{e:?}: {active} of {n_runs} rules held a position"
+            );
+        }
+    }
+
     /// The round-20 rotation entries in test order.
     fn round20() -> &'static [Entry] {
-        &Entry::ALL[V4_ENTRIES..]
+        &Entry::ALL[V4_ENTRIES..V5_ENTRIES]
     }
 
     #[test]
     fn round_20_adds_a_rotation_block_on_slow_cadences() {
         let v = generated_specs();
-        let new = &v[V4_RULES..];
+        let new = &v[V4_RULES..V5_RULES];
         assert_eq!(new.len(), 954, "the rotation block's size moved");
         assert!((800..=1200).contains(&new.len()));
         assert_eq!(new[0].id(), "gen_5244");
@@ -3526,7 +4232,7 @@ mod tests {
             start: Some(d["SPY"][300].t),
             ..BacktestRequest::default()
         };
-        let new = &generated_specs()[V4_RULES..];
+        let new = &generated_specs()[V4_RULES..V5_RULES];
         let mut active = 0;
         let mut active_methods = BTreeSet::new();
         let mut orders = 0;
@@ -3804,7 +4510,7 @@ mod tests {
     #[test]
     fn several_thousand_distinct_specs_with_unique_ids_and_labels() {
         let v = generated_specs();
-        assert!((6000..=6600).contains(&v.len()), "{} specs", v.len());
+        assert!((7000..=7400).contains(&v.len()), "{} specs", v.len());
         let ids: HashSet<String> = v.iter().map(GenSpec::id).collect();
         let labels: HashSet<String> = v.iter().map(GenSpec::label).collect();
         assert_eq!(ids.len(), v.len());

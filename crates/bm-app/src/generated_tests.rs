@@ -107,8 +107,9 @@ fn lists_every_rule_with_the_labs_synthetic_metrics() {
     let lab = r.lab.as_ref().unwrap();
     assert!((lab.oos_sharpe - 0.4263).abs() < 1e-9 && lab.blowups == 0 && !lab.survivor);
     // Block lists come in the grammar's order.
-    // 28 single-index, dual and sector entries, then round 20's 53 rotations.
-    assert_eq!(l.blocks.entry.len(), 28 + 53);
+    // 28 single-index, dual and sector entries, round 20's 53 rotations, then round 22's 8.
+    assert_eq!(l.blocks.entry.len(), 28 + 53 + 8);
+    assert_eq!(l.blocks.entry[28 + 53], "SuperTrend 10/3 ATR trend");
     assert_eq!(
         l.blocks.exit,
         [

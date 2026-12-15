@@ -306,6 +306,147 @@ pub fn kama(c: &[f64], n: usize, fast: usize, slow: usize) -> Option<(f64, f64)>
     Some((prev, last))
 }
 
+// Round 22 entries of the generated rules. Each reads only the slice it is given, so a value
+// after bar t depends on bars up to t alone.
+
+/// True range of bar `k` (`k >= 1`).
+fn true_range(h: &[f64], l: &[f64], c: &[f64], k: usize) -> f64 {
+    (h[k] - l[k])
+        .max((h[k] - c[k - 1]).abs())
+        .max((l[k] - c[k - 1]).abs())
+}
+
+/// Seban's (2006) SuperTrend over the whole slice: `(up, line)` after the last bar. Wilder
+/// ATR(`n`) (seeded with the mean of the first `n` true ranges); bands `(high + low) / 2 +/- mult
+/// x ATR`, the upper band only ever lowered and the lower band only ever raised while the close
+/// stays inside them; the trend starts down and turns up on a close above the upper band, down
+/// on a close below the lower band. `line` is the band under (up) or over (down) the close.
+/// Needs `n + 1` bars.
+pub fn supertrend(h: &[f64], l: &[f64], c: &[f64], n: usize, mult: f64) -> Option<(bool, f64)> {
+    let len = c.len().min(h.len()).min(l.len());
+    if n == 0 || len <= n {
+        return None;
+    }
+    let nf = n as f64;
+    let mut a = (1..=n).map(|k| true_range(h, l, c, k)).sum::<f64>() / nf;
+    let mid = |k: usize| (h[k] + l[k]) / 2.0;
+    let (mut upper, mut lower) = (mid(n) + mult * a, mid(n) - mult * a);
+    let mut up = false;
+    for k in n + 1..len {
+        a = (a * (nf - 1.0) + true_range(h, l, c, k)) / nf;
+        let (bu, bl) = (mid(k) + mult * a, mid(k) - mult * a);
+        upper = if bu < upper || c[k - 1] > upper {
+            bu
+        } else {
+            upper
+        };
+        lower = if bl > lower || c[k - 1] < lower {
+            bl
+        } else {
+            lower
+        };
+        if up && c[k] < lower {
+            up = false;
+        } else if !up && c[k] > upper {
+            up = true;
+        }
+    }
+    Some((up, if up { lower } else { upper }))
+}
+
+/// Wilder's (1978) parabolic stop and reverse over the whole slice: `(up, sar)` after the last
+/// bar. The first trend is up when the second close is at or above the first; the stop starts
+/// at the first bar's low (high when down), the extreme point at the two bars' high (low). Each
+/// bar the stop moves `af` of the way to the extreme point, never past the last two bars' lows
+/// (highs); a new extreme raises `af` by `step` up to `max`; a low under the stop (a high over
+/// it) reverses the trend, the stop jumping to the extreme point. Needs 3 bars.
+pub fn psar(h: &[f64], l: &[f64], c: &[f64], step: f64, max: f64) -> Option<(bool, f64)> {
+    let len = c.len().min(h.len()).min(l.len());
+    if len < 3 {
+        return None;
+    }
+    let mut up = c[1] >= c[0];
+    let mut sar = if up { l[0] } else { h[0] };
+    let mut ep = if up { h[0].max(h[1]) } else { l[0].min(l[1]) };
+    let mut af = step;
+    for k in 2..len {
+        sar += af * (ep - sar);
+        if up {
+            sar = sar.min(l[k - 1]).min(l[k - 2]);
+            if l[k] < sar {
+                (up, sar, ep, af) = (false, ep, l[k], step);
+            } else if h[k] > ep {
+                ep = h[k];
+                af = (af + step).min(max);
+            }
+        } else {
+            sar = sar.max(h[k - 1]).max(h[k - 2]);
+            if h[k] > sar {
+                (up, sar, ep, af) = (true, ep, h[k], step);
+            } else if l[k] < ep {
+                ep = l[k];
+                af = (af + step).min(max);
+            }
+        }
+    }
+    Some((up, sar))
+}
+
+/// Botes and Siepman's (2010) vortex indicator over the last `n` bars: `(VI+, VI-)`, the sums of
+/// |high - previous low| and of |low - previous high| over the sum of the true ranges. Needs
+/// `n + 1` bars.
+pub fn vortex(h: &[f64], l: &[f64], c: &[f64], n: usize) -> Option<(f64, f64)> {
+    let len = c.len().min(h.len()).min(l.len());
+    if n == 0 || len <= n {
+        return None;
+    }
+    let (mut p, mut m, mut tr) = (0.0, 0.0, 0.0);
+    for k in len - n..len {
+        p += (h[k] - l[k - 1]).abs();
+        m += (l[k] - h[k - 1]).abs();
+        tr += true_range(h, l, c, k);
+    }
+    (tr > 0.0).then(|| (p / tr, m / tr))
+}
+
+/// Crabel's (1990) narrow range: whether the last bar's high - low is the smallest of the last
+/// `n` bars (a tie counts). Needs `n` bars.
+pub fn narrowest_range(h: &[f64], l: &[f64], n: usize) -> Option<bool> {
+    let len = h.len().min(l.len());
+    if n == 0 || len < n {
+        return None;
+    }
+    let r = |k: usize| h[k] - l[k];
+    let last = r(len - 1);
+    Some((len - n..len - 1).all(|k| last <= r(k)))
+}
+
+/// Bollinger (2001) bandwidth of the last `n` values: (upper - lower) / middle band, the bands
+/// `k` population standard deviations around the `n`-bar SMA.
+pub fn bandwidth(x: &[f64], n: usize, k: f64) -> Option<f64> {
+    let m = sma(x, n)?;
+    (m != 0.0).then_some(2.0 * k * stdev_pop(x, n)? / m)
+}
+
+/// Bollinger's (2001) squeeze: whether the lowest `n`-bar bandwidth of the last `look` bars came
+/// in the last `recent` of them (each bandwidth over the `n` values up to its bar). Needs
+/// `look + n - 1` values.
+pub fn squeeze_low(x: &[f64], n: usize, k: f64, look: usize, recent: usize) -> Option<bool> {
+    if look == 0 || recent == 0 || x.len() + 1 < look + n {
+        return None;
+    }
+    let mut lo_all = f64::INFINITY;
+    let mut lo_recent = f64::INFINITY;
+    for j in 0..look {
+        let w = bandwidth(&x[..x.len() - j], n, k)?;
+        lo_all = lo_all.min(w);
+        if j < recent {
+            lo_recent = lo_recent.min(w);
+        }
+    }
+    Some(lo_recent <= lo_all)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -385,6 +526,76 @@ mod tests {
             Some((1.5, 1.25))
         );
         assert_eq!(oscillator(&[1.0, 2.0], 1, 2, 2), None);
+    }
+
+    #[test]
+    fn supertrend_by_hand() {
+        // n 1, mult 1: ATR is the last true range (high - low here: 2, 2, 2, 6 from bar 1).
+        // Bar 1: mid 10, bands 12 / 8, trend down. Bar 2: mid 11.5, basic 13.5 / 9.5; the upper
+        // band stays 12 (13.5 is higher and the close 11 was under it), the lower rises to 9.5;
+        // close 12 is not above 12: down, line 12. Bar 3: basic 14.5 / 10.5, upper still 12,
+        // close 13 above it: up, line 10.5. Bar 4: ATR 6, mid 10, basic 16 / 4; the close 13
+        // was above the upper band, so it resets to 16, the lower stays 10.5 and the close 9
+        // is under it: down, line 16.
+        let h = [10.0, 11.0, 12.5, 13.5, 13.0];
+        let l = [9.0, 9.0, 10.5, 11.5, 7.0];
+        let c = [9.5, 11.0, 12.0, 13.0, 9.0];
+        assert_eq!(
+            supertrend(&h[..3], &l[..3], &c[..3], 1, 1.0),
+            Some((false, 12.0))
+        );
+        assert_eq!(
+            supertrend(&h[..4], &l[..4], &c[..4], 1, 1.0),
+            Some((true, 10.5))
+        );
+        assert_eq!(supertrend(&h, &l, &c, 1, 1.0), Some((false, 16.0)));
+        assert_eq!(supertrend(&h[..1], &l[..1], &c[..1], 1, 1.0), None);
+    }
+
+    #[test]
+    fn psar_by_hand() {
+        // step 0.1, max 0.2. Up (11 >= 10): sar 9 (low 0), ep 12 (high 1).
+        // Bar 2: sar 9 + 0.1 x 3 = 9.3, capped at lows 9, 10: 9; high 13 > 12: ep 13, af 0.2.
+        // Bar 3: sar 9 + 0.2 x 4 = 9.8, capped at lows 10, 11: 9.8; low 9.5 < 9.8: down, sar 13.
+        let h = [10.0, 12.0, 13.0, 12.5];
+        let l = [9.0, 10.0, 11.0, 9.5];
+        let c = [10.0, 11.0, 12.0, 10.0];
+        assert_eq!(psar(&h[..3], &l[..3], &c[..3], 0.1, 0.2), Some((true, 9.0)));
+        assert_eq!(psar(&h, &l, &c, 0.1, 0.2), Some((false, 13.0)));
+        assert_eq!(psar(&h[..2], &l[..2], &c[..2], 0.1, 0.2), None);
+    }
+
+    #[test]
+    fn vortex_by_hand() {
+        // n 2 over bars 1, 2: VM+ |12 - 9| + |13 - 10| = 6, VM- |10 - 11| + |11 - 12| = 2,
+        // TR 2 + 2 = 4.
+        let h = [11.0, 12.0, 13.0];
+        let l = [9.0, 10.0, 11.0];
+        let c = [10.0, 11.0, 12.0];
+        assert_eq!(vortex(&h, &l, &c, 2), Some((1.5, 0.5)));
+        assert_eq!(vortex(&h[..2], &l[..2], &c[..2], 2), None);
+    }
+
+    #[test]
+    fn narrow_range_and_squeeze_by_hand() {
+        let h = [5.0, 6.0, 4.0, 3.0];
+        let l = [1.0, 3.0, 2.0, 2.0];
+        assert_eq!(narrowest_range(&h, &l, 3), Some(true)); // 1 <= 3, 2
+        assert_eq!(narrowest_range(&h[..3], &l[..3], 3), Some(true)); // 2 <= 4, 3
+        assert_eq!(narrowest_range(&[3.0, 3.0], &[1.0, 1.0], 2), Some(true)); // a tie counts
+        assert_eq!(narrowest_range(&h[..2], &l[..2], 2), Some(true));
+        assert_eq!(narrowest_range(&[5.0, 6.0], &[4.0, 3.0], 2), Some(false));
+        assert_eq!(narrowest_range(&h, &l, 5), None);
+        // Bandwidth of [9, 11] with k 1: sd 1, mean 10, (2 x 1) / 10.
+        assert!(close(bandwidth(&[9.0, 11.0], 2, 1.0).unwrap(), 0.2));
+        // Wide swings then calm: the lowest bandwidth is the latest.
+        let x = [10.0, 14.0, 10.0, 14.0, 12.0, 12.1, 12.0];
+        assert_eq!(squeeze_low(&x, 2, 2.0, 5, 1), Some(true));
+        // A swing at the end: the low came one bar back, outside a 1-bar window, inside 2.
+        let y = [10.0, 14.0, 12.0, 12.1, 14.0];
+        assert_eq!(squeeze_low(&y, 2, 2.0, 4, 1), Some(false));
+        assert_eq!(squeeze_low(&y, 2, 2.0, 4, 2), Some(true));
+        assert_eq!(squeeze_low(&y, 2, 2.0, 5, 2), None);
     }
 
     #[test]

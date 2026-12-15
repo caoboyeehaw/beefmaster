@@ -1744,3 +1744,62 @@ the 18 paths):
   consistent with round 20's holdout. These are the screen's own scenario families, so this is a
   plumbing check, not new evidence.
 - The real comparison comes from the next `bm-lab generate --holdout` run.
+
+## Round 22: new entry types
+
+**SYNTHETIC.** The numbers below are from one sanity run of `bm-lab generate` (the screen's
+own scenario families, generated prices, not market data). The lab outputs were not committed,
+and the full pipeline (blends, robustness, walk-forward, holdout) was not rerun.
+
+**What was added.** Eight long-only entry types the grammar did not have, appended after the
+rotations as `gen_6198` to `gen_7228` (1,031 rules, 7,228 in all). Every earlier rule keeps its id,
+label, description, parameters and trades (a new pin test over `gen_0001` to `gen_6197`, taken
+before the change, holds; the round-22 block has its own pin). The candidates the grammar already
+had were left out: the RSI(2) dip with its 5-day SMA exit, the Donchian 55/20 breakout, the
+52-week breakout, the 21/126 dual-speed momentum and the volatility-contraction breakout.
+
+| entry | source | kind | family | rules |
+|---|---|---|---|---:|
+| SuperTrend 10/3 ATR trend | Seban (2006) | state | trend | 154 |
+| Parabolic SAR 0.02/0.2 trend | Wilder (1978) | state | trend | 155 |
+| Vortex(14) VI+ over VI- (VI+ above 1 to enter) | Botes & Siepman (2010) | state | trend | 153 |
+| NR7 narrow-range breakout (20-bar low exit) | Crabel (1990) | state | breakout | 149 |
+| Bollinger squeeze: 126-bar bandwidth low in the 5 bars before a close over the upper 20/2 band | Bollinger (2001) | state | breakout | 155 |
+| Within 5% of the 52-week closing high (out at 10% under it) | George & Hwang (2004) | state | momentum | 154 |
+| Turn of the month above the 200-bar SMA (bought at the month's last close, held 3 days) | Ariel (1987), Lakonishok & Smidt (1988) | event | seasonal | 55 |
+| Double 7s dip above the 200-bar SMA | Connors & Alvarez (2009) | event | mean reversion | 56 |
+
+The states run on the twelve single-index vehicles in round 18's half Latin rectangle, with
+the same cadence rotation: every triple on one slow cadence, and every fourth triple also
+daily. The two events run on SPY, QQQ and their 2x and 3x funds, daily only, like the dips of
+round 15. No new filter, sizing, exit, vehicle or cadence. The catalog's leverage rules hold
+(3x funds carry a filter and vol or ATR sizing, 2x funds vol or ATR sizing). There are no puts,
+no short options and no margin. The turn of the month reads the engine's calendar flags, as
+the monthly rules do; every other signal reads bars up to the close. Tests show the signals
+and whole-rule equity are unchanged when every bar after a cut is scrambled.
+
+**Sanity screen** (`bm-lab generate`, 7,228 rules, 253 s):
+
+| | rules | no blow-up | beat SPY's OOS Sharpe | survivors (of 50) | median OOS Sharpe |
+|---|---:|---:|---:|---:|---:|
+| `gen_0001` to `gen_6197` | 6,197 | 6,149 | 1,307 | 23 | 0.25 |
+| round 22 | 1,031 | 1,030 | 286 | 27 | 0.23 |
+| SuperTrend | 154 | 154 | 81 | 10 | 0.42 |
+| Vortex | 153 | 153 | 78 | 7 | 0.42 |
+| Parabolic SAR | 155 | 154 | 69 | 7 | 0.36 |
+| NR7 breakout | 149 | 149 | 57 | 3 | 0.36 |
+| Double 7s | 56 | 56 | 0 | 0 | 0.19 |
+| Turn of the month | 55 | 55 | 0 | 0 | 0.20 |
+| Within 5% of the high | 154 | 154 | 0 | 0 | 0.10 |
+| Bollinger squeeze | 155 | 155 | 1 | 0 | 0.09 |
+
+- **The three trend followers and the NR7 breakout took 27 of the 50 survivor places.** This is
+  the screen's in-sample pick on its own scenario families. Round 20 found that ranking within the
+  survivors is noise, so it is not yet evidence. The synthetic generator is factor-driven and has
+  favoured trend states before. The holdout must confirm these rules before anything reads them.
+- **The squeeze and the 52-week-high rules rarely trade, and do little when they do.** The
+  calendar and dip events never beat SPY's OOS Sharpe: they are in the market a few days a month.
+- **What the next round must rerun.** Adding rules changes the screen's survivors
+  (`survivors.csv`, and so the survivor pool template at compile time), the deflated-Sharpe trial
+  count (N = 7,228) and the holdout's control draw of 50 random rules, which draws from all rules.
+  So every survivor and holdout table needs a rerun before it is compared with round 21.

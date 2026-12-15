@@ -185,7 +185,10 @@ pub fn family(strategy: &str) -> &'static str {
 /// entry block: time-series momentum is `momentum`, the SMA crosses `trend`, Donchian and
 /// 52-week-high breakouts `breakout`, the RSI(2) and IBS dips `mean reversion`, dual momentum
 /// against bonds, sector momentum and round 20's multi-asset rotations (`gen_5244` onward)
-/// `rotation`. `None` for anything else.
+/// `rotation`. Round 22 (`gen_6198` onward): the SuperTrend, parabolic SAR and vortex are
+/// `trend`, the NR7 and Bollinger squeeze breakouts `breakout`, the 52-week-high proximity
+/// `momentum`, the Double 7s dip `mean reversion` and the turn of the month `seasonal` (the
+/// catalog's family for calendar rules). `None` for anything else.
 pub fn generated_family(id: &str) -> Option<&'static str> {
     use bm_backtest::GenEntry as E;
     let spec = bm_backtest::generated_spec(id)?;
@@ -199,7 +202,8 @@ pub fn generated_family(id: &str) -> Option<&'static str> {
         | E::DualSpeed
         | E::Mom12x1
         | E::RocAccel
-        | E::Osc310 => "momentum",
+        | E::Osc310
+        | E::NearHigh => "momentum",
         E::Sma20x100
         | E::Sma50x200
         | E::Macd
@@ -208,11 +212,21 @@ pub fn generated_family(id: &str) -> Option<&'static str> {
         | E::Aroon
         | E::Ichimoku
         | E::HeikinAshi
-        | E::Kama => "trend",
-        E::Donch55 | E::High252 | E::Keltner | E::Squeeze | E::Bollinger => "breakout",
-        E::Rsi2Dip | E::IbsDip => "mean reversion",
+        | E::Kama
+        | E::Supertrend
+        | E::Psar
+        | E::Vortex => "trend",
+        E::Donch55
+        | E::High252
+        | E::Keltner
+        | E::Squeeze
+        | E::Bollinger
+        | E::Nr7
+        | E::BbSqueeze => "breakout",
+        E::Rsi2Dip | E::IbsDip | E::Double7 => "mean reversion",
+        E::TurnOfMonth => "seasonal",
         E::DualMom126 | E::DualMom252 | E::XsMom63 | E::XsMom126 | E::XsMom12x1 => "rotation",
-        // Every round-20 entry returned above; anything newer is unmapped.
+        // Every round-22 entry returned above; anything newer is unmapped.
         _ => return None,
     })
 }

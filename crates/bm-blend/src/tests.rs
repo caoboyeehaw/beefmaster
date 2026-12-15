@@ -496,7 +496,10 @@ fn every_generated_rule_has_the_family_of_its_entry() {
         let id = s.id();
         let fam = family(&id);
         let entry = s.entry.label();
-        let want = if entry.starts_with("TSMOM") || entry.starts_with("3/10 oscillator") {
+        let want = if entry.starts_with("TSMOM")
+            || entry.starts_with("3/10 oscillator")
+            || entry.starts_with("Within 5% of 52-week high")
+        {
             "momentum"
         } else if entry.starts_with("SMA")
             || entry.starts_with("MACD")
@@ -506,12 +509,18 @@ fn every_generated_rule_has_the_family_of_its_entry() {
             || entry.starts_with("Ichimoku")
             || entry.starts_with("Heikin-Ashi")
             || entry.starts_with("Kaufman AMA")
+            || entry.starts_with("SuperTrend")
+            || entry.starts_with("Parabolic SAR")
+            || entry.starts_with("Vortex")
         {
             "trend"
         } else if entry.contains("breakout") {
             "breakout"
         } else if entry.contains("dip") {
             "mean reversion"
+        } else if entry.starts_with("Turn of the month") {
+            assert!(s.index >= 6_197, "{id}");
+            "seasonal"
         } else if entry.starts_with("Dual momentum")
             || entry.starts_with("Sector momentum")
             || entry.starts_with("Global equities momentum")
@@ -521,7 +530,11 @@ fn every_generated_rule_has_the_family_of_its_entry() {
             || entry.starts_with("Asset-class trend")
             || entry.starts_with("All assets held")
         {
-            assert_eq!(s.entry.is_rotation(), s.index >= 5_243, "{id}");
+            assert_eq!(
+                s.entry.is_rotation(),
+                (5_243..6_197).contains(&s.index),
+                "{id}"
+            );
             "rotation"
         } else {
             panic!("unmapped entry {entry}")
@@ -539,6 +552,7 @@ fn every_generated_rule_has_the_family_of_its_entry() {
             "mean reversion",
             "momentum",
             "rotation",
+            "seasonal",
             "trend"
         ]
     );

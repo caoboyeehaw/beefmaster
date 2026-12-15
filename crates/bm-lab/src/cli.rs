@@ -96,7 +96,7 @@ const USAGE: &str =
        bm-lab zoo --help  (every lab strategy x symbol ranked and blended walk-forward; --daily for bars)
        bm-lab study --help  (holdout, persistence, regime and interval studies on docs/lab folds)
        bm-lab stress --help  (every no-put strategy through synthetic crash scenarios, no download)
-       bm-lab generate --help  (about 6,200 generated rules screened on SYNTHETIC scenarios, no download;
+       bm-lab generate --help  (about 7,200 generated rules screened on SYNTHETIC scenarios, no download;
                                --blend blends the survivors, --robust tests their robustness,
                                --walk-forward picks rules from the past only,
                                --costs adds trading costs and late fills,
