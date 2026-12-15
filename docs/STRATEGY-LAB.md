@@ -2096,7 +2096,7 @@ and is not evidence. The new scores add about 4 s per path to the about 40 s eac
 - Every no-hindsight pool holds the 50 survivors only 1% to 3% of the time: the trailing window of one path cannot find the rules that 120 paths of out-of-sample testing found. The static survivor pool's edge is mostly that wider evidence, which a live portfolio would only have from long real history.
 - All the pools still beat SPY and the all-rules average on Sharpe and drawdown on these synthetic paths.
 
-## Round 25 (planned): a fresh-path confirmation of the walk-forward pools
+## Round 25: a fresh-path confirmation of the walk-forward pools
 
 **SYNTHETIC.** Nothing below is a result yet: the full fresh run has not been made. The
 generator, the rules and every other lab output are unchanged from round 24.
@@ -2140,3 +2140,23 @@ score against a hand computation, that both new pools pick from the past only, a
 markdown carries the three verdicts. 1-path and 2-path smoke runs (seeds 31001-31002, written to `/tmp`,
 marked "Not the pre-registered run") work end to end and are not evidence; nothing was changed
 after them. The full 50-path run is the next step.
+
+**Results** (`bm-lab generate --walk-forward --fresh`, seeds 31001 to 31050, 50 SYNTHETIC paths no earlier run used, 1692 s; `docs/lab/generated/walkforward_fresh.md`). Median held-year Sharpe / at +10 bps / worst drawdown:
+
+| pool | Sharpe | +10 bps | worst DD |
+|---|---:|---:|---:|
+| `wf-shrunk-5y-cap-pool-30` (round 24) | 0.27 | 0.23 | 19% |
+| `wf-combo-5y-cap-pool-30` (round 25) | 0.27 | 0.23 | 20% |
+| `wf-shrunk60-5y-cap-pool-30` (round 25) | 0.26 | 0.20 | 20% |
+| `wf-net-sharpe-5y-cap-pool-30` (round 23) | 0.21 | 0.17 | 26% |
+| `wf-growth-5y-cap-pool-30` (round 24) | 0.05 | 0.03 | 52% |
+| `static-50` (hindsight) | 0.38 | 0.31 | 28% |
+| `all-rules` | 0.13 | 0.04 | 29% |
+| SPY | 0.07 | 0.07 | 82% |
+
+The three checks, written in code before the run:
+- (a) the shrunk pool beats round 23's pool: **holds**, +0.061 Sharpe per path (95% interval +0.037 to +0.085). Round 24's best pick was not just luck of the choice.
+- (b) every pool but growth beats all rules and SPY: **holds** (the round-23 gross pool `wf-net-sharpe-pool-30` only ties all rules at two decimals, 0.13).
+- (c) the hindsight pool still beats the best no-hindsight pool: **holds**, 0.38 against 0.27.
+
+On the 50 original walk-forward paths the two follow-ups score 0.23 (combo, worst drawdown 19%) and 0.23 (shrunk60), the same as the shrunk pool. The shrink strength barely matters, and averaging the two best ranks gives the same Sharpe with a slightly smaller drawdown. The best pool to use without hindsight is now the shrunk or combo pool: about 0.27 Sharpe on fresh paths, against SPY's 0.07, with a fifth of SPY's worst drawdown, at a lower CAGR (+3% against +0%, synthetic).
