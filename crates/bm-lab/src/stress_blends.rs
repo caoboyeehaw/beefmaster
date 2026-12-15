@@ -36,7 +36,8 @@ pub const CORE_SATELLITE: &str = "core and satellite";
 pub const ZOO_ALWAYS_ON: &str = "always on, zoo picks";
 pub const FAMILY_ALWAYS_ON: &str = "always on, family-balanced picks";
 pub const SURVIVOR_POOL: &str = "always on, survivor pool";
-const SHAPES: [&str; 8] = [
+pub const POOL_PLUS_SPY: &str = "always on, survivor pool plus SPY";
+const SHAPES: [&str; 9] = [
     LEVERED_SWITCH,
     CALLS_SWITCH,
     FAMILY_SWITCH,
@@ -45,6 +46,7 @@ const SHAPES: [&str; 8] = [
     ZOO_ALWAYS_ON,
     FAMILY_ALWAYS_ON,
     SURVIVOR_POOL,
+    POOL_PLUS_SPY,
 ];
 
 /// One blend of the report.
@@ -91,7 +93,7 @@ fn monthly(mode: WeightMode) -> Weighting {
 
 /// Each app template's shape, by name. A template missing here is labelled [`UNMAPPED`] (a test
 /// fails on it) and still runs.
-const TEMPLATE_SHAPES: [(&str, &str); 20] = [
+const TEMPLATE_SHAPES: [(&str, &str); 24] = [
     ("Levered trend rider", LEVERED_SWITCH),
     ("Call overwriter", CALLS_SWITCH),
     ("Momentum basket", LEVERED_SWITCH),
@@ -118,6 +120,16 @@ const TEMPLATE_SHAPES: [(&str, &str); 20] = [
         CORE_SATELLITE,
     ),
     ("Survivor pool (top 30, equal weight)", SURVIVOR_POOL),
+    ("Survivor pool with SPY core (40/60)", POOL_PLUS_SPY),
+    (
+        "Survivor pool, idle cash in SPY trend (top 30)",
+        POOL_PLUS_SPY,
+    ),
+    ("Levered survivor pool (braked)", SURVIVOR_POOL),
+    (
+        "Survivor pool with covered-call core (40/60)",
+        POOL_PLUS_SPY,
+    ),
 ];
 /// Shape of a template [`TEMPLATE_SHAPES`] does not name.
 pub const UNMAPPED: &str = "unmapped template";

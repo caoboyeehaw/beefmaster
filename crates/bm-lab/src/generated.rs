@@ -1014,6 +1014,9 @@ struct Opts {
     holdout: bool,
     holdout_seed: u64,
     holdout_seeds: u64,
+    /// With `holdout`: only SPY, QQQ, the survivors' equal weight and the survivor-pool
+    /// templates, printed, nothing written (round 22's quick check, `holdout_capture::quick`).
+    pool_only: bool,
 }
 
 const USAGE: &str =
@@ -1028,7 +1031,7 @@ const USAGE: &str =
        bm-lab generate --costs [--out docs/lab/generated] [--seeds 10] [--cost-seed 9001] [--cost-seeds 20]
                         [--chart docs/lab/report/costs.svg] [--threads N] [--scenarios a,b]
        bm-lab generate --holdout [--out docs/lab/generated] [--holdout-seed 13001] [--holdout-seeds 12]
-                        [--chart docs/lab/report/gen_holdout.svg] [--threads N]
+                        [--chart docs/lab/report/gen_holdout.svg] [--threads N] [--pool-only]
 Screens every generated rule on the SYNTHETIC crash scenarios (no download), in-sample first half,
 out-of-sample second half, deflated Sharpe over all rules. --only reruns a few rules (spot checks;
 writes to --out). --real loads daily bars through the lab's Yahoo cache and runs real walk-forward
@@ -1047,7 +1050,9 @@ templates, SPY and QQQ on the screening paths and fresh chained paths with 0-50 
 fills 0-2 days late, and writes costs.csv, costs.md and the chart. --holdout runs SPY, QQQ, the
 survivors, their blends, the templates, the consensus rules, 50 rules drawn at random and every rule on
 seven new SYNTHETIC holdout shapes and fresh seeds that nothing may select on, tests survivors against
-the random draw, and writes holdout.csv, holdout.md and the chart.";
+the random draw, and writes holdout.csv, holdout.md and the chart. --holdout --pool-only runs only SPY,
+QQQ, the survivors' equal weight and the survivor-pool templates on those paths and prints their
+exposure, capture and per-group tables; it writes nothing.";
 
 fn parse(args: &[String]) -> Result<Opts, String> {
     let mut o = Opts {
@@ -1074,6 +1079,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
         holdout: false,
         holdout_seed: crate::generated_holdout::HOLDOUT_SEED,
         holdout_seeds: crate::generated_holdout::HOLDOUT_SEEDS,
+        pool_only: false,
     };
     let list = |v: &str| -> Vec<String> {
         v.split(',')
@@ -1112,6 +1118,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "--holdout" => o.holdout = true,
             "--holdout-seed" => o.holdout_seed = num(val()?)?,
             "--holdout-seeds" => o.holdout_seeds = num(val()?)?,
+            "--pool-only" => o.pool_only = true,
             "--from" => {
                 let v = val()?;
                 let p: Vec<i64> = v.split('-').filter_map(|x| x.parse().ok()).collect();
@@ -1140,6 +1147,9 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "--blend, --robust, --walk-forward, --costs and --holdout are separate runs; pick one"
                 .into(),
         );
+    }
+    if o.pool_only && !o.holdout {
+        return Err("--pool-only goes with --holdout".into());
     }
     if o.screen_seeds == 0
         || o.seeds == 0
@@ -1406,6 +1416,9 @@ pub fn main(args: &[String]) -> Result<(), String> {
             o.threads,
             &command,
         );
+    }
+    if o.holdout && o.pool_only {
+        return crate::holdout_capture::quick(&o.out, o.holdout_seed, o.holdout_seeds, o.threads);
     }
     if o.holdout {
         let chart = o

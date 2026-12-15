@@ -141,7 +141,142 @@ pub fn allocator_specs() -> Vec<RegimeSpec> {
         slow_family_balanced(),
         slow_generated_core_and_satellite(),
         survivor_pool_default(),
+        or_unavailable("Survivor pool with SPY core", pool_with_core(false)),
+        or_unavailable("Survivor pool with idle cash in SPY trend", pool_with_idle_trend()),
+        or_unavailable("Levered survivor pool", levered_pool()),
+        or_unavailable("Survivor pool with covered-call core", pool_with_core(true)),
     ]
+}
+
+/// `spec`, or a template named "`name` (unavailable: why)" with no strategies: never a silent
+/// gap in the list (`allocator_templates` drops a spec that fails to build; a test checks every
+/// template builds).
+fn or_unavailable(name: &str, spec: Result<RegimeSpec, String>) -> RegimeSpec {
+    spec.unwrap_or_else(|e| RegimeSpec {
+        name: format!("{name} (unavailable: {e})"),
+        ..Default::default()
+    })
+}
+
+/// Share of the round-22 core templates held in the core (SPY shares, or SPY with covered
+/// calls): the middle of the 30% to 50% asked for, fixed before any run.
+pub const CORE_SHARE: f64 = 0.4;
+/// Call delta of the covered-call core: further out of the money than the app's 0.3-delta
+/// overwriter, to keep more of a rally (round 22's goal), fixed before any run.
+pub const CORE_CALL_DELTA: f64 = 0.2;
+/// Months of the slow SPY trend rule that holds the pool's idle money (`faber_gtaa`: SPY held
+/// while its month-end close is above its 10-month average, about 200 days; checked monthly).
+pub const IDLE_TREND_MONTHS: f64 = 10.0;
+/// The levered pool's drawdown brake: below 25% from the peak it holds cash until its
+/// strategies, followed on paper, are up 10% from their low or 63 trading days pass. Round
+/// numbers fixed before any run (round 19's brakes were 20% and 63 days).
+pub const LEVERED_BRAKE: (f64, f64, u32) = (0.25, 0.10, 63);
+
+/// The slow SPY trend rule holding [`pool_with_idle_trend`]'s idle money.
+pub fn idle_trend() -> SleeveSpec {
+    SleeveSpec::new(
+        "faber_gtaa",
+        &["SPY"],
+        &[("lookback_months", IDLE_TREND_MONTHS)],
+        0.0,
+    )
+}
+
+/// Round 22: the first [`POOL_DEFAULT`] survivors at `1 - CORE_SHARE` in equal parts, and a
+/// [`CORE_SHARE`] core held in every state: SPY shares, or (`calls`) SPY shares writing
+/// one-month [`CORE_CALL_DELTA`]-delta covered calls. Fixed shares, traded back monthly.
+pub fn pool_with_core(calls: bool) -> Result<RegimeSpec, String> {
+    let mut x = survivor_pool(POOL_DEFAULT)?;
+    let each = ((1.0 - CORE_SHARE) / POOL_DEFAULT as f64 * 10_000.0).floor() / 10_000.0;
+    for sl in x.risk_on.iter_mut() {
+        sl.weight = each;
+    }
+    let pct = (CORE_SHARE * 100.0).round();
+    let (core, name, what) = if calls {
+        (
+            SleeveSpec::new("covered_call", &["SPY"], &[("delta", CORE_CALL_DELTA)], CORE_SHARE),
+            format!("Survivor pool with covered-call core ({pct:.0}/{:.0})", 100.0 - pct),
+            format!("SPY shares writing one-month {CORE_CALL_DELTA}-delta covered calls (calls only, covered by the shares)"),
+        )
+    } else {
+        (
+            SleeveSpec::new("buy_hold", &["SPY"], &[], CORE_SHARE),
+            format!("Survivor pool with SPY core ({pct:.0}/{:.0})", 100.0 - pct),
+            "SPY shares".to_string(),
+        )
+    };
+    x.risk_on.insert(0, core);
+    Ok(RegimeSpec {
+        name,
+        description: format!("{pct:.0}% in {what} in every state, to keep more of a rising market; {:.0}% in equal parts across the first {POOL_DEFAULT} screen survivors (survivors.csv order). Fixed shares, traded back monthly. Picked on SYNTHETIC scenarios only; untested on real bars. No puts, no margin.", 100.0 - pct),
+        weighting: Some(Weighting {
+            mode: WeightMode::Fixed,
+            lookback: 63,
+            rebalance: Cadence::Monthly,
+            tilt: 0.0,
+            band: None,
+        }),
+        ..x
+    })
+}
+
+/// Round 22: the survivor pool at [`POOL_DEFAULT`] with its idle money (the share of each
+/// survivor while it holds nothing) in [`idle_trend`] instead of cash.
+pub fn pool_with_idle_trend() -> Result<RegimeSpec, String> {
+    let x = survivor_pool(POOL_DEFAULT)?;
+    Ok(RegimeSpec {
+        name: format!("Survivor pool, idle cash in SPY trend (top {POOL_DEFAULT})"),
+        description: format!("Equal money in the first {POOL_DEFAULT} screen survivors, traded back monthly, as the survivor pool; while a survivor holds nothing, its money is held in a slow SPY trend rule (SPY while its month-end close is above its 10-month average, checked monthly) instead of cash. Picked on SYNTHETIC scenarios only; untested on real bars. No puts, no margin."),
+        idle: Some(idle_trend()),
+        ..x
+    })
+}
+
+/// The screen survivors whose vehicle is a 2x or 3x fund (QLD, SSO, TQQQ, UPRO, QLD with
+/// covered calls), in survivors.csv order: unlevered positions in levered funds.
+pub fn levered_survivors() -> Vec<String> {
+    screen_survivors()
+        .into_iter()
+        .filter(|id| bm_backtest::generated_spec(id).is_some_and(|g| g.vehicle.leverage() >= 2))
+        .collect()
+}
+
+/// Fewest [`levered_survivors`] the levered pool runs on: round 20's holdout found pools of
+/// 10 or more about as good as 50.
+pub const LEVERED_MIN: usize = 10;
+
+/// Round 22: equal money in every [`levered_survivors`] ([`LEVERED_MIN`] or more), traded back
+/// monthly, with the [`LEVERED_BRAKE`] drawdown guard.
+pub fn levered_pool() -> Result<RegimeSpec, String> {
+    let ids = levered_survivors();
+    let n = ids.len();
+    if !(LEVERED_MIN..=POOL_MAX).contains(&n) {
+        return Err(format!(
+            "the lab lists {n} levered-fund survivors, not {LEVERED_MIN} to {POOL_MAX}"
+        ));
+    }
+    let w = (1.0 / n as f64 * 10_000.0).floor() / 10_000.0;
+    let (dd, up, days) = LEVERED_BRAKE;
+    Ok(RegimeSpec {
+        name: "Levered survivor pool (braked)".into(),
+        description: format!("Equal money in the {n} screen survivors that trade 2x or 3x funds (QLD, SSO, TQQQ, UPRO), traded back monthly. Each holds the fund as plain shares with its own sizing, so no margin. If the blend falls {:.0}% below its peak it holds cash until those survivors, followed on paper, are up {:.0}% from their low or {days} trading days pass. Picked on SYNTHETIC scenarios only; untested on real bars. No puts. Aggressive.", dd * 100.0, up * 100.0),
+        regime: "SPY".into(),
+        risk_on: ids.iter().map(|id| SleeveSpec::new(id, &[], &[], w)).collect(),
+        weighting: Some(Weighting {
+            mode: WeightMode::Equal,
+            lookback: 63,
+            rebalance: Cadence::Monthly,
+            tilt: 0.0,
+            band: None,
+        }),
+        guard: Some(Guard {
+            max_drawdown: dd,
+            recover: up,
+            cooldown_days: days,
+            fallback: String::new(),
+        }),
+        ..Default::default()
+    })
 }
 
 /// `docs/lab/generated/survivors.csv`, written by `bm-lab generate`: the generated rules that
@@ -632,10 +767,103 @@ mod tests {
         }
         let t = allocator_templates();
         assert_eq!(t.len(), allocator_specs().len(), "every template builds");
+        let pool = t
+            .iter()
+            .find(|b| b.name.starts_with("Survivor pool (top"))
+            .expect("the pool is listed");
+        assert_eq!(pool.sleeves().len(), POOL_DEFAULT, "at its default size");
+    }
+
+    #[test]
+    fn the_round_22_templates_keep_the_pool_and_add_a_core_idle_money_or_levered_funds() {
+        let specs = allocator_specs();
+        let t = allocator_templates();
+        let names: Vec<&str> = t.iter().map(|b| b.name.as_str()).collect();
+        let n = names.len();
+        let lev = levered_survivors();
         assert_eq!(
-            t.last().map(|b| b.sleeves().len()),
-            Some(POOL_DEFAULT),
-            "the pool is listed last at its default size"
+            names[n - 5..],
+            [
+                "Survivor pool (top 30, equal weight)".to_string(),
+                "Survivor pool with SPY core (40/60)".into(),
+                "Survivor pool, idle cash in SPY trend (top 30)".into(),
+                "Levered survivor pool (braked)".into(),
+                "Survivor pool with covered-call core (40/60)".into(),
+            ]
+        );
+        let surv = screen_survivors();
+        for (spec, b) in specs[n - 4..].iter().zip(&t[n - 4..]) {
+            assert!(
+                spec.description.chars().count() <= 500 && b.description == spec.description,
+                "{}: description cut",
+                b.name
+            );
+            assert!(b.description.contains("SYNTHETIC") && b.description.contains("No puts"));
+            assert!(b.is_allocator() && !b.uses_puts(), "{}", b.name);
+            let mut v = b.clone();
+            v.validate().unwrap();
+            let total: f64 = spec.risk_on.iter().map(|x| x.weight).sum();
+            assert!(total <= 1.0 + 1e-9 && total > 0.99, "{}: {total}", b.name);
+            assert!(spec.risk_off.is_empty() && spec.sma == 0 && spec.vix_max == 0.0);
+        }
+        // The cores: 40% SPY (shares, or shares writing 0.2-delta calls) and 2% in each of
+        // the top 30 survivors, fixed shares traded back monthly.
+        for (i, (strategy, params)) in [
+            ("buy_hold", vec![]),
+            ("covered_call", vec![("delta".to_string(), CORE_CALL_DELTA)]),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let spec = &specs[n - 4 + 3 * i];
+            let core = &spec.risk_on[0];
+            assert_eq!(
+                (core.strategy.as_str(), core.symbols.clone(), core.weight),
+                (strategy, vec!["SPY".to_string()], CORE_SHARE)
+            );
+            assert_eq!(core.params.clone().into_iter().collect::<Vec<_>>(), params);
+            let ids: Vec<&str> = spec.risk_on[1..]
+                .iter()
+                .map(|x| x.strategy.as_str())
+                .collect();
+            assert_eq!(ids, surv[..POOL_DEFAULT]);
+            assert!(spec.risk_on[1..].iter().all(|x| x.weight == 0.02));
+            let w = spec.weighting.clone().unwrap();
+            assert_eq!((w.mode, w.rebalance), (WeightMode::Fixed, Cadence::Monthly));
+            assert_eq!(t[n - 4 + 3 * i].sleeves().len(), POOL_DEFAULT + 1);
+        }
+        // Idle money: the pool as it is, its idle money in SPY's 10-month trend.
+        let idle = &specs[n - 3];
+        let base = survivor_pool(POOL_DEFAULT).unwrap();
+        assert_eq!(idle.risk_on, base.risk_on);
+        assert_eq!(idle.weighting, base.weighting);
+        assert_eq!(idle.idle, Some(idle_trend()));
+        assert_eq!(
+            t[n - 3].sleeves().last().map(SleeveSpec::label),
+            Some(idle_trend().label())
+        );
+        // Levered funds only, every one of the screen's, equal money, braked at 25%.
+        let levered = &specs[n - 2];
+        assert!(lev.len() >= LEVERED_MIN && lev.iter().all(|id| surv.contains(id)));
+        for id in &lev {
+            let g = bm_backtest::generated_spec(id).unwrap();
+            assert!(g.vehicle.leverage() >= 2, "{id}");
+        }
+        let ids: Vec<&str> = levered
+            .risk_on
+            .iter()
+            .map(|x| x.strategy.as_str())
+            .collect();
+        assert_eq!(ids, lev);
+        let g = levered.guard.clone().unwrap();
+        assert_eq!(
+            (
+                g.max_drawdown,
+                g.recover,
+                g.cooldown_days,
+                g.fallback.as_str()
+            ),
+            (0.25, 0.10, 63, "")
         );
     }
 
@@ -645,9 +873,18 @@ mod tests {
             .map(|k| SleeveSpec::new(&format!("gen_{k:04}"), &[], &[], 0.01))
             .collect();
         assert_eq!(max_sleeves(&gens), MAX_POOL_SLEEVES);
+        // Round 22: a pool may hold up to two catalog strategies (a core, an idle-money rule)
+        // and keep the pool cap; three or more, or none generated, keep the old cap.
         let mut mixed = gens[..MAX_SLEEVES].to_vec();
         mixed.push(SleeveSpec::new("golden_cross", &[], &[], 0.01));
+        assert_eq!(max_sleeves(&mixed), MAX_POOL_SLEEVES);
+        mixed.push(SleeveSpec::new("buy_hold", &["QQQ"], &[], 0.01));
+        assert_eq!(max_sleeves(&mixed), MAX_POOL_SLEEVES);
+        mixed.push(SleeveSpec::new("buy_hold", &["SPY"], &[], 0.01));
         assert_eq!(max_sleeves(&mixed), MAX_SLEEVES);
+        let catalog: Vec<SleeveSpec> = mixed[MAX_SLEEVES..].to_vec();
+        assert_eq!(max_sleeves(&catalog), MAX_SLEEVES);
+        assert_eq!(max_sleeves(&[]), MAX_SLEEVES);
         let build = |on: &[SleeveSpec]| {
             RegimeSpec {
                 name: "cap".into(),
@@ -661,8 +898,17 @@ mod tests {
         assert!(build(&gens).unwrap_err().contains("at most"));
         assert!(build(&mixed).unwrap_err().contains("at most"));
         assert!(
-            build(&mixed[1..]).is_ok(),
-            "12 strategies with a catalog one"
+            build(&mixed[..MAX_SLEEVES + 2]).is_ok(),
+            "12 generated, 2 catalog"
         );
+        assert!(
+            build(&mixed[3..]).is_ok(),
+            "12 strategies with three catalog ones"
+        );
+        let mut big = gens[..MAX_POOL_SLEEVES - 1].to_vec();
+        big.push(SleeveSpec::new("buy_hold", &["SPY"], &[], 0.01));
+        assert!(build(&big).is_ok(), "49 generated and a core");
+        big.push(SleeveSpec::new("buy_hold", &["QQQ"], &[], 0.01));
+        assert!(build(&big).unwrap_err().contains("at most"), "51 in all");
     }
 }

@@ -39,20 +39,23 @@ pub const MAX_PERIOD: u32 = 400;
 pub const MAX_PROMPT: usize = 2_000;
 /// Distinct strategies one allocating blend may hold (each is a full backtest).
 pub const MAX_SLEEVES: usize = 12;
-/// Distinct strategies an allocating blend of generated rules only (`gen_NNNN`, small
+/// Distinct strategies an allocating blend of generated rules (`gen_NNNN`, small
 /// single-symbol rules) may hold: room for the round-21 survivor pool of 20 to 50 screen
-/// survivors (`templates::survivor_pool`). A blend with any catalog strategy keeps
-/// [`MAX_SLEEVES`].
+/// survivors (`templates::survivor_pool`), with at most [`MAX_POOL_EXTRA`] catalog strategies
+/// beside them (round 22: a core or an idle-money strategy). A blend with more catalog
+/// strategies keeps [`MAX_SLEEVES`].
 pub const MAX_POOL_SLEEVES: usize = 50;
+/// Catalog strategies a pool of generated rules may hold and keep [`MAX_POOL_SLEEVES`].
+pub const MAX_POOL_EXTRA: usize = 2;
 
-/// Most strategies `sleeves` may hold in one allocating blend: [`MAX_POOL_SLEEVES`] when every
-/// one is a generated rule, else [`MAX_SLEEVES`].
+/// Most strategies `sleeves` may hold in one allocating blend: [`MAX_POOL_SLEEVES`] when at
+/// least one is a generated rule and at most [`MAX_POOL_EXTRA`] are not, else [`MAX_SLEEVES`].
 pub fn max_sleeves(sleeves: &[SleeveSpec]) -> usize {
-    if !sleeves.is_empty()
-        && sleeves
-            .iter()
-            .all(|s| bm_backtest::generated_spec(&s.strategy).is_some())
-    {
+    let catalog = sleeves
+        .iter()
+        .filter(|s| bm_backtest::generated_spec(&s.strategy).is_none())
+        .count();
+    if catalog < sleeves.len() && catalog <= MAX_POOL_EXTRA {
         MAX_POOL_SLEEVES
     } else {
         MAX_SLEEVES
@@ -313,6 +316,14 @@ pub enum Node {
         #[serde(skip_serializing_if = "Option::is_none")]
         #[ts(optional = nullable)]
         lever: Option<Lever>,
+        /// Where the money of this node's strategies waits while one of them holds nothing
+        /// (round 22; absent = in cash): it earns this strategy's return instead, as if that
+        /// money were held in it, and pays the backtest's costs each time it moves in or out.
+        /// Its `weight` is not used. Only a blend's single ALLOCATE may carry one.
+        #[serde(default)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional = nullable)]
+        idle: Option<Box<SleeveSpec>>,
     },
 }
 
@@ -1275,8 +1286,8 @@ impl Blend {
     pub fn sleeves(&self) -> Vec<SleeveSpec> {
         let mut out: Vec<SleeveSpec> = Vec::new();
         for n in self.all_nodes() {
-            if let Node::Allocate { sleeves, .. } = n {
-                for s in sleeves {
+            if let Node::Allocate { sleeves, idle, .. } = n {
+                for s in sleeves.iter().chain(idle.as_deref()) {
                     if !out.iter().any(|o| o.key() == s.key()) {
                         out.push(s.clone());
                     }
@@ -1316,13 +1327,15 @@ impl Blend {
     }
 
     /// True when an ALLOCATE re-weights its strategies over time, has a drawdown guard,
-    /// concentration caps or a switch confirmation: its current split then depends on the
+    /// concentration caps, a switch confirmation or a strategy for idle money (each strategy's
+    /// current position then moves money): its current split then depends on the
     /// strategies' recent equity (or the caps, or past walks), not just today's walk.
     pub fn is_dynamic(&self) -> bool {
         self.all_nodes().iter().any(|n| {
-            matches!(n, Node::Allocate { weighting, guard, caps, confirm_days, lever, .. }
+            matches!(n, Node::Allocate { weighting, guard, caps, confirm_days, lever, idle, .. }
                 if guard.is_some()
                     || lever.is_some()
+                    || idle.is_some()
                     || confirm_days.is_some_and(|d| d > 1)
                     || caps.is_some_and(|c| c.is_on())
                     || weighting.as_ref().is_some_and(Weighting::is_dynamic))
@@ -1381,8 +1394,21 @@ impl Blend {
             let sleeves = self.sleeves();
             if sleeves.len() > max_sleeves(&sleeves) {
                 return Err(format!(
-                    "an allocating blend holds at most {MAX_SLEEVES} different strategies ({MAX_POOL_SLEEVES} when all are generated rules)"
+                    "an allocating blend holds at most {MAX_SLEEVES} different strategies ({MAX_POOL_SLEEVES} when all but at most {MAX_POOL_EXTRA} are generated rules)"
                 ));
+            }
+            let idles = self
+                .all_nodes()
+                .iter()
+                .filter(|n| matches!(n, Node::Allocate { idle: Some(_), .. }))
+                .count();
+            let allocs_n = self
+                .all_nodes()
+                .iter()
+                .filter(|n| matches!(n, Node::Allocate { .. }))
+                .count();
+            if idles > 0 && allocs_n > 1 {
+                return Err("a strategy for idle money goes on a blend's only ALLOCATE".into());
             }
             let nodes = self.all_nodes();
             let allocs: Vec<&str> = nodes
@@ -1517,9 +1543,21 @@ fn check_sleeves(nodes: &mut [Node]) -> Result<(), String> {
             }
             Node::Prompt { children, .. } => check_sleeves(children)?,
             Node::Action { .. } => {}
-            Node::Allocate { sleeves, .. } => {
+            Node::Allocate { sleeves, idle, .. } => {
                 for s in sleeves.iter_mut() {
                     s.check()?;
+                }
+                if let Some(x) = idle.as_mut() {
+                    // Its share is whatever the node's strategies leave idle: no weight of its own.
+                    x.weight = 1.0;
+                    let info = x.check()?;
+                    x.weight = 0.0;
+                    if uses_puts(&x.strategy) {
+                        return Err(format!(
+                            "{}: idle money may not go to a put strategy",
+                            info.name
+                        ));
+                    }
                 }
                 let total: f64 = sleeves.iter().map(|s| s.weight).sum();
                 if total > 1.0 + 1e-9 {
@@ -1627,6 +1665,7 @@ fn lines(nodes: &[Node], prefix: &str, depth: usize, out: &mut String) {
                 caps,
                 confirm_days,
                 lever,
+                idle,
             } => {
                 out.push_str(&format!(
                     "{pad}{num}. [{id}] {}",
@@ -1634,6 +1673,12 @@ fn lines(nodes: &[Node], prefix: &str, depth: usize, out: &mut String) {
                 ));
                 if let Some(l) = lever {
                     out.push_str(&format!(" [{}]", l.text()));
+                }
+                if let Some(x) = idle {
+                    out.push_str(&format!(
+                        " [money a strategy leaves idle waits in {} instead of cash]",
+                        x.label()
+                    ));
                 }
                 if let Some(d) = confirm_days.filter(|d| *d > 1) {
                     out.push_str(&format!(

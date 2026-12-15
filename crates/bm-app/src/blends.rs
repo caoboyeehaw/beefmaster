@@ -1246,7 +1246,11 @@ mod tests {
                 "Slow levered trend rider",
                 "Slow family-balanced aggressive",
                 "Slow generated survivors core and satellite",
-                "Survivor pool (top 30, equal weight)"
+                "Survivor pool (top 30, equal weight)",
+                "Survivor pool with SPY core (40/60)",
+                "Survivor pool, idle cash in SPY trend (top 30)",
+                "Levered survivor pool (braked)",
+                "Survivor pool with covered-call core (40/60)"
             ]
         );
         // The market-signal templates declare their signal data (optional) and say what it means.
@@ -1578,7 +1582,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&app_home);
         let app = AppService::open(&app_home).unwrap();
         let v = app.dispatch("blend_templates", json!({})).unwrap();
-        assert_eq!(v["templates"].as_array().map(Vec::len), Some(20));
+        assert_eq!(v["templates"].as_array().map(Vec::len), Some(24));
         assert_eq!(v["survivor_pool"]["default"], 30);
         let pool = app
             .dispatch("blend_survivor_pool", json!({"n": 20}))
@@ -1627,7 +1631,6 @@ mod tests {
         assert_eq!(fnv(&json), 0xc25d879d001d0aea, "{} bytes", json.len());
         // Round 21 appended the survivor pool. Its members come from the lab's
         // `survivors.csv` at build time, so it is pinned by construction, not by hash.
-        assert_eq!(t.len(), 20);
         let pool = bm_blend::templates::survivor_pool(bm_blend::templates::POOL_DEFAULT)
             .unwrap()
             .blend()
@@ -1635,6 +1638,21 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&t[19]).unwrap(),
             serde_json::to_string(&pool).unwrap()
+        );
+        // Round 22 appended four pool variants (SPY core, idle money in SPY trend, levered
+        // funds, covered-call core), built from the same survivors: pinned by name and order.
+        // The new optional `idle` field is left out of the JSON when unset, so the hashes above
+        // still hold.
+        assert_eq!(t.len(), 24);
+        let names: Vec<&str> = t[20..].iter().map(|b| b.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "Survivor pool with SPY core (40/60)",
+                "Survivor pool, idle cash in SPY trend (top 30)",
+                "Levered survivor pool (braked)",
+                "Survivor pool with covered-call core (40/60)",
+            ]
         );
     }
 
