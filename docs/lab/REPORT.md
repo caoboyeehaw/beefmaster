@@ -165,7 +165,7 @@ cargo run --release -p bm-app --bin bm-lab -- report
 ```
 
 ## Code
-https://github.com/caoboyeehaw/beefmaster/pull/6
+https://github.com/caoboyeehaw/beefmaster/pull/8
 
 ## Next
 Drafted by fixed rules from the files (pass `--next` to replace):
