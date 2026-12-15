@@ -23,6 +23,10 @@
 //!   (`persist`), a Sharpe shrunk by how often the rule traded (`shrunk`), the expanding-window
 //!   net Sharpe, a pool of [`POOL_WIDE`], and the fastest growers under a drawdown cap
 //!   (`growth`).
+//! * round 25: two follow-up pools ([`round25_pools`]), chosen after seeing round 24: the mean
+//!   rank under `shrunk` and the expanding-window net Sharpe (`combo`), and `shrunk` with
+//!   [`SHRINK_DAYS_STRONG`] (`shrunk60`). They run here and on the fresh paths of `wf_fresh`
+//!   (`--walk-forward --fresh`), where they are judged.
 //!
 //! References over the same years, on the same paths and the same yearly rebalance and costs:
 //! buy-and-hold SPY and QQQ; the five consensus catalog rules ([`CONSENSUS`], rounds 16 and 17:
@@ -148,6 +152,23 @@ pub const GROWTH_MAX_DD: f64 = 0.35;
 /// Rules in the wide round-24 pool: twice [`POOL_TOP`], to test pool size without hindsight.
 pub const POOL_WIDE: usize = 60;
 
+// Round 25 (follow-ups). Two pools chosen after seeing round 24's results on seeds 7001 and up,
+// so their rows on those paths are flattered by that choice; they are judged on the fresh paths
+// of `wf_fresh` (seeds no earlier run used). Both are pools of [`POOL_TOP`], net of
+// [`RULE_COST`], with the turnover cap, refit yearly, like the round-24 pools. Fixed before
+// their first run, not tuned:
+//
+// * `combo-5y-cap`: each rule's rank (0 = best) under `shrunk-5y-cap` and under
+//   `net-sharpe-exp-cap` (round 24's two best no-hindsight pools), averaged; only rules ranked
+//   by both, ties to the better `shrunk` rank, then the lower index;
+// * `shrunk60-5y-cap`: `shrunk-5y-cap` with k = [`SHRINK_DAYS_STRONG`] instead of
+//   [`SHRINK_DAYS`], to show how sensitive round 24's best pool is to the shrink strength.
+
+/// The `shrunk60` score's constant `k`, in trading days: three times [`SHRINK_DAYS`], so a rule
+/// that traded on 60 days keeps half of its distance from the mean, one that traded on 200
+/// keeps 77% (91% at k = 20). Fixed before the first run, not tuned.
+pub const SHRINK_DAYS_STRONG: f64 = 60.0;
+
 // ------------------------------------------------------------------ methods
 
 /// How the trailing window scores a rule.
@@ -164,6 +185,11 @@ pub enum ScoreKind {
     /// Round 24: the CAGR, among rules whose max drawdown over the window is under
     /// [`GROWTH_MAX_DD`].
     Growth,
+    /// Round 25: the mean of a rule's ranks under the two parts of [`Score::combo_parts`]
+    /// (0 = best; lower is better), among rules ranked by both.
+    Combo,
+    /// Round 25: [`ScoreKind::Shrunk`] with k = [`SHRINK_DAYS_STRONG`].
+    Shrunk60,
 }
 
 impl ScoreKind {
@@ -174,6 +200,8 @@ impl ScoreKind {
             ScoreKind::Persist => "persist",
             ScoreKind::Shrunk => "shrunk",
             ScoreKind::Growth => "growth",
+            ScoreKind::Combo => "combo",
+            ScoreKind::Shrunk60 => "shrunk60",
         }
     }
     pub fn about(self) -> String {
@@ -183,14 +211,29 @@ impl ScoreKind {
             ScoreKind::Persist => "median rank by each single year's Sharpe".into(),
             ScoreKind::Shrunk => "trailing Sharpe".into(),
             ScoreKind::Growth => "trailing CAGR".into(),
+            ScoreKind::Combo => "the mean of its two ranks".into(),
+            ScoreKind::Shrunk60 => "trailing Sharpe".into(),
         }
     }
-    /// The round-24 kinds are always scored net of costs and their ids leave out `net-`.
-    fn round24(self) -> bool {
+    /// The round-24 and round-25 kinds are always scored net of costs and their ids leave out
+    /// `net-`.
+    fn implicit_net(self) -> bool {
         matches!(
             self,
-            ScoreKind::Persist | ScoreKind::Shrunk | ScoreKind::Growth
+            ScoreKind::Persist
+                | ScoreKind::Shrunk
+                | ScoreKind::Growth
+                | ScoreKind::Combo
+                | ScoreKind::Shrunk60
         )
+    }
+    /// The shrink constant `k` of the shrunk kinds.
+    fn shrink_days(self) -> Option<f64> {
+        match self {
+            ScoreKind::Shrunk => Some(SHRINK_DAYS),
+            ScoreKind::Shrunk60 => Some(SHRINK_DAYS_STRONG),
+            _ => None,
+        }
     }
 }
 
@@ -233,7 +276,7 @@ impl Score {
     /// net by definition, so their ids leave out `net-`.
     pub fn id(self) -> String {
         let mut s = String::new();
-        if self.net && !self.kind.round24() {
+        if self.net && !self.kind.implicit_net() {
             s.push_str("net-");
         }
         s.push_str(self.kind.id());
@@ -250,6 +293,16 @@ impl Score {
         s
     }
     pub fn about(self) -> String {
+        if self.kind == ScoreKind::Combo {
+            let [a, b] = Score::combo_parts();
+            return format!(
+                "the mean of its ranks by `{}` and `{}` (each net of {} bps per side on the rule's own turnover, rules under {:.0}% turnover a year over each window only; lower is better)",
+                a.id(),
+                b.id(),
+                RULE_COST * 10_000.0,
+                TURNOVER_CAP * 100.0
+            );
+        }
         let base = match (self.kind, self.net) {
             (ScoreKind::Sharpe, false) => "trailing Sharpe".to_string(),
             (ScoreKind::Sharpe, true) => format!(
@@ -286,8 +339,9 @@ impl Score {
                     GROWTH_MAX_DD * 100.0
                 );
             }
-            ScoreKind::Shrunk => {
-                let _ = write!(s, ", shrunk toward the eligible rules' mean by d / (d + {SHRINK_DAYS}), d the days the rule traded on");
+            ScoreKind::Shrunk | ScoreKind::Shrunk60 => {
+                let k = self.kind.shrink_days().unwrap_or(SHRINK_DAYS);
+                let _ = write!(s, ", shrunk toward the eligible rules' mean by d / (d + {k}), d the days the rule traded on");
             }
             ScoreKind::Persist => {
                 let _ = write!(s, " (lower is better)");
@@ -328,6 +382,23 @@ impl Score {
             s(ScoreKind::Sharpe, Window::Expanding),
             s(ScoreKind::Growth, five),
         ]
+    }
+    /// The round-25 pool scores, each net of costs with the turnover cap over five years:
+    /// `combo-5y-cap` and `shrunk60-5y-cap` (see [`round25_pools`]).
+    pub fn round25() -> [Score; 2] {
+        let s = |kind| Score {
+            kind,
+            window: Window::Years(LONG_LOOKBACK_YEARS),
+            net: true,
+            cap: true,
+        };
+        [s(ScoreKind::Combo), s(ScoreKind::Shrunk60)]
+    }
+    /// The two scores `combo` averages the ranks of: round 24's `shrunk-5y-cap` and
+    /// `net-sharpe-exp-cap`.
+    pub fn combo_parts() -> [Score; 2] {
+        let [_, shrunk, exp, _] = Score::round24();
+        [shrunk, exp]
     }
     /// The single-year score `persist` ranks each year by (no cap: the cap applies to the
     /// whole window).
@@ -408,10 +479,18 @@ pub fn round24_pools() -> [(Score, PickKind); 5] {
     ]
 }
 
-/// The round a pool belongs to: 23 for the round-23 scores with a pool of [`POOL_TOP`], 24 for
-/// the rest.
+/// The round-25 pools, in method order: `combo-5y-cap` and `shrunk60-5y-cap`, each a pool of
+/// [`POOL_TOP`].
+pub fn round25_pools() -> [(Score, PickKind); 2] {
+    Score::round25().map(|s| (s, PickKind::Pool(POOL_TOP)))
+}
+
+/// The round a pool belongs to: 23 for the round-23 scores with a pool of [`POOL_TOP`], 25 for
+/// the round-25 scores, 24 for the rest.
 pub fn pool_round(score: &Score, n: usize) -> u32 {
-    if n == POOL_TOP && Score::round23().contains(score) {
+    if Score::round25().contains(score) {
+        25
+    } else if n == POOL_TOP && Score::round23().contains(score) {
         23
     } else {
         24
@@ -439,7 +518,7 @@ pub struct Method {
 }
 
 /// The methods, walk-forward first: the round-17 scores x every pick, then the round-18
-/// scores x every pick, then SPY, QQQ, the consensus rules, the static survivor blends and the
+/// scores x every pick, then the round-23, round-24 and round-25 pools, then SPY, QQQ, the consensus rules, the static survivor blends and the
 /// all-rules average. `spy`, `qqq` and `consensus` (one per [`CONSENSUS`] id, or none) are
 /// asset columns; `static_top` and `static_all` rule columns.
 pub fn methods(
@@ -465,7 +544,11 @@ pub fn methods(
         }
     }
     let r23 = Score::round23().map(|s| (s, PickKind::Pool(POOL_TOP)));
-    for (s, p) in r23.into_iter().chain(round24_pools()) {
+    for (s, p) in r23
+        .into_iter()
+        .chain(round24_pools())
+        .chain(round25_pools())
+    {
         v.push(Method {
             id: format!("wf-{}-{}", s.id(), p.id()),
             kind: "walk-forward",
@@ -619,6 +702,7 @@ pub fn rank_into(p: &PathRets, b: usize, score: Score, cache: &mut Rankings) {
     }
     let order = match score.kind {
         ScoreKind::Persist => persist_ranking(p, b, score, cache),
+        ScoreKind::Combo => combo_ranking(p, b, cache),
         _ => scored_ranking(p, b, score),
     };
     cache.insert((score, b), order);
@@ -674,9 +758,38 @@ fn persist_ranking(p: &PathRets, b: usize, score: Score, cache: &mut Rankings) -
     s.into_iter().map(|x| x.0).collect()
 }
 
-/// Every score but `persist`: one value per eligible rule from the window's stats, best first.
+/// `combo`: every rule ranked by both [`Score::combo_parts`] at day `b` (each with its own
+/// window and cap), ordered by the sum of its two positions (0 = best; the same order as their
+/// mean), then its `shrunk` position, then index. A rule missing from either ranking is left out.
+/// The two rankings are cached, so the round-24 pools that hold them share them.
+fn combo_ranking(p: &PathRets, b: usize, cache: &mut Rankings) -> Vec<usize> {
+    let [first, second] = Score::combo_parts();
+    let pos = |order: &[usize]| {
+        let mut v = vec![None; p.n_rules];
+        for (k, &i) in order.iter().enumerate() {
+            v[i] = Some(k);
+        }
+        v
+    };
+    rank_into(p, b, first, cache);
+    rank_into(p, b, second, cache);
+    let (x, y) = (pos(&cache[&(first, b)]), pos(&cache[&(second, b)]));
+    let mut s: Vec<(usize, usize, usize)> = (0..p.n_rules)
+        .filter_map(|i| Some((i, x[i]?, y[i]?)))
+        .collect();
+    s.sort_by(|a, c| {
+        (a.1 + a.2)
+            .cmp(&(c.1 + c.2))
+            .then(a.1.cmp(&c.1))
+            .then(a.0.cmp(&c.0))
+    });
+    s.into_iter().map(|v| v.0).collect()
+}
+
+/// Every score but `persist` and `combo`: one value per eligible rule from the window's stats, best first.
 /// `shrunk` moves each rule's Sharpe toward the mean of the eligible rules' Sharpes, keeping
-/// `d / (d + SHRINK_DAYS)` of its distance (`d` its trading days in the window); `growth` drops
+/// `d / (d + SHRINK_DAYS)` of its distance (`d` its trading days in the window; `shrunk60` the
+/// same with [`SHRINK_DAYS_STRONG`]); `growth` drops
 /// rules whose max drawdown over the window is at or over [`GROWTH_MAX_DD`].
 fn scored_ranking(p: &PathRets, b: usize, score: Score) -> Vec<usize> {
     let a = score.start(b);
@@ -695,22 +808,26 @@ fn scored_ranking(p: &PathRets, b: usize, score: Score) -> Vec<usize> {
         };
         let st = stats(r, rf, days);
         let v = match score.kind {
-            ScoreKind::Sharpe | ScoreKind::Shrunk | ScoreKind::Persist => st.sharpe,
+            ScoreKind::Sharpe
+            | ScoreKind::Shrunk
+            | ScoreKind::Shrunk60
+            | ScoreKind::Persist
+            | ScoreKind::Combo => st.sharpe,
             ScoreKind::SharpeDd => st.sharpe - DD_PENALTY * st.max_dd,
             ScoreKind::Growth if st.max_dd < GROWTH_MAX_DD => st.cagr,
             ScoreKind::Growth => continue,
         };
         if v.is_finite() {
             s.push((i, v));
-            if score.kind == ScoreKind::Shrunk {
+            if score.kind.shrink_days().is_some() {
                 traded.push(trading_days(p, i, a, b) as f64);
             }
         }
     }
-    if score.kind == ScoreKind::Shrunk && !s.is_empty() {
+    if let Some(k) = score.kind.shrink_days().filter(|_| !s.is_empty()) {
         let mean = s.iter().map(|x| x.1).sum::<f64>() / s.len() as f64;
         for (x, d) in s.iter_mut().zip(&traded) {
-            x.1 = mean + (x.1 - mean) * d / (d + SHRINK_DAYS);
+            x.1 = mean + (x.1 - mean) * d / (d + k);
         }
     }
     s.sort_by(|x, y| y.1.total_cmp(&x.1).then(x.0.cmp(&y.0)));
@@ -1334,6 +1451,32 @@ pub fn study(
     seeds: u64,
     threads: usize,
 ) -> Result<WfStudy, String> {
+    study_with(
+        rules,
+        survivors,
+        first,
+        seeds,
+        threads,
+        methods,
+        "generate --walk-forward",
+    )
+}
+
+/// The columns [`methods`] takes: SPY, QQQ, the static top and all survivors, the consensus
+/// rules.
+pub type MethodsFn = fn(usize, usize, &[usize], &[usize], &[usize]) -> Vec<Method>;
+
+/// [`study`] with the methods `make` builds from the asset columns (the fresh run's subset,
+/// `wf_fresh`); `label` prefixes the progress lines.
+pub fn study_with(
+    rules: Vec<WfRule>,
+    survivors: Vec<usize>,
+    first: u64,
+    seeds: u64,
+    threads: usize,
+    make: MethodsFn,
+    label: &str,
+) -> Result<WfStudy, String> {
     let clock = Instant::now();
     let n = rules.len();
     if n == 0 {
@@ -1341,7 +1484,7 @@ pub fn study(
     }
     let top: Vec<usize> = survivors.iter().take(STATIC_TOP).copied().collect();
     let cons: Vec<usize> = (0..CONSENSUS.len()).map(|k| n + 2 + k).collect();
-    let ms = methods(n, n + 1, &top, &survivors, &cons);
+    let ms = make(n, n + 1, &top, &survivors, &cons);
     let mut aggs = vec![MethodAgg::default(); ms.len()];
     let mut net = vec![MethodAgg::default(); ms.len()];
     let mut held: Vec<HashMap<usize, usize>> = vec![HashMap::new(); ms.len()];
@@ -1385,7 +1528,7 @@ pub fn study(
             }
         }
         eprintln!(
-            "generate --walk-forward: seed {seed} done ({ran} of {n} rules ran, {:.0} s, {:.0} s in all)",
+            "{label}: seed {seed} done ({ran} of {n} rules ran, {:.0} s, {:.0} s in all)",
             t0.elapsed().as_secs_f64(),
             clock.elapsed().as_secs_f64()
         );
@@ -1444,7 +1587,7 @@ fn csv_field(s: &str) -> String {
 }
 
 /// Share of the years-held of a method that went to survivors.
-fn survivor_share(st: &WfStudy, k: usize) -> f64 {
+pub(crate) fn survivor_share(st: &WfStudy, k: usize) -> f64 {
     let h = &st.held[k];
     let tot: usize = h
         .iter()
@@ -1816,7 +1959,7 @@ pub fn markdown(st: &WfStudy, command: &str) -> String {
         "## Score families (SYNTHETIC scenarios, {} paths, held years only)\n",
         st.seeds
     );
-    let _ = writeln!(md, "Each walk-forward family is one score with its six picks (top 1, 5, 10, 20, `family-{FAMILY_TOP}`, `decor-{DECOR}`); the columns give the median over the six picks and, in brackets, the lowest and highest. The round-23 and round-24 pools and the reference rows are single methods. \"+{} bps\" charges every held rule {} bps per side on its own trading.\n", RULE_COST * 10_000.0, RULE_COST * 10_000.0);
+    let _ = writeln!(md, "Each walk-forward family is one score with its six picks (top 1, 5, 10, 20, `family-{FAMILY_TOP}`, `decor-{DECOR}`); the columns give the median over the six picks and, in brackets, the lowest and highest. The round-23, round-24 and round-25 pools and the reference rows are single methods. \"+{} bps\" charges every held rule {} bps per side on its own trading.\n", RULE_COST * 10_000.0, RULE_COST * 10_000.0);
     let _ = writeln!(md, "| family | round | score | Sharpe | skill | excess | rule turnover / yr | Sharpe +{0} bps | skill +{0} bps | excess +{0} bps |", RULE_COST * 10_000.0);
     let _ = writeln!(md, "|---|---:|---|---:|---:|---:|---:|---:|---:|---:|");
     let spread = |ks: &[usize], f: &dyn Fn(usize) -> f64, fmt: &dyn Fn(f64) -> String| {
@@ -1880,6 +2023,9 @@ pub fn markdown(st: &WfStudy, command: &str) -> String {
 
     // ---- round 24: better pools without hindsight
     md.push_str(&round24_section(st));
+
+    // ---- round 25: the follow-up pools (judged on the fresh paths)
+    md.push_str(&round25_section(st));
 
     // ---- table
     let _ = writeln!(
@@ -1993,7 +2139,7 @@ pub fn markdown(st: &WfStudy, command: &str) -> String {
     let _ = writeln!(md, "## Notes\n");
     let _ = writeln!(md, "- These are SYNTHETIC paths drawn from six regimes in random order; four of the six are crashes or shocks, so SPY's numbers here are harsher than history. Compare rows with each other on the same paths, not with real markets.");
     let _ = writeln!(md, "- The all-rules average is the honest no-skill baseline: a method with skill near 50% picked no better than holding everything, whatever its CAGR.");
-    let _ = writeln!(md, "- Every round-17 setting (seeds, two-year lookback, scores, picks, {} bps) was fixed before the first run; nothing was tuned on these paths. The round-18 constants ({} bps per side on the rules' own trading, {LONG_LOOKBACK_YEARS}-year window, {:.0}% turnover cap) were fixed from first principles before the round-18 run; the paths are round 17's, already seen. The round-24 constants ({PERSIST_YEARS} single years for `persist`, k = {SHRINK_DAYS} trading days for `shrunk`, a {:.0}% drawdown cap for `growth`, a pool of {POOL_WIDE}) were fixed the same way before the round-24 run. Per-path rows are in `walkforward.csv` (`scope` = seed).", COST * 10_000.0, RULE_COST * 10_000.0, TURNOVER_CAP * 100.0, GROWTH_MAX_DD * 100.0);
+    let _ = writeln!(md, "- Every round-17 setting (seeds, two-year lookback, scores, picks, {} bps) was fixed before the first run; nothing was tuned on these paths. The round-18 constants ({} bps per side on the rules' own trading, {LONG_LOOKBACK_YEARS}-year window, {:.0}% turnover cap) were fixed from first principles before the round-18 run; the paths are round 17's, already seen. The round-24 constants ({PERSIST_YEARS} single years for `persist`, k = {SHRINK_DAYS} trading days for `shrunk`, a {:.0}% drawdown cap for `growth`, a pool of {POOL_WIDE}) were fixed the same way before the round-24 run, and the round-25 ones (the `combo` rank average, k = {SHRINK_DAYS_STRONG} for `shrunk60`) before the round-25 run, though both round-25 pools were chosen after seeing round 24 on these paths (`walkforward_fresh.md` judges them on fresh ones). Per-path rows are in `walkforward.csv` (`scope` = seed).", COST * 10_000.0, RULE_COST * 10_000.0, TURNOVER_CAP * 100.0, GROWTH_MAX_DD * 100.0);
     let _ = writeln!(md, "- {} walk-forward methods were tried on the same paths, so the best of them is flattered by the choice; judge the families (six picks each), not the best row.", wf.len());
     md
 }
@@ -2083,6 +2229,59 @@ pub fn round24_section(st: &WfStudy) -> String {
         );
     }
     let _ = writeln!(md, "\nSharpe is the median over paths of the held years' Sharpe over cash; \"+{bps} bps\" charges every held rule {bps} bps per side on its own trading. \"Gap closed\" is (pool - `wf-net-sharpe-{LONG_LOOKBACK_YEARS}y-cap-pool-{POOL_TOP}`) / (`{static_id}` - `wf-net-sharpe-{LONG_LOOKBACK_YEARS}y-cap-pool-{POOL_TOP}`) in median Sharpe at the engine's costs: 0% is no better than round 23, 100% matches the static survivors picked with hindsight. \"Survivors held\" is the share of held rule-years in the {} survivors. Five pools were tried on the same paths, so the best of them is flattered by the choice.\n", st.survivors.len());
+    md
+}
+
+/// Round 25: the two follow-up pools against the round-24 pools they come from, the round-23
+/// pool, the static survivors (hindsight), all rules and SPY. Both were chosen after seeing
+/// round 24 on these paths, so their rows here are flattered; `wf_fresh` judges them.
+pub fn round25_section(st: &WfStudy) -> String {
+    let mut md = String::new();
+    let new = pools_of_round(st, 25);
+    if new.is_empty() {
+        return md;
+    }
+    let bps = RULE_COST * 10_000.0;
+    let [first, second] = Score::combo_parts();
+    let _ = writeln!(
+        md,
+        "## Round 25: follow-up pools (SYNTHETIC scenarios, {} paths, held years only)\n",
+        st.seeds
+    );
+    let _ = writeln!(md, "Two pools chosen **after** seeing round 24 on these same paths, so their rows here are flattered by that choice; the honest test is the fresh run (`bm-lab generate --walk-forward --fresh`, `walkforward_fresh.md`). Both are pools of the top {POOL_TOP}, net of {bps} bps per side, under {:.0}% turnover a year, refit yearly; the constants were fixed before the first run:\n", TURNOVER_CAP * 100.0);
+    let _ = writeln!(md, "- `combo-{LONG_LOOKBACK_YEARS}y-cap`: each rule's rank (0 = best) under `{}` and under `{}`, averaged; only rules ranked by both; ties to the better `{}` rank.", first.id(), second.id(), first.id());
+    let _ = writeln!(md, "- `shrunk60-{LONG_LOOKBACK_YEARS}y-cap`: `shrunk` with d / (d + {SHRINK_DAYS_STRONG}) instead of d / (d + {SHRINK_DAYS}), to show how sensitive round 24's best pool is to the shrink strength.\n");
+    let _ = writeln!(md, "| method | Sharpe | Sharpe +{bps} bps | CAGR median / p10 | CAGR +{bps} bps | worst DD | worst DD +{bps} bps | rule turnover / yr | survivors held |");
+    let _ = writeln!(md, "|---|---:|---:|---:|---:|---:|---:|---:|---:|");
+    let parts = [first, second].map(|s| format!("wf-{}-{}", s.id(), PickKind::Pool(POOL_TOP).id()));
+    let refs = [
+        format!("wf-net-sharpe-{LONG_LOOKBACK_YEARS}y-cap-pool-{POOL_TOP}"),
+        format!("static-{}", st.survivors.len()),
+        "all-rules".to_string(),
+        "hold-spy".to_string(),
+    ];
+    let rows = new
+        .iter()
+        .copied()
+        .chain(parts.iter().chain(&refs).filter_map(|id| find(st, id)));
+    for k in rows {
+        let (a, n) = (&st.aggs[k], &st.net[k]);
+        let _ = writeln!(
+            md,
+            "| `{}` | {} | {} | {} / {} | {} | {} | {} | {} | {} |",
+            st.methods[k].id,
+            sh(a.sharpe_median()),
+            sh(n.sharpe_median()),
+            pct(a.cagr_median()),
+            pct(a.cagr_p10()),
+            pct(n.cagr_median()),
+            pct(-a.worst_dd()),
+            pct(-n.worst_dd()),
+            share(a.rule_turnover()),
+            share(survivor_share(st, k)),
+        );
+    }
+    let _ = writeln!(md, "\nSharpe is the median over paths of the held years' Sharpe over cash; \"+{bps} bps\" charges every held rule {bps} bps per side on its own trading.\n");
     md
 }
 
@@ -2263,11 +2462,31 @@ mod tests {
             "wf-growth-5y-cap-pool-30",
         ];
         assert_eq!(ids[44..49], r24);
-        assert_eq!(ids[49], "hold-spy");
-        assert_eq!(ids.len(), 22 + 30 + 2 + 5);
-        // Without consensus columns the pre-registered 17 (and the 30 + 2 + 5 new) are
+        // Round 25 adds two pools after round 24's, before the references.
+        assert_eq!(
+            ids[49..51],
+            ["wf-combo-5y-cap-pool-30", "wf-shrunk60-5y-cap-pool-30"]
+        );
+        assert_eq!(ids[51], "hold-spy");
+        assert_eq!(ids.len(), 22 + 30 + 2 + 5 + 2);
+        // Without consensus columns the pre-registered 17 (and the 30 + 2 + 5 + 2 new) are
         // unchanged.
-        assert_eq!(methods(30, 31, &[0], &[0, 1], &[]).len(), 17 + 30 + 2 + 5);
+        assert_eq!(
+            methods(30, 31, &[0], &[0, 1], &[]).len(),
+            17 + 30 + 2 + 5 + 2
+        );
+        // Round-25 constants, fixed before the run.
+        assert_eq!(SHRINK_DAYS_STRONG, 60.0);
+        for (s, p) in round25_pools() {
+            assert!(s.net && s.cap, "{}", s.id());
+            assert_eq!(s.window, Window::Years(LONG_LOOKBACK_YEARS));
+            assert_eq!(p, PickKind::Pool(POOL_TOP));
+            assert_eq!(pool_round(&s, POOL_TOP), 25);
+        }
+        assert_eq!(
+            Score::combo_parts().map(|s| s.id()),
+            ["shrunk-5y-cap", "net-sharpe-exp-cap"]
+        );
         assert_eq!(POOL_TOP, 30);
         // Round-24 constants, fixed before the run.
         assert_eq!(PERSIST_YEARS, 5);
@@ -2570,6 +2789,13 @@ mod tests {
         assert_eq!(r24.len(), 5);
         assert!(r24.iter().all(|f| f.methods.len() == 1));
         assert!(r24.iter().any(|f| f.id == "net-sharpe-5y-cap-pool-60"));
+        // Round 25: two one-method families.
+        let r25: Vec<&str> = fams
+            .iter()
+            .filter(|f| f.round == 25)
+            .map(|f| f.id.as_str())
+            .collect();
+        assert_eq!(r25, ["combo-5y-cap-pool-30", "shrunk60-5y-cap-pool-30"]);
     }
 
     /// A path whose rules 0 and 1 are set by hand from day 0: rule 0 earns a steady 0.08% a
@@ -2640,6 +2866,99 @@ mod tests {
     }
 
     #[test]
+    fn shrunk60_shrinks_harder_by_trading_days() {
+        let mut p = steady_and_one_great_year();
+        let b = p.bounds()[7];
+        let [_, shrunk, ..] = Score::round24();
+        let [_, strong] = Score::round25();
+        assert_eq!(strong.id(), "shrunk60-5y-cap");
+        assert!(strong.about().contains("d / (d + 60)"));
+        // Each score's value by hand: m + (s - m) d / (d + k) over the eligible rules, k = 20
+        // and k = 60; the rankings are those values sorted, best first, ties to the index.
+        let by_hand = |k: f64| -> Vec<usize> {
+            let a = strong.start(b);
+            let days = p.cal_days(a, b);
+            let mut v: Vec<(usize, f64, f64)> = Vec::new();
+            for i in eligible(&p, strong, a, b) {
+                let net: Vec<f64> = (a..b)
+                    .map(|d| p.r[i][d] - RULE_COST * p.turn_at(i, d))
+                    .collect();
+                let x = stats(&net, &p.rf[a..b], days).sharpe;
+                if x.is_finite() {
+                    v.push((i, x, trading_days(&p, i, a, b) as f64));
+                }
+            }
+            let m = v.iter().map(|x| x.1).sum::<f64>() / v.len() as f64;
+            let mut s: Vec<(usize, f64)> = v
+                .iter()
+                .map(|(i, x, d)| (*i, m + (x - m) * d / (d + k)))
+                .collect();
+            s.sort_by(|x, y| y.1.total_cmp(&x.1).then(x.0.cmp(&y.0)));
+            s.into_iter().map(|x| x.0).collect()
+        };
+        assert_eq!(ranking(&p, b, shrunk), by_hand(SHRINK_DAYS));
+        assert_eq!(ranking(&p, b, strong), by_hand(SHRINK_DAYS_STRONG));
+        // A strong rule that trades on few days: rule 0's returns, trading on 30 days of the
+        // window only. k = 20 keeps 60% of its lead, k = 60 a third, so it ranks lower.
+        p.r[5] = p.r[0].iter().map(|x| x + 0.0003).collect();
+        p.turn[5] = vec![0.0; p.days()];
+        let a = strong.start(b);
+        for d in (a..b).step_by((b - a) / 30).take(30) {
+            p.turn[5][d] = 0.01;
+        }
+        assert_eq!(trading_days(&p, 5, a, b), 30);
+        let pos = |v: &[usize], i: usize| v.iter().position(|&x| x == i).unwrap();
+        let (weak, hard) = (ranking(&p, b, shrunk), ranking(&p, b, strong));
+        assert!(pos(&weak, 5) < pos(&hard, 5), "{weak:?} {hard:?}");
+        assert_eq!(weak.len(), hard.len());
+    }
+
+    #[test]
+    fn combo_averages_the_shrunk_and_expanding_ranks() {
+        let p = fake(40, 8, 19);
+        let [combo, _] = Score::round25();
+        let [shrunk, exp] = Score::combo_parts();
+        assert_eq!(combo.id(), "combo-5y-cap");
+        assert!(combo
+            .about()
+            .contains("`shrunk-5y-cap` and `net-sharpe-exp-cap`"));
+        for &b in &p.bounds()[FIRST_YEAR..8] {
+            let (x, y) = (ranking(&p, b, shrunk), ranking(&p, b, exp));
+            let pos = |v: &[usize], i: usize| v.iter().position(|&r| r == i);
+            // By hand: the sum of the two positions (the same order as their mean), then the
+            // shrunk position, then the index; rules ranked by both only.
+            let mut want: Vec<(usize, usize, usize)> = (0..p.n_rules)
+                .filter_map(|i| Some((i, pos(&x, i)?, pos(&y, i)?)))
+                .collect();
+            want.sort_by_key(|v| (v.1 + v.2, v.1, v.0));
+            let want: Vec<usize> = want.into_iter().map(|v| v.0).collect();
+            let got = ranking(&p, b, combo);
+            assert_eq!(got, want, "day {b}");
+            assert!(got.iter().all(|i| x.contains(i) && y.contains(i)));
+            // A rule first under both is first.
+            if x[0] == y[0] {
+                assert_eq!(got[0], x[0]);
+            }
+            // Shared cache: the same answer when the parts were ranked first.
+            let mut cache = Rankings::new();
+            rank_into(&p, b, shrunk, &mut cache);
+            rank_into(&p, b, combo, &mut cache);
+            assert_eq!(cache[&(combo, b)], got);
+            assert!(cache.contains_key(&(exp, b)));
+        }
+        // A hand-made case: rules 4 and 0 both sum to 2 (1 + 1, 2 + 0), rules 3 and 1 to 5
+        // (0 + 5, 3 + 2), rule 2 to 8; ties go to the better shrunk rank. Rule 6, which only
+        // the expanding window ranks, is left out.
+        let mut cache = Rankings::new();
+        let b = 10 * YEAR;
+        let q = fake(8, 11, 1);
+        cache.insert((shrunk, b), vec![3, 4, 0, 1, 2]);
+        cache.insert((exp, b), vec![0, 4, 1, 6, 2, 3]);
+        rank_into(&q, b, combo, &mut cache);
+        assert_eq!(cache[&(combo, b)], vec![4, 0, 3, 1, 2]);
+    }
+
+    #[test]
     fn growth_excludes_rules_over_the_drawdown_cap() {
         let mut p = steady_and_one_great_year();
         let b = p.bounds()[7];
@@ -2675,7 +2994,9 @@ mod tests {
     fn round_24_pools_pick_from_the_past_only() {
         let p = fake(40, 8, 13);
         let ms = all_methods(40);
-        for (score, pick) in round24_pools() {
+        // The round-25 pools too.
+        let pools = round24_pools().into_iter().chain(round25_pools());
+        for (score, pick) in pools {
             let id = format!("wf-{}-{}", score.id(), pick.id());
             let m = ms.iter().find(|m| m.id == id).unwrap();
             assert_eq!(m.rule, Rule::Pick(score, pick));
@@ -2946,7 +3267,7 @@ mod tests {
         let c = csv(&st);
         assert!(c.starts_with("# SYNTHETIC"));
         assert_eq!(c.lines().nth(1).unwrap(), CSV_COLUMNS.join(","));
-        assert_eq!(c.lines().count(), 2 + 57 + 57 * 3);
+        assert_eq!(c.lines().count(), 2 + 59 + 59 * 3);
         assert!(c.lines().all(|l| !l.contains("NaN")));
         let md = markdown(&st, "bm-lab generate --walk-forward");
         assert!(md.contains("SYNTHETIC scenarios, not market data"));
@@ -3005,6 +3326,29 @@ mod tests {
             assert!(r24.contains(&format!("| {id} |")), "{id}");
         }
         assert!(r24.contains("| gap closed |"));
+        assert!(!r24.contains("`wf-combo-5y-cap-pool-30`"), "round 25 apart");
+        // Round 25: two one-method families and their own section, said to be chosen after
+        // round 24 and judged on the fresh paths.
+        for id in ["wf-combo-5y-cap-pool-30", "wf-shrunk60-5y-cap-pool-30"] {
+            assert!(md.contains(&format!("| `{id}` | 25 |")), "{id}");
+        }
+        let r25 = &md[md.find("## Round 25: follow-up pools").unwrap()..];
+        let r25 = &r25[..r25.find("\n## ").unwrap()];
+        for id in [
+            "`wf-combo-5y-cap-pool-30`",
+            "`wf-shrunk60-5y-cap-pool-30`",
+            "`wf-shrunk-5y-cap-pool-30`",
+            "`wf-net-sharpe-exp-cap-pool-30`",
+            "`wf-net-sharpe-5y-cap-pool-30`",
+            "`static-6`",
+            "`all-rules`",
+            "`hold-spy`",
+        ] {
+            assert!(r25.contains(&format!("| {id} |")), "{id}");
+        }
+        assert!(r25.contains("chosen **after** seeing round 24"));
+        assert!(r25.contains("walkforward_fresh.md"));
+        assert!(md.find("## Round 24:").unwrap() < md.find("## Round 25:").unwrap());
         assert!(md.find("## Round 23: the pool").unwrap() < md.find("## Round 24:").unwrap());
         assert!(!md.contains("NaN"));
         let svg = crate::wf_charts::walkforward_chart(&c, "walkforward.csv").unwrap();

@@ -1003,6 +1003,8 @@ struct Opts {
     walk_forward: bool,
     wf_seed: u64,
     wf_seeds: u64,
+    /// `--wf-seed` was given (the fresh walk-forward's seeds are fixed).
+    wf_seed_set: bool,
     /// The chart (`--robust`: robust.svg, `--walk-forward`: walkforward.svg).
     chart: Option<PathBuf>,
     /// Rerun survivors, blends and templates with costs and delays instead (`generated_costs`).
@@ -1017,7 +1019,8 @@ struct Opts {
     /// With `holdout`: only SPY, QQQ, the survivors' equal weight and the survivor-pool
     /// templates, printed, nothing written (round 22's quick check, `holdout_capture::quick`).
     pool_only: bool,
-    /// With `holdout`: the fresh sealed holdout instead (`holdout_fresh`, round 23).
+    /// With `holdout`: the fresh sealed holdout instead (`holdout_fresh`, round 23). With
+    /// `walk_forward`: the walk-forward pools on fresh paths (`wf_fresh`, round 25).
     fresh: bool,
     /// `--holdout-seed` was given (the fresh holdout's seeds are fixed).
     holdout_seed_set: bool,
@@ -1037,6 +1040,8 @@ const USAGE: &str =
                         [--chart docs/lab/report/robust.svg] [--threads N] [--scenarios a,b]
        bm-lab generate --walk-forward [--out docs/lab/generated] [--wf-seed 7001] [--wf-seeds 50]
                         [--chart docs/lab/report/walkforward.svg] [--threads N]
+       bm-lab generate --walk-forward --fresh [--out docs/lab/generated] [--wf-seeds 50]
+                        [--chart docs/lab/report/gen_walkforward_fresh.svg] [--threads N]
        bm-lab generate --costs [--out docs/lab/generated] [--seeds 10] [--cost-seed 9001] [--cost-seeds 20]
                         [--chart docs/lab/report/costs.svg] [--threads N] [--scenarios a,b]
        bm-lab generate --holdout [--out docs/lab/generated] [--holdout-seed 13001] [--holdout-seeds 12]
@@ -1055,9 +1060,13 @@ SYNTHETIC paths, runs survivors, blends, templates, SPY and QQQ on 20-year chain
 (fresh seeds), and writes robust.csv, robust.md and the chart. --walk-forward runs every generated
 rule on 20-year chained paths from fresh seeds, picks rules each year from the trailing two years
 only (top 1/5/10/20, family-balanced, decorrelated; Sharpe and Sharpe minus drawdown; round 23 adds
-equal-weight pools of the top 30 by two cost-aware scores, round 24 five more pools), holds them a
-year at 10 bps per unit of turnover against SPY, QQQ, the static survivor blends and all rules, and
-writes walkforward.csv, walkforward.md and the chart. --costs reruns the survivors, their blends, the
+equal-weight pools of the top 30 by two cost-aware scores, round 24 five more pools, round 25 two
+more), holds them a year at 10 bps per unit of turnover against SPY, QQQ, the static survivor blends
+and all rules, and writes walkforward.csv, walkforward.md and the chart. --walk-forward --fresh is
+round 25's confirmation: the same machinery on 50 fresh paths (seeds 31001 and up) that no earlier
+run used, only the pools, static-50, static-top-10, all-rules, SPY and QQQ, scored on three
+pre-registered checks; it writes walkforward_fresh.csv, walkforward_fresh.md and the chart and
+leaves walkforward.csv and walkforward.md alone. --costs reruns the survivors, their blends, the
 templates, SPY and QQQ on the screening paths and fresh chained paths with 0-50 bps added per side and
 fills 0-2 days late, and writes costs.csv, costs.md and the chart. --holdout runs SPY, QQQ, the
 survivors, their blends, the templates, the consensus rules, 50 rules drawn at random and every rule on
@@ -1088,6 +1097,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
         walk_forward: false,
         wf_seed: crate::generated_wf::WF_SEED,
         wf_seeds: crate::generated_wf::WF_SEEDS,
+        wf_seed_set: false,
         chart: None,
         costs: false,
         cost_seed: crate::generated_costs::COST_SEED,
@@ -1127,7 +1137,10 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "--chain-seed" => o.chain_seed = num(val()?)?,
             "--chain-seeds" => o.chain_seeds = num(val()?)?,
             "--walk-forward" => o.walk_forward = true,
-            "--wf-seed" => o.wf_seed = num(val()?)?,
+            "--wf-seed" => {
+                o.wf_seed = num(val()?)?;
+                o.wf_seed_set = true;
+            }
             "--wf-seeds" => o.wf_seeds = num(val()?)?,
             "--chart" => o.chart = Some(PathBuf::from(val()?)),
             "--costs" => o.costs = true,
@@ -1173,8 +1186,21 @@ fn parse(args: &[String]) -> Result<Opts, String> {
     if o.pool_only && !o.holdout {
         return Err("--pool-only goes with --holdout".into());
     }
-    if o.fresh && !o.holdout {
-        return Err("--fresh goes with --holdout".into());
+    if o.fresh && !o.holdout && !o.walk_forward {
+        return Err("--fresh goes with --holdout or --walk-forward".into());
+    }
+    if o.fresh && o.wf_seed_set {
+        return Err(format!(
+            "--walk-forward --fresh runs the pre-registered seeds ({} and up); drop --wf-seed",
+            crate::wf_fresh::WF_FRESH_SEED
+        ));
+    }
+    if o.fresh && o.walk_forward && o.wf_seeds > crate::wf_fresh::WF_FRESH_SEEDS {
+        return Err(format!(
+            "--walk-forward --fresh runs at most the {} pre-registered seeds (got {})",
+            crate::wf_fresh::WF_FRESH_SEEDS,
+            o.wf_seeds
+        ));
     }
     if o.fresh && o.pool_only {
         return Err("--fresh and --pool-only are separate runs; pick one".into());
@@ -1427,6 +1453,13 @@ pub fn main(args: &[String]) -> Result<(), String> {
             &command,
         );
     }
+    if o.walk_forward && o.fresh {
+        let chart = o
+            .chart
+            .clone()
+            .unwrap_or_else(|| PathBuf::from("docs/lab/report").join(crate::wf_fresh::CHART));
+        return crate::wf_fresh::main(&o.out, &chart, o.wf_seeds, o.threads, &command);
+    }
     if o.walk_forward {
         let chart = o
             .chart
@@ -1580,6 +1613,27 @@ mod tests {
             n += 1;
         }
         assert_eq!(n, want);
+    }
+
+    #[test]
+    fn walk_forward_fresh_takes_its_fixed_seeds_only() {
+        let a = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<String>>();
+        let o = parse(&a(&["--walk-forward", "--fresh"])).unwrap();
+        assert!(o.walk_forward && o.fresh && !o.holdout);
+        assert_eq!(o.wf_seeds, crate::wf_fresh::WF_FRESH_SEEDS);
+        let o = parse(&a(&["--walk-forward", "--fresh", "--wf-seeds", "2"])).unwrap();
+        assert_eq!(o.wf_seeds, 2);
+        assert!(
+            parse(&a(&["--walk-forward", "--fresh", "--wf-seed", "7001"]))
+                .err()
+                .is_some_and(|e| e.contains("drop --wf-seed"))
+        );
+        assert!(parse(&a(&["--walk-forward", "--fresh", "--wf-seeds", "51"])).is_err());
+        assert!(parse(&a(&["--fresh"]))
+            .err()
+            .is_some_and(|e| e.contains("--holdout or --walk-forward")));
+        assert!(parse(&a(&["--holdout", "--fresh"])).unwrap().fresh);
+        assert!(USAGE.contains("--walk-forward --fresh"));
     }
 
     #[test]

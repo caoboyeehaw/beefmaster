@@ -19,7 +19,8 @@
 //! the templates and a random control on new holdout shapes and seeds nothing may select on (see
 //! `generated_holdout`, its pool-size study in `holdout_pools`, charts in `holdout_charts`), and
 //! `--holdout --fresh` replays that holdout on fresh sealed seeds with pre-registered comparisons
-//! (see `holdout_fresh`).
+//! (see `holdout_fresh`), and `--walk-forward --fresh` replays the walk-forward pools on fresh
+//! chained paths with pre-registered checks (see `wf_fresh`, chart in `wf_charts`).
 
 pub mod caps;
 pub mod check;
@@ -56,5 +57,6 @@ pub mod target;
 pub mod universe;
 pub mod wf;
 pub mod wf_charts;
+pub mod wf_fresh;
 pub mod zoo;
 pub mod zoo_daily;

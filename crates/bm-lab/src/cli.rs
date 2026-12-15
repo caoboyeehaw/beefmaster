@@ -99,6 +99,7 @@ const USAGE: &str =
        bm-lab generate --help  (about 7,200 generated rules screened on SYNTHETIC scenarios, no download;
                                --blend blends the survivors, --robust tests their robustness,
                                --walk-forward picks rules from the past only,
+                               --walk-forward --fresh replays its pools on fresh paths,
                                --costs adds trading costs and late fills,
                                --holdout scores them on new holdout shapes against a random draw)
        bm-lab report --help  (draft research-report issue body from the lab CSVs, no network)";

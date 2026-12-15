@@ -207,8 +207,27 @@ pub fn draw(lab: &Path) -> Vec<Chart> {
                 }
             },
         },
+        Chart {
+            file: crate::wf_fresh::CHART,
+            caption: format!(
+                "Walk-forward pools on fresh paths (round 25): the three pre-registered checks on new seeds ({SYNTH})"
+            ),
+            svg: {
+                let p = lab.join(GENERATED_WF_FRESH);
+                match std::fs::read_to_string(&p) {
+                    Ok(csv) => crate::wf_charts::fresh_chart(
+                        &csv,
+                        &format!("docs/lab/{GENERATED_WF_FRESH}"),
+                    ),
+                    Err(_) => Err(format!("`{}`: missing, not read", p.display())),
+                }
+            },
+        },
     ]
 }
+
+/// The fresh walk-forward file `bm-lab generate --walk-forward --fresh` writes (round 25).
+pub const GENERATED_WF_FRESH: &str = "generated/walkforward_fresh.csv";
 
 /// The fresh sealed holdout file `bm-lab generate --holdout --fresh` writes (round 23).
 pub const GENERATED_HOLDOUT_FRESH: &str = "generated/holdout_fresh.csv";
