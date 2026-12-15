@@ -28,6 +28,11 @@
 //! most 1x for a quarter after a 20% drawdown of its own; `consensus_slow` reads the same vote
 //! once a week with wide hysteresis bands and holds QQQ all in or all out. Every constant is
 //! set from what it is for, not from results (see each rule's notes).
+//!
+//! Round twenty-one (S111): `consensus_itm_calls` gets the consensus rules' leverage without
+//! margin or daily-reset funds. While the same panel vote is long it holds deep in-the-money
+//! SPY calls (0.8 delta, about 90 days out) sized for a delta-adjusted notional of 1.5x equity,
+//! paid in full from cash: the most it can lose is the premium. Long calls only.
 
 use super::generated::{
     filter_vote, generated_specs, week_of, Entry, EntryVoter, Filter, Vehicle, SECTORS, V1_RULES,
@@ -56,6 +61,7 @@ pub(crate) fn defs() -> Vec<Def> {
         def!(consensus_calls_info, ConsensusCalls),
         def!(consensus_lev_braked_info, ConsensusLevBraked),
         def!(consensus_slow_info, ConsensusSlow),
+        def!(consensus_itm_calls_info, ConsensusItmCalls),
     ]
 }
 
@@ -600,6 +606,115 @@ impl Strategy for ConsensusSlow {
         } else if !self.long && held {
             ctx.set_weight(BASE, 0.0);
         }
+    }
+}
+
+// ------------------------------------------------------------------ S111
+
+/// The index the in-the-money calls are written on: SPY, whose option vol the engine models
+/// from the VIX.
+const CALL_BASE: &str = "SPY";
+const ITM_TAG: &str = "cons_itm";
+/// Most of equity the premium may take (the engine also never pays more than the cash on
+/// hand): half, so a total loss of the calls leaves half the account in cash.
+pub(crate) const ITM_MAX_PREMIUM: f64 = 0.5;
+/// Room for the half-spread and the overnight move between sizing at the close and the fill.
+const ITM_SPREAD_ROOM: f64 = 1.03;
+
+fn consensus_itm_calls_info() -> StrategyInfo {
+    let syms = panel_symbols();
+    let n = syms.len() as u32;
+    with_aux(
+        make_info(
+            Meta {
+                id: "consensus_itm_calls",
+                name: "Consensus of the generated rules, deep in-the-money SPY calls (no margin)",
+                citation: "Timmermann (2006), Forecast Combinations, Handbook of Economic Forecasting 1; McMillan (2002), Options as a Strategic Investment, 4th ed., Prentice Hall; Hurst, Ooi & Pedersen (2017), A Century of Evidence on Trend-Following Investing, JPM 44(1); Frazzini & Pedersen (2022), Embedded Leverage, Review of Asset Pricing Studies 12(1)",
+                description: "Leverage from options instead of margin. The panel vote of `consensus_trend` (the share of every distinct QQQ entry x filter pair of the generated rules that is long, `panel` 0 or 1, chosen by rule; mean of the last 5 days) decides: at or above `threshold`, hold long SPY calls at `delta` (deep in the money) about `dte` days out, sized so their delta-adjusted notional is `exposure` x equity; below it, no calls. The premium is paid in full from cash and capped at half of equity, so the most the calls can lose is what was paid; the rest earns the cash yield. Rolled to a fresh strike and expiry at `roll_dte` days to expiry or when the delta drifts more than `delta_band` from `delta`; closed at the next open when the vote turns off. Long calls only: no puts, no short options, no margin. Synthetic option prices: a hypothesis.",
+            },
+            StrategyCategory::Options,
+            vec![
+                panel_param(),
+                p("threshold", "Long at or above this vote share", 0.25, 0.05, 0.9),
+                p("delta", "Call delta (deep in the money)", 0.8, 0.6, 0.95),
+                p("dte", "Days to expiry", 90.0, 60.0, 120.0),
+                p("roll_dte", "Roll at days to expiry", 21.0, 7.0, 45.0),
+                p("delta_band", "Roll when delta drifts this far", 0.1, 0.05, 0.25),
+                p("exposure", "Delta-adjusted notional (multiple of equity)", 1.5, 1.0, 2.0),
+            ],
+            &syms,
+            (n, n),
+        ),
+        &["^VIX", "^VIX3M"],
+    )
+}
+
+/// Fraction of equity to spend on calls of model price `mid` and delta `delta` on `spot`
+/// for a delta-adjusted notional of `exposure` x equity: contracts x 100 x spot x delta =
+/// exposure x equity, so premium / equity = exposure x mid / (spot x delta), with room for the
+/// spread, never above [`ITM_MAX_PREMIUM`]. `None` when the inputs cannot size a position.
+pub(crate) fn itm_premium_share(exposure: f64, mid: f64, spot: f64, delta: f64) -> Option<f64> {
+    if !(mid.is_finite() && mid > 0.0 && spot > 0.0 && delta > 0.05) {
+        return None;
+    }
+    Some((exposure * mid * ITM_SPREAD_ROOM / (spot * delta)).clamp(0.001, ITM_MAX_PREMIUM))
+}
+
+struct ConsensusItmCalls {
+    p: Params,
+    panel: Panel,
+    /// Strike of the calls held (0 when none).
+    strike: f64,
+}
+impl ConsensusItmCalls {
+    fn new(p: Params) -> Self {
+        Self {
+            panel: panel_of(&p),
+            p,
+            strike: 0.0,
+        }
+    }
+}
+impl Strategy for ConsensusItmCalls {
+    fn info(&self) -> StrategyInfo {
+        consensus_itm_calls_info()
+    }
+    fn on_bar(&mut self, ctx: &mut BarContext) {
+        let v = self.panel.vote(ctx);
+        let p = &self.p;
+        let spot = ctx.bars(CALL_BASE).last();
+        let want = v >= p.get("threshold") && v > 0.0 && spot >= MIN_CALL_SPOT;
+        let target = p.get("delta");
+        let mut open = false;
+        for cb in ctx.combos().into_iter().filter(|c| c.tag == ITM_TAG) {
+            let d = ctx.option_delta(CALL_BASE, Call, self.strike, cb.days_to_expiry);
+            let drift = !d.is_finite() || (d - target).abs() > p.get("delta_band");
+            if !want || drift || cb.days_to_expiry <= p.get("roll_dte") {
+                ctx.close_combo(cb.id);
+            } else {
+                open = true;
+            }
+        }
+        if open || !want {
+            return;
+        }
+        let dte = p.get("dte") as u32;
+        let k = ctx.strike_for_delta(CALL_BASE, Call, target, dte);
+        let mid = ctx.option_mid(CALL_BASE, Call, k, dte);
+        let d = ctx.option_delta(CALL_BASE, Call, k, f64::from(dte));
+        let Some(frac) = itm_premium_share(p.get("exposure"), mid, spot, d) else {
+            return;
+        };
+        self.strike = k;
+        // `MaxLossPct` sizes a long call by its debit and never past the cash on hand: the
+        // premium is paid in full, no margin.
+        ctx.open_combo(OpenCombo {
+            tag: ITM_TAG.into(),
+            underlying: CALL_BASE.into(),
+            legs: vec![call(k, 1.0)],
+            dte,
+            sizing: Sizing::MaxLossPct(frac),
+        });
     }
 }
 

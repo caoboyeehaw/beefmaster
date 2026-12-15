@@ -858,6 +858,8 @@ button.chip { cursor: pointer; }
 .bl-side-tools { display: flex; gap: 4px; margin-bottom: 8px; }
 .bl-side-tools select { flex: 1; min-width: 0; }
 .bl-side-tools .btn.sel { border-color: var(--coral); color: var(--coral); }
+.bl-pool { align-items: center; }
+.bl-pool input { width: 56px; }
 .bl-alloc-kind { color: var(--gold); }
 .bl-sleeve { padding-left: 8px; }
 .bl-sleeve select { max-width: 260px; }

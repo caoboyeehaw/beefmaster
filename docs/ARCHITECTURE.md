@@ -216,6 +216,10 @@ times a multiple, constant or a trailing-63-day vol target, capped at `MAX_LEVER
 with an optional drawdown brake (at most `brake_to` for `cooldown_days` after `brake_dd` below the peak);
 cash below zero pays the cash yield plus `borrow_spread`. Leverage above 1x is margin, which `bm-risk`
 refuses, so `Blend::validate` rejects it and only the lab runs it (`generated_blends` round-19 rows).
+Round 21: the "Survivor pool" template holds the first N (20 to 50, default 30) screen survivors of
+`docs/lab/generated/survivors.csv` (read at compile time) at equal weight, always on, monthly
+(`templates::survivor_pool`, app command `blend_survivor_pool {n}`); an allocating blend of generated
+rules only may hold up to `MAX_POOL_SLEEVES` (50) strategies, any other `MAX_SLEEVES` (12).
 The allocator templates have one source, `bm_blend::templates::allocator_specs()`: the app's
 `blend_templates` and `bm-lab stress` both build from it (the lab adds a shape label per name), and a
 `bm-app` test fails if the lab's stressed set drifts from the app's list.

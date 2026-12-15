@@ -1,7 +1,7 @@
 //! The strategy catalog. Each entry is a `Def`: a `StrategyInfo` plus a builder.
 
 mod aggressive;
-mod consensus;
+pub(crate) mod consensus;
 mod crashaware;
 mod diversifiers;
 mod equity;

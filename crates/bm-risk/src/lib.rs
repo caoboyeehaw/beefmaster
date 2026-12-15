@@ -857,6 +857,43 @@ mod tests {
         .is_empty());
     }
 
+    /// Round 21 (`consensus_itm_calls`): a deep in-the-money call paid in full is a plain
+    /// defined-risk debit. Approved within the loosest limits a user may set; refused for
+    /// margin when the premium is more than the cash, and by the size limits at the defaults.
+    #[test]
+    fn deep_itm_long_call_paid_in_full_is_approved_and_never_on_margin() {
+        let c = opt(OptionRight::Call, 80.0, EXP2);
+        let req = order(vec![leg(&c, Side::Buy, 8.0)]);
+        let m = HashMap::from([(c.symbol().to_string(), 22.0)]);
+        let ceiling = CEILING;
+        // 8 x 100 x 22 = 17,600 of premium (17.6% of equity), all of it from cash.
+        let ok = run_with(
+            &req,
+            &account(100_000.0, vec![]),
+            false,
+            &ceiling,
+            Some(m.clone()),
+        );
+        assert!(ok.is_empty(), "{ok:?}");
+        let short = run_with(
+            &req,
+            &account(17_000.0, vec![]),
+            false,
+            &ceiling,
+            Some(m.clone()),
+        );
+        assert!(has(&short, "insufficient cash (no margin)"), "{short:?}");
+        let tight = run_with(
+            &req,
+            &account(100_000.0, vec![]),
+            false,
+            &RiskLimits::default(),
+            Some(m),
+        );
+        assert!(has(&tight, "exceeds max position"), "{tight:?}");
+        assert!(!has(&tight, "insufficient cash"), "{tight:?}");
+    }
+
     #[test]
     fn option_commission_counts_toward_cash() {
         let c = opt(OptionRight::Call, 100.0, EXP);

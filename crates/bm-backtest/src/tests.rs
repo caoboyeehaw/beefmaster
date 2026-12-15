@@ -86,7 +86,7 @@ fn market(n: usize) -> HashMap<String, Vec<Bar>> {
     // get seeds after the rest, so the older symbols keep the exact paths the pinned baseline
     // was recorded on.
     let group = |id: &str| {
-        if ROUND16.contains(&id) || ROUND17.contains(&id) {
+        if ROUND16.contains(&id) || ROUND17.contains(&id) || ROUND21.contains(&id) {
             4
         } else if ROUND11.contains(&id) {
             3
@@ -2574,8 +2574,8 @@ fn round6_additions_are_cited_bounded_diversified_and_call_only() {
     let cat = catalog();
     assert_eq!(
         cat.len(),
-        99,
-        "77 strategies before round six, plus ten, plus seven in round eleven, plus three consensus rules in round sixteen and two in round seventeen"
+        100,
+        "77 strategies before round six, plus ten, plus seven in round eleven, plus three consensus rules in round sixteen, two in round seventeen and one in round twenty-one"
     );
     for id in ROUND6 {
         let i = cat
@@ -4553,5 +4553,267 @@ mod round17 {
         never.params.insert("enter".into(), 1.0);
         let (z, _) = watched_weights(&never, &data);
         assert_eq!(z.metrics.trades, 0, "a vote is never above 1");
+    }
+}
+
+// ------------------------------------------------------------ round twenty-one (S111)
+
+const ROUND21: [&str; 1] = ["consensus_itm_calls"];
+
+mod round21 {
+    use super::*;
+    use crate::engine::Order;
+    use crate::strategies::consensus::{itm_premium_share, Panel, ITM_MAX_PREMIUM};
+
+    const ID: &str = "consensus_itm_calls";
+    const TAG: &str = "cons_itm";
+
+    #[test]
+    fn itm_calls_are_cited_bounded_call_only_and_trend_family() {
+        let i = catalog().into_iter().find(|i| i.id == ID).unwrap();
+        assert_eq!(i.category, StrategyCategory::Options);
+        assert!(i.citation.contains("20") && i.description.len() > 150);
+        assert!(crate::strategy_span(ID).is_some(), "no source span");
+        assert!(i.required_symbols.iter().any(|s| s == "SPY"));
+        let get = |k: &str| i.params.iter().find(|p| p.key == k).unwrap();
+        for (k, d, lo, hi) in [
+            ("delta", 0.8, 0.6, 0.95),
+            ("dte", 90.0, 60.0, 120.0),
+            ("roll_dte", 21.0, 7.0, 45.0),
+            ("exposure", 1.5, 1.0, 2.0),
+        ] {
+            let p = get(k);
+            assert_eq!((p.default, p.min, p.max), (d, lo, hi), "{k}");
+        }
+        for spec in &i.params {
+            for bad in [spec.min - 1.0, spec.max + 1.0, f64::NAN] {
+                let o = HashMap::from([(spec.key.clone(), bad)]);
+                assert!(strategy(ID, &o).is_err(), "{}.{bad}", spec.key);
+            }
+        }
+        let ax = crate::grid::axes(
+            ID,
+            crate::grid::GridCtx {
+                median_price: 100.0,
+                n_symbols: i.required_symbols.len(),
+            },
+        );
+        let n = crate::grid::configs(ID, &ax).len();
+        assert!((10..=120).contains(&n), "{n} grid configs");
+    }
+
+    #[test]
+    fn sizing_sets_the_delta_adjusted_notional_and_caps_the_premium() {
+        // 100 spot, a 0.8-delta call at 12: 1.5x equity of delta notional is 1.5 / 0.8 of
+        // equity in underlying, so 1.875 x 12% = 22.5% of equity in premium (+3% room).
+        let f = itm_premium_share(1.5, 12.0, 100.0, 0.8).unwrap();
+        assert!((f - 1.5 * 12.0 * 1.03 / 80.0).abs() < 1e-12, "{f}");
+        let contracts = f / 1.03 / (12.0 * 100.0);
+        assert!((contracts * 100.0 * 100.0 * 0.8 - 1.5).abs() < 1e-9);
+        // Never more than the cap, whatever the inputs.
+        assert_eq!(
+            itm_premium_share(2.0, 60.0, 100.0, 0.6),
+            Some(ITM_MAX_PREMIUM)
+        );
+        const { assert!(ITM_MAX_PREMIUM < 1.0) };
+        for bad in [
+            (1.5, 0.0, 100.0, 0.8),
+            (1.5, 10.0, 0.0, 0.8),
+            (1.5, f64::NAN, 100.0, 0.8),
+        ] {
+            assert_eq!(itm_premium_share(bad.0, bad.1, bad.2, bad.3), None);
+        }
+    }
+
+    /// Records the premium of each purchase as a share of equity, the opens and every vote-off
+    /// bar's orders.
+    struct Probe {
+        inner: Box<dyn Strategy>,
+        panel: Panel,
+        threshold: f64,
+        seen: std::collections::BTreeSet<u64>,
+        out: std::rc::Rc<std::cell::RefCell<ProbeOut>>,
+    }
+    #[derive(Default)]
+    struct ProbeOut {
+        worst_share: f64,
+        opened: usize,
+        /// Bars with calls open that start with the vote off.
+        off_with_calls: usize,
+        bad: Vec<String>,
+    }
+    impl Strategy for Probe {
+        fn info(&self) -> StrategyInfo {
+            self.inner.info()
+        }
+        fn on_bar(&mut self, ctx: &mut BarContext) {
+            let v = self.panel.vote(ctx);
+            let combos: Vec<ComboView> =
+                ctx.combos().into_iter().filter(|c| c.tag == TAG).collect();
+            // Premium of calls bought at this bar's open, over equity at its close.
+            let fresh: f64 = combos
+                .iter()
+                .filter(|c| !self.seen.contains(&c.id))
+                .map(|c| (-c.entry_cash).max(0.0))
+                .sum();
+            self.seen.extend(combos.iter().map(|c| c.id));
+            self.inner.on_bar(ctx);
+            let mut o = self.out.borrow_mut();
+            o.worst_share = o.worst_share.max(fresh / ctx.equity());
+            let off = !(v >= self.threshold && v > 0.0);
+            for q in ctx.queued() {
+                if let Order::Open(c, _) = q {
+                    o.opened += 1;
+                    if off {
+                        o.bad
+                            .push(format!("bar {}: opened with the vote off", ctx.i));
+                    }
+                    if c.legs
+                        .iter()
+                        .any(|l| l.qty <= 0.0 || l.right != bm_core::OptionRight::Call)
+                    {
+                        o.bad.push(format!("bar {}: not a long call", ctx.i));
+                    }
+                }
+            }
+            if off && !combos.is_empty() {
+                o.off_with_calls += 1;
+                for c in &combos {
+                    let closed = ctx
+                        .queued()
+                        .iter()
+                        .any(|q| matches!(q, Order::Close(x) if *x == c.id));
+                    if !closed {
+                        o.bad.push(format!(
+                            "bar {}: call {} kept with the vote off",
+                            ctx.i, c.id
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    fn probe(r: &BacktestRequest, data: &HashMap<String, Vec<Bar>>) -> (BacktestResult, ProbeOut) {
+        let (info, inner) = strategy(&r.strategy, &r.params).unwrap();
+        let get = |k: &str| {
+            r.params
+                .get(k)
+                .copied()
+                .unwrap_or_else(|| info.params.iter().find(|p| p.key == k).unwrap().default)
+        };
+        let out = std::rc::Rc::new(std::cell::RefCell::new(ProbeOut::default()));
+        let mut p = Probe {
+            inner,
+            panel: Panel::new(get("panel") as usize),
+            threshold: get("threshold"),
+            seen: Default::default(),
+            out: out.clone(),
+        };
+        let res = run_strategy(r, &mut p, &info.required_symbols, data).unwrap();
+        drop(p);
+        let o = std::rc::Rc::try_unwrap(out).ok().unwrap().into_inner();
+        (res, o)
+    }
+
+    /// A high-fear copy of `market`: the VIX near 45, so deep in-the-money calls cost more.
+    fn fearful(n: usize) -> HashMap<String, Vec<Bar>> {
+        let mut m = market(n);
+        m.insert("^VIX".into(), index_series(7, n, 45.0, 2.0));
+        m
+    }
+
+    #[test]
+    fn calls_are_paid_from_cash_never_margin_and_close_when_the_vote_turns_off() {
+        for (data, params) in [
+            (market(1500), HashMap::new()),
+            (
+                fearful(1500),
+                HashMap::from([("exposure".to_string(), 2.0), ("delta".to_string(), 0.95)]),
+            ),
+            (
+                market(1500),
+                HashMap::from([("exposure".to_string(), 2.0), ("delta".to_string(), 0.6)]),
+            ),
+        ] {
+            let mut r = req(ID);
+            r.params = params.clone();
+            // `watched` fails on negative cash (margin), short stock, a put leg or an
+            // uncovered short call.
+            let w = watched(&r, &data);
+            assert!(
+                w.trades.iter().any(|t| t.label == TAG),
+                "{params:?}: never bought calls"
+            );
+            let (res, o) = probe(&r, &data);
+            assert_eq!(res.equity, w.equity, "deterministic");
+            assert!(
+                o.bad.is_empty(),
+                "{params:?}: {:?}",
+                &o.bad[..o.bad.len().min(5)]
+            );
+            assert!(o.opened > 3, "{params:?}: {} opens", o.opened);
+            assert!(
+                o.off_with_calls > 0,
+                "{params:?}: the vote never turned off while long"
+            );
+            // The premium stays under the cap (with room for the night between sizing and
+            // fill), so the cash it came from was always there.
+            assert!(
+                o.worst_share > 0.05 && o.worst_share <= ITM_MAX_PREMIUM * 1.15,
+                "{params:?}: premium share {}",
+                o.worst_share
+            );
+            assert!(res.equity.iter().all(|e| e.is_finite() && *e > 0.0));
+            // No stock, ever: the rule holds calls or cash.
+            assert!(res.trades.iter().all(|t| t.label == TAG), "{params:?}");
+            assert!(res.trades.iter().all(|t| t.symbol == "SPY"));
+        }
+    }
+
+    #[test]
+    fn itm_calls_are_deterministic_and_do_not_look_ahead() {
+        let data = market(1300);
+        let cut = 1000;
+        let mut poisoned = data.clone();
+        for bars in poisoned.values_mut() {
+            for (k, b) in bars[cut..].iter_mut().enumerate() {
+                let f = if k % 7 < 3 { 0.6 } else { 1.8 };
+                b.open *= f;
+                b.high *= f * 1.1;
+                b.low *= f * 0.9;
+                b.close *= f;
+                b.adj_close *= f;
+            }
+        }
+        let a = run(&req(ID), &data).unwrap();
+        assert_eq!(run(&req(ID), &data).unwrap().equity, a.equity);
+        let b = run(&req(ID), &poisoned).unwrap();
+        for k in 0..cut {
+            assert_eq!(a.equity[k], b.equity[k], "bar {k}");
+        }
+        assert!(
+            a.notes.iter().any(|n| n.contains("synthetic")),
+            "{:?}",
+            a.notes
+        );
+        assert!(a.metrics.trades > 0);
+    }
+
+    #[test]
+    fn rolls_happen_before_expiry() {
+        let data = market(1500);
+        let res = run(&req(ID), &data).unwrap();
+        let day = 86_400;
+        let calls: Vec<&TradeRecord> = res.trades.iter().filter(|t| t.label == TAG).collect();
+        assert!(calls.len() > 3);
+        // Held at most about dte - roll_dte (90 - 21) calendar days plus the Friday snap.
+        assert!(
+            calls
+                .iter()
+                .all(|t| (t.exit_t - t.entry_t) <= (90 - 21 + 8) * day),
+            "{:?}",
+            calls.iter().map(|t| (t.exit_t - t.entry_t) / day).max()
+        );
     }
 }

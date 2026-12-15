@@ -1693,3 +1693,54 @@ whipsawed by design.
 longer demeaned. So the screen, the survivors and every earlier synthetic table need a rerun
 before they are compared again. The survivor thresholds, the risk limits and the seeds are
 unchanged.
+
+## Round 21: survivor pool and in-the-money calls
+
+**SYNTHETIC.** Every number below comes from generated prices (`bm-lab stress` worlds), not
+market data. The lab pipeline was not rerun this round; the numbers are a quick sanity run.
+
+**Survivor pool template** (`bm_blend::templates::survivor_pool`, the 20th allocator template,
+"Survivor pool (top 30, equal weight)"). Round 20's answer as an app blend: equal money in the
+first N survivors of `docs/lab/generated/survivors.csv` (the screen's order, read at compile
+time, so a lab rerun that rewrites the file changes the template on the next build), always on,
+traded back to equal shares monthly, the same tree as the lab's `gen-top-N` rows. N is 20 to 50,
+default 30. `Blend::validate` used to cap an allocating blend at 12 strategies; it now allows up
+to `MAX_POOL_SLEEVES` (50) when every strategy is a generated rule, and 12 otherwise, so the
+search, the zoo and every mixed blend keep the old cap. One consequence for the lab: `gen-top-20`
+now validates in the app, so its `app` column reads `yes` on the next rerun (same tree, same
+numbers). The Blend tab has a "Survivor pool" size field and Open button next to the template
+list (`blend_survivor_pool {n}`); the blend saves, backtests and records history like any other.
+
+**`consensus_itm_calls` (S111).** The panel vote of `consensus_trend`; while it is at or above
+0.25, long SPY calls at 0.8 delta about 90 days out, sized for a delta-adjusted notional of 1.5x
+equity, rolled at 21 days to expiry or when the delta drifts 0.1 from target, closed when the vote
+turns off. The premium is paid in full from cash (the engine never buys more than the cash on
+hand, and the rule caps the premium at half of equity), so the most it can lose is what it paid.
+Long calls only: no puts, no short options, no margin. `bm-risk` accepts such an order (cash after
+the order at or above zero, defined risk; a test pins it) and refuses it for cash, not loosened,
+when the premium is more than the cash; its live position and order-size limits still apply. The
+holdout (`generate --holdout`) now runs it beside the other consensus rules, and `holdout.md`
+gains a line comparing it with `gen-lev2-brake` and `consensus_trend`.
+
+Sanity run (6 stress scenarios x 3 seeds, whole run, Sharpe without the cash yield; medians over
+the 18 paths):
+
+| row | CAGR | Sharpe | worst DD |
+|---|---:|---:|---:|
+| hold SPY | +3.3% | 0.26 | 68% |
+| `consensus_trend` | +4.7% | 0.61 | 20% |
+| `consensus_lev_braked` | +4.9% | 0.33 | 56% |
+| `consensus_itm_calls` | +0.5% | 0.13 | 65% |
+| `gen-lev2-brake` (lab only, needs margin) | +9.5% | 0.69 | 42% |
+| survivor pool, top 30 | +5.7% | 0.85 | 15% |
+
+- **The calls do not pay here.** They trade about 4 to 10 times a year (vote flips at the
+  threshold, delta-drift rolls, expiry rolls), each round trip costing about 5% of the premium in
+  the model's spread, and every roll buys new time value priced off 0.9 x VIX. In sideways chop
+  they lose 18% a year, and even in the steady bull they make +0.3% against SPY's +15%. A
+  wider delta band (0.25) lifts the median to +2.9% (Sharpe 0.24): turnover is most of the drag.
+  The defaults were not tuned on these numbers.
+- **The survivor pool is the best row** on these worlds, with the shallowest worst drawdown,
+  consistent with round 20's holdout. These are the screen's own scenario families, so this is a
+  plumbing check, not new evidence.
+- The real comparison comes from the next `bm-lab generate --holdout` run.

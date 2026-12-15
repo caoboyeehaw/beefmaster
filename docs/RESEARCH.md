@@ -545,7 +545,7 @@ Summary: 36 entries in sections A-F; section G adds 15 more (S36-S50) and sectio
 S27-S35 (9) are synthetic-only. S25, S26 and S36 are not backtestable with free data.
 The best LLM-overlay candidates are S13-S19, S25, S26 and S30-S32.
 
-### 1.I Aggressive, risk-managed and diversifying additions, no puts (S69-S110)
+### 1.I Aggressive, risk-managed and diversifying additions, no puts (S69-S111)
 
 Added for the user's request for the most aggressive, highest-return rules the engine can run without puts: leveraged ETFs, concentrated momentum, covered calls and small long-call overlays. Long only, no margin, short calls only against shares. None of these has been through the walk-forward lab yet (no market data where they were written): the only evidence so far is the cited work and unit tests on synthetic bars. Leveraged ETFs reset daily, so they decay in sideways markets and can lose most of their value in a crash week (Cheng & Madhavan 2009); every result on them is also survivor-biased (today's surviving 3x funds).
 
@@ -798,6 +798,14 @@ Consensus rules, round seventeen (S109-S110). Two answers to round sixteen: `con
 - Rules: the vote (5-day mean, computed every day) is acted on only on the first trading day of each calendar week: from cash buy QQQ at full weight when it is above `enter` (0.6); once long, sell only when it is below `exit` (0.4). No resizing in between. Long only, no margin.
 - Src: Garleanu & Pedersen (2013), Dynamic Trading with Predictable Returns and Transaction Costs, J. Finance 68(6); Hurst, Ooi & Pedersen (2017), JPM 44(1).
 - Synthetic results (`bm-lab stress`, 6 scenarios x 10 seeds): no blow-ups; worst drawdown 36% (V-shaped crash), 30% sideways chop, at most 27% elsewhere; in the market 15% (slow crash) to 57% (V crash) of the time; bull median +23% against +20% for `consensus_trend`. All in or all out, so its drawdowns are deeper than the vote-share sizing of `consensus_trend` (worst 20%); what it buys is turnover: one order per band crossing, checked weekly.
+
+Consensus rules, round twenty-one (S111). Leverage above 1x through margin is refused by `bm-risk`, and the levered survivor blends of round 19 run in the lab only. Long calls paid in full give leverage with a loss bounded by the premium and no borrowing. Code: `crates/bm-backtest/src/strategies/consensus.rs`.
+
+**S111 Consensus with deep in-the-money calls (`consensus_itm_calls`)** - evidence C, †
+- Hypothesis: the consensus vote's trend states pay for exposure above 1x, and a deep in-the-money call carries that exposure without margin or a daily-reset fund's decay, with the worst case known in advance (the premium).
+- Rules: while the vote (5-day mean of the panel, as S106) is at or above `threshold` (0.25), hold long SPY calls at `delta` (0.8) about `dte` (90) days out, sized for a delta-adjusted notional of `exposure` (1.5) x equity: contracts x 100 x spot x delta = 1.5 x equity, about 20% of equity in premium at a VIX near 18. The premium is paid in full from cash, capped at half of equity; the rest earns the cash yield. Rolled at `roll_dte` (21) days to expiry or when the delta drifts more than `delta_band` (0.1) from target; closed at the next open when the vote turns off. Long calls only: no puts, no short options, no margin. `bm-risk` accepts a long call paid in full (cash after the order at or above zero, defined risk); its position and order-size limits still apply live.
+- Src: McMillan (2002), Options as a Strategic Investment; Frazzini & Pedersen (2022), Embedded Leverage, Review of Asset Pricing Studies 12(1); Hurst, Ooi & Pedersen (2017), JPM 44(1).
+- Synthetic results (quick sanity run, 6 `bm-lab stress` scenarios x 3 seeds): median CAGR +0.5%, worst drawdown 65% (sideways chop, -18% a year), against +4.7% and 20% for `consensus_trend`. Four to ten round trips a year at the model's option spread, and new time value at every roll, eat the leverage; not a candidate as it stands. The holdout comparison comes with the next `bm-lab generate --holdout` run (it is one of the consensus rows there). Synthetic option prices.
 
 ---
 
