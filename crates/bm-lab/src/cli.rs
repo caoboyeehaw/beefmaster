@@ -101,7 +101,8 @@ const USAGE: &str =
                                --walk-forward picks rules from the past only,
                                --walk-forward --fresh replays its pools on fresh paths,
                                --costs adds trading costs and late fills,
-                               --holdout scores them on new holdout shapes against a random draw)
+                               --holdout scores them on new holdout shapes against a random draw,
+                               --intraday day-trades the survivor blends on SYNTHETIC minute bars)
        bm-lab report --help  (draft research-report issue body from the lab CSVs, no network)";
 
 pub(crate) fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
