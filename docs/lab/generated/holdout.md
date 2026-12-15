@@ -2,7 +2,7 @@
 
 > **SYNTHETIC scenarios, not market data.** Every number here comes from generated price paths. **This is a holdout: nothing may select on it.** The 7 round-19 shapes (seeds 13001-13012) and the 5 round-20 shapes (seeds 17001-17012) below were fixed from first principles before their first run, no earlier step (screen, blends, robust, walk-forward, costs) touched them, and no rule, blend, template or setting may be picked, tuned or dropped by its numbers here.
 
-Command: `bm-lab generate --holdout` (2347 s)
+Command: `bm-lab generate --holdout` (2326 s)
 
 ## Setup (SYNTHETIC scenarios)
 
@@ -22,7 +22,7 @@ Command: `bm-lab generate --holdout` (2347 s)
   - `rising_rates_bull` (Bull market with rising rates; round 20, in-phase noise, rising; 1360 bars before jitter): About 5.4 years of hikes: the 10-year yield 3% to 6.2%, bills 1% to 5.8%; stocks rise in three legs (+18%, +22%, +25%) broken by two rate jumps (-10%, -12% at 22-24% vol) and end on a flat plateau (about +48% in all); rate-sensitive tech lags, commodities rise, long bonds lose.
   - `rotation_led` (Rotation: small caps and value lead, QQQ lags; round 20, in-phase noise, rising; 1460 bars before jitter): About 5.8 years after a tech peak: a tech unwind (market -12%, tech -25%, spread to 7%), then a value rally, a small-cap run and broad value gains (market +30%, +25%, +22% with one -10% wobble) while the tech factor keeps falling (about -41% in all) and the spread narrows 7% to 3%: the market about +57%, QQQ only about +14%, credit-sensitive small caps, financials and REITs lead.
 - **Noise check** (not in "all shapes"): the 7 round-19 shapes again with the in-phase noise, 12 seeds each from 17001 (`<id>_noisy`, 84 paths).
-- **Rows**: buy-and-hold SPY and QQQ; the 50 survivors of `survivors.csv`; the 7 survivor blends of `blends.md`; the 24 allocator templates; the 6 consensus catalog rules; the control: 50 rules drawn at random from all 7228 generated rules (seed `0x4f1d202600190050`, drawn once, 1 of them survivors); and every generated rule. The survivors, the random 50 and all rules also run as **equal-weight** portfolios: equal money in each rule, traded back every 21 bars, no cost beyond each rule's own. The pool-size study adds equal-weight pools of [1, 3, 5, 10, 20, 50] rules (see below).
+- **Rows**: buy-and-hold SPY and QQQ; the 50 survivors of `survivors.csv`; the 7 survivor blends of `blends.md`; the 26 allocator templates; the 6 consensus catalog rules; the control: 50 rules drawn at random from all 7228 generated rules (seed `0x4f1d202600190050`, drawn once, 1 of them survivors); and every generated rule. The survivors, the random 50 and all rules also run as **equal-weight** portfolios: equal money in each rule, traded back every 21 bars, no cost beyond each rule's own. The pool-size study adds equal-weight pools of [1, 3, 5, 10, 20, 50] rules (see below).
 - **Per row**: Sharpe over the cash yield, median over paths (with the 10th and 90th percentiles); CAGR median and 10th percentile; the worst drawdown of any path; blow-ups (paths with a drawdown of 75% or more). The "median survivor" style rows take the median over the set's rules of each rule's own number (blow-ups summed over rules).
 - **Tests**: (1) a paired path bootstrap: on each path the survivors' mean Sharpe minus the random 50's, paths resampled within each shape 10000 times; (2) the same for the two equal-weight portfolios; (3) a random-subset test: each rule's holdout Sharpe is its median over the paths, and the survivors' mean is set against 10000 random 50-rule subsets of all rules; (4) Spearman rank correlations of the screen's out-of-sample Sharpe (`generated.csv` `oos_sharpe`, 36 screening paths, the same column for every rule) with the holdout Sharpe. A margin counts as outside noise when its 95% interval excludes zero.
 
@@ -88,7 +88,7 @@ Survivors vs random by path set (paired path bootstrap, 95% interval; random-sub
 
 ## Exposure and capture vs SPY (SYNTHETIC scenarios)
 
-Round 22. Time in market is the capital-weighted share of the row in strategies holding a position at each close (mean over paths). Up / down capture: over the 21-bar months in which SPY rose (fell), the row's summed return over SPY's, pooled over the group's paths. Beta: of daily returns to SPY's, median over paths. The survivor-pool rows are the pool template and round 22's variants (a 40% SPY or SPY covered-call core, the pool's idle money in a 10-month SPY trend rule, the levered-fund survivors with a 25% drawdown brake), fixed before this run.
+Round 22. Time in market is the capital-weighted share of the row in strategies holding a position at each close (mean over paths). Up / down capture: over the 21-bar months in which SPY rose (fell), the row's summed return over SPY's, pooled over the group's paths. Beta: of daily returns to SPY's, median over paths. The survivor-pool rows are the pool template and round 22's variants (a 40% SPY or SPY covered-call core, the pool's idle money in a 10-month SPY trend rule, the levered-fund survivors with a 25% drawdown brake) and round 23's (the pool with idle money shared among the survivors holding a position, each at most 2x its share; SPY shares at 0%, 50% or 100% by the share of the top 30 survivors holding a position), fixed before this run.
 
 Time in market / up capture / down capture / beta:
 
@@ -102,6 +102,8 @@ Time in market / up capture / down capture / beta:
 | Survivor pool, idle cash in SPY trend (top 30) | 78% / 65% / 57% / 0.58 | 87% / 77% / 78% / 0.73 | 72% / 60% / 56% / 0.57 | 67% / 53% / 45% / 0.45 |
 | Levered survivor pool (braked) | 50% / 43% / 26% / 0.32 | 56% / 52% / 34% / 0.41 | 46% / 38% / 28% / 0.32 | 43% / 34% / 21% / 0.26 |
 | Survivor pool with covered-call core (40/60) | 72% / 56% / 49% / 0.51 | 75% / 61% / 53% / 0.54 | 70% / 53% / 51% / 0.50 | 68% / 50% / 46% / 0.47 |
+| Survivor pool, concentrated (top 30, cap 2x) | 72% / 61% / 45% / 0.52 | 76% / 69% / 50% / 0.58 | 69% / 58% / 50% / 0.52 | 66% / 51% / 40% / 0.42 |
+| Survivor breadth-timed SPY (top 30) | 64% / 66% / 51% / 0.57 | 70% / 70% / 54% / 0.60 | 61% / 66% / 54% / 0.60 | 57% / 62% / 48% / 0.53 |
 
 CAGR median / Sharpe median (over cash) / worst drawdown of any path:
 
@@ -115,6 +117,8 @@ CAGR median / Sharpe median (over cash) / worst drawdown of any path:
 | Survivor pool, idle cash in SPY trend (top 30) | +3% / 0.12 / 58% | +7% / 0.51 / 42% | +1% / -0.05 / 39% | -2% / -0.32 / 58% |
 | Levered survivor pool (braked) | +6% / 0.35 / 31% | +9% / 0.79 / 19% | +3% / 0.18 / 24% | +2% / -0.20 / 31% |
 | Survivor pool with covered-call core (40/60) | +4% / 0.16 / 55% | +8% / 0.66 / 26% | +1% / -0.04 / 29% | -1% / -0.45 / 55% |
+| Survivor pool, concentrated (top 30, cap 2x) | +6% / 0.31 / 54% | +11% / 0.80 / 25% | +3% / 0.15 / 36% | -0% / -0.22 / 54% |
+| Survivor breadth-timed SPY (top 30) | +6% / 0.28 / 62% | +10% / 0.68 / 32% | +4% / 0.23 / 45% | +0% / -0.18 / 62% |
 
 ## Pool size (SYNTHETIC scenarios)
 
@@ -175,49 +179,51 @@ Noise check of the pool study: the round-19 shapes as round 19 ran them, against
 | 5 | `gen-top-10` | blend | 0.34 (-0.31 to 1.19) | +6% | -1% | 39% | 15% | 0/144 |
 | 6 | `gen-top-5` | blend | 0.32 (-0.31 to 1.19) | +6% | -1% | 45% | 17% | 0/144 |
 | 7 | `ew-survivors` (the 50 survivors, equal weight) | ew | 0.32 (-0.33 to 1.13) | +5% | -1% | 31% | 12% | 0/144 |
-| 8 | `gen-decorrelated` | blend | 0.29 (-0.33 to 1.19) | +5% | -1% | 38% | 12% | 0/144 |
-| 9 | `gen-shares` | blend | 0.28 (-0.31 to 1.20) | +5% | -1% | 33% | 11% | 0/144 |
-| 10 | `group-survivors` (median survivor (50 rules)) | group | 0.27 (-0.31 to 1.02) | +5% | -1% | 78% | 14% | 1 of 50 rules |
-| 11 | `gen-lev2-brake` | blend | 0.23 (-0.42 to 1.14) | +5% | -5% | 62% | 25% | 0/144 |
-| 12 | `gen-vol20` | blend | 0.23 (-0.37 to 1.15) | +5% | -5% | 62% | 26% | 0/144 |
-| 13 | `gen-lev2` | blend | 0.22 (-0.38 to 1.14) | +5% | -5% | 64% | 26% | 0/144 |
-| 14 | `gen-vol25-brake` | blend | 0.22 (-0.41 to 1.13) | +5% | -5% | 58% | 25% | 0/144 |
-| 15 | `survivor-pool-with-spy-core-40-60` (Survivor pool with SPY core (40/60)) | template | 0.20 (-0.40 to 1.00) | +4% | -4% | 56% | 21% | 0/144 |
-| 16 | `capped-family-balanced` (Capped family-balanced) | template | 0.20 (-0.32 to 0.92) | +4% | -4% | 71% | 36% | 0/144 |
-| 17 | `momentum-basket` (Momentum basket) | template | 0.17 (-0.41 to 0.73) | +4% | -7% | 73% | 44% | 0/144 |
-| 18 | `guarded-aggressive` (Guarded aggressive) | template | 0.17 (-0.45 to 0.80) | +4% | -11% | 88% | 50% | 11/144 |
-| 19 | `risk-balanced-momentum` (Risk-balanced momentum) | template | 0.16 (-0.41 to 0.88) | +4% | -5% | 75% | 38% | 1/144 |
-| 20 | `survivor-pool-with-covered-call-core-40-60` (Survivor pool with covered-call core (40/60)) | template | 0.16 (-0.51 to 0.97) | +4% | -4% | 55% | 20% | 0/144 |
-| 21 | `guarded-core-and-satellite-60-40` (Guarded core and satellite (60/40)) | template | 0.15 (-0.47 to 0.89) | +4% | -5% | 61% | 28% | 0/144 |
-| 22 | `three-state-market-regime` (Three-state market regime) | template | 0.14 (-0.40 to 0.83) | +3% | -10% | 81% | 43% | 8/144 |
-| 23 | `hold-spy` | reference | 0.14 (-0.45 to 0.85) | +3% | -9% | 86% | 37% | 18/144 |
-| 24 | `slow-levered-trend-rider` (Slow levered trend rider) | template | 0.13 (-0.39 to 0.87) | +1% | -12% | 92% | 59% | 22/144 |
-| 25 | `generated-survivors-core-and-satellite-60-40` (Generated survivors core and satellite (60/40)) | template | 0.13 (-0.56 to 0.94) | +3% | -1% | 30% | 12% | 0/144 |
-| 26 | `slow-generated-survivors-core-and-satellite` (Slow generated survivors core and satellite) | template | 0.12 (-0.55 to 0.92) | +3% | -1% | 28% | 12% | 0/144 |
-| 27 | `credit-confirmed-trend` (Credit-confirmed trend) | template | 0.12 (-0.49 to 0.84) | +3% | -7% | 81% | 41% | 1/144 |
-| 28 | `survivor-pool-idle-cash-in-spy-trend-top-30` (Survivor pool, idle cash in SPY trend (top 30)) | template | 0.12 (-0.44 to 0.89) | +3% | -4% | 58% | 26% | 0/144 |
-| 29 | `crash-aware-core-and-satellite-60-40` (Crash-aware core and satellite (60/40)) | template | 0.11 (-0.49 to 0.82) | +3% | -2% | 42% | 17% | 0/144 |
-| 30 | `consensus_trend` | consensus | 0.09 (-0.47 to 0.90) | +4% | -1% | 32% | 13% | 0/144 |
-| 31 | `group-all-rules` (median rule (all 7228)) | group | 0.09 (-0.47 to 0.69) | +3% | -1% | 98% | 15% | 445 of 7228 rules |
-| 32 | `crash-aware-capped` (Crash-aware capped) | template | 0.09 (-0.43 to 0.98) | +3% | -3% | 49% | 21% | 0/144 |
-| 33 | `family-balanced-aggressive` (Family-balanced aggressive) | template | 0.08 (-0.46 to 0.83) | +2% | -5% | 69% | 34% | 0/144 |
-| 34 | `consensus_slow` | consensus | 0.08 (-0.45 to 0.77) | +4% | -2% | 53% | 18% | 0/144 |
-| 35 | `slow-family-balanced-aggressive` (Slow family-balanced aggressive) | template | 0.08 (-0.43 to 0.80) | +2% | -5% | 69% | 36% | 0/144 |
-| 36 | `consensus_lev_braked` | consensus | 0.08 (-0.49 to 0.90) | +3% | -7% | 82% | 37% | 1/144 |
-| 37 | `levered-trend-rider` (Levered trend rider) | template | 0.08 (-0.48 to 0.79) | -0% | -16% | 94% | 57% | 20/144 |
-| 38 | `gen-core-satellite` | blend | 0.08 (-0.56 to 0.81) | +3% | -1% | 26% | 11% | 0/144 |
-| 39 | `group-random-50` (median random rule (50 rules)) | group | 0.07 (-0.47 to 0.69) | +3% | -2% | 95% | 15% | 4 of 50 rules |
-| 40 | `gen-risk-off` | blend | 0.07 (-0.50 to 0.94) | +3% | -1% | 32% | 13% | 0/144 |
-| 41 | `consensus_lev` | consensus | 0.07 (-0.52 to 0.86) | +2% | -8% | 88% | 42% | 2/144 |
-| 42 | `hold-qqq` | reference | 0.06 (-0.47 to 0.93) | +2% | -9% | 90% | 40% | 20/144 |
-| 43 | `crash-aware-leverage` (Crash-aware leverage) | template | 0.06 (-0.52 to 0.95) | +3% | -4% | 58% | 23% | 0/144 |
-| 44 | `aggressive-with-diversified-risk-off` (Aggressive with diversified risk-off) | template | 0.06 (-0.50 to 0.90) | -1% | -15% | 94% | 54% | 25/144 |
-| 45 | `core-and-satellite-60-40` (Core and satellite (60/40)) | template | 0.02 (-0.56 to 0.70) | +1% | -6% | 71% | 33% | 0/144 |
-| 46 | `ew-random-50` (the random 50, equal weight) | ew | 0.02 (-0.62 to 0.75) | +3% | -1% | 29% | 10% | 0/144 |
-| 47 | `ew-all-rules` (all 7228 rules, equal weight) | ew | 0.02 (-0.62 to 0.75) | +3% | -1% | 25% | 9% | 0/144 |
-| 48 | `consensus_calls` | consensus | -0.07 (-0.55 to 0.80) | +2% | -3% | 56% | 23% | 0/144 |
-| 49 | `call-overwriter` (Call overwriter) | template | -0.08 (-0.51 to 0.81) | -0% | -6% | 68% | 33% | 0/144 |
-| 50 | `consensus_itm_calls` | consensus | -0.11 (-0.71 to 0.45) | -2% | -12% | 87% | 48% | 10/144 |
+| 8 | `survivor-pool-concentrated-top-30-cap-2x` (Survivor pool, concentrated (top 30, cap 2x)) | template | 0.31 (-0.38 to 1.14) | +6% | -2% | 54% | 17% | 0/144 |
+| 9 | `gen-decorrelated` | blend | 0.29 (-0.33 to 1.19) | +5% | -1% | 38% | 12% | 0/144 |
+| 10 | `gen-shares` | blend | 0.28 (-0.31 to 1.20) | +5% | -1% | 33% | 11% | 0/144 |
+| 11 | `survivor-breadth-timed-spy-top-30` (Survivor breadth-timed SPY (top 30)) | template | 0.28 (-0.33 to 0.99) | +6% | -3% | 62% | 24% | 0/144 |
+| 12 | `group-survivors` (median survivor (50 rules)) | group | 0.27 (-0.31 to 1.02) | +5% | -1% | 78% | 14% | 1 of 50 rules |
+| 13 | `gen-lev2-brake` | blend | 0.23 (-0.42 to 1.14) | +5% | -5% | 62% | 25% | 0/144 |
+| 14 | `gen-vol20` | blend | 0.23 (-0.37 to 1.15) | +5% | -5% | 62% | 26% | 0/144 |
+| 15 | `gen-lev2` | blend | 0.22 (-0.38 to 1.14) | +5% | -5% | 64% | 26% | 0/144 |
+| 16 | `gen-vol25-brake` | blend | 0.22 (-0.41 to 1.13) | +5% | -5% | 58% | 25% | 0/144 |
+| 17 | `survivor-pool-with-spy-core-40-60` (Survivor pool with SPY core (40/60)) | template | 0.20 (-0.40 to 1.00) | +4% | -4% | 56% | 21% | 0/144 |
+| 18 | `capped-family-balanced` (Capped family-balanced) | template | 0.20 (-0.32 to 0.92) | +4% | -4% | 71% | 36% | 0/144 |
+| 19 | `momentum-basket` (Momentum basket) | template | 0.17 (-0.41 to 0.73) | +4% | -7% | 73% | 44% | 0/144 |
+| 20 | `guarded-aggressive` (Guarded aggressive) | template | 0.17 (-0.45 to 0.80) | +4% | -11% | 88% | 50% | 11/144 |
+| 21 | `risk-balanced-momentum` (Risk-balanced momentum) | template | 0.16 (-0.41 to 0.88) | +4% | -5% | 75% | 38% | 1/144 |
+| 22 | `survivor-pool-with-covered-call-core-40-60` (Survivor pool with covered-call core (40/60)) | template | 0.16 (-0.51 to 0.97) | +4% | -4% | 55% | 20% | 0/144 |
+| 23 | `guarded-core-and-satellite-60-40` (Guarded core and satellite (60/40)) | template | 0.15 (-0.47 to 0.89) | +4% | -5% | 61% | 28% | 0/144 |
+| 24 | `three-state-market-regime` (Three-state market regime) | template | 0.14 (-0.40 to 0.83) | +3% | -10% | 81% | 43% | 8/144 |
+| 25 | `hold-spy` | reference | 0.14 (-0.45 to 0.85) | +3% | -9% | 86% | 37% | 18/144 |
+| 26 | `slow-levered-trend-rider` (Slow levered trend rider) | template | 0.13 (-0.39 to 0.87) | +1% | -12% | 92% | 59% | 22/144 |
+| 27 | `generated-survivors-core-and-satellite-60-40` (Generated survivors core and satellite (60/40)) | template | 0.13 (-0.56 to 0.94) | +3% | -1% | 30% | 12% | 0/144 |
+| 28 | `slow-generated-survivors-core-and-satellite` (Slow generated survivors core and satellite) | template | 0.12 (-0.55 to 0.92) | +3% | -1% | 28% | 12% | 0/144 |
+| 29 | `credit-confirmed-trend` (Credit-confirmed trend) | template | 0.12 (-0.49 to 0.84) | +3% | -7% | 81% | 41% | 1/144 |
+| 30 | `survivor-pool-idle-cash-in-spy-trend-top-30` (Survivor pool, idle cash in SPY trend (top 30)) | template | 0.12 (-0.44 to 0.89) | +3% | -4% | 58% | 26% | 0/144 |
+| 31 | `crash-aware-core-and-satellite-60-40` (Crash-aware core and satellite (60/40)) | template | 0.11 (-0.49 to 0.82) | +3% | -2% | 42% | 17% | 0/144 |
+| 32 | `consensus_trend` | consensus | 0.09 (-0.47 to 0.90) | +4% | -1% | 32% | 13% | 0/144 |
+| 33 | `group-all-rules` (median rule (all 7228)) | group | 0.09 (-0.47 to 0.69) | +3% | -1% | 98% | 15% | 445 of 7228 rules |
+| 34 | `crash-aware-capped` (Crash-aware capped) | template | 0.09 (-0.43 to 0.98) | +3% | -3% | 49% | 21% | 0/144 |
+| 35 | `family-balanced-aggressive` (Family-balanced aggressive) | template | 0.08 (-0.46 to 0.83) | +2% | -5% | 69% | 34% | 0/144 |
+| 36 | `consensus_slow` | consensus | 0.08 (-0.45 to 0.77) | +4% | -2% | 53% | 18% | 0/144 |
+| 37 | `slow-family-balanced-aggressive` (Slow family-balanced aggressive) | template | 0.08 (-0.43 to 0.80) | +2% | -5% | 69% | 36% | 0/144 |
+| 38 | `consensus_lev_braked` | consensus | 0.08 (-0.49 to 0.90) | +3% | -7% | 82% | 37% | 1/144 |
+| 39 | `levered-trend-rider` (Levered trend rider) | template | 0.08 (-0.48 to 0.79) | -0% | -16% | 94% | 57% | 20/144 |
+| 40 | `gen-core-satellite` | blend | 0.08 (-0.56 to 0.81) | +3% | -1% | 26% | 11% | 0/144 |
+| 41 | `group-random-50` (median random rule (50 rules)) | group | 0.07 (-0.47 to 0.69) | +3% | -2% | 95% | 15% | 4 of 50 rules |
+| 42 | `gen-risk-off` | blend | 0.07 (-0.50 to 0.94) | +3% | -1% | 32% | 13% | 0/144 |
+| 43 | `consensus_lev` | consensus | 0.07 (-0.52 to 0.86) | +2% | -8% | 88% | 42% | 2/144 |
+| 44 | `hold-qqq` | reference | 0.06 (-0.47 to 0.93) | +2% | -9% | 90% | 40% | 20/144 |
+| 45 | `crash-aware-leverage` (Crash-aware leverage) | template | 0.06 (-0.52 to 0.95) | +3% | -4% | 58% | 23% | 0/144 |
+| 46 | `aggressive-with-diversified-risk-off` (Aggressive with diversified risk-off) | template | 0.06 (-0.50 to 0.90) | -1% | -15% | 94% | 54% | 25/144 |
+| 47 | `core-and-satellite-60-40` (Core and satellite (60/40)) | template | 0.02 (-0.56 to 0.70) | +1% | -6% | 71% | 33% | 0/144 |
+| 48 | `ew-random-50` (the random 50, equal weight) | ew | 0.02 (-0.62 to 0.75) | +3% | -1% | 29% | 10% | 0/144 |
+| 49 | `ew-all-rules` (all 7228 rules, equal weight) | ew | 0.02 (-0.62 to 0.75) | +3% | -1% | 25% | 9% | 0/144 |
+| 50 | `consensus_calls` | consensus | -0.07 (-0.55 to 0.80) | +2% | -3% | 56% | 23% | 0/144 |
+| 51 | `call-overwriter` (Call overwriter) | template | -0.08 (-0.51 to 0.81) | -0% | -6% | 68% | 33% | 0/144 |
+| 52 | `consensus_itm_calls` | consensus | -0.11 (-0.71 to 0.45) | -2% | -12% | 87% | 48% | 10/144 |
 
 ## Median Sharpe by shape (SYNTHETIC scenarios)
 

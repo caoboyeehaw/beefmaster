@@ -604,3 +604,5 @@ chained,survivor-pool-with-spy-core-40-60,template,Survivor pool with SPY core (
 chained,survivor-pool-idle-cash-in-spy-trend-top-30,template,"Survivor pool, idle cash in SPY trend (top 30)",,,,50,0,,,,,,,,,,0,0.6507,,0.0285,0.0008,0.1216,0.3850,0.6508,19.8770
 chained,levered-survivor-pool-braked,template,Levered survivor pool (braked),,,,50,0,,,,,,,,,,0,0.2883,,0.0488,0.0295,0.3362,0.1682,0.1352,9.2738
 chained,survivor-pool-with-covered-call-core-40-60,template,Survivor pool with covered-call core (40/60),,,,50,0,,,,,,,,,,0,0.5765,,0.0209,0.0015,0.0526,0.3435,0.4339,20.0119
+chained,survivor-pool-concentrated-top-30-cap-2x,template,"Survivor pool, concentrated (top 30, cap 2x)",,,,50,0,,,,,,,,,,0,0.4217,,0.0496,0.0296,0.2910,0.2623,0.3618,10.9762
+chained,survivor-breadth-timed-spy-top-30,template,Survivor breadth-timed SPY (top 30),,,,50,0,,,,,,,,,,0,0.5815,,0.0496,0.0265,0.2838,0.3579,0.4895,16.0476
