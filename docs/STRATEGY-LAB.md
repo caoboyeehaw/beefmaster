@@ -1619,3 +1619,77 @@ For k of 3 or more, every group's interval is clear of zero (the full intervals 
   seeds as independent. Pool intervals resample paths only: each top-k pool is a single pool. The
   shape groups were fixed by design, not from results. The five new shapes and the noise settings
   were fixed before their first run, and nothing was tuned on them. None of this is market data.
+
+## Round 21: rotation drawdowns
+
+**SYNTHETIC.** Every number below comes from generated prices (`bm-lab` worlds), not market
+data. No market data was downloaded.
+
+**Question.** In the round-20 holdout the 954 multi-asset rotation rules (`gen_5244` to
+`gen_6197`) had a median worst drawdown of 71% over the 144 holdout paths, and 326 of them blew
+up (75%+ drawdown) on at least one path, 1,695 path blow-ups in all. They are long-only,
+unlevered rotations among SPY, IWM, EFA, EEM, VNQ, TLT, GLD, DBC and cash or bonds, which should
+rarely lose that much.
+
+**What was ruled out.**
+- *The rules and the engine.* A new test runs every ninth rotation rule on three holdout paths
+  and checks that, from each close to the next, the equity grows no faster and falls no further
+  than the best and worst of its funds (or cash) could make a long-only, at most fully invested
+  book, less one full turnover's slippage. It holds on every bar. Allowing 1.3x gross makes it
+  fail at once. The existing test that targets and holdings never exceed 100% gross also holds.
+  Funds never price at zero, and every symbol has a bar on every date.
+- *Each fund's level of risk.* Per shape, the mean annual vol is SPY 10-29%, EEM 15-36%,
+  TLT 9-16%, IEF 4-7%, GLD 11-19% and DBC 14-23%. Daily correlation with SPY is 0.80-0.91 for EFA
+  and 0.74-0.87 for EEM. Only the designed collapses (1929- and Japan-style) take equities near
+  -90%, and bonds and gold never come close. `holdout_funds_stay_in_realistic_bands` now checks
+  these bands (run it with `--nocapture` for the table). One simplification stays: TLT and gold
+  are uncorrelated with SPY day to day (about 0.00), and they rally only through each phase's
+  designed yield and commodity moves.
+
+**Cause: each fund's own noise was pinned to zero per phase.** The generator demeaned every
+fund's idiosyncratic noise inside each phase, as it does for the factors, so that the noise
+summed to exactly zero over a phase. In the round-20 shapes each phase is cut into 1-4 month
+stretches, and each stretch was pinned. A fund that had pulled ahead of its peers by its own
+noise therefore had to give the whole lead back before the phase or stretch ended. Real markets
+do not do this, and it turns relative strength into a losing bet. Across the rotation funds, the
+correlation of a fund's trailing 63-day lead over the others' mean with its next 21 days
+ranged from +0.03 to -0.22 by shape, and from 0.00 to -0.32 for a 126-day lead. Top-1 and top-2
+momentum picks bought the fund about to lag. For funds with identical factor loadings, so that
+only their own noise differs, the 63-day lead's correlation with the next 63 days was -0.44.
+
+**Fix** (`crates/bm-lab/src/stress.rs`, `idio_walk`). A fund's own noise is now a plain random
+walk across phases: the same draws, not demeaned. The factors (market, tech, commodities) and the
+yield and spread levels still hit each phase's designed endpoints, so every shape keeps its
+design. A fund now lands near, not exactly on, its factor-implied move. Two tests that relied on
+exact landing were widened: SOXX in the tech crash is now -60% within 10 points instead of 1, and
+the fast 2008 trough now comes in under 70% of the slow one's bars instead of 60%. The
+twin-fund correlation is now above -0.12 (a new test, which fails on the old generator at -0.44),
+and by shape the 126-day correlation now runs from +0.04 to -0.21. The leftover reversal comes
+from the pinned factors acting on funds with different betas, mostly in `whipsaw_bull`.
+
+**Before and after** (all 954 rotation rules on the 144 holdout paths, rule-level drawdowns only;
+the rest of the lab was not rerun):
+
+| | before | after |
+|---|---:|---:|
+| median worst drawdown (over paths) | 70.8% | 65.0% |
+| median of each rule's median drawdown | 32.0% | 28.3% |
+| rules with a blow-up (75%+) on any path | 326 | 126 |
+| path blow-ups (rule x path) | 1,695 | 307 |
+| median worst drawdown, `low_vol_grind` | 31.6% | 22.6% |
+| median worst drawdown, `whipsaw_bull` | 65.9% | 57.0% |
+| median worst drawdown, `rotation_led` | 35.6% | 28.9% |
+| sample of 210 other rules: median worst drawdown | 36.1% | 35.7% |
+| SPY worst / median drawdown | 85% / 37% | 86% / 37% |
+
+**What is left is the shapes, not a bug.** The worst-path drawdown is the maximum over 144 paths.
+These include a 1929-style collapse where every risky fund falls 63-90%, a Japan-style decade,
+and a whipsaw bull at 29% SPY vol. On the same paths a static equal-weight hold of all eight
+funds has a worst drawdown of about 62%, and a plain 63-day trend rule on SPY (`gen_0001`) about
+68%. Concentrated top-1 rotations over eight correlated equity-heavy funds trade weekly and get
+whipsawed by design.
+
+**What changes.** Every synthetic world changes slightly, because each fund's own noise is no
+longer demeaned. So the screen, the survivors and every earlier synthetic table need a rerun
+before they are compared again. The survivor thresholds, the risk limits and the seeds are
+unchanged.

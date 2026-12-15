@@ -2591,6 +2591,166 @@ mod tests {
             .all(|x| x.rough && x.first == NEW_SEED && x.sc.id.ends_with(NOISY)));
     }
 
+    /// Annualised vol of daily log returns, max drawdown of closes, and daily log returns.
+    fn fund_stats(w: &World, s: &str) -> (f64, f64, Vec<f64>) {
+        let c: Vec<f64> = w.bars[s][w.start..].iter().map(|b| b.close).collect();
+        let r: Vec<f64> = c.windows(2).map(|x| (x[1] / x[0]).ln()).collect();
+        let m = r.iter().sum::<f64>() / r.len() as f64;
+        let var = r.iter().map(|x| (x - m).powi(2)).sum::<f64>() / r.len() as f64;
+        let (mut peak, mut dd) = (0.0f64, 0.0f64);
+        for x in &c {
+            peak = peak.max(*x);
+            dd = dd.max(1.0 - x / peak);
+        }
+        ((var * 252.0).sqrt(), dd, r)
+    }
+
+    fn corr(a: &[f64], b: &[f64]) -> f64 {
+        let n = a.len() as f64;
+        let (ma, mb) = (a.iter().sum::<f64>() / n, b.iter().sum::<f64>() / n);
+        let cov: f64 = a.iter().zip(b).map(|(x, y)| (x - ma) * (y - mb)).sum();
+        let va: f64 = a.iter().map(|x| (x - ma).powi(2)).sum();
+        let vb: f64 = b.iter().map(|y| (y - mb).powi(2)).sum();
+        cov / (va * vb).sqrt()
+    }
+
+    /// Round 21: every fund a rotation rule trades stays in a plausible band on every holdout
+    /// shape (SYNTHETIC): annual vol near its real range, correlations with SPY of the right
+    /// sign and size, bonds and gold never routinely wiped out, and no fund losing 90% on a
+    /// typical path. Only the designed collapses (1929- and Japan-style) take equities near it.
+    /// Pinned own noise (before round 21) passed these too: the bands guard the generator's
+    /// settings, the reversal test in `stress` guards the pinning.
+    #[test]
+    fn holdout_funds_stay_in_realistic_bands() {
+        // (fund, vol low, vol high, median drawdown cap): vol is the mean over a shape's paths.
+        let bands: [(&str, f64, f64, f64); 9] = [
+            ("SPY", 0.08, 0.32, 0.88),
+            ("IWM", 0.10, 0.40, 0.90),
+            ("EFA", 0.09, 0.30, 0.88),
+            ("EEM", 0.12, 0.40, 0.92),
+            ("VNQ", 0.10, 0.36, 0.90),
+            ("TLT", 0.08, 0.18, 0.45),
+            ("IEF", 0.03, 0.08, 0.18),
+            ("GLD", 0.10, 0.21, 0.55),
+            ("DBC", 0.12, 0.26, 0.70),
+        ];
+        let need: Vec<String> = bands.iter().map(|b| b.0.to_string()).collect();
+        let seeds = 4;
+        for spec in main_shapes(HOLDOUT_SEED) {
+            let id = spec.sc.id;
+            // Worst drawdown cap on any path: three-quarters in rising and flat markets, 90% in
+            // the falling ones and 97% in the designed collapses (1929- and Japan-style).
+            let worst_cap = match (id, shape_group(id)) {
+                ("meltup_collapse" | "japan_decline", _) => 0.97,
+                (_, "falling") => 0.9,
+                _ => 0.75,
+            };
+            let mut vol = vec![0.0; bands.len()];
+            let mut dds = vec![Vec::new(); bands.len()];
+            let mut cs = [0.0; 4];
+            for k in 0..seeds {
+                let seed = spec.first + k;
+                let w = generate(&path_scenario(&spec.sc, seed, spec.rough), seed, &need);
+                let st: Vec<(f64, f64, Vec<f64>)> =
+                    bands.iter().map(|b| fund_stats(&w, b.0)).collect();
+                for (j, (v, dd, _)) in st.iter().enumerate() {
+                    vol[j] += v / seeds as f64;
+                    dds[j].push(*dd);
+                }
+                let spy = &st[0].2;
+                for (c, j) in cs.iter_mut().zip([2, 3, 5, 7]) {
+                    *c += corr(spy, &st[j].2) / seeds as f64;
+                }
+            }
+            // `cargo test -p bm-lab holdout_funds -- --nocapture` prints the table.
+            let mut line = format!("{id:18}");
+            for (j, (s, lo, hi, cap)) in bands.iter().enumerate() {
+                assert!((*lo..*hi).contains(&vol[j]), "{id} {s} vol {:.3}", vol[j]);
+                dds[j].sort_by(f64::total_cmp);
+                let _ = write!(
+                    line,
+                    " {s} vol {:.0}% dd {:.0}-{:.0}%",
+                    vol[j] * 100.0,
+                    dds[j][0] * 100.0,
+                    dds[j][seeds as usize - 1] * 100.0
+                );
+                let med = (dds[j][1] + dds[j][2]) / 2.0;
+                assert!(med < *cap, "{id} {s} median drawdown {med:.3}");
+                let worst = dds[j][dds[j].len() - 1];
+                assert!(worst < worst_cap, "{id} {s} worst drawdown {worst:.3}");
+            }
+            let [efa, eem, tlt, gld] = cs;
+            println!("{line} | corr SPY: EFA {efa:.2} EEM {eem:.2} TLT {tlt:.2} GLD {gld:.2}");
+            assert!((0.6..0.97).contains(&efa), "{id} SPY-EFA {efa:.2}");
+            assert!((0.5..0.95).contains(&eem), "{id} SPY-EEM {eem:.2}");
+            assert!((-0.6..0.4).contains(&tlt), "{id} SPY-TLT {tlt:.2}");
+            assert!((-0.3..0.4).contains(&gld), "{id} SPY-GLD {gld:.2}");
+        }
+    }
+
+    /// Round 21: on holdout paths (SYNTHETIC) a rotation rule's equity only ever moves as a
+    /// long-only, at most fully invested mix of its funds and cash would. From one close to the
+    /// next its growth lies between the worst and best fund's (or cash's) close-to-open move
+    /// times the worst and best open-to-close move, less the slippage of a full turnover: no
+    /// leverage, no position left open by a switch, no fund priced at zero.
+    #[test]
+    fn rotation_rules_move_like_an_unlevered_mix_of_their_funds_on_holdout_paths() {
+        let specs: Vec<bm_backtest::GenSpec> = bm_backtest::generated_specs()
+            .into_iter()
+            .filter(|s| s.entry.is_rotation())
+            .collect();
+        assert_eq!(specs.len(), 954);
+        let mut need: BTreeSet<String> = ["^IRX".to_string()].into();
+        for s in &specs {
+            need.extend(s.symbols());
+        }
+        let need: Vec<String> = need.into_iter().collect();
+        let picks = ["meltup_collapse", "whipsaw_bull", "rotation_led"];
+        let mut runs = 0;
+        for spec in main_shapes(HOLDOUT_SEED)
+            .into_iter()
+            .filter(|s| picks.contains(&s.sc.id))
+        {
+            let seed = spec.first;
+            let w = generate(&path_scenario(&spec.sc, seed, spec.rough), seed, &need);
+            let irx = &w.bars["^IRX"];
+            for s in specs.iter().step_by(9) {
+                let req = bm_backtest::BacktestRequest {
+                    strategy: s.id(),
+                    start: Some(w.t[w.start]),
+                    ..bm_backtest::BacktestRequest::default()
+                };
+                let res = bm_backtest::run(&req, &w.bars).unwrap();
+                let slip = 2.0 * req.slippage_bps / 1e4 + 1e-9;
+                let syms = s.symbols();
+                for k in 1..res.t.len() {
+                    let i = w.start + k;
+                    assert_eq!(w.t[i], res.t[k]);
+                    let cash = 1.0 + irx[i - 1].close / 100.0 / 252.0;
+                    let (mut glo, mut ghi, mut hlo, mut hhi) = (1.0f64, cash, 1.0f64, 1.0f64);
+                    for f in &syms {
+                        let (p, b) = (&w.bars[f][i - 1], &w.bars[f][i]);
+                        assert!(b.open > 0.0 && b.close > 0.0, "{f} bar {i}");
+                        let (g, h) = (b.open / p.close, b.close / b.open);
+                        (glo, ghi) = (glo.min(g), ghi.max(g));
+                        (hlo, hhi) = (hlo.min(h), hhi.max(h));
+                    }
+                    let got = res.equity[k] / res.equity[k - 1];
+                    let (lo, hi) = (glo * hlo * (1.0 - slip), ghi * hhi * (1.0 + 1e-9));
+                    assert!(
+                        (lo..=hi).contains(&got),
+                        "{} on {} bar {i}: {got} outside {lo}..{hi}",
+                        s.label(),
+                        spec.sc.id
+                    );
+                }
+                assert!(res.metrics.exposure <= 1.0);
+                runs += 1;
+            }
+        }
+        assert_eq!(runs, 3 * specs.len().div_ceil(9));
+    }
+
     fn noisy_id(id: &str) -> &'static str {
         Box::leak(format!("{id}{NOISY}").into_boxed_str())
     }
