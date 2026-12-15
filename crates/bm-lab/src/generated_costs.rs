@@ -1310,8 +1310,8 @@ fn table(st: &CostStudy, set: &str, rows: &[usize]) -> String {
         for c in &st.cells[r] {
             let _ = write!(s, " {} |", sh(c[0].sharpe(set)));
         }
-        for di in 1..st.delays.len() {
-            let _ = write!(s, " {} |", sh(st.cells[r][0][di].sharpe(set)));
+        for c in st.cells[r][0].iter().skip(1) {
+            let _ = write!(s, " {} |", sh(c.sharpe(set)));
         }
         let _ = writeln!(
             s,
@@ -1331,7 +1331,7 @@ fn table(st: &CostStudy, set: &str, rows: &[usize]) -> String {
 /// Medians of a group of rows: Sharpe at every cost (on time) and at each delay (zero added).
 fn group_line(st: &CostStudy, set: &str, name: &str, rows: &[usize]) -> String {
     let mut s = format!("| {name} | {} |", rows.len());
-    for ci in 0..st.added.len() {
+    for (ci, _) in st.added.iter().enumerate() {
         let v: Vec<f64> = rows
             .iter()
             .map(|r| st.cells[*r][ci][0].sharpe(set))
