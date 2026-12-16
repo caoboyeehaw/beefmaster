@@ -27,6 +27,9 @@ pub(crate) const UNIVERSES: [&str; 8] = [
 ];
 /// `--universe custom` tests exactly the `--symbols` list as single symbols; not part of `all`.
 const CUSTOM: &str = "custom";
+/// `--universe sp500pit`: the factor baskets on the S&P 500 members as of `--from`
+/// (point-in-time, see `survivorship`), not today's list. Not part of `all` (about 500 names).
+pub(crate) const SP500_PIT: &str = "sp500pit";
 /// Basket members with bars from before this date form the "core" basket (full history).
 const CORE_CUTOFF: i64 = 1_451_606_400; // 2016-01-01
 pub(crate) const EQUITY_SINGLE: [&str; 16] = [
@@ -87,7 +90,7 @@ struct Opts {
 }
 
 const USAGE: &str =
-    "usage: bm-lab [--universe index|tech|highrisk|biotech|highvol|assets|largecap|pairs|custom|all[,..]] \
+    "usage: bm-lab [--universe index|tech|highrisk|biotech|highvol|assets|largecap|pairs|custom|sp500pit|all[,..]] \
 [--out docs/lab] [--from 2000-01-01] [--strategies a,b] [--symbols A,B] [--threads N] \
 [--score sharpe|calmar|both] [--is-years 3] [--oos-years 1]
        bm-lab target --help  (the 5%-a-day search)
@@ -105,7 +108,10 @@ const USAGE: &str =
                                --intraday day-trades the survivor blends on SYNTHETIC minute bars)
        bm-lab report --help  (draft research-report issue body from the lab CSVs, no network)
        bm-lab fetch --help  (fill the daily cache from Yahoo, Cboe, FRED, Tiingo and Stooq; writes which source served each symbol)
-       bm-lab dump add --help  (file a research report in the Research dump; `dump check` checks it)";
+       bm-lab dump add --help  (file a research report in the Research dump; `dump check` checks it)
+       bm-lab survivorship --help  (S&P 500 members on a start date vs today: what a today's-list backtest flatters)
+  --universe sp500pit runs the factor baskets on the S&P 500 members as of --from (point-in-time),
+  using only members with full price history; sp500pit_members.csv counts the rest.";
 
 pub(crate) fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
@@ -174,11 +180,9 @@ fn parse(args: &[String]) -> Result<Opts, String> {
     if o.universes.is_empty() {
         return Err("--universe is required".into());
     }
-    if let Some(u) = o
-        .universes
-        .iter()
-        .find(|u| !UNIVERSES.contains(&u.as_str()) && u.as_str() != CUSTOM)
-    {
+    if let Some(u) = o.universes.iter().find(|u| {
+        !UNIVERSES.contains(&u.as_str()) && u.as_str() != CUSTOM && u.as_str() != SP500_PIT
+    }) {
         return Err(format!("unknown universe '{u}'"));
     }
     if o.universes.iter().any(|u| u == CUSTOM) && o.symbols.is_none() {
@@ -189,7 +193,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
 
 /// Universes that only run multi-symbol strategies.
 fn basket_only(u: &str) -> bool {
-    matches!(u, "assets" | "pairs" | "largecap")
+    matches!(u, "assets" | "pairs" | "largecap" | SP500_PIT)
 }
 
 pub(crate) fn cache_dir() -> PathBuf {
@@ -214,6 +218,8 @@ pub(crate) fn fetch(y: &Yahoo, sym: &str, from: i64, to: i64) -> Result<Vec<Bar>
         match y.history(sym, from, to, "1d") {
             Ok(b) if b.len() >= 2 => return Ok(b),
             Ok(_) => return Err("no bars".into()),
+            // Every source said "not found" (a delisted ticker): retrying will not change it.
+            Err(bm_data::Error::Api(e)) => return Err(format!("yahoo: {e}")),
             Err(e) => {
                 last = e.to_string();
                 std::thread::sleep(Duration::from_millis(800 * (attempt + 1)));
@@ -355,6 +361,7 @@ pub fn main(args: Vec<String>) -> i32 {
         Some("report") => crate::research_report::main(&args[1..]),
         Some("fetch") => crate::fetch::main(&args[1..]),
         Some("dump") => crate::dump::main(&args[1..]),
+        Some("survivorship") => crate::survivorship::main(&args[1..]),
         _ => real_main(&args),
     };
     match res {
@@ -388,6 +395,21 @@ fn real_main(args: &[String]) -> Result<(), String> {
             need.extend(universe_symbols(u, &[], o.symbols.as_deref()));
         }
     }
+    // Point-in-time S&P 500: the members on the window's first day, in Yahoo's ticker form.
+    let pit = if o.universes.iter().any(|u| u == SP500_PIT) {
+        let (m, origin) = yahoo.sp500_membership().map_err(|e| e.to_string())?;
+        let r = crate::survivorship::build(&m, o.from, |_| None)?;
+        eprintln!(
+            "sp500pit: {} members on {} ({origin:?}); {} have left the index since",
+            r.start_members.len(),
+            ymd(o.from),
+            r.left_since.len()
+        );
+        need.extend(r.start_members.iter().cloned());
+        Some(r)
+    } else {
+        None
+    };
     if want_hv {
         need.extend(HIGHVOL_POOL.iter().map(|s| s.to_string()));
     }
@@ -435,6 +457,35 @@ fn real_main(args: &[String]) -> Result<(), String> {
     write(&o.out.join("data_summary.csv"), &summary)?;
     write(&o.out.join("data_gaps.csv"), &gaps)?;
 
+    // ---- point-in-time members: only those with full history can sit in a basket (the
+    // engine intersects calendars); the rest are counted, never dropped silently.
+    let mut pit_usable: Vec<String> = Vec::new();
+    if let Some(mut r) = pit {
+        for (s, p) in r.prices.iter_mut() {
+            *p = match all.get(s) {
+                Some(b) => crate::survivorship::classify(b, o.from, now),
+                None => crate::survivorship::PriceStatus::NoData("no source served it".into()),
+            };
+        }
+        pit_usable = r.usable();
+        write(
+            &o.out.join("sp500pit_members.csv"),
+            &crate::survivorship::members_csv(&r),
+        )?;
+        write(
+            &o.out.join("sp500pit_survivorship.md"),
+            &crate::survivorship::render_md(&r),
+        )?;
+        eprintln!(
+            "sp500pit: {} of {} members have full history and are used; {} partial and {} with no \
+             data are left out (see sp500pit_members.csv). Results are still an upper bound.",
+            pit_usable.len(),
+            r.prices.len(),
+            r.count("partial"),
+            r.count("no_data")
+        );
+    }
+
     // ---- high-volume selection
     let mut highvol: Vec<String> = Vec::new();
     if want_hv {
@@ -460,7 +511,11 @@ fn real_main(args: &[String]) -> Result<(), String> {
     };
     let mut uni: Vec<(String, Vec<String>)> = Vec::new();
     for u in &o.universes {
-        let mut s = universe_symbols(u, &highvol, o.symbols.as_deref());
+        let mut s = if u == SP500_PIT {
+            pit_usable.clone()
+        } else {
+            universe_symbols(u, &highvol, o.symbols.as_deref())
+        };
         s.retain(|x| all.contains_key(x));
         if let Some(f) = &o.symbols {
             s.retain(|x| f.contains(x));
@@ -486,8 +541,9 @@ fn real_main(args: &[String]) -> Result<(), String> {
                 }
             }
         } else if u != "assets" {
-            // The large-cap list exists for the factor baskets only: no single-symbol jobs.
-            for s in syms.iter().filter(|_| u != "largecap") {
+            // The large-cap and point-in-time lists exist for the factor baskets only: no
+            // single-symbol jobs.
+            for s in syms.iter().filter(|_| !basket_only(u)) {
                 if !seen.insert(s.clone()) {
                     continue;
                 }
@@ -579,6 +635,13 @@ fn real_main(args: &[String]) -> Result<(), String> {
         write(&o.out.join(format!("{u}.csv")), &rows_csv(&rs))?;
         write(&o.out.join(format!("{u}_folds.csv")), &folds_csv(&fs))?;
         let mut md = format!("### {u}\n\nSymbols: {}\n\n", syms.join(", "));
+        if u == SP500_PIT {
+            md.push_str(
+                "S&P 500 members on the window's first day with full price history only \
+                 (sp500pit_members.csv lists the rest). Survivor-free in its picks, not in its \
+                 data: members that delisted are missing, so this is still an upper bound.\n\n",
+            );
+        }
         for sc in ["sharpe", "calmar"] {
             if !rs.iter().any(|r| r.score == sc) {
                 continue;

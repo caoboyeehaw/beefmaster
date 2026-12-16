@@ -40,7 +40,8 @@ const USAGE: &str = "usage: bm-lab fetch [--universe signals|index|tech|highrisk
   Fills the daily cache (BEEFMASTER_HOME/cache) from the source chain and writes one row per
   symbol: the source that served it, its first and last bar, the bar count, or the error.
   The chain order is yahoo,cboe,fred,tiingo,stooq; BEEFMASTER_DATA_SOURCES reorders it, and
-  Tiingo joins only when TIINGO_API_KEY is set. FRED:<SERIES> names any FRED series.";
+  Tiingo joins only when TIINGO_API_KEY is set, Stooq only when STOOQ_API_KEY is set (it has
+  needed a key since March 2026). FRED:<SERIES> names any FRED series.";
 
 struct Opts {
     symbols: BTreeSet<String>,

@@ -86,7 +86,10 @@ poll the log.
 - The real-data hosts (Yahoo, Cboe, FRED, Tiingo, Stooq) are blocked from the cloud sandbox.
   Real-price results come only from the files already in `docs/lab/zoo` and `docs/lab/study`, or
   from a cache filled on a machine that can reach them: `bm-lab fetch --universe all` (add
-  `TIINGO_API_KEY` for delisted stocks), then copy `BEEFMASTER_HOME/cache` over.
+  `TIINGO_API_KEY` for delisted stocks, `STOOQ_API_KEY` to turn Stooq on), then copy
+  `BEEFMASTER_HOME/cache` over. raw.githubusercontent.com is reachable, so the S&P 500
+  membership file (`bm_data::membership`) downloads from the sandbox; prices for it do not.
+- Stooq's key parameter name (`STOOQ_KEY_PARAM` in `bm-data/src/sources.rs`) is unconfirmed.
 - Rerunning `generate` changes the survivors. That moves pinned numbers in tests (for example
   the gen_0001 pin in `crates/bm-app/src/generated_tests.rs`), so update them.
 - CI uses the newest stable Rust; run `rustup update stable` first so clippy matches.
