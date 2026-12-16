@@ -1,9 +1,7 @@
----
-name: Research report
-about: Post a research round, study or strategy batch and what worked (one new issue per report)
-title: "Research report: "
-labels: ["research report"]
----
+# Research report: round <N>, <topic>
+
+The shape every report in the Research dump follows. `bm-lab report` drafts it as
+`docs/lab/REPORT.md`; `bm-lab dump add` files it (see README.md here).
 
 ## Summary
 What was tried and what came of it, in two or three sentences.

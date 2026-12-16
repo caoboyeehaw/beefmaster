@@ -1,0 +1,155 @@
+[
+  {
+    "id": "round-01-11",
+    "title": "blend mode rounds 1 to 11",
+    "rounds": "1-11",
+    "date": "2026-12-14",
+    "source": "GitHub issue #3",
+    "url": "https://github.com/caoboyeehaw/beefmaster/issues/3",
+    "file": "round-01-11.md"
+  },
+  {
+    "id": "round-12",
+    "title": "Round 12",
+    "rounds": "12",
+    "date": "2026-12-14",
+    "source": "comment on GitHub issue #3",
+    "url": "https://github.com/caoboyeehaw/beefmaster/issues/3#issuecomment-7702183858",
+    "file": "round-12.md"
+  },
+  {
+    "id": "round-13",
+    "title": "Round 13",
+    "rounds": "13",
+    "date": "2026-12-14",
+    "source": "comment on GitHub issue #3",
+    "url": "https://github.com/caoboyeehaw/beefmaster/issues/3#issuecomment-7704036383",
+    "file": "round-13.md"
+  },
+  {
+    "id": "round-14",
+    "title": "Round 14",
+    "rounds": "14",
+    "date": "2026-12-14",
+    "source": "comment on GitHub issue #3",
+    "url": "https://github.com/caoboyeehaw/beefmaster/issues/3#issuecomment-7705158076",
+    "file": "round-14.md"
+  },
+  {
+    "id": "round-15",
+    "title": "Round 15",
+    "rounds": "15",
+    "date": "2026-12-14",
+    "source": "comment on GitHub issue #3",
+    "url": "https://github.com/caoboyeehaw/beefmaster/issues/3#issuecomment-7707063604",
+    "file": "round-15.md"
+  },
+  {
+    "id": "round-16",
+    "title": "Round 16",
+    "rounds": "16",
+    "date": "2026-12-14",
+    "source": "comment on GitHub issue #3",
+    "url": "https://github.com/caoboyeehaw/beefmaster/issues/3#issuecomment-7708405105",
+    "file": "round-16.md"
+  },
+  {
+    "id": "round-17",
+    "title": "Round 17",
+    "rounds": "17",
+    "date": "2026-12-14",
+    "source": "comment on GitHub issue #3",
+    "url": "https://github.com/caoboyeehaw/beefmaster/issues/3#issuecomment-7710555995",
+    "file": "round-17.md"
+  },
+  {
+    "id": "round-18-a",
+    "title": "Round 18, first findings",
+    "rounds": "18",
+    "date": "2026-12-14",
+    "source": "comment on GitHub issue #3",
+    "url": "https://github.com/caoboyeehaw/beefmaster/issues/3#issuecomment-7712015222",
+    "file": "round-18-a.md"
+  },
+  {
+    "id": "round-18-b",
+    "title": "Round 18, full report",
+    "rounds": "18",
+    "date": "2026-12-14",
+    "source": "comment on GitHub issue #3",
+    "url": "https://github.com/caoboyeehaw/beefmaster/issues/3#issuecomment-7712535928",
+    "file": "round-18-b.md"
+  },
+  {
+    "id": "round-19",
+    "title": "Round 19",
+    "rounds": "19",
+    "date": "2026-12-14",
+    "source": "comment on GitHub issue #3",
+    "url": "https://github.com/caoboyeehaw/beefmaster/issues/3#issuecomment-7714850634",
+    "file": "round-19.md"
+  },
+  {
+    "id": "round-20",
+    "title": "Round 20",
+    "rounds": "20",
+    "date": "2026-12-15",
+    "source": "comment on GitHub issue #3",
+    "url": "https://github.com/caoboyeehaw/beefmaster/issues/3#issuecomment-7718248376",
+    "file": "round-20.md"
+  },
+  {
+    "id": "round-21",
+    "title": "Round 21",
+    "rounds": "21",
+    "date": "2026-12-15",
+    "source": "comment on GitHub issue #3",
+    "url": "https://github.com/caoboyeehaw/beefmaster/issues/3#issuecomment-7721100535",
+    "file": "round-21.md"
+  },
+  {
+    "id": "round-22",
+    "title": "Round 22, new entry types and keeping the upside",
+    "rounds": "22",
+    "date": "2026-12-15",
+    "source": "GitHub issue #5",
+    "url": "https://github.com/caoboyeehaw/beefmaster/issues/5",
+    "file": "round-22.md"
+  },
+  {
+    "id": "round-23",
+    "title": "Round 23, fresh holdout and putting idle cash to work",
+    "rounds": "23",
+    "date": "2026-12-15",
+    "source": "GitHub issue #7",
+    "url": "https://github.com/caoboyeehaw/beefmaster/issues/7",
+    "file": "round-23.md"
+  },
+  {
+    "id": "round-24",
+    "title": "Round 24, walk-forward pools without hindsight",
+    "rounds": "24",
+    "date": "2026-12-15",
+    "source": "GitHub issue #9",
+    "url": "https://github.com/caoboyeehaw/beefmaster/issues/9",
+    "file": "round-24.md"
+  },
+  {
+    "id": "round-25",
+    "title": "Round 25, fresh walk-forward confirmation",
+    "rounds": "25",
+    "date": "2026-12-15",
+    "source": "GitHub issue #11",
+    "url": "https://github.com/caoboyeehaw/beefmaster/issues/11",
+    "file": "round-25.md"
+  },
+  {
+    "id": "round-26",
+    "title": "Round 26, day-trading check",
+    "rounds": "26",
+    "date": "2026-12-15",
+    "source": "GitHub issue #13",
+    "url": "https://github.com/caoboyeehaw/beefmaster/issues/13",
+    "file": "round-26.md"
+  }
+]

@@ -238,12 +238,14 @@ fn stress_and_sweep_requests_are_capped_ranked_and_carried_forward() {
         .iter()
         .any(|l| l.contains("at most 1 sweeps per round")));
 
-    // The write-up sees both as context; a finding citing a crash test is refused.
-    let write = &prompts(&fake, "WRITE-UP")[0];
-    assert!(
-        write.contains("CRASH BLOW-UP, 3 seeds lost 75% or more"),
-        "{write}"
-    );
+    // The write-up sees both as context; a finding citing a crash test is refused. The
+    // write-ups run in parallel, so pick the one whose researcher ran the crash tests (the
+    // round's cap leaves none for the others) rather than whichever turn arrived first.
+    let writes = prompts(&fake, "WRITE-UP");
+    let write = writes
+        .iter()
+        .find(|w| w.contains("CRASH BLOW-UP, 3 seeds lost 75% or more"))
+        .unwrap_or_else(|| panic!("no write-up saw the crash test: {writes:#?}"));
     assert!(write.contains("skipped e: no history for XYZ"));
     assert!(write.contains("never a finding of their own"));
     let docs: Vec<_> = st

@@ -1,7 +1,8 @@
-// Lab: the research crew (Opus lead + Sonnet researchers) and the Library of the strategy
-// performance sheets they publish. Research runs only when you press Run (it spends your
+// Lab: the research crew (Opus lead + Sonnet researchers), the Library of the strategy
+// performance sheets they publish, and the Research dump (every long research report, with its
+// tables and charts, compiled into the app). Research runs only when you press Run (it spends your
 // Claude subscription usage); it is backtest-only and never touches the broker.
-import { For, Show, createMemo, createSignal, onCleanup } from "solid-js";
+import { For, Match, Show, Switch, createMemo, createResource, createSignal, onCleanup } from "solid-js";
 import { AgentSprite } from "../components/AgentSprite";
 import { ContextMeter } from "../components/ContextMeter";
 import { Md } from "../components/PostBody";
@@ -12,15 +13,19 @@ import { createPoll } from "../lib/poll";
 import { setChatWith, setTab } from "../lib/store";
 import type { DocMetrics, DocSummary, ResearchAgent, ResearchDoc, RoundStatus, TeamRole } from "../lib/types";
 import { MicButton } from "../components/MicButton";
+import { MdDoc } from "../components/MdDoc";
+import type { ResearchDumpDoc } from "../lib/bindings/ResearchDumpDoc";
+import type { ResearchDumpEntry } from "../lib/bindings/ResearchDumpEntry";
 
 const MODELS = ["opus", "sonnet", "haiku"];
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-type View = "crew" | "library";
+type View = "crew" | "library" | "dump";
 // Module-level so the open document survives switching tabs.
 const [view, setView] = createSignal<View>("crew");
 const [openDoc, setOpenDoc] = createSignal<string | null>(null);
+const [openDump, setOpenDump] = createSignal<string | null>(null);
 const showDoc = (id: string) => { setOpenDoc(id); setView("library"); };
 /** Open a Library sheet from another tab (Profiles). */
 export const openLabDoc = (id: string) => { showDoc(id); setTab("Lab"); };
@@ -78,12 +83,15 @@ export function Lab() {
         <div class="seg">
           <button classList={{ on: view() === "crew" }} data-testid="lab-view-crew" onClick={() => setView("crew")}>Research agents</button>
           <button classList={{ on: view() === "library" }} data-testid="lab-view-library" onClick={() => setView("library")}>Library ({docs.data()?.length ?? 0})</button>
+          <button classList={{ on: view() === "dump" }} data-testid="lab-view-dump" onClick={() => setView("dump")}>Research dump</button>
         </div>
         <Show when={status.data()?.running}><span class="badge st-working">round running: {status.data()?.phase}</span></Show>
       </div>
-      <Show when={view() === "crew"} fallback={<Library docs={docs.data() ?? []} error={docs.error()} nameOf={nameOf} />}>
-        <Crew agents={agents} status={status} docs={docs} nameOf={nameOf} />
-      </Show>
+      <Switch>
+        <Match when={view() === "crew"}><Crew agents={agents} status={status} docs={docs} nameOf={nameOf} /></Match>
+        <Match when={view() === "library"}><Library docs={docs.data() ?? []} error={docs.error()} nameOf={nameOf} /></Match>
+        <Match when={view() === "dump"}><ResearchDump /></Match>
+      </Switch>
     </div>
   );
 }
@@ -394,6 +402,73 @@ function Sheet(props: { id: string; rating?: number; onBack: () => void }) {
             </article>
           );
         }}
+      </Show>
+    </>
+  );
+}
+
+/** Every long research report (the lab rounds), newest first; one opens in full with its charts. */
+function ResearchDump() {
+  const [list] = createResource(() => call<ResearchDumpEntry[]>("research_dump"));
+  const [q, setQ] = createSignal("");
+  const rows = createMemo(() => {
+    const needle = q().trim().toLowerCase();
+    return [...(list() ?? [])].reverse().filter((e) => !needle || `${e.title} ${e.rounds}`.toLowerCase().includes(needle));
+  });
+  return (
+    <Show when={openDump()} fallback={
+      <>
+        <div class="lab-filters">
+          <label>Find
+            <input data-testid="dump-find" type="search" placeholder="title or round" value={q()} onInput={(e) => setQ(e.currentTarget.value)} />
+          </label>
+          <span class="dim">{rows().length} of {list()?.length ?? 0} reports · the lab's research rounds in full, with their tables and charts</span>
+        </div>
+        <Show when={list.error}><div class="err">{msg(list.error)}</div></Show>
+        <div class="pane">
+          <table class="grid" data-testid="dump-list">
+            <thead><tr><th>Report</th><th>Rounds</th><th>Date</th><th>From</th></tr></thead>
+            <tbody>
+              <For each={rows()}>{(e) => (
+                <tr>
+                  <td><button class="doc-link" data-testid="dump-open" onClick={() => setOpenDump(e.id)}>{e.title}</button></td>
+                  <td>{e.rounds}</td>
+                  <td>{e.date}</td>
+                  <td class="dim">{e.source}</td>
+                </tr>
+              )}</For>
+            </tbody>
+          </table>
+        </div>
+      </>
+    }>
+      {(id) => <DumpReport id={id()} onBack={() => setOpenDump(null)} />}
+    </Show>
+  );
+}
+
+function DumpReport(props: { id: string; onBack: () => void }) {
+  const [doc] = createResource(() => props.id, (id) => call<ResearchDumpDoc>("research_dump_doc", { id }));
+  const [info, setInfo] = createSignal("");
+  const images = createMemo(() => new Map((doc()?.images ?? []).map((i) => [i.path, `data:image/svg+xml;charset=utf-8,${encodeURIComponent(i.svg)}`])));
+  const open = (url: string) => {
+    if (/^https?:\/\//.test(url)) void call("open_url", { url }).catch((e) => setInfo(msg(e)));
+    else setInfo(`${url} is a path in the repository`);
+  };
+  return (
+    <>
+      <div class="doc-bar">
+        <button class="btn" data-testid="dump-back" onClick={props.onBack}>Back to Research dump</button>
+        <span class="pdf-msg">{info()}</span>
+      </div>
+      <Show when={doc()} fallback={<div class="empty">{doc.error ? msg(doc.error) : "loading report…"}</div>}>
+        {(d) => (
+          <article class="pane sheet dump" data-testid="dump-report">
+            <h2>{d().entry.title}</h2>
+            <div class="meta">Rounds {d().entry.rounds} · {d().entry.date} · {d().entry.source}</div>
+            <MdDoc text={d().markdown} image={(src) => images().get(src) ?? null} onLink={open} />
+          </article>
+        )}
       </Show>
     </>
   );

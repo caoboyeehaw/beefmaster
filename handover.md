@@ -17,9 +17,10 @@ background it points to.
 > blend. Work in rounds. Each round adds a small set of methods fixed before its run (as consts
 > with doc comments), reruns the lab steps it touches, updates `docs/STRATEGY-LAB.md` and
 > `docs/lab/report/progress.csv`, and passes the checks in `CLAUDE.md`. Then push to a branch,
-> open a PR into main, run `bm-lab report --pr <PR URL>`, commit the report, and post it as a
-> **new** GitHub issue labelled `research report`, titled `Research report: round <N>, <topic>`,
-> with its charts. Never post a report as a comment on an earlier issue. Merge into main once
+> open a PR into main, run `bm-lab report --pr <PR URL>`, commit the report, and file it as a
+> **new** entry in the Research dump (`bm-lab dump add --id round-<N> --title "Round <N>, <topic>"
+> --rounds <N> --body docs/lab/REPORT.md`), with its charts. Never post reports as GitHub issues,
+> and never add a report to an earlier entry. Merge into main once
 > both CI checks pass (lint/test/typecheck/build, and the Windows installer).
 >
 > Round 25 is the last finished round. Start round 26 from the "Next ideas" list in
@@ -32,8 +33,9 @@ background it points to.
 - **Blend mode:** `bm-blend`, 26 templates, including the survivor pool (`survivor_pool(n)`,
   read from `docs/lab/generated/survivors.csv`), SPY-core, covered-call core and the `idle` and
   `members` allocator options. Every blend's backtest history is viewable in the app.
-- **Reports:** issues #3 (rounds 12 to 21, as comments, before the one-issue rule), then #5
-  (22), #7 (23), #9 (24) and the round 25 issue. `docs/lab/REPORT.md` is the latest full report.
+- **Reports:** every round's report is in the Research dump, `docs/research-dump/` (the Lab
+  tab's Research dump view): rounds 1 to 26, moved there from GitHub issues #3, #5, #7, #9, #11
+  and #13 with their charts. `docs/lab/REPORT.md` is the latest full report.
 
 ## Main findings so far
 
@@ -73,7 +75,7 @@ $L generate --costs              # about 3 min
 $L generate --holdout            # about 39 min (--pool-only is about 75 s)
 $L generate --holdout --fresh    # about 30 s, seeds 23001 and 27001
 $L report --pr <PR URL>          # 15 charts into docs/lab/report and docs/lab/REPORT.md
-$L report --pr <PR URL> --image-base https://raw.githubusercontent.com/caoboyeehaw/beefmaster/<sha> --issue-out /tmp/issue.md
+$L dump add --id round-<N> --title "Round <N>, <topic>" --rounds <N> --body docs/lab/REPORT.md   # file it in the Research dump
 ```
 
 Run long steps in the background (`nohup setsid bash script.sh > log 2>&1 < /dev/null &`), and

@@ -1,5 +1,5 @@
 //! `bm-lab report`: drafts a research-report issue body (the sections of
-//! `.github/ISSUE_TEMPLATE/research-report.md`) from the lab's latest CSV outputs, so a report
+//! `docs/research-dump/TEMPLATE.md`) from the lab's latest CSV outputs, so a report
 //! is built from the files and not from memory.
 //!
 //! Read-only: it reads `docs/lab/**.csv` and the strategy catalog and writes one markdown file.

@@ -104,7 +104,8 @@ const USAGE: &str =
                                --holdout scores them on new holdout shapes against a random draw,
                                --intraday day-trades the survivor blends on SYNTHETIC minute bars)
        bm-lab report --help  (draft research-report issue body from the lab CSVs, no network)
-       bm-lab fetch --help  (fill the daily cache from Yahoo, Cboe, FRED, Tiingo and Stooq; writes which source served each symbol)";
+       bm-lab fetch --help  (fill the daily cache from Yahoo, Cboe, FRED, Tiingo and Stooq; writes which source served each symbol)
+       bm-lab dump add --help  (file a research report in the Research dump; `dump check` checks it)";
 
 pub(crate) fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
@@ -353,6 +354,7 @@ pub fn main(args: Vec<String>) -> i32 {
         Some("generate") => crate::generated::main(&args[1..]),
         Some("report") => crate::research_report::main(&args[1..]),
         Some("fetch") => crate::fetch::main(&args[1..]),
+        Some("dump") => crate::dump::main(&args[1..]),
         _ => real_main(&args),
     };
     match res {

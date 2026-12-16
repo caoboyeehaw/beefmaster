@@ -1,0 +1,763 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1334 1208" width="1334" height="1208" font-family="monospace" font-size="11" fill="#8b949e">
+<title>Walk-forward selection: 42 methods beat all rules in 54-66% of years (50% = no skill)</title>
+<text x="16.0" y="22.0" text-anchor="start" font-size="15" font-weight="bold">Walk-forward selection: 42 methods beat all rules in 54-66% of years (50% = no skill)</text>
+<text x="16.0" y="40.0" text-anchor="start" font-size="11" font-weight="bold">SYNTHETIC scenarios, not market data</text>
+<text x="16.0" y="55.0" text-anchor="start" font-size="11">One row per method, grouped by how it scores rules. Bars start at 0 (skill at the 50% coin flip); dashed line: the all-rules average.</text>
+<text x="16.0" y="70.0" text-anchor="start" font-size="11">+10 bps: every held rule also pays 10 bps per side on its own trading (the all-rules line too).</text>
+<line x1="16.0" y1="92.0" x2="32.0" y2="92.0" stroke="#8b949e" stroke-width="1.5" stroke-dasharray="5 3"/>
+<text x="37.0" y="96.0" text-anchor="start" font-size="11">all-rules average (skill: 50%)</text>
+<rect x="256.5" y="87.5" width="9.0" height="9.0" fill="#e76624"/>
+<text x="274.0" y="96.0" text-anchor="start" font-size="11">static survivors (hindsight)</text>
+<rect x="480.3" y="87.5" width="9.0" height="9.0" fill="#8b949e"/>
+<text x="497.8" y="96.0" text-anchor="start" font-size="11">SPY, QQQ, consensus, all rules</text>
+<text x="166.0" y="124.0" text-anchor="start" font-size="11" font-weight="bold">CAGR p10</text>
+<line x1="167.4" y1="144.0" x2="167.4" y2="1096.0" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<text x="167.4" y="140.0" text-anchor="middle" font-size="9">-5.0%</text>
+<line x1="231.6" y1="144.0" x2="231.6" y2="1096.0" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<text x="231.6" y="140.0" text-anchor="middle" font-size="9">+0.0%</text>
+<line x1="295.7" y1="144.0" x2="295.7" y2="1096.0" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<text x="295.7" y="140.0" text-anchor="middle" font-size="9">+5.0%</text>
+<line x1="231.6" y1="144.0" x2="231.6" y2="1096.0" stroke="#8b949e" stroke-width="1"/>
+<line x1="240.9" y1="144.0" x2="240.9" y2="1096.0" stroke="#8b949e" stroke-width="1.2" stroke-dasharray="5 3"/>
+<text x="358.0" y="124.0" text-anchor="start" font-size="11" font-weight="bold">Sharpe</text>
+<line x1="367.0" y1="144.0" x2="367.0" y2="1096.0" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<text x="367.0" y="140.0" text-anchor="middle" font-size="9">0.00</text>
+<line x1="430.6" y1="144.0" x2="430.6" y2="1096.0" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<text x="430.6" y="140.0" text-anchor="middle" font-size="9">0.20</text>
+<line x1="367.0" y1="144.0" x2="367.0" y2="1096.0" stroke="#8b949e" stroke-width="1"/>
+<line x1="367.0" y1="144.0" x2="367.0" y2="1096.0" stroke="#8b949e" stroke-width="1.2" stroke-dasharray="5 3"/>
+<text x="550.0" y="124.0" text-anchor="start" font-size="11" font-weight="bold">worst DD</text>
+<line x1="607.2" y1="144.0" x2="607.2" y2="1096.0" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<text x="607.2" y="140.0" text-anchor="middle" font-size="9">-50%</text>
+<line x1="671.0" y1="144.0" x2="671.0" y2="1096.0" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<text x="671.0" y="140.0" text-anchor="middle" font-size="9">0%</text>
+<line x1="671.0" y1="144.0" x2="671.0" y2="1096.0" stroke="#8b949e" stroke-width="1"/>
+<line x1="635.6" y1="144.0" x2="635.6" y2="1096.0" stroke="#8b949e" stroke-width="1.2" stroke-dasharray="5 3"/>
+<text x="742.0" y="124.0" text-anchor="start" font-size="11" font-weight="bold">skill</text>
+<line x1="771.8" y1="144.0" x2="771.8" y2="1096.0" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<text x="771.8" y="140.0" text-anchor="middle" font-size="9">50%</text>
+<line x1="804.5" y1="144.0" x2="804.5" y2="1096.0" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<text x="804.5" y="140.0" text-anchor="middle" font-size="9">60%</text>
+<line x1="837.1" y1="144.0" x2="837.1" y2="1096.0" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<text x="837.1" y="140.0" text-anchor="middle" font-size="9">70%</text>
+<line x1="869.8" y1="144.0" x2="869.8" y2="1096.0" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<text x="869.8" y="140.0" text-anchor="middle" font-size="9">80%</text>
+<line x1="771.8" y1="144.0" x2="771.8" y2="1096.0" stroke="#8b949e" stroke-width="1"/>
+<line x1="771.8" y1="144.0" x2="771.8" y2="1096.0" stroke="#8b949e" stroke-width="1.2" stroke-dasharray="5 3"/>
+<text x="934.0" y="124.0" text-anchor="start" font-size="11" font-weight="bold">Sharpe +10 bps</text>
+<line x1="966.1" y1="144.0" x2="966.1" y2="1096.0" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<text x="966.1" y="140.0" text-anchor="middle" font-size="9">0.00</text>
+<line x1="1026.7" y1="144.0" x2="1026.7" y2="1096.0" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<text x="1026.7" y="140.0" text-anchor="middle" font-size="9">0.20</text>
+<line x1="966.1" y1="144.0" x2="966.1" y2="1096.0" stroke="#8b949e" stroke-width="1"/>
+<line x1="943.7" y1="144.0" x2="943.7" y2="1096.0" stroke="#8b949e" stroke-width="1.2" stroke-dasharray="5 3"/>
+<text x="1126.0" y="124.0" text-anchor="start" font-size="11" font-weight="bold">skill +10 bps</text>
+<line x1="1130.8" y1="144.0" x2="1130.8" y2="1096.0" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<text x="1130.8" y="140.0" text-anchor="middle" font-size="9">40%</text>
+<line x1="1192.0" y1="144.0" x2="1192.0" y2="1096.0" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<text x="1192.0" y="140.0" text-anchor="middle" font-size="9">60%</text>
+<line x1="1253.3" y1="144.0" x2="1253.3" y2="1096.0" stroke="#8b949e" stroke-opacity="0.25" stroke-width="1"/>
+<text x="1253.3" y="140.0" text-anchor="middle" font-size="9">80%</text>
+<line x1="1161.4" y1="144.0" x2="1161.4" y2="1096.0" stroke="#8b949e" stroke-width="1"/>
+<line x1="1161.4" y1="144.0" x2="1161.4" y2="1096.0" stroke="#8b949e" stroke-width="1.2" stroke-dasharray="5 3"/>
+<rect x="16.0" y="154.0" width="9.0" height="9.0" fill="#338ced"/>
+<text x="30.0" y="162.5" text-anchor="start" font-size="11" font-weight="bold">walk-forward: Sharpe, 2 years (round 17)</text>
+<text x="30.0" y="178.5" text-anchor="start" font-size="10">top-1</text>
+<rect x="228.8" y="170.5" width="2.8" height="9.0" fill="#338ced"/>
+<text x="300.0" y="178.5" text-anchor="start" font-size="10">-0.2%</text>
+<rect x="367.0" y="170.5" width="13.3" height="9.0" fill="#338ced"/>
+<text x="492.0" y="178.5" text-anchor="start" font-size="10">0.04</text>
+<rect x="581.2" y="170.5" width="89.9" height="9.0" fill="#338ced"/>
+<text x="684.0" y="178.5" text-anchor="start" font-size="10">-70%</text>
+<rect x="771.8" y="170.5" width="13.8" height="9.0" fill="#338ced"/>
+<text x="876.0" y="178.5" text-anchor="start" font-size="10">54%</text>
+<rect x="948.3" y="170.5" width="17.7" height="9.0" fill="#338ced"/>
+<text x="1068.0" y="178.5" text-anchor="start" font-size="10">-0.06</text>
+<rect x="1161.4" y="170.5" width="16.7" height="9.0" fill="#338ced"/>
+<text x="1260.0" y="178.5" text-anchor="start" font-size="10">55%</text>
+<text x="30.0" y="192.5" text-anchor="start" font-size="10">top-5</text>
+<rect x="231.6" y="184.5" width="11.3" height="9.0" fill="#338ced"/>
+<text x="300.0" y="192.5" text-anchor="start" font-size="10">+0.9%</text>
+<rect x="367.0" y="184.5" width="18.3" height="9.0" fill="#338ced"/>
+<text x="492.0" y="192.5" text-anchor="start" font-size="10">0.06</text>
+<rect x="609.0" y="184.5" width="62.0" height="9.0" fill="#338ced"/>
+<text x="684.0" y="192.5" text-anchor="start" font-size="10">-49%</text>
+<rect x="771.8" y="184.5" width="20.7" height="9.0" fill="#338ced"/>
+<text x="876.0" y="192.5" text-anchor="start" font-size="10">56%</text>
+<rect x="945.1" y="184.5" width="21.0" height="9.0" fill="#338ced"/>
+<text x="1068.0" y="192.5" text-anchor="start" font-size="10">-0.07</text>
+<rect x="1161.4" y="184.5" width="18.7" height="9.0" fill="#338ced"/>
+<text x="1260.0" y="192.5" text-anchor="start" font-size="10">56%</text>
+<text x="30.0" y="206.5" text-anchor="start" font-size="10">top-10</text>
+<rect x="231.6" y="198.5" width="14.8" height="9.0" fill="#338ced"/>
+<text x="300.0" y="206.5" text-anchor="start" font-size="10">+1.1%</text>
+<rect x="367.0" y="198.5" width="25.8" height="9.0" fill="#338ced"/>
+<text x="492.0" y="206.5" text-anchor="start" font-size="10">0.08</text>
+<rect x="619.0" y="198.5" width="52.1" height="9.0" fill="#338ced"/>
+<text x="684.0" y="206.5" text-anchor="start" font-size="10">-41%</text>
+<rect x="771.8" y="198.5" width="27.2" height="9.0" fill="#338ced"/>
+<text x="876.0" y="206.5" text-anchor="start" font-size="10">58%</text>
+<rect x="959.3" y="198.5" width="6.8" height="9.0" fill="#338ced"/>
+<text x="1068.0" y="206.5" text-anchor="start" font-size="10">-0.02</text>
+<rect x="1161.4" y="198.5" width="25.5" height="9.0" fill="#338ced"/>
+<text x="1260.0" y="206.5" text-anchor="start" font-size="10">58%</text>
+<text x="30.0" y="220.5" text-anchor="start" font-size="10">top-20</text>
+<rect x="231.6" y="212.5" width="15.7" height="9.0" fill="#338ced"/>
+<text x="300.0" y="220.5" text-anchor="start" font-size="10">+1.2%</text>
+<rect x="367.0" y="212.5" width="36.2" height="9.0" fill="#338ced"/>
+<text x="492.0" y="220.5" text-anchor="start" font-size="10">0.11</text>
+<rect x="631.0" y="212.5" width="40.1" height="9.0" fill="#338ced"/>
+<text x="684.0" y="220.5" text-anchor="start" font-size="10">-31%</text>
+<rect x="771.8" y="212.5" width="38.1" height="9.0" fill="#338ced"/>
+<text x="876.0" y="220.5" text-anchor="start" font-size="10">62%</text>
+<rect x="966.1" y="212.5" width="4.2" height="9.0" fill="#338ced"/>
+<text x="1068.0" y="220.5" text-anchor="start" font-size="10">0.01</text>
+<rect x="1161.4" y="212.5" width="35.7" height="9.0" fill="#338ced"/>
+<text x="1260.0" y="220.5" text-anchor="start" font-size="10">62%</text>
+<text x="30.0" y="234.5" text-anchor="start" font-size="10">family-5</text>
+<rect x="231.6" y="226.5" width="12.7" height="9.0" fill="#338ced"/>
+<text x="300.0" y="234.5" text-anchor="start" font-size="10">+1.0%</text>
+<rect x="367.0" y="226.5" width="16.9" height="9.0" fill="#338ced"/>
+<text x="492.0" y="234.5" text-anchor="start" font-size="10">0.05</text>
+<rect x="638.4" y="226.5" width="32.6" height="9.0" fill="#338ced"/>
+<text x="684.0" y="234.5" text-anchor="start" font-size="10">-26%</text>
+<rect x="771.8" y="226.5" width="27.2" height="9.0" fill="#338ced"/>
+<text x="876.0" y="234.5" text-anchor="start" font-size="10">58%</text>
+<rect x="948.8" y="226.5" width="17.2" height="9.0" fill="#338ced"/>
+<text x="1068.0" y="234.5" text-anchor="start" font-size="10">-0.06</text>
+<rect x="1161.4" y="226.5" width="22.4" height="9.0" fill="#338ced"/>
+<text x="1260.0" y="234.5" text-anchor="start" font-size="10">57%</text>
+<text x="30.0" y="248.5" text-anchor="start" font-size="10">decor-8</text>
+<rect x="231.6" y="240.5" width="18.2" height="9.0" fill="#338ced"/>
+<text x="300.0" y="248.5" text-anchor="start" font-size="10">+1.4%</text>
+<rect x="367.0" y="240.5" width="23.6" height="9.0" fill="#338ced"/>
+<text x="492.0" y="248.5" text-anchor="start" font-size="10">0.07</text>
+<rect x="640.6" y="240.5" width="30.5" height="9.0" fill="#338ced"/>
+<text x="684.0" y="248.5" text-anchor="start" font-size="10">-24%</text>
+<rect x="771.8" y="240.5" width="26.1" height="9.0" fill="#338ced"/>
+<text x="876.0" y="248.5" text-anchor="start" font-size="10">58%</text>
+<rect x="951.7" y="240.5" width="14.4" height="9.0" fill="#338ced"/>
+<text x="1068.0" y="248.5" text-anchor="start" font-size="10">-0.05</text>
+<rect x="1161.4" y="240.5" width="21.4" height="9.0" fill="#338ced"/>
+<text x="1260.0" y="248.5" text-anchor="start" font-size="10">57%</text>
+<rect x="16.0" y="258.0" width="9.0" height="9.0" fill="#00a888"/>
+<text x="30.0" y="266.5" text-anchor="start" font-size="11" font-weight="bold">walk-forward: Sharpe - 2 x max DD, 2 years (round 17)</text>
+<text x="30.0" y="282.5" text-anchor="start" font-size="10">top-1</text>
+<rect x="228.5" y="274.5" width="3.1" height="9.0" fill="#00a888"/>
+<text x="300.0" y="282.5" text-anchor="start" font-size="10">-0.2%</text>
+<rect x="367.0" y="274.5" width="6.4" height="9.0" fill="#00a888"/>
+<text x="492.0" y="282.5" text-anchor="start" font-size="10">0.02</text>
+<rect x="583.3" y="274.5" width="87.8" height="9.0" fill="#00a888"/>
+<text x="684.0" y="282.5" text-anchor="start" font-size="10">-69%</text>
+<rect x="771.8" y="274.5" width="14.5" height="9.0" fill="#00a888"/>
+<text x="876.0" y="282.5" text-anchor="start" font-size="10">54%</text>
+<rect x="943.0" y="274.5" width="23.1" height="9.0" fill="#00a888"/>
+<text x="1068.0" y="282.5" text-anchor="start" font-size="10">-0.08</text>
+<rect x="1161.4" y="274.5" width="17.4" height="9.0" fill="#00a888"/>
+<text x="1260.0" y="282.5" text-anchor="start" font-size="10">56%</text>
+<text x="30.0" y="296.5" text-anchor="start" font-size="10">top-5</text>
+<rect x="231.6" y="288.5" width="12.7" height="9.0" fill="#00a888"/>
+<text x="300.0" y="296.5" text-anchor="start" font-size="10">+1.0%</text>
+<rect x="367.0" y="288.5" width="17.1" height="9.0" fill="#00a888"/>
+<text x="492.0" y="296.5" text-anchor="start" font-size="10">0.05</text>
+<rect x="617.1" y="288.5" width="53.9" height="9.0" fill="#00a888"/>
+<text x="684.0" y="296.5" text-anchor="start" font-size="10">-42%</text>
+<rect x="771.8" y="288.5" width="24.3" height="9.0" fill="#00a888"/>
+<text x="876.0" y="296.5" text-anchor="start" font-size="10">57%</text>
+<rect x="954.0" y="288.5" width="12.0" height="9.0" fill="#00a888"/>
+<text x="1068.0" y="296.5" text-anchor="start" font-size="10">-0.04</text>
+<rect x="1161.4" y="288.5" width="22.1" height="9.0" fill="#00a888"/>
+<text x="1260.0" y="296.5" text-anchor="start" font-size="10">57%</text>
+<text x="30.0" y="310.5" text-anchor="start" font-size="10">top-10</text>
+<rect x="231.6" y="302.5" width="13.0" height="9.0" fill="#00a888"/>
+<text x="300.0" y="310.5" text-anchor="start" font-size="10">+1.0%</text>
+<rect x="367.0" y="302.5" width="14.6" height="9.0" fill="#00a888"/>
+<text x="492.0" y="310.5" text-anchor="start" font-size="10">0.05</text>
+<rect x="623.4" y="302.5" width="47.6" height="9.0" fill="#00a888"/>
+<text x="684.0" y="310.5" text-anchor="start" font-size="10">-37%</text>
+<rect x="771.8" y="302.5" width="26.9" height="9.0" fill="#00a888"/>
+<text x="876.0" y="310.5" text-anchor="start" font-size="10">58%</text>
+<rect x="949.7" y="302.5" width="16.4" height="9.0" fill="#00a888"/>
+<text x="1068.0" y="310.5" text-anchor="start" font-size="10">-0.05</text>
+<rect x="1161.4" y="302.5" width="24.2" height="9.0" fill="#00a888"/>
+<text x="1260.0" y="310.5" text-anchor="start" font-size="10">58%</text>
+<text x="30.0" y="324.5" text-anchor="start" font-size="10">top-20</text>
+<rect x="231.6" y="316.5" width="16.3" height="9.0" fill="#00a888"/>
+<text x="300.0" y="324.5" text-anchor="start" font-size="10">+1.3%</text>
+<rect x="367.0" y="316.5" width="35.0" height="9.0" fill="#00a888"/>
+<text x="492.0" y="324.5" text-anchor="start" font-size="10">0.11</text>
+<rect x="634.9" y="316.5" width="36.2" height="9.0" fill="#00a888"/>
+<text x="684.0" y="324.5" text-anchor="start" font-size="10">-28%</text>
+<rect x="771.8" y="316.5" width="38.5" height="9.0" fill="#00a888"/>
+<text x="876.0" y="324.5" text-anchor="start" font-size="10">62%</text>
+<rect x="966.1" y="316.5" width="1.2" height="9.0" fill="#00a888"/>
+<text x="1068.0" y="324.5" text-anchor="start" font-size="10">0.00</text>
+<rect x="1161.4" y="316.5" width="35.0" height="9.0" fill="#00a888"/>
+<text x="1260.0" y="324.5" text-anchor="start" font-size="10">61%</text>
+<text x="30.0" y="338.5" text-anchor="start" font-size="10">family-5</text>
+<rect x="231.6" y="330.5" width="13.5" height="9.0" fill="#00a888"/>
+<text x="300.0" y="338.5" text-anchor="start" font-size="10">+1.1%</text>
+<rect x="367.0" y="330.5" width="26.1" height="9.0" fill="#00a888"/>
+<text x="492.0" y="338.5" text-anchor="start" font-size="10">0.08</text>
+<rect x="640.8" y="330.5" width="30.3" height="9.0" fill="#00a888"/>
+<text x="684.0" y="338.5" text-anchor="start" font-size="10">-24%</text>
+<rect x="771.8" y="330.5" width="28.7" height="9.0" fill="#00a888"/>
+<text x="876.0" y="338.5" text-anchor="start" font-size="10">59%</text>
+<rect x="957.1" y="330.5" width="8.9" height="9.0" fill="#00a888"/>
+<text x="1068.0" y="338.5" text-anchor="start" font-size="10">-0.03</text>
+<rect x="1161.4" y="330.5" width="25.8" height="9.0" fill="#00a888"/>
+<text x="1260.0" y="338.5" text-anchor="start" font-size="10">58%</text>
+<text x="30.0" y="352.5" text-anchor="start" font-size="10">decor-8</text>
+<rect x="231.6" y="344.5" width="17.5" height="9.0" fill="#00a888"/>
+<text x="300.0" y="352.5" text-anchor="start" font-size="10">+1.4%</text>
+<rect x="367.0" y="344.5" width="35.0" height="9.0" fill="#00a888"/>
+<text x="492.0" y="352.5" text-anchor="start" font-size="10">0.11</text>
+<rect x="645.4" y="344.5" width="25.6" height="9.0" fill="#00a888"/>
+<text x="684.0" y="352.5" text-anchor="start" font-size="10">-20%</text>
+<rect x="771.8" y="344.5" width="35.9" height="9.0" fill="#00a888"/>
+<text x="876.0" y="352.5" text-anchor="start" font-size="10">61%</text>
+<rect x="965.1" y="344.5" width="1.0" height="9.0" fill="#00a888"/>
+<text x="1068.0" y="352.5" text-anchor="start" font-size="10">-0.00</text>
+<rect x="1161.4" y="344.5" width="32.3" height="9.0" fill="#00a888"/>
+<text x="1260.0" y="352.5" text-anchor="start" font-size="10">61%</text>
+<rect x="16.0" y="362.0" width="9.0" height="9.0" fill="#a371f7"/>
+<text x="30.0" y="370.5" text-anchor="start" font-size="11" font-weight="bold">walk-forward: Sharpe net of 10 bps/side, 2 years (round 18)</text>
+<text x="30.0" y="386.5" text-anchor="start" font-size="10">top-1</text>
+<rect x="228.8" y="378.5" width="2.8" height="9.0" fill="#a371f7"/>
+<text x="300.0" y="386.5" text-anchor="start" font-size="10">-0.2%</text>
+<rect x="367.0" y="378.5" width="22.0" height="9.0" fill="#a371f7"/>
+<text x="492.0" y="386.5" text-anchor="start" font-size="10">0.07</text>
+<rect x="580.7" y="378.5" width="90.4" height="9.0" fill="#a371f7"/>
+<text x="684.0" y="386.5" text-anchor="start" font-size="10">-71%</text>
+<rect x="771.8" y="378.5" width="15.3" height="9.0" fill="#a371f7"/>
+<text x="876.0" y="386.5" text-anchor="start" font-size="10">55%</text>
+<rect x="964.2" y="378.5" width="1.8" height="9.0" fill="#a371f7"/>
+<text x="1068.0" y="386.5" text-anchor="start" font-size="10">-0.01</text>
+<rect x="1161.4" y="378.5" width="19.0" height="9.0" fill="#a371f7"/>
+<text x="1260.0" y="386.5" text-anchor="start" font-size="10">56%</text>
+<text x="30.0" y="400.5" text-anchor="start" font-size="10">top-5</text>
+<rect x="231.6" y="392.5" width="11.7" height="9.0" fill="#a371f7"/>
+<text x="300.0" y="400.5" text-anchor="start" font-size="10">+0.9%</text>
+<rect x="367.0" y="392.5" width="20.1" height="9.0" fill="#a371f7"/>
+<text x="492.0" y="400.5" text-anchor="start" font-size="10">0.06</text>
+<rect x="610.0" y="392.5" width="61.1" height="9.0" fill="#a371f7"/>
+<text x="684.0" y="400.5" text-anchor="start" font-size="10">-48%</text>
+<rect x="771.8" y="392.5" width="24.7" height="9.0" fill="#a371f7"/>
+<text x="876.0" y="400.5" text-anchor="start" font-size="10">58%</text>
+<rect x="961.1" y="392.5" width="5.0" height="9.0" fill="#a371f7"/>
+<text x="1068.0" y="400.5" text-anchor="start" font-size="10">-0.02</text>
+<rect x="1161.4" y="392.5" width="22.8" height="9.0" fill="#a371f7"/>
+<text x="1260.0" y="400.5" text-anchor="start" font-size="10">57%</text>
+<text x="30.0" y="414.5" text-anchor="start" font-size="10">top-10</text>
+<rect x="231.6" y="406.5" width="12.8" height="9.0" fill="#a371f7"/>
+<text x="300.0" y="414.5" text-anchor="start" font-size="10">+1.0%</text>
+<rect x="367.0" y="406.5" width="12.2" height="9.0" fill="#a371f7"/>
+<text x="492.0" y="414.5" text-anchor="start" font-size="10">0.04</text>
+<rect x="618.8" y="406.5" width="52.3" height="9.0" fill="#a371f7"/>
+<text x="684.0" y="414.5" text-anchor="start" font-size="10">-41%</text>
+<rect x="771.8" y="406.5" width="33.0" height="9.0" fill="#a371f7"/>
+<text x="876.0" y="414.5" text-anchor="start" font-size="10">60%</text>
+<rect x="954.8" y="406.5" width="11.3" height="9.0" fill="#a371f7"/>
+<text x="1068.0" y="414.5" text-anchor="start" font-size="10">-0.04</text>
+<rect x="1161.4" y="406.5" width="32.3" height="9.0" fill="#a371f7"/>
+<text x="1260.0" y="414.5" text-anchor="start" font-size="10">61%</text>
+<text x="30.0" y="428.5" text-anchor="start" font-size="10">top-20</text>
+<rect x="231.6" y="420.5" width="15.3" height="9.0" fill="#a371f7"/>
+<text x="300.0" y="428.5" text-anchor="start" font-size="10">+1.2%</text>
+<rect x="367.0" y="420.5" width="35.8" height="9.0" fill="#a371f7"/>
+<text x="492.0" y="428.5" text-anchor="start" font-size="10">0.11</text>
+<rect x="626.2" y="420.5" width="44.9" height="9.0" fill="#a371f7"/>
+<text x="684.0" y="428.5" text-anchor="start" font-size="10">-35%</text>
+<rect x="771.8" y="420.5" width="35.9" height="9.0" fill="#a371f7"/>
+<text x="876.0" y="428.5" text-anchor="start" font-size="10">61%</text>
+<rect x="966.1" y="420.5" width="13.0" height="9.0" fill="#a371f7"/>
+<text x="1068.0" y="428.5" text-anchor="start" font-size="10">0.04</text>
+<rect x="1161.4" y="420.5" width="34.4" height="9.0" fill="#a371f7"/>
+<text x="1260.0" y="428.5" text-anchor="start" font-size="10">61%</text>
+<text x="30.0" y="442.5" text-anchor="start" font-size="10">family-5</text>
+<rect x="231.6" y="434.5" width="8.9" height="9.0" fill="#a371f7"/>
+<text x="300.0" y="442.5" text-anchor="start" font-size="10">+0.7%</text>
+<rect x="367.0" y="434.5" width="19.3" height="9.0" fill="#a371f7"/>
+<text x="492.0" y="442.5" text-anchor="start" font-size="10">0.06</text>
+<rect x="636.7" y="434.5" width="34.3" height="9.0" fill="#a371f7"/>
+<text x="684.0" y="442.5" text-anchor="start" font-size="10">-27%</text>
+<rect x="771.8" y="434.5" width="24.7" height="9.0" fill="#a371f7"/>
+<text x="876.0" y="442.5" text-anchor="start" font-size="10">58%</text>
+<rect x="954.4" y="434.5" width="11.6" height="9.0" fill="#a371f7"/>
+<text x="1068.0" y="442.5" text-anchor="start" font-size="10">-0.04</text>
+<rect x="1161.4" y="434.5" width="22.8" height="9.0" fill="#a371f7"/>
+<text x="1260.0" y="442.5" text-anchor="start" font-size="10">57%</text>
+<text x="30.0" y="456.5" text-anchor="start" font-size="10">decor-8</text>
+<rect x="231.6" y="448.5" width="17.2" height="9.0" fill="#a371f7"/>
+<text x="300.0" y="456.5" text-anchor="start" font-size="10">+1.3%</text>
+<rect x="367.0" y="448.5" width="25.7" height="9.0" fill="#a371f7"/>
+<text x="492.0" y="456.5" text-anchor="start" font-size="10">0.08</text>
+<rect x="636.3" y="448.5" width="34.7" height="9.0" fill="#a371f7"/>
+<text x="684.0" y="456.5" text-anchor="start" font-size="10">-27%</text>
+<rect x="771.8" y="448.5" width="30.1" height="9.0" fill="#a371f7"/>
+<text x="876.0" y="456.5" text-anchor="start" font-size="10">59%</text>
+<rect x="963.0" y="448.5" width="3.0" height="9.0" fill="#a371f7"/>
+<text x="1068.0" y="456.5" text-anchor="start" font-size="10">-0.01</text>
+<rect x="1161.4" y="448.5" width="29.6" height="9.0" fill="#a371f7"/>
+<text x="1260.0" y="456.5" text-anchor="start" font-size="10">60%</text>
+<rect x="16.0" y="466.0" width="9.0" height="9.0" fill="#c69026"/>
+<text x="30.0" y="474.5" text-anchor="start" font-size="11" font-weight="bold">walk-forward: Sharpe, 5 years (round 18)</text>
+<text x="30.0" y="490.5" text-anchor="start" font-size="10">top-1</text>
+<rect x="231.6" y="482.5" width="13.3" height="9.0" fill="#c69026"/>
+<text x="300.0" y="490.5" text-anchor="start" font-size="10">+1.0%</text>
+<rect x="367.0" y="482.5" width="24.4" height="9.0" fill="#c69026"/>
+<text x="492.0" y="490.5" text-anchor="start" font-size="10">0.08</text>
+<rect x="622.1" y="482.5" width="49.0" height="9.0" fill="#c69026"/>
+<text x="684.0" y="490.5" text-anchor="start" font-size="10">-38%</text>
+<rect x="771.8" y="482.5" width="22.5" height="9.0" fill="#c69026"/>
+<text x="876.0" y="490.5" text-anchor="start" font-size="10">57%</text>
+<rect x="966.1" y="482.5" width="2.3" height="9.0" fill="#c69026"/>
+<text x="1068.0" y="490.5" text-anchor="start" font-size="10">0.01</text>
+<rect x="1161.4" y="482.5" width="23.8" height="9.0" fill="#c69026"/>
+<text x="1260.0" y="490.5" text-anchor="start" font-size="10">58%</text>
+<text x="30.0" y="504.5" text-anchor="start" font-size="10">top-5</text>
+<rect x="231.6" y="496.5" width="15.7" height="9.0" fill="#c69026"/>
+<text x="300.0" y="504.5" text-anchor="start" font-size="10">+1.2%</text>
+<rect x="367.0" y="496.5" width="51.8" height="9.0" fill="#c69026"/>
+<text x="492.0" y="504.5" text-anchor="start" font-size="10">0.16</text>
+<rect x="628.0" y="496.5" width="43.1" height="9.0" fill="#c69026"/>
+<text x="684.0" y="504.5" text-anchor="start" font-size="10">-34%</text>
+<rect x="771.8" y="496.5" width="33.0" height="9.0" fill="#c69026"/>
+<text x="876.0" y="504.5" text-anchor="start" font-size="10">60%</text>
+<rect x="966.1" y="496.5" width="30.0" height="9.0" fill="#c69026"/>
+<text x="1068.0" y="504.5" text-anchor="start" font-size="10">0.10</text>
+<rect x="1161.4" y="496.5" width="30.6" height="9.0" fill="#c69026"/>
+<text x="1260.0" y="504.5" text-anchor="start" font-size="10">60%</text>
+<text x="30.0" y="518.5" text-anchor="start" font-size="10">top-10</text>
+<rect x="231.6" y="510.5" width="18.5" height="9.0" fill="#c69026"/>
+<text x="300.0" y="518.5" text-anchor="start" font-size="10">+1.4%</text>
+<rect x="367.0" y="510.5" width="50.2" height="9.0" fill="#c69026"/>
+<text x="492.0" y="518.5" text-anchor="start" font-size="10">0.16</text>
+<rect x="630.8" y="510.5" width="40.3" height="9.0" fill="#c69026"/>
+<text x="684.0" y="518.5" text-anchor="start" font-size="10">-32%</text>
+<rect x="771.8" y="510.5" width="34.1" height="9.0" fill="#c69026"/>
+<text x="876.0" y="518.5" text-anchor="start" font-size="10">60%</text>
+<rect x="966.1" y="510.5" width="23.8" height="9.0" fill="#c69026"/>
+<text x="1068.0" y="518.5" text-anchor="start" font-size="10">0.08</text>
+<rect x="1161.4" y="510.5" width="32.3" height="9.0" fill="#c69026"/>
+<text x="1260.0" y="518.5" text-anchor="start" font-size="10">61%</text>
+<text x="30.0" y="532.5" text-anchor="start" font-size="10">top-20</text>
+<rect x="231.6" y="524.5" width="20.9" height="9.0" fill="#c69026"/>
+<text x="300.0" y="532.5" text-anchor="start" font-size="10">+1.6%</text>
+<rect x="367.0" y="524.5" width="46.3" height="9.0" fill="#c69026"/>
+<text x="492.0" y="532.5" text-anchor="start" font-size="10">0.15</text>
+<rect x="635.3" y="524.5" width="35.7" height="9.0" fill="#c69026"/>
+<text x="684.0" y="532.5" text-anchor="start" font-size="10">-28%</text>
+<rect x="771.8" y="524.5" width="38.5" height="9.0" fill="#c69026"/>
+<text x="876.0" y="532.5" text-anchor="start" font-size="10">62%</text>
+<rect x="966.1" y="524.5" width="15.9" height="9.0" fill="#c69026"/>
+<text x="1068.0" y="532.5" text-anchor="start" font-size="10">0.05</text>
+<rect x="1161.4" y="524.5" width="39.5" height="9.0" fill="#c69026"/>
+<text x="1260.0" y="532.5" text-anchor="start" font-size="10">63%</text>
+<text x="30.0" y="546.5" text-anchor="start" font-size="10">family-5</text>
+<rect x="231.6" y="538.5" width="12.6" height="9.0" fill="#c69026"/>
+<text x="300.0" y="546.5" text-anchor="start" font-size="10">+1.0%</text>
+<rect x="367.0" y="538.5" width="56.0" height="9.0" fill="#c69026"/>
+<text x="492.0" y="546.5" text-anchor="start" font-size="10">0.18</text>
+<rect x="628.2" y="538.5" width="42.8" height="9.0" fill="#c69026"/>
+<text x="684.0" y="546.5" text-anchor="start" font-size="10">-34%</text>
+<rect x="771.8" y="538.5" width="39.9" height="9.0" fill="#c69026"/>
+<text x="876.0" y="546.5" text-anchor="start" font-size="10">62%</text>
+<rect x="966.1" y="538.5" width="21.2" height="9.0" fill="#c69026"/>
+<text x="1068.0" y="546.5" text-anchor="start" font-size="10">0.07</text>
+<rect x="1161.4" y="538.5" width="35.0" height="9.0" fill="#c69026"/>
+<text x="1260.0" y="546.5" text-anchor="start" font-size="10">61%</text>
+<text x="30.0" y="560.5" text-anchor="start" font-size="10">decor-8</text>
+<rect x="231.6" y="552.5" width="18.2" height="9.0" fill="#c69026"/>
+<text x="300.0" y="560.5" text-anchor="start" font-size="10">+1.4%</text>
+<rect x="367.0" y="552.5" width="30.0" height="9.0" fill="#c69026"/>
+<text x="492.0" y="560.5" text-anchor="start" font-size="10">0.09</text>
+<rect x="640.5" y="552.5" width="30.6" height="9.0" fill="#c69026"/>
+<text x="684.0" y="560.5" text-anchor="start" font-size="10">-24%</text>
+<rect x="771.8" y="552.5" width="31.2" height="9.0" fill="#c69026"/>
+<text x="876.0" y="560.5" text-anchor="start" font-size="10">60%</text>
+<rect x="958.2" y="552.5" width="7.9" height="9.0" fill="#c69026"/>
+<text x="1068.0" y="560.5" text-anchor="start" font-size="10">-0.03</text>
+<rect x="1161.4" y="552.5" width="26.6" height="9.0" fill="#c69026"/>
+<text x="1260.0" y="560.5" text-anchor="start" font-size="10">59%</text>
+<rect x="16.0" y="570.0" width="9.0" height="9.0" fill="#b08968"/>
+<text x="30.0" y="578.5" text-anchor="start" font-size="11" font-weight="bold">walk-forward: Sharpe, all past years (round 18)</text>
+<text x="30.0" y="594.5" text-anchor="start" font-size="10">top-1</text>
+<rect x="231.6" y="586.5" width="11.2" height="9.0" fill="#b08968"/>
+<text x="300.0" y="594.5" text-anchor="start" font-size="10">+0.9%</text>
+<rect x="367.0" y="586.5" width="40.1" height="9.0" fill="#b08968"/>
+<text x="492.0" y="594.5" text-anchor="start" font-size="10">0.13</text>
+<rect x="605.0" y="586.5" width="66.0" height="9.0" fill="#b08968"/>
+<text x="684.0" y="594.5" text-anchor="start" font-size="10">-52%</text>
+<rect x="771.8" y="586.5" width="27.6" height="9.0" fill="#b08968"/>
+<text x="876.0" y="594.5" text-anchor="start" font-size="10">58%</text>
+<rect x="966.1" y="586.5" width="16.9" height="9.0" fill="#b08968"/>
+<text x="1068.0" y="594.5" text-anchor="start" font-size="10">0.06</text>
+<rect x="1161.4" y="586.5" width="27.6" height="9.0" fill="#b08968"/>
+<text x="1260.0" y="594.5" text-anchor="start" font-size="10">59%</text>
+<text x="30.0" y="608.5" text-anchor="start" font-size="10">top-5</text>
+<rect x="231.6" y="600.5" width="18.4" height="9.0" fill="#b08968"/>
+<text x="300.0" y="608.5" text-anchor="start" font-size="10">+1.4%</text>
+<rect x="367.0" y="600.5" width="58.3" height="9.0" fill="#b08968"/>
+<text x="492.0" y="608.5" text-anchor="start" font-size="10">0.18</text>
+<rect x="627.6" y="600.5" width="43.4" height="9.0" fill="#b08968"/>
+<text x="684.0" y="608.5" text-anchor="start" font-size="10">-34%</text>
+<rect x="771.8" y="600.5" width="33.0" height="9.0" fill="#b08968"/>
+<text x="876.0" y="608.5" text-anchor="start" font-size="10">60%</text>
+<rect x="966.1" y="600.5" width="28.0" height="9.0" fill="#b08968"/>
+<text x="1068.0" y="608.5" text-anchor="start" font-size="10">0.09</text>
+<rect x="1161.4" y="600.5" width="34.0" height="9.0" fill="#b08968"/>
+<text x="1260.0" y="608.5" text-anchor="start" font-size="10">61%</text>
+<text x="30.0" y="622.5" text-anchor="start" font-size="10">top-10</text>
+<rect x="231.6" y="614.5" width="20.7" height="9.0" fill="#b08968"/>
+<text x="300.0" y="622.5" text-anchor="start" font-size="10">+1.6%</text>
+<rect x="367.0" y="614.5" width="62.8" height="9.0" fill="#b08968"/>
+<text x="492.0" y="622.5" text-anchor="start" font-size="10">0.20</text>
+<rect x="636.8" y="614.5" width="34.2" height="9.0" fill="#b08968"/>
+<text x="684.0" y="622.5" text-anchor="start" font-size="10">-27%</text>
+<rect x="771.8" y="614.5" width="38.1" height="9.0" fill="#b08968"/>
+<text x="876.0" y="622.5" text-anchor="start" font-size="10">62%</text>
+<rect x="966.1" y="614.5" width="31.7" height="9.0" fill="#b08968"/>
+<text x="1068.0" y="622.5" text-anchor="start" font-size="10">0.10</text>
+<rect x="1161.4" y="614.5" width="35.0" height="9.0" fill="#b08968"/>
+<text x="1260.0" y="622.5" text-anchor="start" font-size="10">61%</text>
+<text x="30.0" y="636.5" text-anchor="start" font-size="10">top-20</text>
+<rect x="231.6" y="628.5" width="22.5" height="9.0" fill="#b08968"/>
+<text x="300.0" y="636.5" text-anchor="start" font-size="10">+1.8%</text>
+<rect x="367.0" y="628.5" width="70.1" height="9.0" fill="#b08968"/>
+<text x="492.0" y="636.5" text-anchor="start" font-size="10">0.22</text>
+<rect x="631.7" y="628.5" width="39.4" height="9.0" fill="#b08968"/>
+<text x="684.0" y="636.5" text-anchor="start" font-size="10">-31%</text>
+<rect x="771.8" y="628.5" width="42.5" height="9.0" fill="#b08968"/>
+<text x="876.0" y="636.5" text-anchor="start" font-size="10">63%</text>
+<rect x="966.1" y="628.5" width="40.7" height="9.0" fill="#b08968"/>
+<text x="1068.0" y="636.5" text-anchor="start" font-size="10">0.13</text>
+<rect x="1161.4" y="628.5" width="42.5" height="9.0" fill="#b08968"/>
+<text x="1260.0" y="636.5" text-anchor="start" font-size="10">64%</text>
+<text x="30.0" y="650.5" text-anchor="start" font-size="10">family-5</text>
+<rect x="231.6" y="642.5" width="23.4" height="9.0" fill="#b08968"/>
+<text x="300.0" y="650.5" text-anchor="start" font-size="10">+1.8%</text>
+<rect x="367.0" y="642.5" width="67.5" height="9.0" fill="#b08968"/>
+<text x="492.0" y="650.5" text-anchor="start" font-size="10">0.21</text>
+<rect x="641.9" y="642.5" width="29.2" height="9.0" fill="#b08968"/>
+<text x="684.0" y="650.5" text-anchor="start" font-size="10">-23%</text>
+<rect x="771.8" y="642.5" width="50.8" height="9.0" fill="#b08968"/>
+<text x="876.0" y="650.5" text-anchor="start" font-size="10">66%</text>
+<rect x="966.1" y="642.5" width="35.5" height="9.0" fill="#b08968"/>
+<text x="1068.0" y="650.5" text-anchor="start" font-size="10">0.12</text>
+<rect x="1161.4" y="642.5" width="44.9" height="9.0" fill="#b08968"/>
+<text x="1260.0" y="650.5" text-anchor="start" font-size="10">65%</text>
+<text x="30.0" y="664.5" text-anchor="start" font-size="10">decor-8</text>
+<rect x="231.6" y="656.5" width="15.7" height="9.0" fill="#b08968"/>
+<text x="300.0" y="664.5" text-anchor="start" font-size="10">+1.2%</text>
+<rect x="367.0" y="656.5" width="55.0" height="9.0" fill="#b08968"/>
+<text x="492.0" y="664.5" text-anchor="start" font-size="10">0.17</text>
+<rect x="635.5" y="656.5" width="35.6" height="9.0" fill="#b08968"/>
+<text x="684.0" y="664.5" text-anchor="start" font-size="10">-28%</text>
+<rect x="771.8" y="656.5" width="38.1" height="9.0" fill="#b08968"/>
+<text x="876.0" y="664.5" text-anchor="start" font-size="10">62%</text>
+<rect x="966.1" y="656.5" width="17.2" height="9.0" fill="#b08968"/>
+<text x="1068.0" y="664.5" text-anchor="start" font-size="10">0.06</text>
+<rect x="1161.4" y="656.5" width="32.7" height="9.0" fill="#b08968"/>
+<text x="1260.0" y="664.5" text-anchor="start" font-size="10">61%</text>
+<rect x="16.0" y="674.0" width="9.0" height="9.0" fill="#5f9e3a"/>
+<text x="30.0" y="682.5" text-anchor="start" font-size="11" font-weight="bold">walk-forward: Sharpe, 2 years, turnover under 300%/yr (round 18)</text>
+<text x="30.0" y="698.5" text-anchor="start" font-size="10">top-1</text>
+<rect x="231.6" y="690.5" width="5.5" height="9.0" fill="#5f9e3a"/>
+<text x="300.0" y="698.5" text-anchor="start" font-size="10">+0.4%</text>
+<rect x="367.0" y="690.5" width="18.9" height="9.0" fill="#5f9e3a"/>
+<text x="492.0" y="698.5" text-anchor="start" font-size="10">0.06</text>
+<rect x="582.7" y="690.5" width="88.3" height="9.0" fill="#5f9e3a"/>
+<text x="684.0" y="698.5" text-anchor="start" font-size="10">-69%</text>
+<rect x="771.8" y="690.5" width="21.8" height="9.0" fill="#5f9e3a"/>
+<text x="876.0" y="698.5" text-anchor="start" font-size="10">57%</text>
+<rect x="966.1" y="690.5" width="6.9" height="9.0" fill="#5f9e3a"/>
+<text x="1068.0" y="698.5" text-anchor="start" font-size="10">0.02</text>
+<rect x="1161.4" y="690.5" width="25.5" height="9.0" fill="#5f9e3a"/>
+<text x="1260.0" y="698.5" text-anchor="start" font-size="10">58%</text>
+<text x="30.0" y="712.5" text-anchor="start" font-size="10">top-5</text>
+<rect x="231.6" y="704.5" width="10.3" height="9.0" fill="#5f9e3a"/>
+<text x="300.0" y="712.5" text-anchor="start" font-size="10">+0.8%</text>
+<rect x="367.0" y="704.5" width="32.2" height="9.0" fill="#5f9e3a"/>
+<text x="492.0" y="712.5" text-anchor="start" font-size="10">0.10</text>
+<rect x="610.6" y="704.5" width="60.4" height="9.0" fill="#5f9e3a"/>
+<text x="684.0" y="712.5" text-anchor="start" font-size="10">-47%</text>
+<rect x="771.8" y="704.5" width="33.0" height="9.0" fill="#5f9e3a"/>
+<text x="876.0" y="712.5" text-anchor="start" font-size="10">60%</text>
+<rect x="966.1" y="704.5" width="13.6" height="9.0" fill="#5f9e3a"/>
+<text x="1068.0" y="712.5" text-anchor="start" font-size="10">0.04</text>
+<rect x="1161.4" y="704.5" width="37.4" height="9.0" fill="#5f9e3a"/>
+<text x="1260.0" y="712.5" text-anchor="start" font-size="10">62%</text>
+<text x="30.0" y="726.5" text-anchor="start" font-size="10">top-10</text>
+<rect x="231.6" y="718.5" width="15.3" height="9.0" fill="#5f9e3a"/>
+<text x="300.0" y="726.5" text-anchor="start" font-size="10">+1.2%</text>
+<rect x="367.0" y="718.5" width="30.3" height="9.0" fill="#5f9e3a"/>
+<text x="492.0" y="726.5" text-anchor="start" font-size="10">0.10</text>
+<rect x="617.9" y="718.5" width="53.1" height="9.0" fill="#5f9e3a"/>
+<text x="684.0" y="726.5" text-anchor="start" font-size="10">-42%</text>
+<rect x="771.8" y="718.5" width="34.5" height="9.0" fill="#5f9e3a"/>
+<text x="876.0" y="726.5" text-anchor="start" font-size="10">61%</text>
+<rect x="966.1" y="718.5" width="12.3" height="9.0" fill="#5f9e3a"/>
+<text x="1068.0" y="726.5" text-anchor="start" font-size="10">0.04</text>
+<rect x="1161.4" y="718.5" width="41.2" height="9.0" fill="#5f9e3a"/>
+<text x="1260.0" y="726.5" text-anchor="start" font-size="10">63%</text>
+<text x="30.0" y="740.5" text-anchor="start" font-size="10">top-20</text>
+<rect x="231.6" y="732.5" width="16.2" height="9.0" fill="#5f9e3a"/>
+<text x="300.0" y="740.5" text-anchor="start" font-size="10">+1.3%</text>
+<rect x="367.0" y="732.5" width="33.0" height="9.0" fill="#5f9e3a"/>
+<text x="492.0" y="740.5" text-anchor="start" font-size="10">0.10</text>
+<rect x="631.9" y="732.5" width="39.1" height="9.0" fill="#5f9e3a"/>
+<text x="684.0" y="740.5" text-anchor="start" font-size="10">-31%</text>
+<rect x="771.8" y="732.5" width="33.8" height="9.0" fill="#5f9e3a"/>
+<text x="876.0" y="740.5" text-anchor="start" font-size="10">60%</text>
+<rect x="966.1" y="732.5" width="14.9" height="9.0" fill="#5f9e3a"/>
+<text x="1068.0" y="740.5" text-anchor="start" font-size="10">0.05</text>
+<rect x="1161.4" y="732.5" width="35.7" height="9.0" fill="#5f9e3a"/>
+<text x="1260.0" y="740.5" text-anchor="start" font-size="10">62%</text>
+<text x="30.0" y="754.5" text-anchor="start" font-size="10">family-5</text>
+<rect x="231.6" y="746.5" width="13.6" height="9.0" fill="#5f9e3a"/>
+<text x="300.0" y="754.5" text-anchor="start" font-size="10">+1.1%</text>
+<rect x="367.0" y="746.5" width="25.6" height="9.0" fill="#5f9e3a"/>
+<text x="492.0" y="754.5" text-anchor="start" font-size="10">0.08</text>
+<rect x="642.4" y="746.5" width="28.6" height="9.0" fill="#5f9e3a"/>
+<text x="684.0" y="754.5" text-anchor="start" font-size="10">-22%</text>
+<rect x="771.8" y="746.5" width="35.6" height="9.0" fill="#5f9e3a"/>
+<text x="876.0" y="754.5" text-anchor="start" font-size="10">61%</text>
+<rect x="966.1" y="746.5" width="4.5" height="9.0" fill="#5f9e3a"/>
+<text x="1068.0" y="754.5" text-anchor="start" font-size="10">0.01</text>
+<rect x="1161.4" y="746.5" width="38.8" height="9.0" fill="#5f9e3a"/>
+<text x="1260.0" y="754.5" text-anchor="start" font-size="10">63%</text>
+<text x="30.0" y="768.5" text-anchor="start" font-size="10">decor-8</text>
+<rect x="231.6" y="760.5" width="18.2" height="9.0" fill="#5f9e3a"/>
+<text x="300.0" y="768.5" text-anchor="start" font-size="10">+1.4%</text>
+<rect x="367.0" y="760.5" width="22.2" height="9.0" fill="#5f9e3a"/>
+<text x="492.0" y="768.5" text-anchor="start" font-size="10">0.07</text>
+<rect x="645.4" y="760.5" width="25.7" height="9.0" fill="#5f9e3a"/>
+<text x="684.0" y="768.5" text-anchor="start" font-size="10">-20%</text>
+<rect x="771.8" y="760.5" width="36.3" height="9.0" fill="#5f9e3a"/>
+<text x="876.0" y="768.5" text-anchor="start" font-size="10">61%</text>
+<rect x="966.1" y="760.5" width="2.5" height="9.0" fill="#5f9e3a"/>
+<text x="1068.0" y="768.5" text-anchor="start" font-size="10">0.01</text>
+<rect x="1161.4" y="760.5" width="41.2" height="9.0" fill="#5f9e3a"/>
+<text x="1260.0" y="768.5" text-anchor="start" font-size="10">63%</text>
+<rect x="16.0" y="778.0" width="9.0" height="9.0" fill="#d6336c"/>
+<text x="30.0" y="786.5" text-anchor="start" font-size="11" font-weight="bold">walk-forward: Sharpe net of 10 bps/side, 5 years, turnover under 300%/yr (round 18)</text>
+<text x="30.0" y="802.5" text-anchor="start" font-size="10">top-1</text>
+<rect x="231.6" y="794.5" width="12.4" height="9.0" fill="#d6336c"/>
+<text x="300.0" y="802.5" text-anchor="start" font-size="10">+1.0%</text>
+<rect x="367.0" y="794.5" width="48.9" height="9.0" fill="#d6336c"/>
+<text x="492.0" y="802.5" text-anchor="start" font-size="10">0.15</text>
+<rect x="628.4" y="794.5" width="42.6" height="9.0" fill="#d6336c"/>
+<text x="684.0" y="802.5" text-anchor="start" font-size="10">-33%</text>
+<rect x="771.8" y="794.5" width="35.9" height="9.0" fill="#d6336c"/>
+<text x="876.0" y="802.5" text-anchor="start" font-size="10">61%</text>
+<rect x="966.1" y="794.5" width="35.1" height="9.0" fill="#d6336c"/>
+<text x="1068.0" y="802.5" text-anchor="start" font-size="10">0.12</text>
+<rect x="1161.4" y="794.5" width="40.5" height="9.0" fill="#d6336c"/>
+<text x="1260.0" y="802.5" text-anchor="start" font-size="10">63%</text>
+<text x="30.0" y="816.5" text-anchor="start" font-size="10">top-5</text>
+<rect x="231.6" y="808.5" width="16.4" height="9.0" fill="#d6336c"/>
+<text x="300.0" y="816.5" text-anchor="start" font-size="10">+1.3%</text>
+<rect x="367.0" y="808.5" width="46.9" height="9.0" fill="#d6336c"/>
+<text x="492.0" y="816.5" text-anchor="start" font-size="10">0.15</text>
+<rect x="632.8" y="808.5" width="38.2" height="9.0" fill="#d6336c"/>
+<text x="684.0" y="816.5" text-anchor="start" font-size="10">-30%</text>
+<rect x="771.8" y="808.5" width="38.1" height="9.0" fill="#d6336c"/>
+<text x="876.0" y="816.5" text-anchor="start" font-size="10">62%</text>
+<rect x="966.1" y="808.5" width="32.7" height="9.0" fill="#d6336c"/>
+<text x="1068.0" y="816.5" text-anchor="start" font-size="10">0.11</text>
+<rect x="1161.4" y="808.5" width="45.9" height="9.0" fill="#d6336c"/>
+<text x="1260.0" y="816.5" text-anchor="start" font-size="10">65%</text>
+<text x="30.0" y="830.5" text-anchor="start" font-size="10">top-10</text>
+<rect x="231.6" y="822.5" width="17.1" height="9.0" fill="#d6336c"/>
+<text x="300.0" y="830.5" text-anchor="start" font-size="10">+1.3%</text>
+<rect x="367.0" y="822.5" width="49.0" height="9.0" fill="#d6336c"/>
+<text x="492.0" y="830.5" text-anchor="start" font-size="10">0.15</text>
+<rect x="632.5" y="822.5" width="38.5" height="9.0" fill="#d6336c"/>
+<text x="684.0" y="830.5" text-anchor="start" font-size="10">-30%</text>
+<rect x="771.8" y="822.5" width="41.0" height="9.0" fill="#d6336c"/>
+<text x="876.0" y="830.5" text-anchor="start" font-size="10">63%</text>
+<rect x="966.1" y="822.5" width="33.6" height="9.0" fill="#d6336c"/>
+<text x="1068.0" y="830.5" text-anchor="start" font-size="10">0.11</text>
+<rect x="1161.4" y="822.5" width="44.2" height="9.0" fill="#d6336c"/>
+<text x="1260.0" y="830.5" text-anchor="start" font-size="10">64%</text>
+<text x="30.0" y="844.5" text-anchor="start" font-size="10">top-20</text>
+<rect x="231.6" y="836.5" width="19.8" height="9.0" fill="#d6336c"/>
+<text x="300.0" y="844.5" text-anchor="start" font-size="10">+1.5%</text>
+<rect x="367.0" y="836.5" width="55.3" height="9.0" fill="#d6336c"/>
+<text x="492.0" y="844.5" text-anchor="start" font-size="10">0.17</text>
+<rect x="635.1" y="836.5" width="35.9" height="9.0" fill="#d6336c"/>
+<text x="684.0" y="844.5" text-anchor="start" font-size="10">-28%</text>
+<rect x="771.8" y="836.5" width="39.6" height="9.0" fill="#d6336c"/>
+<text x="876.0" y="844.5" text-anchor="start" font-size="10">62%</text>
+<rect x="966.1" y="836.5" width="38.2" height="9.0" fill="#d6336c"/>
+<text x="1068.0" y="844.5" text-anchor="start" font-size="10">0.13</text>
+<rect x="1161.4" y="836.5" width="49.0" height="9.0" fill="#d6336c"/>
+<text x="1260.0" y="844.5" text-anchor="start" font-size="10">66%</text>
+<text x="30.0" y="858.5" text-anchor="start" font-size="10">family-5</text>
+<rect x="231.6" y="850.5" width="18.0" height="9.0" fill="#d6336c"/>
+<text x="300.0" y="858.5" text-anchor="start" font-size="10">+1.4%</text>
+<rect x="367.0" y="850.5" width="41.2" height="9.0" fill="#d6336c"/>
+<text x="492.0" y="858.5" text-anchor="start" font-size="10">0.13</text>
+<rect x="638.9" y="850.5" width="32.2" height="9.0" fill="#d6336c"/>
+<text x="684.0" y="858.5" text-anchor="start" font-size="10">-25%</text>
+<rect x="771.8" y="850.5" width="44.3" height="9.0" fill="#d6336c"/>
+<text x="876.0" y="858.5" text-anchor="start" font-size="10">64%</text>
+<rect x="966.1" y="850.5" width="24.7" height="9.0" fill="#d6336c"/>
+<text x="1068.0" y="858.5" text-anchor="start" font-size="10">0.08</text>
+<rect x="1161.4" y="850.5" width="50.3" height="9.0" fill="#d6336c"/>
+<text x="1260.0" y="858.5" text-anchor="start" font-size="10">66%</text>
+<text x="30.0" y="872.5" text-anchor="start" font-size="10">decor-8</text>
+<rect x="231.6" y="864.5" width="16.8" height="9.0" fill="#d6336c"/>
+<text x="300.0" y="872.5" text-anchor="start" font-size="10">+1.3%</text>
+<rect x="367.0" y="864.5" width="45.8" height="9.0" fill="#d6336c"/>
+<text x="492.0" y="872.5" text-anchor="start" font-size="10">0.14</text>
+<rect x="641.1" y="864.5" width="30.0" height="9.0" fill="#d6336c"/>
+<text x="684.0" y="872.5" text-anchor="start" font-size="10">-23%</text>
+<rect x="771.8" y="864.5" width="46.5" height="9.0" fill="#d6336c"/>
+<text x="876.0" y="872.5" text-anchor="start" font-size="10">64%</text>
+<rect x="966.1" y="864.5" width="26.2" height="9.0" fill="#d6336c"/>
+<text x="1068.0" y="872.5" text-anchor="start" font-size="10">0.09</text>
+<rect x="1161.4" y="864.5" width="50.7" height="9.0" fill="#d6336c"/>
+<text x="1260.0" y="872.5" text-anchor="start" font-size="10">67%</text>
+<rect x="16.0" y="882.0" width="9.0" height="9.0" fill="#8b949e"/>
+<text x="30.0" y="890.5" text-anchor="start" font-size="11" font-weight="bold">buy and hold</text>
+<text x="30.0" y="906.5" text-anchor="start" font-size="10">hold-spy</text>
+<rect x="186.7" y="898.5" width="44.9" height="9.0" fill="#8b949e"/>
+<text x="300.0" y="906.5" text-anchor="start" font-size="10">-3.5%</text>
+<rect x="367.0" y="898.5" width="7.4" height="9.0" fill="#8b949e"/>
+<text x="492.0" y="906.5" text-anchor="start" font-size="10">0.02</text>
+<rect x="560.1" y="898.5" width="110.9" height="9.0" fill="#8b949e"/>
+<text x="684.0" y="906.5" text-anchor="start" font-size="10">-87%</text>
+<rect x="771.8" y="898.5" width="21.8" height="9.0" fill="#8b949e"/>
+<text x="876.0" y="906.5" text-anchor="start" font-size="10">57%</text>
+<rect x="966.1" y="898.5" width="7.0" height="9.0" fill="#8b949e"/>
+<text x="1068.0" y="906.5" text-anchor="start" font-size="10">0.02</text>
+<rect x="1161.4" y="898.5" width="24.8" height="9.0" fill="#8b949e"/>
+<text x="1260.0" y="906.5" text-anchor="start" font-size="10">58%</text>
+<text x="30.0" y="920.5" text-anchor="start" font-size="10">hold-qqq</text>
+<rect x="178.8" y="912.5" width="52.7" height="9.0" fill="#8b949e"/>
+<text x="300.0" y="920.5" text-anchor="start" font-size="10">-4.1%</text>
+<rect x="367.0" y="912.5" width="10.2" height="9.0" fill="#8b949e"/>
+<text x="492.0" y="920.5" text-anchor="start" font-size="10">0.03</text>
+<rect x="559.0" y="912.5" width="112.1" height="9.0" fill="#8b949e"/>
+<text x="684.0" y="920.5" text-anchor="start" font-size="10">-88%</text>
+<rect x="771.8" y="912.5" width="22.5" height="9.0" fill="#8b949e"/>
+<text x="876.0" y="920.5" text-anchor="start" font-size="10">57%</text>
+<rect x="966.1" y="912.5" width="9.7" height="9.0" fill="#8b949e"/>
+<text x="1068.0" y="920.5" text-anchor="start" font-size="10">0.03</text>
+<rect x="1161.4" y="912.5" width="24.8" height="9.0" fill="#8b949e"/>
+<text x="1260.0" y="920.5" text-anchor="start" font-size="10">58%</text>
+<rect x="16.0" y="930.0" width="9.0" height="9.0" fill="#8b949e"/>
+<text x="30.0" y="938.5" text-anchor="start" font-size="11" font-weight="bold">consensus rules (panel vote, no picking)</text>
+<text x="30.0" y="954.5" text-anchor="start" font-size="10">consensus_trend</text>
+<rect x="231.6" y="946.5" width="24.3" height="9.0" fill="#8b949e"/>
+<text x="300.0" y="954.5" text-anchor="start" font-size="10">+1.9%</text>
+<rect x="367.0" y="946.5" width="55.1" height="9.0" fill="#8b949e"/>
+<text x="492.0" y="954.5" text-anchor="start" font-size="10">0.17</text>
+<rect x="630.8" y="946.5" width="40.3" height="9.0" fill="#8b949e"/>
+<text x="684.0" y="954.5" text-anchor="start" font-size="10">-32%</text>
+<rect x="771.8" y="946.5" width="51.9" height="9.0" fill="#8b949e"/>
+<text x="876.0" y="954.5" text-anchor="start" font-size="10">66%</text>
+<rect x="966.1" y="946.5" width="42.8" height="9.0" fill="#8b949e"/>
+<text x="1068.0" y="954.5" text-anchor="start" font-size="10">0.14</text>
+<rect x="1161.4" y="946.5" width="58.2" height="9.0" fill="#8b949e"/>
+<text x="1260.0" y="954.5" text-anchor="start" font-size="10">69%</text>
+<text x="30.0" y="968.5" text-anchor="start" font-size="10">consensus_lev</text>
+<rect x="198.3" y="960.5" width="33.2" height="9.0" fill="#8b949e"/>
+<text x="300.0" y="968.5" text-anchor="start" font-size="10">-2.6%</text>
+<rect x="367.0" y="960.5" width="53.0" height="9.0" fill="#8b949e"/>
+<text x="492.0" y="968.5" text-anchor="start" font-size="10">0.17</text>
+<rect x="566.8" y="960.5" width="104.2" height="9.0" fill="#8b949e"/>
+<text x="684.0" y="968.5" text-anchor="start" font-size="10">-82%</text>
+<rect x="758.3" y="960.5" width="13.4" height="9.0" fill="#8b949e"/>
+<text x="876.0" y="968.5" text-anchor="start" font-size="10">46%</text>
+<rect x="966.1" y="960.5" width="30.2" height="9.0" fill="#8b949e"/>
+<text x="1068.0" y="968.5" text-anchor="start" font-size="10">0.10</text>
+<rect x="1141.3" y="960.5" width="20.1" height="9.0" fill="#8b949e"/>
+<text x="1260.0" y="968.5" text-anchor="start" font-size="10">43%</text>
+<text x="30.0" y="982.5" text-anchor="start" font-size="10">consensus_calls</text>
+<rect x="221.2" y="974.5" width="10.4" height="9.0" fill="#8b949e"/>
+<text x="300.0" y="982.5" text-anchor="start" font-size="10">-0.8%</text>
+<rect x="367.0" y="974.5" width="6.2" height="9.0" fill="#8b949e"/>
+<text x="492.0" y="982.5" text-anchor="start" font-size="10">0.02</text>
+<rect x="599.8" y="974.5" width="71.2" height="9.0" fill="#8b949e"/>
+<text x="684.0" y="982.5" text-anchor="start" font-size="10">-56%</text>
+<rect x="763.4" y="974.5" width="8.4" height="9.0" fill="#8b949e"/>
+<text x="876.0" y="982.5" text-anchor="start" font-size="10">47%</text>
+<rect x="960.5" y="974.5" width="5.6" height="9.0" fill="#8b949e"/>
+<text x="1068.0" y="982.5" text-anchor="start" font-size="10">-0.02</text>
+<rect x="1153.9" y="974.5" width="7.5" height="9.0" fill="#8b949e"/>
+<text x="1260.0" y="982.5" text-anchor="start" font-size="10">48%</text>
+<text x="30.0" y="996.5" text-anchor="start" font-size="10">consensus_lev_braked</text>
+<rect x="218.0" y="988.5" width="13.6" height="9.0" fill="#8b949e"/>
+<text x="300.0" y="996.5" text-anchor="start" font-size="10">-1.1%</text>
+<rect x="367.0" y="988.5" width="53.8" height="9.0" fill="#8b949e"/>
+<text x="492.0" y="996.5" text-anchor="start" font-size="10">0.17</text>
+<rect x="575.3" y="988.5" width="95.7" height="9.0" fill="#8b949e"/>
+<text x="684.0" y="996.5" text-anchor="start" font-size="10">-75%</text>
+<rect x="758.3" y="988.5" width="13.4" height="9.0" fill="#8b949e"/>
+<text x="876.0" y="996.5" text-anchor="start" font-size="10">46%</text>
+<rect x="966.1" y="988.5" width="28.5" height="9.0" fill="#8b949e"/>
+<text x="1068.0" y="996.5" text-anchor="start" font-size="10">0.09</text>
+<rect x="1142.4" y="988.5" width="19.0" height="9.0" fill="#8b949e"/>
+<text x="1260.0" y="996.5" text-anchor="start" font-size="10">44%</text>
+<text x="30.0" y="1010.5" text-anchor="start" font-size="10">consensus_slow</text>
+<rect x="231.6" y="1002.5" width="1.0" height="9.0" fill="#8b949e"/>
+<text x="300.0" y="1010.5" text-anchor="start" font-size="10">+0.1%</text>
+<rect x="367.0" y="1002.5" width="42.6" height="9.0" fill="#8b949e"/>
+<text x="492.0" y="1010.5" text-anchor="start" font-size="10">0.13</text>
+<rect x="603.1" y="1002.5" width="68.0" height="9.0" fill="#8b949e"/>
+<text x="684.0" y="1010.5" text-anchor="start" font-size="10">-53%</text>
+<rect x="771.8" y="1002.5" width="24.7" height="9.0" fill="#8b949e"/>
+<text x="876.0" y="1010.5" text-anchor="start" font-size="10">58%</text>
+<rect x="966.1" y="1002.5" width="35.3" height="9.0" fill="#8b949e"/>
+<text x="1068.0" y="1010.5" text-anchor="start" font-size="10">0.12</text>
+<rect x="1161.4" y="1002.5" width="26.9" height="9.0" fill="#8b949e"/>
+<text x="1260.0" y="1010.5" text-anchor="start" font-size="10">59%</text>
+<rect x="16.0" y="1020.0" width="9.0" height="9.0" fill="#e76624"/>
+<text x="30.0" y="1028.5" text-anchor="start" font-size="11" font-weight="bold">static survivors (picked with hindsight)</text>
+<text x="30.0" y="1044.5" text-anchor="start" font-size="10">static-top-10</text>
+<rect x="231.6" y="1036.5" width="51.6" height="9.0" fill="#e76624"/>
+<text x="300.0" y="1044.5" text-anchor="start" font-size="10">+4.0%</text>
+<rect x="367.0" y="1036.5" width="112.1" height="9.0" fill="#e76624"/>
+<text x="492.0" y="1044.5" text-anchor="start" font-size="10">0.35</text>
+<rect x="631.6" y="1036.5" width="39.4" height="9.0" fill="#e76624"/>
+<text x="684.0" y="1044.5" text-anchor="start" font-size="10">-31%</text>
+<rect x="771.8" y="1036.5" width="75.5" height="9.0" fill="#e76624"/>
+<text x="876.0" y="1044.5" text-anchor="start" font-size="10">73%</text>
+<rect x="966.1" y="1036.5" width="89.0" height="9.0" fill="#e76624"/>
+<text x="1068.0" y="1044.5" text-anchor="start" font-size="10">0.29</text>
+<rect x="1161.4" y="1036.5" width="70.1" height="9.0" fill="#e76624"/>
+<text x="1260.0" y="1044.5" text-anchor="start" font-size="10">73%</text>
+<text x="30.0" y="1058.5" text-anchor="start" font-size="10">static-50</text>
+<rect x="231.6" y="1050.5" width="44.0" height="9.0" fill="#e76624"/>
+<text x="300.0" y="1058.5" text-anchor="start" font-size="10">+3.4%</text>
+<rect x="367.0" y="1050.5" width="106.3" height="9.0" fill="#e76624"/>
+<text x="492.0" y="1058.5" text-anchor="start" font-size="10">0.33</text>
+<rect x="635.4" y="1050.5" width="35.6" height="9.0" fill="#e76624"/>
+<text x="684.0" y="1058.5" text-anchor="start" font-size="10">-28%</text>
+<rect x="771.8" y="1050.5" width="83.9" height="9.0" fill="#e76624"/>
+<text x="876.0" y="1058.5" text-anchor="start" font-size="10">76%</text>
+<rect x="966.1" y="1050.5" width="81.0" height="9.0" fill="#e76624"/>
+<text x="1068.0" y="1058.5" text-anchor="start" font-size="10">0.27</text>
+<rect x="1161.4" y="1050.5" width="79.3" height="9.0" fill="#e76624"/>
+<text x="1260.0" y="1058.5" text-anchor="start" font-size="10">76%</text>
+<rect x="16.0" y="1068.0" width="9.0" height="9.0" fill="#8b949e"/>
+<text x="30.0" y="1076.5" text-anchor="start" font-size="11" font-weight="bold">every rule, equal weight (the baseline)</text>
+<text x="30.0" y="1092.5" text-anchor="start" font-size="10">all-rules</text>
+<rect x="231.6" y="1084.5" width="9.4" height="9.0" fill="#8b949e"/>
+<text x="300.0" y="1092.5" text-anchor="start" font-size="10">+0.7%</text>
+<rect x="367.0" y="1084.5" width="1.0" height="9.0" fill="#8b949e"/>
+<text x="492.0" y="1092.5" text-anchor="start" font-size="10">0.00</text>
+<rect x="635.6" y="1084.5" width="35.4" height="9.0" fill="#8b949e"/>
+<text x="684.0" y="1092.5" text-anchor="start" font-size="10">-28%</text>
+<text x="876.0" y="1092.5" text-anchor="start" font-size="10">-</text>
+<rect x="943.7" y="1084.5" width="22.4" height="9.0" fill="#8b949e"/>
+<text x="1068.0" y="1092.5" text-anchor="start" font-size="10">-0.07</text>
+<text x="1260.0" y="1092.5" text-anchor="start" font-size="10">-</text>
+<text x="16.0" y="1126.0" text-anchor="start" font-size="10">Each year from the third: rules scored on a trailing window (2 years; 5 or all past years where the family says so),</text>
+<text x="16.0" y="1140.0" text-anchor="start" font-size="10">held at equal weight for a year, 10 bps per unit of turnover between rules. Skill: share of held path-years beating all rules.</text>
+<text x="16.0" y="1154.0" text-anchor="start" font-size="10">Static rows: survivors fixed, picked with hindsight on other paths. Round-18 constants fixed before the run, not tuned.</text>
+<text x="16.0" y="1198.0" text-anchor="start" font-size="10">Source: docs/lab/generated/walkforward.csv (bm-lab generate --walk-forward). SYNTHETIC: generated prices, not market data.</text>
+</svg>
