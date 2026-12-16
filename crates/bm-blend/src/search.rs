@@ -149,6 +149,14 @@ pub struct SearchSpec {
     /// whose worst scenario's median max drawdown is deeper than this (0..1). [`run`] ignores it.
     #[ts(optional = nullable)]
     pub max_stress_dd: Option<f64>,
+    /// De-duplicate the risk-on candidates before enumerating sets (`null` = off): cluster
+    /// them by the correlation of their daily returns before the split (the in-sample part;
+    /// for a walk-forward, its first training window), at this average correlation (0.5..0.99,
+    /// [`crate::cluster::CLUSTER_CORR`] is the usual one), and keep the member of each cluster
+    /// with the highest in-sample Sharpe. Fewer near-copies, fewer sets to fit noise with.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub dedup_corr: Option<f64>,
 }
 
 impl Default for SearchSpec {
@@ -177,6 +185,7 @@ impl Default for SearchSpec {
             max_defensive: 1,
             core_shares: Vec::new(),
             max_stress_dd: None,
+            dedup_corr: None,
         }
     }
 }
@@ -694,6 +703,8 @@ struct Pool {
     modes: Vec<WeightMode>,
     cost: f64,
     skipped: Vec<String>,
+    /// Risk-on candidates dropped as near-copies of another ([`SearchSpec::dedup_corr`]).
+    merged: Vec<String>,
     /// Caps tried as one more dimension (`None` = off), and each sleeve's exposure for them.
     caps: Option<Caps>,
     exposure: Vec<Exposure>,
@@ -829,6 +840,11 @@ fn prepare(
     };
     let on: Vec<_> = cands.iter().filter_map(&mut run_one).collect();
     let off: Vec<_> = defs.iter().filter_map(&mut run_one).collect();
+    let mut merged: Vec<String> = Vec::new();
+    let on = match spec.dedup_corr.filter(|c| c.is_finite()) {
+        Some(c) if on.len() > 1 && split >= 3 => dedup(on, c.clamp(0.5, 0.99), split, &mut merged),
+        _ => on,
+    };
     if on.is_empty() {
         return Err(format!(
             "no candidate strategy could run: {}",
@@ -937,9 +953,49 @@ fn prepare(
         modes,
         cost: spec.request.slippage_bps + spec.request.commission_bps,
         skipped,
+        merged,
         caps,
         exposure,
     })
+}
+
+/// The candidates `on` (each with its growth per bar) with near-copies dropped: clustered by
+/// the correlation of their daily returns over bars 1..`split` only (never a bar after the
+/// split), each cluster keeps its member with the highest in-sample Sharpe (ties to the first).
+/// Order is kept. `merged` gets one line per dropped candidate.
+fn dedup(
+    on: Vec<(Ran, Vec<f64>)>,
+    min_corr: f64,
+    split: usize,
+    merged: &mut Vec<String>,
+) -> Vec<(Ran, Vec<f64>)> {
+    let rets: Vec<Vec<f64>> = on
+        .iter()
+        .map(|(_, r)| r[1..split.min(r.len())].iter().map(|g| g - 1.0).collect())
+        .collect();
+    let groups = crate::cluster::groups(&rets, min_corr);
+    let mut keep = vec![false; on.len()];
+    for g in &groups {
+        let best = g.iter().copied().fold(g[0], |b, i| {
+            if on[i].0.stat.is.sharpe > on[b].0.stat.is.sharpe {
+                i
+            } else {
+                b
+            }
+        });
+        keep[best] = true;
+        for &i in g.iter().filter(|&&i| i != best) {
+            merged.push(format!(
+                "{} (kept {})",
+                on[i].0.sleeve.label(),
+                on[best].0.sleeve.label()
+            ));
+        }
+    }
+    on.into_iter()
+        .zip(keep)
+        .filter_map(|(x, k)| k.then_some(x))
+        .collect()
 }
 
 impl Pool {
@@ -1313,6 +1369,7 @@ fn mode_tag(m: WeightMode) -> &'static str {
         WeightMode::InverseVol => " (inverse vol)",
         WeightMode::Momentum => " (momentum)",
         WeightMode::Family => " (family)",
+        WeightMode::Cluster => " (clusters)",
         WeightMode::Fixed | WeightMode::Equal => "",
     }
 }
@@ -1454,6 +1511,21 @@ fn pool_notes(spec: &SearchSpec, pool: &Pool) -> Vec<String> {
     if !spec.allow_puts {
         notes.push("Strategies that buy or sell puts were left out.".into());
     }
+    if let Some(c) = spec.dedup_corr.filter(|c| c.is_finite()) {
+        notes.push(if pool.merged.is_empty() {
+            format!(
+                "Near-duplicates were looked for (average correlation {:.2} or more before the split) and none were found.",
+                c.clamp(0.5, 0.99)
+            )
+        } else {
+            format!(
+                "{} near-duplicate strategies (average correlation {:.2} or more before the split) were dropped, each cluster keeping its best in-sample Sharpe: {}.",
+                pool.merged.len(),
+                c.clamp(0.5, 0.99),
+                pool.merged.join("; ")
+            )
+        });
+    }
     if pool
         .all
         .iter()
@@ -1524,6 +1596,7 @@ fn pool_notes(spec: &SearchSpec, pool: &Pool) -> Vec<String> {
                 .filter(|m| !matches!(m, WeightMode::Equal | WeightMode::Family))
                 .map(|m| match m {
                     WeightMode::InverseVol => "inverse-volatility",
+                    WeightMode::Cluster => "correlation-cluster",
                     _ => "momentum-tilt",
                 })
                 .collect::<Vec<_>>()

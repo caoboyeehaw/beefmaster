@@ -110,6 +110,16 @@ const isAllocator = (list: Node[]): boolean =>
   list.some((n) => n.kind === "allocate" || (n.kind === "if" ? isAllocator(n.then) || isAllocator(n.otherwise) : n.kind === "prompt" ? isAllocator(n.children) : false));
 const SCORES: [Score, string][] = [["aggressive", "Aggressive (Sharpe + CAGR)"], ["sharpe", "Sharpe"], ["cagr", "CAGR"]];
 
+/** Distinct strategies (catalog id, symbols and parameters) the tree's ALLOCATE nodes hold. */
+function strategyCount(list: Node[], seen: Set<string> = new Set()): number {
+  for (const n of list) {
+    if (n.kind === "allocate") for (const x of n.sleeves) seen.add(JSON.stringify([x.strategy, x.symbols, Object.entries(x.params).sort()]));
+    else if (n.kind === "if") { strategyCount(n.then, seen); strategyCount(n.otherwise, seen); }
+    else if (n.kind === "prompt") strategyCount(n.children, seen);
+  }
+  return seen.size;
+}
+
 function find(list: Node[], id: string): Node | undefined {
   for (const n of list) {
     if (n.id === id) return n;
@@ -129,6 +139,8 @@ export function BlendTab() {
   const [traceSym, setTraceSym] = createSignal("");
   const [checking, setChecking] = createSignal(false);
   const [result, setResult] = createSignal<BacktestResult | null>(null);
+  /** Distinct strategies the backtested draft held (for "N effective bets of M"). */
+  const [btSleeves, setBtSleeves] = createSignal(0);
   const [btBusy, setBtBusy] = createSignal(false);
   const [btStart, setBtStart] = createSignal(dateStr(Date.now() / 1000 - 5 * 365 * 86400));
   const [btCash, setBtCash] = createSignal(100000);
@@ -157,6 +169,7 @@ export function BlendTab() {
   const [srCaps, setSrCaps] = createSignal(false);
   const [srDefensive, setSrDefensive] = createSignal(1);
   const [srCore, setSrCore] = createSignal(false);
+  const [srDedup, setSrDedup] = createSignal(false);
   /** Crash filter: drop top candidates whose worst synthetic scenario's median drawdown is deeper (percent; 0 = off). */
   const [srStressDd, setSrStressDd] = createSignal(0);
   const [srBusy, setSrBusy] = createSignal(false);
@@ -237,6 +250,7 @@ export function BlendTab() {
     max_defensive: srDefensive(),
     ...(srCore() ? { core_shares: [0.5, 0.6, 0.7] } : {}),
     ...(srStressDd() > 0 ? { max_stress_dd: srStressDd() / 100 } : {}),
+    ...(srDedup() ? { dedup_corr: 0.7 } : {}),
   });
   const search = async () => {
     setSrBusy(true); setSrError("");
@@ -259,7 +273,10 @@ export function BlendTab() {
   const backtest = async () => {
     setBtBusy(true); setError("");
     try {
-      setResult(await call<BacktestResult>("backtest_blend", { blend: plain(draft), request: { start: dayTs(btStart()), initial_cash: btCash() } }));
+      const b = plain(draft);
+      const r = await call<BacktestResult>("backtest_blend", { blend: b, request: { start: dayTs(btStart()), initial_cash: btCash() } });
+      setBtSleeves(strategyCount(b.nodes));
+      setResult(r);
       void loadRunCounts();
     } catch (e) { setError(String(e)); setResult(null); }
     setBtBusy(false);
@@ -512,6 +529,7 @@ export function BlendTab() {
             <label class="bl-check" title="Also try family-balanced weights: each strategy family (trend, momentum, mean reversion, seasonal, risk-managed, calls) gets the same money, split evenly inside it. Only for blends that hold two or more families with two strategies in one"><span><input type="checkbox" checked={srFamily()} data-testid="search-family" onChange={(e) => setSrFamily(e.currentTarget.checked)} /> try family weights</span></label>
             <label class="bl-check" title="Also try credit (HYG/IEF), VIX term structure and breadth (RSP/SPY) filters, and three-state bull / neutral / bear rules on the risk-on score (about three times slower)"><span><input type="checkbox" checked={srSignals()} data-testid="search-signals" onChange={(e) => setSrSignals(e.currentTarget.checked)} /> try market signals</span></label>
             <label class="bl-check" title="Also try every blend with concentration caps on its risk-on strategies: at most 25% in one underlying (QQQ and TQQQ count as one) and 40% in one sector (semis, tech, broad index, bonds, commodities); the excess goes to strategies with room, else cash (twice as slow)"><span><input type="checkbox" checked={srCaps()} data-testid="search-caps" onChange={(e) => setSrCaps(e.currentTarget.checked)} /> try concentration caps</span></label>
+            <label class="bl-check" title="Before searching, group strategies whose returns moved together before the split (average correlation 0.7 or more) and keep only the best of each group by in-sample Sharpe. Fewer near-copies means fewer chances to fit noise, and a faster search"><span><input type="checkbox" checked={srDedup()} data-testid="search-dedup" onChange={(e) => setSrDedup(e.currentTarget.checked)} /> drop near-duplicates</span></label>
             <label title="What risk off may hold besides cash: one diversifying strategy, or sets of up to two or three of them in equal and inverse-volatility shares (more sides; the pairs of risk-on sets and risk-off sides are capped, so the search costs about the same)">Risk off <select value={srDefensive()} data-testid="search-defensive" onChange={(e) => setSrDefensive(Number(e.currentTarget.value))}>
               <For each={[[1, "1 diversifier"], [2, "up to 2"], [3, "up to 3"]] as const}>{([v, l]) => <option value={v} selected={v === srDefensive()}>{l}</option>}</For>
             </select></label>
@@ -642,6 +660,11 @@ export function BlendTab() {
                   }}</For>
                 </tbody>
               </table>
+              <Show when={r().effective_bets != null}>
+                <div class="small" data-testid="blend-bt-bets" data-tip="How many independent bets the blend really held: strategies that move together count as one. Equal to the number of strategies only when they are uncorrelated and carry equal risk (Meucci's entropy measure, averaged over the days invested)">
+                  Effective bets <b>{num(r().effective_bets ?? 0, 1)}</b>{btSleeves() ? ` of ${btSleeves()} strategies` : ""}
+                </div>
+              </Show>
               <Show when={r().notes.length}><div class="note">{r().notes.join(" · ")}</div></Show>
             </div>
           )}

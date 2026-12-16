@@ -1098,6 +1098,7 @@ pub(crate) fn execute(
         benchmark_metrics,
         trades: sim.trades,
         notes,
+        effective_bets: None,
     })
 }
 

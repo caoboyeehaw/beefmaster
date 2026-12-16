@@ -4,4 +4,4 @@
  * How an ALLOCATE node splits its total (the sum of its shares; the rest stays cash) among
  * its strategies.
  */
-export type WeightMode = "fixed" | "equal" | "inverse_vol" | "momentum" | "family";
+export type WeightMode = "fixed" | "equal" | "inverse_vol" | "momentum" | "family" | "cluster";
