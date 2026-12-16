@@ -54,6 +54,7 @@ fn connections_web_lists_every_link_without_secrets() {
         "database",
         "alpaca",
         "market_data",
+        "data_sources",
         "agents",
         "scheduler",
         "claude_cli",

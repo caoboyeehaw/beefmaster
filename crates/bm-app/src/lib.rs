@@ -539,7 +539,10 @@ impl AppService {
             "last_error": s.last_error,
             "last_report": s.last_report,
             "mirror": if self.mirror.enabled() { "alpaca-paper" } else { "off (no APCA keys)" },
-            "data": "Yahoo Finance (keyless, may be delayed)",
+            "data": format!(
+                "Yahoo Finance (keyless, may be delayed); daily history falls back to {}",
+                self.yahoo.source_ids().into_iter().filter(|s| *s != "yahoo").collect::<Vec<_>>().join(", ")
+            ),
         })
     }
 
@@ -661,6 +664,33 @@ impl AppService {
                     "no Yahoo data yet",
                     Some("Check the internet connection."),
                 ),
+            },
+            {
+                let fallbacks: Vec<&str> = self
+                    .yahoo
+                    .source_ids()
+                    .into_iter()
+                    .filter(|s| *s != "yahoo")
+                    .collect();
+                if fallbacks.contains(&"tiingo") {
+                    link(
+                        "data_sources",
+                        "History fallbacks",
+                        "market_data",
+                        Ok,
+                        format!("{}; Tiingo adds delisted stocks", fallbacks.join(", ")),
+                        None,
+                    )
+                } else {
+                    link(
+                        "data_sources",
+                        "History fallbacks",
+                        "market_data",
+                        Warn,
+                        format!("{} (no Tiingo key)", fallbacks.join(", ")),
+                        Some("Optional: set TIINGO_API_KEY (a free Tiingo account's token) as a user environment variable, then restart. It adds delisted stocks, for backtests without survivor bias."),
+                    )
+                }
             },
             if budget_out {
                 link(

@@ -21,7 +21,9 @@
 //! `--holdout --fresh` replays that holdout on fresh sealed seeds with pre-registered comparisons
 //! (see `holdout_fresh`), and `--walk-forward --fresh` replays the walk-forward pools on fresh
 //! chained paths with pre-registered checks (see `wf_fresh`, chart in `wf_charts`), and
-//! `--intraday` day-trades the survivor blends on SYNTHETIC minute bars (see `intraday`).
+//! `--intraday` day-trades the survivor blends on SYNTHETIC minute bars (see `intraday`). `bm-lab
+//! fetch` fills the daily cache from the source chain and records which source served what
+//! (see `fetch`).
 
 pub mod caps;
 pub mod check;
@@ -29,6 +31,7 @@ pub mod ci;
 pub mod cli;
 pub mod cost_charts;
 pub mod daily;
+pub mod fetch;
 pub mod foldblend;
 pub mod generated;
 pub mod generated_blends;

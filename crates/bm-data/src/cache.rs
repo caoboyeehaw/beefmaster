@@ -14,6 +14,9 @@ pub struct Cached {
     /// Earliest `start` ever requested; bars before the first cached bar do not exist.
     pub covered_from: i64,
     pub bars: Vec<Bar>,
+    /// When this series was last fetched (Unix seconds); 0 in caches written before it existed.
+    #[serde(default)]
+    pub fetched_at: i64,
 }
 
 pub enum Plan {
@@ -37,6 +40,16 @@ impl Cached {
             Plan::Hit
         } else {
             Plan::Tail { from: last.t }
+        }
+    }
+
+    /// Whether a cache that cannot be refreshed right now is still worth serving: it reaches
+    /// back to `start` and its last bar is within four days of `end` (a long weekend).
+    pub fn serves_stale(&self, start: i64, end: i64) -> bool {
+        match self.plan(start, end) {
+            Plan::Hit => true,
+            Plan::Tail { from } => from >= end - 4 * 86_400,
+            Plan::Full => false,
         }
     }
 
@@ -128,6 +141,7 @@ mod tests {
         Cached {
             covered_from: 10 * D,
             bars: (10..20).map(|d| bar(d * D, 100.0, 100.0)).collect(),
+            fetched_at: 0,
         }
     }
 
