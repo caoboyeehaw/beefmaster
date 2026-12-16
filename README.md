@@ -58,7 +58,9 @@ own watchlist.
 ### Backtesting
 
 Every catalog strategy, and every saved blend (pick it under **Blends** in the strategy list),
-backtests against buy-and-hold with commission and slippage. Risk controls: stop-loss, take-profit, trailing stop, fixed-fraction or vol-target
+backtests against buy-and-hold with commission and slippage, and optionally volume-aware fills
+(**Market impact**: each stock fill also pays the square-root impact of its size against the
+stock's average daily dollar volume, so big orders in thin names cost what they would). Risk controls: stop-loss, take-profit, trailing stop, fixed-fraction or vol-target
 sizing, rebalance frequency. Analytics: drawdown table, alpha/beta, capture ratios, VaR/CVaR, trade
 stats, monthly-returns heat grid and rolling Sharpe. Robustness: a parameter sweep heat map,
 walk-forward folds and Monte Carlo bands; Compare overlays several runs. Hover any chart for a dot
@@ -295,7 +297,9 @@ refit walk-forward (that is what `bm-lab` does).
   family), FRED (yields, spreads, any `FRED:<SERIES>`), Tiingo (free `TIINGO_API_KEY`, delisted
   stocks included) and Stooq, and records which source served each symbol.
 - **Backtester** (`bm-backtest`): event-driven over daily bars, signal at close *t*, fill at open
-  *t+1*, adjusted prices, commission and slippage, a test proving future bars are invisible.
+  *t+1*, adjusted prices, commission and slippage, optional square-root market impact from the
+  20 days of volume before each fill (`BacktestRequest::impact`, off by default), a test proving
+  future bars are invisible.
   Metrics: total return, CAGR, vol, Sharpe, Sortino, max drawdown, Calmar, win rate, profit factor,
   exposure, trades, always against buy-and-hold.
 - **Research catalog**: 24 strategies with citations, from [docs/RESEARCH.md](docs/RESEARCH.md):

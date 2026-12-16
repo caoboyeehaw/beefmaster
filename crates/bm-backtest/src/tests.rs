@@ -4817,3 +4817,108 @@ mod round21 {
         );
     }
 }
+
+// ------------------------------------------------------------ volume-aware fills
+
+/// Buys `w` of equity in SPY on bar 29's close (filled at bar 30's open).
+struct BuyOnBar29(f64);
+impl Strategy for BuyOnBar29 {
+    fn info(&self) -> StrategyInfo {
+        Probe { seen: vec![] }.info()
+    }
+    fn on_bar(&mut self, ctx: &mut BarContext) {
+        if ctx.i == 29 {
+            ctx.set_weight("SPY", self.0);
+        }
+    }
+}
+
+fn with_volume(data: &HashMap<String, Vec<Bar>>, volume: f64) -> HashMap<String, Vec<Bar>> {
+    let mut d = data.clone();
+    for b in d.get_mut("SPY").unwrap() {
+        b.volume = volume;
+    }
+    d
+}
+
+#[test]
+fn impact_off_changes_nothing_and_charges_by_size_when_on() {
+    let data = market(60);
+    let spy = ["SPY".to_string()];
+    let mut r = req("probe");
+    r.slippage_bps = 0.0;
+    let flat = run_strategy(&r, &mut BuyOnBar29(1.0), &spy, &data).unwrap();
+    // Explicit 0 = the default.
+    r.impact = 0.0;
+    let off = run_strategy(&r, &mut BuyOnBar29(1.0), &spy, &data).unwrap();
+    assert_eq!(flat.equity, off.equity);
+
+    // On: the fill pays sigma x sqrt(order / ADV) from bars 10..30 (raw close x volume).
+    r.impact = 1.0;
+    let thin = with_volume(&data, 50.0);
+    let on = run_strategy(&r, &mut BuyOnBar29(1.0), &spy, &thin).unwrap();
+    let bars = &thin["SPY"];
+    let adv = bars[10..30].iter().map(|b| b.close * b.volume).sum::<f64>() / 20.0;
+    let rets: Vec<f64> = (10..30)
+        .map(|k| bars[k].adj_close / bars[k - 1].adj_close - 1.0)
+        .collect();
+    let mean = rets.iter().sum::<f64>() / 20.0;
+    let sigma = (rets.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / 19.0).sqrt();
+    let f = bars[30].adj_close / bars[30].close;
+    let open = bars[30].open * f;
+    // Cash at the fill, read off the free fill (it bought eq / open shares).
+    let eq = flat.equity[30] / bars[30].adj_close * open;
+    let cost = (sigma * (eq / adv).sqrt()).min(crate::engine::IMPACT_CAP);
+    assert!(cost > 0.0005, "thin volume must cost something: {cost}");
+    let expect = eq / (open * (1.0 + cost)) * bars[30].adj_close;
+    assert!(
+        (on.equity[30] - expect).abs() < 1e-6 * expect,
+        "{} vs {expect}",
+        on.equity[30]
+    );
+    assert!(on.equity[30] < flat.equity[30]);
+
+    // Deep volume: the same order costs almost nothing extra.
+    let deep = run_strategy(&r, &mut BuyOnBar29(1.0), &spy, &with_volume(&data, 1e12)).unwrap();
+    assert!((deep.equity[30] - flat.equity[30]).abs() < 1e-4 * flat.equity[30]);
+
+    // A smaller order pays a smaller fraction (square root of size).
+    let small = run_strategy(&r, &mut BuyOnBar29(0.1), &spy, &thin).unwrap();
+    let mut rf = r.clone();
+    rf.impact = 0.0;
+    let small_flat = run_strategy(&rf, &mut BuyOnBar29(0.1), &spy, &thin).unwrap();
+    let frac = |a: f64, b: f64, base: f64| (b - a) / base;
+    let big_loss = frac(on.equity[30], flat.equity[30], 1.0 * flat.equity[30]);
+    let small_loss = frac(
+        small.equity[30],
+        small_flat.equity[30],
+        0.1 * small_flat.equity[30],
+    );
+    assert!(small_loss < big_loss * 0.5, "{small_loss} vs {big_loss}");
+}
+
+#[test]
+fn impact_skips_series_without_volume() {
+    // No volume history: flat slippage only, whatever the coefficient.
+    let data = with_volume(&market(60), 0.0);
+    let spy = ["SPY".to_string()];
+    let mut r = req("probe");
+    let flat = run_strategy(&r, &mut BuyOnBar29(1.0), &spy, &data).unwrap();
+    r.impact = 5.0;
+    let on = run_strategy(&r, &mut BuyOnBar29(1.0), &spy, &data).unwrap();
+    assert_eq!(flat.equity, on.equity);
+}
+
+#[test]
+fn impact_is_capped() {
+    let data = with_volume(&market(60), 1e-6);
+    let spy = ["SPY".to_string()];
+    let mut r = req("probe");
+    r.slippage_bps = 0.0;
+    r.impact = 1e6;
+    let on = run_strategy(&r, &mut BuyOnBar29(1.0), &spy, &data).unwrap();
+    r.impact = 0.0;
+    let flat = run_strategy(&r, &mut BuyOnBar29(1.0), &spy, &data).unwrap();
+    let expect = flat.equity[30] / (1.0 + crate::engine::IMPACT_CAP);
+    assert!((on.equity[30] - expect).abs() < 1e-6 * expect);
+}

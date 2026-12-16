@@ -53,6 +53,8 @@ export function Backtest() {
   const [start, setStart] = createSignal(dateStr(Date.now() / 1000 - 5 * 365 * 86400));
   const [end, setEnd] = createSignal(dateStr(Date.now() / 1000));
   const [cash, setCash] = createSignal(100000);
+  /** Square-root market impact coefficient (0 = off); see BacktestRequest.impact. */
+  const [impact, setImpact] = createSignal(0);
   const [rk, setRk] = createSignal<RiskForm>({ ...RISK0 });
   const setR = <K extends keyof RiskForm>(k: K, v: RiskForm[K]) => setRk({ ...rk(), [k]: v });
   const [result, setResult] = createSignal<BacktestResult | null>(null);
@@ -83,11 +85,11 @@ export function Backtest() {
   };
   const buildReq = (): BacktestRequest => ({
     strategy: sid(), params: params(), symbols: symbols().split(/[\s,]+/).filter(Boolean).map((s) => s.toUpperCase()),
-    start: dayTs(start()), end: dayTs(end()), initial_cash: cash(), risk: riskControls(),
+    start: dayTs(start()), end: dayTs(end()), initial_cash: cash(), risk: riskControls(), impact: impact(),
   });
   const riskTag = () => {
     const r = rk();
-    const t = [r.sizing === "vol_target" ? `vol ${r.target}%` : "", r.maxPos < 100 ? `max ${r.maxPos}%` : "", opt(r.stop) != null ? `SL ${r.stop}%` : "", opt(r.take) != null ? `TP ${r.take}%` : "", opt(r.trail) != null ? `trail ${r.trail}%` : "", r.rebalance !== "daily" ? r.rebalance : ""];
+    const t = [impact() > 0 ? `impact ${impact()}` : "", r.sizing === "vol_target" ? `vol ${r.target}%` : "", r.maxPos < 100 ? `max ${r.maxPos}%` : "", opt(r.stop) != null ? `SL ${r.stop}%` : "", opt(r.take) != null ? `TP ${r.take}%` : "", opt(r.trail) != null ? `trail ${r.trail}%` : "", r.rebalance !== "daily" ? r.rebalance : ""];
     return t.filter(Boolean).join(" ");
   };
 
@@ -216,6 +218,11 @@ export function Backtest() {
           <label>Start<input type="date" data-testid="bt-start" value={start()} onInput={(e) => setStart(e.currentTarget.value)} /></label>
           <label>End<input type="date" data-testid="bt-end" value={end()} onInput={(e) => setEnd(e.currentTarget.value)} /></label>
           <label>Starting cash<input type="number" value={cash()} onInput={(e) => setCash(Number(e.currentTarget.value) || 100000)} /></label>
+          <label data-tip="Volume-aware fills. Off charges every stock fill the flat 2 bps slippage. On, a fill also pays the square-root market impact: coefficient x the stock's daily volatility x the square root of the order's share of its average daily dollar volume, both from the 20 days before the fill, capped at 10%. Big orders in thin names cost more; names with no volume history pay only the flat slippage. Raise Starting cash to see what size does to a strategy.">Market impact
+            <select data-testid="bt-impact" value={String(impact())} onChange={(e) => setImpact(Number(e.currentTarget.value))}>
+              <option value="0">off</option><option value="0.5">low (0.5)</option><option value="1">typical (1.0)</option><option value="2">high (2.0)</option>
+            </select>
+          </label>
 
           <details class="bt-risk" data-testid="bt-risk" open={info()?.category === "equity"}>
             <summary data-tip="Sizing, stops and rebalance frequency applied on top of the strategy. Left alone they change nothing. They act on stock positions only, not option combos.">Risk and sizing</summary>
