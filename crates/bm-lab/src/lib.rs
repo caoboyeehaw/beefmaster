@@ -23,7 +23,8 @@
 //! chained paths with pre-registered checks (see `wf_fresh`, chart in `wf_charts`), and
 //! `--intraday` day-trades the survivor blends on SYNTHETIC minute bars (see `intraday`). `bm-lab
 //! fetch` fills the daily cache from the source chain and records which source served what
-//! (see `fetch`).
+//! (see `fetch`). `bm-lab dump add` files a research report in the app's Research dump (see
+//! `dump`).
 
 pub mod caps;
 pub mod check;
@@ -31,6 +32,7 @@ pub mod ci;
 pub mod cli;
 pub mod cost_charts;
 pub mod daily;
+pub mod dump;
 pub mod fetch;
 pub mod foldblend;
 pub mod generated;

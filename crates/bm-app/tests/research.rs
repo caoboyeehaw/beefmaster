@@ -127,3 +127,22 @@ fn scripted_round_runs_real_backtests_and_writes_a_pdf() {
         "PDF magic"
     ); // "%PDF-1"
 }
+
+/// The Research dump (the old research issues, compiled into the app) lists and opens reports.
+#[test]
+fn research_dump_lists_and_opens_reports() {
+    let d = std::env::temp_dir().join(format!("bm-app-research-dump-{}", std::process::id()));
+    let a = AppService::open(&d).unwrap();
+    let list = a.dispatch("research_dump", Value::Null).unwrap();
+    let list = list.as_array().unwrap();
+    assert!(list.len() >= 17, "{}", list.len());
+    let id = list[0]["id"].as_str().unwrap().to_owned();
+    let d = a
+        .dispatch("research_dump_doc", json!({ "id": id }))
+        .unwrap();
+    assert!(d["markdown"].as_str().unwrap().len() > 1000);
+    assert_eq!(d["entry"]["id"], id);
+    assert!(a
+        .dispatch("research_dump_doc", json!({ "id": "nope" }))
+        .is_err());
+}
