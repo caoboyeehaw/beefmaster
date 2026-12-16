@@ -322,6 +322,47 @@ pub struct BlackboardPost {
     pub data: serde_json::Value,
 }
 
+// -------------------------------------------------------------- research dump
+
+/// One research report in the app's Research dump (`docs/research-dump/index.json`): the
+/// rounds' findings, kept in the app instead of as GitHub issues.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ResearchDumpEntry {
+    /// Stable id, also the file stem, e.g. `round-22` or `round-18-a`.
+    pub id: String,
+    pub title: String,
+    /// Research rounds covered, e.g. `22` or `1-11`.
+    pub rounds: String,
+    /// `YYYY-MM-DD` the report was written.
+    pub date: String,
+    /// Where it was first published, e.g. `GitHub issue #5`, or `research dump`.
+    pub source: String,
+    /// The original web address, when it had one (shown, never opened by the app).
+    #[serde(default)]
+    pub url: String,
+    /// Markdown file name inside `docs/research-dump`.
+    pub file: String,
+}
+
+/// A chart a research report embeds: its path in the report (`img/<hash>.svg`) and the SVG.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ResearchDumpImage {
+    pub path: String,
+    pub svg: String,
+}
+
+/// A research report's full text (markdown: headings, lists, tables, code, images) and the
+/// charts it embeds.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ResearchDumpDoc {
+    pub entry: ResearchDumpEntry,
+    pub markdown: String,
+    pub images: Vec<ResearchDumpImage>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -479,6 +479,14 @@ impl AppService {
                         .recent(limit.unwrap_or(100)),
                 )
             }
+            // The Research dump: every research report, compiled into the app (see bm_lab::dump).
+            "research_dump" => to_value(bm_lab::dump::entries()),
+            "research_dump_doc" => {
+                let id: String = arg(a, "id")?;
+                to_value(
+                    bm_lab::dump::doc(&id).ok_or_else(|| format!("no research report '{id}'"))?,
+                )
+            }
             c if c.starts_with("research_")
                 || matches!(c, "set_research_agent" | "run_research") =>
             {

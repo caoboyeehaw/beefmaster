@@ -11,15 +11,16 @@ Walk-forward research over the whole `bm-backtest` catalog: every single-symbol 
 
 ## Reports and progress
 
-Research progress and reports are posted as GitHub issues labelled `research report`
-(see the README). Every report is a new issue, titled `Research report: round <N>, <topic>`;
-a report is never added as a comment on an earlier report's issue. (Rounds 12 to 21 were posted
-as comments on issue #3; from round 22 on, each report has its own issue.) Each issue links the files here that hold the evidence; this document and
-`docs/lab/` stay the source of truth for the numbers. `bm-lab report` drafts the issue body in the template's shape
+Research progress and reports are filed in the Research dump, `docs/research-dump/`, which the
+app shows in the Lab tab (see the README). Every report is a new entry, titled
+`Round <N>, <topic>`; a report is never added to an earlier entry. (Rounds 1 to 26 were first
+posted as GitHub issues #3, #5, #7, #9, #11 and #13 and were moved into the dump whole.) Each
+report links the files here that hold the evidence; this document and `docs/lab/` stay the
+source of truth for the numbers. `bm-lab report` drafts the report in the template's shape
 (`docs/lab/REPORT.md`, with `--pr` and `--next` for the Code and Next sections) from the lab's CSVs.
 Charts are required in every report as proof of work: `bm-lab report` writes them to
-`docs/lab/report/*.svg`, and `--image-base <raw.githubusercontent.com URL at a pushed commit>`
-with `--issue-out <file>` gives the issue body with the images embedded.
+`docs/lab/report/*.svg`, and `bm-lab dump add --body docs/lab/REPORT.md` copies them into the
+dump with the report.
 
 ## Headline findings
 
