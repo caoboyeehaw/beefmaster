@@ -12,7 +12,12 @@ vol: number,
 /**
  * Excess over the cash yield, annualised (252 days).
  */
-sharpe: number, sortino: number, 
+sharpe: number, 
+/**
+ * Standard error of `sharpe`, annualised, allowing for skew and fat tails (Mertens 2002).
+ * None when the Sharpe is undefined (fewer than two days or no spread).
+ */
+sharpe_se: number | null, sortino: number, 
 /**
  * Positive fraction, e.g. 0.23 = -23%.
  */

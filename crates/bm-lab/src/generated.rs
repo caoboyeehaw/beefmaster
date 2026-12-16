@@ -37,7 +37,6 @@ use bm_core::Bar;
 use crate::cli::write;
 use crate::stress::{generate, pct, Scenario, BLOWUP_DD};
 use crate::stress_unseen::UNSEEN_SEED;
-use crate::target::norm_cdf;
 use crate::zoo::expected_max_sharpe;
 
 /// DSR at or above this passes the multiple-testing test (as in the zoo).
@@ -177,10 +176,7 @@ impl Moments {
     pub fn dsr(&self, var: f64, trials: usize) -> Option<f64> {
         let (sr, _, skew, kurt, n) = self.parts()?;
         let sr0 = expected_max_sharpe(var, trials);
-        let den = (1.0 - skew * sr + (kurt - 1.0) / 4.0 * sr * sr)
-            .max(1e-12)
-            .sqrt();
-        Some(norm_cdf((sr - sr0) * (n - 1.0).sqrt() / den))
+        Some(bm_backtest::stats::psr_of(sr, sr0, skew, kurt, n as usize))
     }
 }
 

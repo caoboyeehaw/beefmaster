@@ -15,7 +15,7 @@ const METRICS: [keyof Metrics, string, (v: number) => string, string][] = [
   ["total_return", "Total return", (v) => pct(v), "Ending equity over starting equity, minus 1."],
   ["cagr", "CAGR", (v) => pct(v), "Compound annual growth rate: the steady yearly return that gives the same ending equity."],
   ["vol", "Volatility", (v) => pct(v), "Annualised standard deviation of daily returns. How bumpy the ride was."],
-  ["sharpe", "Sharpe", (v) => num(v), "Daily return above the cash yield, divided by its standard deviation, annualised. Above 1 is decent, above 2 is rare."],
+  ["sharpe", "Sharpe", (v) => num(v), "Daily return above the cash yield, divided by its standard deviation, annualised. Above 1 is decent, above 2 is rare. ± is one standard error, counting skew and fat tails: the true Sharpe is likely within two of them."],
   ["sortino", "Sortino", (v) => num(v), "Like Sharpe but only downside moves count as risk."],
   ["max_drawdown", "Max drawdown", (v) => pct(v), "Largest fall from a peak to a later low."],
   ["calmar", "Calmar", (v) => num(v), "CAGR divided by the max drawdown: return per unit of worst-case pain."],
@@ -273,7 +273,7 @@ export function Backtest() {
                     <thead><tr><th></th><th class="r">Strategy</th><th class="r">{r().benchmark_symbol}</th></tr></thead>
                     <tbody>
                       <For each={METRICS}>{([k, label, f, tip]) => {
-                        const cell = (m: Metrics) => (m[k] == null ? "—" : f(m[k] as number));
+                        const cell = (m: Metrics) => (m[k] == null ? "—" : k === "sharpe" && m.sharpe_se != null ? `${f(m.sharpe)} ± ${num(m.sharpe_se)}` : f(m[k] as number));
                         return <tr data-tip={tip}><td>{label}</td><td class="r">{cell(r().metrics)}</td><td class="r dim">{cell(r().benchmark_metrics)}</td></tr>;
                       }}</For>
                     </tbody>

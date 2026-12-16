@@ -1,4 +1,5 @@
 use crate::indicators::stdev_sample;
+use crate::stats::moments;
 use crate::types::{Metrics, TradeRecord};
 
 const A: f64 = 252.0;
@@ -51,6 +52,12 @@ pub fn compute(
     } else {
         0.0
     };
+    let sharpe_se = if sd_ex > 1e-12 && ex.len() >= 2 {
+        let (m, sd, skew, kurt) = moments(&ex);
+        (sd > 0.0).then(|| crate::stats::sharpe_se(m / sd, skew, kurt, ex.len()) * A.sqrt())
+    } else {
+        None
+    };
     let dd = (ex.iter().map(|x| x.min(0.0).powi(2)).sum::<f64>() / ex.len().max(1) as f64).sqrt();
     let sortino = if dd > 1e-12 {
         mean_ex / dd * A.sqrt()
@@ -71,6 +78,7 @@ pub fn compute(
         cagr,
         vol,
         sharpe,
+        sharpe_se,
         sortino,
         max_drawdown,
         calmar,

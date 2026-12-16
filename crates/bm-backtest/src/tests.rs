@@ -499,6 +499,7 @@ fn metrics_on_known_curves() {
     assert_eq!(m.calmar, 0.0);
     assert_eq!(m.sortino, 0.0);
     assert!(m.win_rate.is_none() && m.profit_factor.is_none());
+    assert_eq!(m.sharpe_se, None, "no spread, no standard error");
 
     // 100 -> 110 -> 99 -> 120: max drawdown 10%.
     let e = [100.0, 110.0, 99.0, 120.0];
@@ -529,6 +530,11 @@ fn metrics_on_known_curves() {
     assert_eq!(m.profit_factor, Some(3.0));
     assert_eq!(m.trades, 2);
     assert!(m.sortino > 0.0 && m.sharpe > 0.0);
+    // Returns 10%, -10%, 21.21%: the standard error of their Sharpe, annualised.
+    let r = [0.1, -0.1, 120.0 / 99.0 - 1.0];
+    let (mu, sd, sk, ku) = crate::stats::moments(&r);
+    let want = crate::stats::sharpe_se(mu / sd, sk, ku, 3) * 252f64.sqrt();
+    assert!((m.sharpe_se.unwrap() - want).abs() < 1e-12);
 }
 
 // ------------------------------------------------------------ options
@@ -1524,6 +1530,43 @@ fn sweep_fills_a_grid_and_matches_single_runs() {
     assert_eq!(best.value, max);
     assert!(best.y.is_some() && s.higher_is_better);
 
+    // Luck accounting: 6 settings tried, so the best one is deflated below its plain PSR.
+    assert_eq!(s.trials, 6);
+    let mut top = req("golden_cross");
+    top.params.insert("fast".into(), best.x);
+    top.risk.stop_loss_pct = best.y;
+    let top = run(&top, &data).unwrap();
+    let rf = crate::stats::rf_series(&top.t, data.get("^IRX").map(Vec::as_slice));
+    let ex: Vec<f64> = crate::stats::returns(&top.equity)
+        .iter()
+        .zip(&rf)
+        .map(|(x, f)| x - f / 252.0)
+        .collect();
+    let d = s.deflated_sharpe.unwrap();
+    assert!((0.0..=1.0).contains(&d));
+    assert!(d <= crate::stats::psr(&ex, 0.0).unwrap() + 1e-12);
+    assert!(s.pbo.is_some_and(|p| (0.0..=1.0).contains(&p)));
+    // Daily Sharpe's standard error is near Lo's normal value sqrt((1 + SR^2/2) / (T - 1)).
+    let sr = top.metrics.sharpe / 252f64.sqrt();
+    let lo = ((1.0 + sr * sr / 2.0) / (ex.len() - 1) as f64).sqrt() * 252f64.sqrt();
+    let se = top.metrics.sharpe_se.unwrap();
+    assert!(se > 0.5 * lo && se < 2.0 * lo, "{se} vs {lo}");
+
+    // One setting: nothing to deflate against and no split to overfit.
+    let one = sweep(
+        &SweepSpec {
+            x: SweepAxis {
+                key: "fast".into(),
+                values: vec![20.0],
+            },
+            y: None,
+            ..spec.clone()
+        },
+        &data,
+    )
+    .unwrap();
+    assert_eq!((one.trials, one.pbo), (1, None));
+
     // Drawdown is minimised, not maximised.
     let dd = sweep(
         &SweepSpec {
@@ -1584,6 +1627,7 @@ fn walk_forward_stitches_only_out_of_sample_windows() {
     );
     assert_eq!(w.t[0], w.folds[0].oos_start);
     assert!(w.oos.cagr.is_finite() && w.efficiency.is_some());
+    assert!(w.deflated_sharpe.is_some_and(|d| (0.0..=1.0).contains(&d)));
     // The first fold's out-of-sample return is its own slice of the stitched curve.
     let i = w.t.iter().position(|t| *t == w.folds[0].oos_end).unwrap();
     assert!((w.equity[i] / w.equity[0] - 1.0 - w.folds[0].oos_ret).abs() < 1e-9);
