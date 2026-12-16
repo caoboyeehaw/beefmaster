@@ -2,6 +2,7 @@ import { createSignal } from "solid-js";
 import { call, online } from "./backend";
 import type { Account, AgentInfo, Quote, SchedulerStatus, TicketLeg } from "./types";
 import type { Blend } from "./bindings/Blend";
+import type { GenRow } from "./bindings/GenRow";
 import type { PoolMix } from "./bindings/PoolMix";
 
 export const TABS = ["News", "Monitor", "Trade", "Analyze", "Watchlist", "Charts", "Backtest", "Research", "Blend", "Agents", "Lab", "Profiles", "Education", "System", "Code"] as const;
@@ -48,8 +49,20 @@ export const [marketQuote, setMarketQuote] = createSignal<Quote | null>(null);
 export const [symbol, setSymbol] = createSignal("SPY");
 /** The multi-leg strategy being built (Analyze chain clicks, Trade templates). */
 export const [legs, setLegs] = createSignal<TicketLeg[]>([]);
-/** "Backtest this" hand-off from Research. */
-export const [backtestSeed, setBacktestSeed] = createSignal<string | null>(null);
+/** "Backtest this" hand-off (Research, Code, a Library sheet, a generated rule): the strategy
+ *  and, when the source has them, its exact params, symbols and window (YYYY-MM-DD). */
+export interface BacktestSeed {
+  strategy: string;
+  params?: Record<string, number>;
+  symbols?: string[];
+  start?: string;
+  end?: string;
+  /** A generated rule (`gen_*`): not in the catalog, so the Backtest tab lists it from here. */
+  gen?: GenRow;
+}
+export const [backtestSeed, setBacktestSeed] = createSignal<BacktestSeed | null>(null);
+/** Open the Backtest tab on this seed; it runs right away. */
+export const backtestThis = (seed: BacktestSeed) => { setBacktestSeed(seed); setTab("Backtest"); };
 /** "View code" hand-off: strategy id to open in the Code tab. */
 export const [codeTarget, setCodeTarget] = createSignal<string | null>(null);
 /** Open a strategy's source in the Code tab. */
@@ -66,6 +79,9 @@ export async function loadBlends() {
 /** Blend hand-off: open this blend in the Blend tab. */
 export const [blendTarget, setBlendTarget] = createSignal<string | null>(null);
 export const openBlend = (id: string) => { setBlendTarget(id); setTab("Blend"); };
+/** Draft hand-off: open this unsaved blend in the Blend tab (backtest From date optional). */
+export const [blendDraft, setBlendDraft] = createSignal<{ blend: Blend; start?: string } | null>(null);
+export const openBlendDraft = (blend: Blend, start?: string) => { setBlendDraft({ blend, start }); setTab("Blend"); };
 
 export const account = () => accounts().find((a) => a.id === accountId());
 

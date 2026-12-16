@@ -53,6 +53,37 @@ pub fn image_refs(markdown: &str) -> Vec<String> {
     out
 }
 
+/// Link targets a markdown body points to: `[text](url)` targets, images (`![..](..)`) left
+/// out, in order of first use.
+pub fn link_refs(markdown: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut rest = markdown;
+    while let Some(i) = rest.find("](") {
+        let image = rest[..i]
+            .rfind('[')
+            .is_some_and(|o| o > 0 && rest.as_bytes()[o - 1] == b'!');
+        let after = &rest[i + 2..];
+        let Some(end) = after.find(')') else { break };
+        let target = after[..end].trim().to_owned();
+        if !image && !target.is_empty() && !out.contains(&target) {
+            out.push(target);
+        }
+        rest = &after[end..];
+    }
+    out
+}
+
+/// Whether a compiled-in report links to `url` (an `https://` link, exactly as written): the
+/// only report links the app opens in the system browser.
+pub fn cites(url: &str) -> bool {
+    url.starts_with("https://")
+        && !url.chars().any(char::is_whitespace)
+        && entries()
+            .iter()
+            .filter_map(|e| file(&e.file))
+            .any(|md| link_refs(md).iter().any(|l| l == url))
+}
+
 /// One report with its markdown and the charts it embeds.
 pub fn doc(id: &str) -> Option<ResearchDumpDoc> {
     let entry = entries().into_iter().find(|e| e.id == id)?;
@@ -313,6 +344,24 @@ mod tests {
     fn finds_image_refs() {
         let md = "a ![x](img/a.svg) b ![y](img/b.svg) ![x](img/a.svg) [link](http://e) ![bad";
         assert_eq!(image_refs(md), vec!["img/a.svg", "img/b.svg"]);
+    }
+
+    #[test]
+    fn finds_link_refs_and_cited_links() {
+        let md =
+            "a ![x](img/a.svg) [one](https://e.com/a) [two](round-12.md) [one](https://e.com/a)";
+        assert_eq!(link_refs(md), vec!["https://e.com/a", "round-12.md"]);
+        // The footer link every report carries opens; nothing else does.
+        assert!(cites("https://claude.ai/code"));
+        for no in [
+            "https://claude.ai/code/other",
+            "http://claude.ai/code",
+            "https://example.com/",
+            "img/a.svg",
+            "",
+        ] {
+            assert!(!cites(no), "{no}");
+        }
     }
 
     #[test]

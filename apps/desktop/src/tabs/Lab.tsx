@@ -10,7 +10,8 @@ import { LineChart } from "../components/SvgCharts";
 import { call } from "../lib/backend";
 import { compact, dateStr, num, pct, timeStr, usd } from "../lib/fmt";
 import { createPoll } from "../lib/poll";
-import { setChatWith, setTab } from "../lib/store";
+import { backtestThis, openBlend, openBlendDraft, setChatWith, setTab } from "../lib/store";
+import type { Blend } from "../lib/bindings/Blend";
 import type { DocMetrics, DocSummary, ResearchAgent, ResearchDoc, RoundStatus, TeamRole } from "../lib/types";
 import { MicButton } from "../components/MicButton";
 import { MdDoc } from "../components/MdDoc";
@@ -331,6 +332,20 @@ export function Rating(props: { value: number | null | undefined }) {
   );
 }
 
+/** The sheet as an unsaved allocating blend: one ALLOCATE of its strategy, symbols and params,
+ *  always invested, conditions read on its benchmark. */
+const sheetBlend = (d: ResearchDoc): Blend => ({
+  id: "", name: `Sheet: ${d.strategy_name}`.slice(0, 60),
+  description: `From the Library sheet "${d.title}": ${d.strategy} on ${d.symbols.join(", ")} with the sheet's parameters, always invested.`.slice(0, 500),
+  symbols: [d.benchmark_symbol || "SPY"],
+  // A generated rule trades its own symbols and has no parameters.
+  nodes: [{ kind: "allocate", id: "sheet", sleeves: [d.strategy.startsWith("gen_") ? { strategy: d.strategy, symbols: [], params: {}, weight: 1 } : { strategy: d.strategy, symbols: d.symbols, params: d.params, weight: 1 }], note: "" }],
+  updated: 0,
+});
+/** Open the sheet in Blend: a saved blend it tested opens as it is, anything else as a draft. */
+const sheetToBlend = (d: ResearchDoc) =>
+  d.strategy.startsWith("blend:") ? openBlend(d.strategy.slice(6)) : openBlendDraft(sheetBlend(d), d.start);
+
 function Sheet(props: { id: string; rating?: number; onBack: () => void }) {
   const doc = createPoll(() => call<ResearchDoc>("research_doc", { id: props.id }), 600_000);
   const [info, setInfo] = createSignal("");
@@ -344,6 +359,10 @@ function Sheet(props: { id: string; rating?: number; onBack: () => void }) {
         <button class="btn" data-testid="doc-back" onClick={props.onBack}>Back to Library</button>
         <button class="btn" data-testid="doc-open-pdf" onClick={() => void act(() => call("research_open_pdf", { id: props.id }), "opened in your PDF viewer")}>Open PDF</button>
         <button class="btn" data-testid="doc-save-pdf" onClick={() => void act(() => savePdf(props.id), "PDF saved to your downloads")}>Save PDF</button>
+        <button class="btn" data-testid="doc-backtest" disabled={!doc.data()} data-tip="Open the Backtest tab with this sheet's strategy, parameters, symbols and period, then robustness and Compare"
+          onClick={() => { const d = doc.data(); if (d) backtestThis({ strategy: d.strategy, params: d.params, symbols: d.symbols, start: d.start, end: d.end }); }}>Backtest these settings</button>
+        <button class="btn" data-testid="doc-blend" disabled={!doc.data()} data-tip="Open it in Blend as an unsaved draft: one ALLOCATE holding this strategy with these settings"
+          onClick={() => { const d = doc.data(); if (d) sheetToBlend(d); }}>Open in Blend</button>
         <span class="pdf-msg" data-testid="pdf-msg">{info()}</span>
       </div>
       <Show when={doc.data()} fallback={<div class="empty">{doc.error() || "loading document…"}</div>}>
@@ -407,6 +426,10 @@ function Sheet(props: { id: string; rating?: number; onBack: () => void }) {
   );
 }
 
+/** Where a report first appeared. The GitHub issues the reports came from are closed (the
+ *  reports moved here), so they read as the original issue. */
+const fromLabel = (source: string) => source.replace(/^(comment on )?GitHub issue (#\d+)$/, (_, c: string | undefined, n: string) => `${c ? "comment on " : ""}original issue ${n} (closed)`);
+
 /** Every long research report (the lab rounds), newest first; one opens in full with its charts. */
 function ResearchDump() {
   const [list] = createResource(() => call<ResearchDumpEntry[]>("research_dump"));
@@ -427,14 +450,14 @@ function ResearchDump() {
         <Show when={list.error}><div class="err">{msg(list.error)}</div></Show>
         <div class="pane">
           <table class="grid" data-testid="dump-list">
-            <thead><tr><th>Report</th><th>Rounds</th><th>Date</th><th>From</th></tr></thead>
+            <thead><tr><th>Report</th><th>Rounds</th><th>Date</th><th data-tip="Where the report was first posted. Those GitHub issues are closed: the report lives here now">From</th></tr></thead>
             <tbody>
               <For each={rows()}>{(e) => (
                 <tr>
                   <td><button class="doc-link" data-testid="dump-open" onClick={() => setOpenDump(e.id)}>{e.title}</button></td>
                   <td>{e.rounds}</td>
                   <td>{e.date}</td>
-                  <td class="dim">{e.source}</td>
+                  <td class="dim">{fromLabel(e.source)}</td>
                 </tr>
               )}</For>
             </tbody>
@@ -451,8 +474,10 @@ function DumpReport(props: { id: string; onBack: () => void }) {
   const [doc] = createResource(() => props.id, (id) => call<ResearchDumpDoc>("research_dump_doc", { id }));
   const [info, setInfo] = createSignal("");
   const images = createMemo(() => new Map((doc()?.images ?? []).map((i) => [i.path, `data:image/svg+xml;charset=utf-8,${encodeURIComponent(i.svg)}`])));
+  // Only plain https links open (in the system browser), and the app opens only those a
+  // compiled-in report makes; anything else is a path in the repository.
   const open = (url: string) => {
-    if (/^https?:\/\//.test(url)) void call("open_url", { url }).catch((e) => setInfo(msg(e)));
+    if (/^https:\/\/[^\s]+$/.test(url)) void call("open_url", { url }).then(() => setInfo(`opened ${url} in your browser`)).catch((e) => setInfo(msg(e)));
     else setInfo(`${url} is a path in the repository`);
   };
   return (
@@ -465,7 +490,7 @@ function DumpReport(props: { id: string; onBack: () => void }) {
         {(d) => (
           <article class="pane sheet dump" data-testid="dump-report">
             <h2>{d().entry.title}</h2>
-            <div class="meta">Rounds {d().entry.rounds} · {d().entry.date} · {d().entry.source}</div>
+            <div class="meta">Rounds {d().entry.rounds} · {d().entry.date} · {fromLabel(d().entry.source)}</div>
             <MdDoc text={d().markdown} image={(src) => images().get(src) ?? null} onLink={open} />
           </article>
         )}

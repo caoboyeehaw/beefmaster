@@ -3,10 +3,10 @@
 //! (shared with the `bm-lab` CLI).
 
 use crate::grid::{axes, configs, Config, GridCtx};
+use crate::run;
 use crate::stats::{returns, rf_series, Score, Stats};
 use crate::types::{BacktestError, BacktestRequest, BacktestResult, Metrics, Result};
 use crate::walkforward::{folds, walk_forward, Curve};
-use crate::{catalog, run};
 use bm_core::Bar;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -312,10 +312,8 @@ pub fn walk_forward_run(
     let base: BacktestResult = run(&spec.request, data)?;
     let t = base.t.clone();
     let id = &spec.request.strategy;
-    let info = catalog()
-        .into_iter()
-        .find(|i| &i.id == id)
-        .ok_or_else(|| BacktestError::UnknownStrategy(id.clone()))?;
+    // The catalog or a generated rule (`gen_0001`...), as `run` resolves it.
+    let (info, _) = crate::strategy(id, &HashMap::new())?;
 
     let cfgs: Vec<Config> = if spec.axes.is_empty() {
         let ctx = GridCtx {
@@ -332,7 +330,10 @@ pub fn walk_forward_run(
             .collect();
         configs(id, &ax)
     };
-    if cfgs.len() < 2 {
+    // A rule with no parameters (a generated rule, buy-and-hold) has nothing to refit: its
+    // walk-forward is the rule as it is, fold by fold.
+    let fixed = info.params.is_empty() && spec.axes.is_empty();
+    if cfgs.len() < 2 && !fixed {
         return Err(BacktestError::Invalid(format!(
             "'{id}' has no standard parameter grid: choose parameters to optimise"
         )));
@@ -407,6 +408,12 @@ pub fn walk_forward_run(
         spec.score,
         info.name
     )];
+    if fixed {
+        notes.push(format!(
+            "'{}' has no parameters, so nothing is refitted: each out-of-sample window is the rule as it is.",
+            info.name
+        ));
+    }
     if kept.len() < cfgs.len() {
         notes.push(format!(
             "{} configurations failed or had a different calendar and were skipped.",

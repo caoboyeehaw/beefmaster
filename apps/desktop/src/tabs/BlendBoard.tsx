@@ -66,6 +66,7 @@ export function BlendBoard(props: { onBack: () => void }) {
                 <thead>
                   <tr>
                     <th>Blend</th>
+                    <th data-tip="Years and end date of the latest backtest. Rows over different windows are not a like-for-like race">Window</th>
                     <Th s="cagr" label="CAGR" tip="Latest backtest's CAGR (market data before test data) / the benchmark's" />
                     <Th s="sharpe" label="Sharpe" tip="Latest backtest's Sharpe / the benchmark's" />
                     <th class="r" data-tip="Latest backtest's max drawdown / the benchmark's">Max DD</th>
@@ -77,7 +78,7 @@ export function BlendBoard(props: { onBack: () => void }) {
                   </tr>
                 </thead>
                 <tbody>
-                  <For each={b().rows} fallback={<tr><td colSpan={9} class="dim">No saved blends.</td></tr>}>
+                  <For each={b().rows} fallback={<tr><td colSpan={10} class="dim">No saved blends.</td></tr>}>
                     {(r) => {
                       const bt = () => r.backtest;
                       return (
@@ -87,8 +88,9 @@ export function BlendBoard(props: { onBack: () => void }) {
                             <Show when={!r.saved}><span class="badge" data-testid="board-deleted-badge">deleted</span></Show>
                             <div class="dim small">{what(r)} · {r.backtests} backtest{r.backtests === 1 ? "" : "s"}{bt()?.synthetic_data ? " · test data" : ""}</div>
                           </td>
-                          <td class={`r ${cls(bt()?.cagr)}`} data-testid="board-cagr">{vs(bt()?.cagr, bt()?.benchmark_cagr, (v) => pct(v, 1))}</td>
-                          <td class="r" data-testid="board-sharpe">{vs(bt()?.sharpe, bt()?.benchmark_sharpe, (v) => num(v))}</td>
+                          <td class="small" data-testid="board-window">{bt() ? <>{num(bt()!.years, 1)} y<div class="dim">to {bt()!.end_date}</div></> : "—"}</td>
+                          <td class={`r ${cls(bt()?.cagr)}`} data-testid="board-cagr" data-tip={bt() ? `blend / buy-and-hold ${bt()!.benchmark_symbol}` : undefined}>{vs(bt()?.cagr, bt()?.benchmark_cagr, (v) => pct(v, 1))}</td>
+                          <td class="r" data-testid="board-sharpe" data-tip={bt() ? `blend / buy-and-hold ${bt()!.benchmark_symbol}` : undefined}>{vs(bt()?.sharpe, bt()?.benchmark_sharpe, (v) => num(v))}</td>
                           <td class="r">{vs(bt()?.max_drawdown, bt()?.benchmark_max_drawdown, (v) => pct(v, 1))}</td>
                           <td class="r" data-testid="board-oos">{num(r.oos_sharpe)}</td>
                           <td class="r" data-testid="board-crash">

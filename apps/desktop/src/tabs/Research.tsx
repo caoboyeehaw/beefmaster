@@ -4,7 +4,7 @@
 import { For, Show, createMemo, createSignal, onMount } from "solid-js";
 import { call } from "../lib/backend";
 import { dateStr } from "../lib/fmt";
-import { catalog, catalogError, loadCatalog, setBacktestSeed, setTab, viewCode } from "../lib/store";
+import { catalog, catalogError, loadCatalog, backtestThis, viewCode } from "../lib/store";
 import type { StrategyAbout, StrategyInfo } from "../lib/types";
 import { Rating, openLabDoc } from "./Lab";
 import { SkillDoc } from "./Profiles";
@@ -232,7 +232,7 @@ function AboutPage(props: { s: StrategyInfo; a: StrategyAbout | undefined }) {
           {s().params.length ? ` · params: ${s().params.map((p) => `${p.label} ${p.default}`).join(", ")}` : ""}
         </div>
         <div class="row">
-          <button class="btn" data-testid={`backtest-this-${s().id}`} onClick={() => { setBacktestSeed(s().id); setTab("Backtest"); }}>Backtest this</button>
+          <button class="btn" data-testid={`backtest-this-${s().id}`} onClick={() => backtestThis({ strategy: s().id })}>Backtest this</button>
           <button class="btn" data-testid={`code-${s().id}`} onClick={() => viewCode(s().id)}>View code</button>
         </div>
       </section>

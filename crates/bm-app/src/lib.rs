@@ -460,12 +460,14 @@ impl AppService {
             }
             "open_url" => {
                 let url: String = arg(a, "url")?;
-                // Only the catalog's cited sources and cached news links: never an arbitrary
+                // Only the catalog's cited sources, cached news links, Library citations and
+                // the https links a compiled-in Research dump report makes: never an arbitrary
                 // URL from the UI.
                 let news = url.starts_with("https://") && self.is_news_link(&url);
                 if !news
                     && !about::known_urls().contains(&url)
                     && !(url.starts_with("https://") && self.research.library().cites(&url))
+                    && !bm_lab::dump::cites(&url)
                 {
                     return Err("open_url: not one of the catalog's sources".into());
                 }
@@ -888,10 +890,9 @@ impl AppService {
         if req.strategy.starts_with("blend:") {
             return Err("a blend has no parameters to sweep or refit: use the backtest, Monte Carlo or Compare".into());
         }
-        let info: StrategyInfo = bm_backtest::catalog()
-            .into_iter()
-            .find(|s| s.id == req.strategy)
-            .ok_or_else(|| format!("unknown strategy `{}`", req.strategy))?;
+        // A catalog strategy or a generated rule (`gen_0001`...), as the engine resolves it.
+        let (info, _): (StrategyInfo, _) = bm_backtest::strategy(&req.strategy, &HashMap::new())
+            .map_err(|_| format!("unknown strategy `{}`", req.strategy))?;
         let end = req.end.unwrap_or_else(now);
         let start = req.start.unwrap_or(end - 10 * 365 * 86_400);
         // One extra year of warm-up for long lookbacks (200-day SMA, 12-month momentum).

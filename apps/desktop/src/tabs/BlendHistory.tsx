@@ -1,10 +1,12 @@
 // Blend history: every backtest of every blend, wherever it ran (the Blend tab, the blend search,
 // research rounds, the strategy lab), kept by the app under <home>/blends/history. Lists each
-// blend with its latest and best run, then a blend's runs, then one run: equity vs benchmark
-// (log scale optional) with the in-sample / out-of-sample split, drawdown, metrics, what each
-// strategy added and notes. Up to 4 runs can be overlaid in Compare. Each saved blend's forward
-// paper track (an append-only ledger booked close by close since it was saved, never a backtest)
-// is shown first with its curve vs SPY over the same days, and can be turned off per blend.
+// blend with its latest run and its top-Sharpe run (the best of all its runs, so it flatters),
+// then a blend's runs, then one run: equity vs benchmark (log scale optional) with the
+// in-sample / out-of-sample split, drawdown, metrics, what each strategy added and notes. Up to
+// 4 runs can be overlaid in Compare. Each saved blend's forward paper track (an append-only
+// ledger booked close by close since it was saved, never a backtest) is shown first with its
+// curve vs SPY over the same days, and can be turned off per blend. An unsaved blend (search
+// candidate, draft, deleted) opens or saves from its newest run's JSON.
 // Crash test runs a saved blend through bm-lab's synthetic stress scenarios (generated prices,
 // not market data) and keeps a per-scenario table as a `stress` run. Report opens a one-page
 // summary of every piece of evidence about the blend (BlendReport.tsx).
@@ -15,6 +17,7 @@ import { BlendReport } from "./BlendReport";
 import { call } from "../lib/backend";
 import { dateStr, num, pct, pnlClass } from "../lib/fmt";
 import { loadBlends } from "../lib/store";
+import type { Blend } from "../lib/bindings/Blend";
 import type { BlendHistory as History } from "../lib/bindings/BlendHistory";
 import type { BlendRun } from "../lib/bindings/BlendRun";
 import type { BlendRuns } from "../lib/bindings/BlendRuns";
@@ -59,7 +62,7 @@ function Badges(p: { r: RunSummary | BlendRun }) {
     <span class="bh-badges">
       <span class={`badge bh-src ${p.r.source}`} data-tip={SOURCE[p.r.source]?.[1]}>{SOURCE[p.r.source]?.[0] ?? p.r.source}</span>
       <span class="badge" data-tip={p.r.bars === "yearly" ? "One point per year (walk-forward folds)" : "Daily bars"}>{p.r.bars || "daily"}</span>
-      <Show when={p.r.synthetic_data && !isStress(p.r)}><span class="badge bh-test" data-tip="Ran on made-up test data, not real prices: left out of the best run">test data</span></Show>
+      <Show when={p.r.synthetic_data && !isStress(p.r)}><span class="badge bh-test" data-tip="Ran on made-up test data, not real prices: left out of the top Sharpe">test data</span></Show>
       <Show when={p.r.synthetic_option_prices}><span class="badge" data-tip="Option legs priced with Black-Scholes (no historical chains)">model options</span></Show>
     </span>
   );
@@ -99,7 +102,11 @@ const drawdown = (eq: number[]) => {
   return eq.map((v) => { peak = Math.max(peak, v); return peak > 0 ? v / peak - 1 : 0; });
 };
 
-export function BlendHistory(props: { focus: string | null; onOpenBlend: (id: string) => void; onBack: () => void }) {
+export function BlendHistory(props: {
+  focus: string | null; onOpenBlend: (id: string) => void; onBack: () => void;
+  /** An unsaved blend (candidate, draft, deleted) as it ran: open it in the editor, or save it. */
+  onOpenDraft: (b: Blend) => void; onSaveDraft: (b: Blend) => Promise<void>;
+}) {
   const [hist, setHist] = createSignal<History | null>(null);
   const [error, setError] = createSignal("");
   const [sel, setSel] = createSignal<string | null>(props.focus);
@@ -159,6 +166,25 @@ export function BlendHistory(props: { focus: string | null; onOpenBlend: (id: st
       await load();
     } catch (e) { setError(String(e)); }
     setStressing(false);
+  };
+  /** The blend as its newest backtest ran it (each run keeps its JSON). */
+  const draftOf = async (blend_id: string): Promise<Blend> => {
+    const list = (hist()?.runs ?? []).filter((r) => r.blend_id === blend_id && !isPaper(r)).sort((a, b) => b.at - a.at);
+    for (const r of list) {
+      const full = await fetchRun(r.id);
+      if (full.blend_json.trim()) return { ...(JSON.parse(full.blend_json) as Blend), id: "" };
+    }
+    throw new Error("no run of this blend kept its tree");
+  };
+  const [drafting, setDrafting] = createSignal(false);
+  const openDraft = async (blend_id: string) => {
+    setError("");
+    try { props.onOpenDraft(await draftOf(blend_id)); } catch (e) { setError(String(e)); }
+  };
+  const saveDraft = async (blend_id: string) => {
+    setDrafting(true); setError("");
+    try { await props.onSaveDraft(await draftOf(blend_id)); } catch (e) { setError(String(e)); }
+    setDrafting(false);
   };
   const toggleCompare = (id: string) => setCompare((c) => (c.includes(id) ? c.filter((x) => x !== id) : c.length >= 4 ? c : [...c, id]));
   const y = (v: number) => (log() ? Math.log10(Math.max(v, 1e-6)) : v);
@@ -226,7 +252,7 @@ export function BlendHistory(props: { focus: string | null; onOpenBlend: (id: st
       </Show>
 
       <table class="grid bh-blends" data-testid="history-blends">
-        <thead><tr><th>Blend</th><th class="r" data-tip="Backtest runs kept (the forward track is listed apart)">Runs</th><th data-tip="Forward paper track since the blend was saved: closes booked, return vs SPY over the same days">Forward</th><th>Latest</th><th class="r">CAGR</th><th class="r">Sharpe</th><th class="r">Max DD</th><th>Best run</th><th class="r">CAGR</th><th class="r">Sharpe</th><th class="r">Max DD</th></tr></thead>
+        <thead><tr><th>Blend</th><th class="r" data-tip="Backtest runs kept (the forward track is listed apart)">Runs</th><th data-tip="Forward paper track since the blend was saved: closes booked, return vs SPY over the same days">Forward</th><th>Latest</th><th class="r">CAGR</th><th class="r">Sharpe</th><th class="r">Max DD</th><th data-tip="The run with the highest full-period Sharpe, over any window and source. The best of many runs flatters a blend: read it with the latest run and the OOS Sharpe">Top Sharpe of all runs</th><th class="r">CAGR</th><th class="r">Sharpe</th><th class="r">Max DD</th></tr></thead>
         <tbody>
           <For each={hist()?.blends ?? []} fallback={<tr><td colspan={11} class="dim">no blends yet</td></tr>}>
             {(b) => (
@@ -251,7 +277,7 @@ export function BlendHistory(props: { focus: string | null; onOpenBlend: (id: st
                   {(l) => <><td><span class="dim small">{when(l().at)}</span> <Badges r={l()} /></td><td class={`r ${pnlClass(l().metrics.cagr)}`}>{pct(l().metrics.cagr, 1)}</td><td class="r">{num(l().metrics.sharpe)}</td><td class="r">{pct(l().metrics.max_drawdown, 1)}</td></>}
                 </Show>
                 <Show when={b.best} fallback={<><td /><td /><td /><td /></>}>
-                  {(x) => <><td><span class="dim small">{when(x().at)}</span> <Badges r={x()} /></td><td class={`r ${pnlClass(x().metrics.cagr)}`}>{pct(x().metrics.cagr, 1)}</td><td class="r">{num(x().metrics.sharpe)}</td><td class="r">{pct(x().metrics.max_drawdown, 1)}</td></>}
+                  {(x) => <><td><span class="dim small">{when(x().at)} · best of {b.runs}</span> <Badges r={x()} /></td><td class={`r ${pnlClass(x().metrics.cagr)}`}>{pct(x().metrics.cagr, 1)}</td><td class="r">{num(x().metrics.sharpe)}</td><td class="r">{pct(x().metrics.max_drawdown, 1)}</td></>}
                 </Show>
               </tr>
             )}
@@ -269,6 +295,10 @@ export function BlendHistory(props: { focus: string | null; onOpenBlend: (id: st
               <Show when={b().saved}>
                 <button class="btn" data-testid="history-crash-test" disabled={stressing()} data-tip="Run this blend through six synthetic stress scenarios (generated prices, not market data), 5 seeds each, and keep the table in its history" onClick={() => void crashTest(b().blend_id)}>{stressing() ? "Crash testing…" : "Crash test"}</button>
                 <button class="btn" onClick={() => props.onOpenBlend(b().blend_id)}>Open blend</button>
+              </Show>
+              <Show when={!b().saved && b().runs}>
+                <button class="btn" data-testid="history-open-draft" data-tip="Open it in the editor as an unsaved draft, as its newest run had it" onClick={() => void openDraft(b().blend_id)}>Open</button>
+                <button class="btn primary" data-testid="history-save-draft" disabled={drafting()} data-tip="Save it as a blend, as its newest run had it: its runs follow it and its forward track starts" onClick={() => void saveDraft(b().blend_id)}>Save</button>
               </Show>
               <Show when={b().runs}><button class="btn" data-testid="history-delete-all" onClick={() => void removeHistory(b())}>Delete history</button></Show>
             </h3>

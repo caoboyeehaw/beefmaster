@@ -3,12 +3,13 @@
 // exit | vehicle`, with the lab's screen on SYNTHETIC scenarios (docs/lab/generated, written by
 // `bm-lab generate`). Pick a row to see its blocks and screen; "Run backtest" runs it on this
 // machine's daily data like any catalog strategy (`generated_run`): equity, drawdown, yearly
-// returns, trades. Picked rows become an unsaved allocating blend in the editor
-// (`generated_blend`). Backtests only.
+// returns, trades; "Open in Backtest" hands it to the Backtest tab. Picked rows become an
+// unsaved allocating blend in the editor (`generated_blend`). Backtests only.
 import { For, Show, createEffect, createSignal, on, onCleanup } from "solid-js";
 import { LineChart, type Series } from "../components/SvgCharts";
 import { call } from "../lib/backend";
 import { dateStr, dayTs, num, pct, usd } from "../lib/fmt";
+import { backtestThis } from "../lib/store";
 import type { BacktestResult } from "../lib/bindings/BacktestResult";
 import type { Blend } from "../lib/bindings/Blend";
 import type { GenFilter } from "../lib/bindings/GenFilter";
@@ -218,6 +219,7 @@ function GenDetail(props: { row: GenRow }) {
       <div class="bl-bt">
         <label>From <input type="date" value={start()} data-testid="gen-start" onChange={(e) => setStart(e.currentTarget.value)} /></label>
         <button class="btn primary" data-testid="gen-run" disabled={busy()} onClick={() => void run()}>{busy() ? "Running…" : "Run backtest"}</button>
+        <button class="btn" data-testid="gen-open-backtest" data-tip="Open it in the Backtest tab, from this date: risk controls, sweep, walk-forward, Monte Carlo and Compare" onClick={() => backtestThis({ strategy: props.row.id, gen: props.row, start: start() })}>Open in Backtest</button>
       </div>
       <Show when={err()}><div class="err" data-testid="gen-run-error">{err()}</div></Show>
       <Show when={res()}>

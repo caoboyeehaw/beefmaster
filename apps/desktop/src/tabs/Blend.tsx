@@ -8,7 +8,7 @@
 import { For, Show, createEffect, createMemo, createSignal, on, onMount } from "solid-js";
 import { createStore, produce, reconcile } from "solid-js/store";
 import { AgentSprite } from "../components/AgentSprite";
-import { ask } from "../components/Confirm";
+import { ask, choose } from "../components/Confirm";
 import { LineChart } from "../components/SvgCharts";
 import { BlendBoard } from "./BlendBoard";
 import { BlendHistory } from "./BlendHistory";
@@ -19,7 +19,7 @@ import "./blend/crash.css";
 import { WalkForward } from "./blend/WalkForward";
 import { call } from "../lib/backend";
 import { dateStr, dayTs, num, pct, pnlClass, usd } from "../lib/fmt";
-import { agents, blendTarget, blends, catalog, loadBlends, loadCatalog, poolLabel, poolMixes, refresh, setBlendTarget, setTab } from "../lib/store";
+import { agents, blendDraft, blendTarget, blends, catalog, loadBlends, loadCatalog, poolLabel, poolMixes, refresh, setBlendDraft, setBlendTarget, setTab } from "../lib/store";
 import type { Act } from "../lib/bindings/Act";
 import type { Blend } from "../lib/bindings/Blend";
 import type { BlendHistory as History } from "../lib/bindings/BlendHistory";
@@ -33,6 +33,7 @@ import type { Op } from "../lib/bindings/Op";
 import type { Operand } from "../lib/bindings/Operand";
 import type { Src } from "../lib/bindings/Src";
 import type { Trace } from "../lib/bindings/Trace";
+import type { TrackSummary } from "../lib/bindings/TrackSummary";
 import type { BacktestResult, Metrics } from "../lib/types";
 
 type IfNode = Extract<Node, { kind: "if" }>;
@@ -190,9 +191,19 @@ export function BlendTab() {
     void loadRunCounts();
     const want = blendTarget();
     setBlendTarget(null);
-    open(blends().find((b) => b.id === want) ?? blends()[0] ?? null);
+    if (blendDraft()) openDraft();
+    else open(blends().find((b) => b.id === want) ?? blends()[0] ?? null);
   });
   createEffect(on(blendTarget, (id) => { if (id) { setBlendTarget(null); const b = blends().find((x) => x.id === id); if (b) open(b); } }, { defer: true }));
+  /** A draft handed over from another tab (a Library sheet): open it unsaved. */
+  const openDraft = () => {
+    const d = blendDraft();
+    if (!d) return;
+    setBlendDraft(null);
+    open(d.blend, false);
+    if (d.start) setBtStart(d.start);
+  };
+  createEffect(on(blendDraft, (d) => { if (d) openDraft(); }, { defer: true }));
 
   const setSymbols = (v: string) => { setSymText(v); edit((b) => { b.symbols = v.split(/[\s,]+/).map((s) => s.trim().toUpperCase()).filter(Boolean); }); };
 
@@ -202,10 +213,25 @@ export function BlendTab() {
     try { open(await call<Blend>("blend_survivor_pool", { n: poolN() }), false); } catch (e) { setError(String(e)); }
   };
 
+  /** Symbols or tree differ from the saved blend: saving ends its forward track (a rename keeps it). */
+  const endsTrack = () => {
+    if (!draft.id || !savedJson()) return false;
+    const was = JSON.parse(savedJson()) as Blend, now = plain(draft);
+    return JSON.stringify([was.symbols, was.nodes]) !== JSON.stringify([now.symbols, now.nodes]);
+  };
   const save = async () => {
     setError("");
+    let blend = plain(draft);
+    if (endsTrack()) {
+      const t = await call<TrackSummary[]>("blend_tracks").then((l) => l.find((x) => x.blend_id === draft.id && x.open) ?? null).catch(() => null);
+      if (t && t.days > 0) {
+        const a = await choose(`Save ${draft.name}?`, `Saving this edit ends its forward paper track: ${t.days} close${t.days === 1 ? "" : "s"} since ${t.start_date}. A new track starts from zero. The old one stays in History. A copy keeps the track and saves the edit as a new blend.`, "End track and save", "Save as a copy");
+        if (a === null) return;
+        if (a === "alt") blend = { ...blend, id: "", name: `${blend.name} (copy)`.slice(0, 60) };
+      }
+    }
     try {
-      const b = await call<Blend>("save_blend", { blend: plain(draft) });
+      const b = await call<Blend>("save_blend", { blend });
       await loadBlends();
       void loadRunCounts();
       open(b);
@@ -213,7 +239,7 @@ export function BlendTab() {
   };
   const remove = async () => {
     if (!draft.id) { open(blends()[0] ?? null); return; }
-    if (!(await ask(`Delete ${draft.name}?`, "The blend is removed for good. Agents must stop following it and pools must drop it first. Its backtest history is kept (delete it in History)."))) return;
+    if (!(await ask(`Delete ${draft.name}?`, "The blend is removed for good. Agents must stop following it and pools must drop it first. Its forward paper track ends. Its backtest history and the track's closes are kept (see History)."))) return;
     try {
       await call("delete_blend", { id: draft.id });
       await loadBlends();
@@ -577,7 +603,8 @@ export function BlendTab() {
       <Show when={view() === "zoo"}><BlendZoo onBack={() => setView("tree")} onOpen={(b) => open(b, false)} /></Show>
       <Show when={view() === "history"}>
         <BlendHistory focus={histFocus()} onBack={() => { setView("tree"); void loadRunCounts(); }}
-          onOpenBlend={(id) => { const b = blends().find((x) => x.id === id); if (b) open(b); }} />
+          onOpenBlend={(id) => { const b = blends().find((x) => x.id === id); if (b) open(b); }}
+          onOpenDraft={(b) => open(b, false)} onSaveDraft={saveFound} />
       </Show>
       <section class="pane bl-main" classList={{ hidden: view() !== "tree" }}>
         <div class="bl-head">
