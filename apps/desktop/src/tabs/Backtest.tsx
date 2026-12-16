@@ -59,6 +59,8 @@ export function Backtest() {
   const [error, setError] = createSignal("");
   const [busy, setBusy] = createSignal(false);
   const [view, setView] = createSignal<View>("Summary");
+  /** BacktestRequest.realistic_option_costs: delta/DTE/VIX spreads, SPY vol by tenor, BEY cash. */
+  const [realOpt, setRealOpt] = createSignal(false);
 
   const info = () => strategies().find((s) => s.id === sid());
   const pick = (id: string) => {
@@ -81,10 +83,11 @@ export function Backtest() {
     const r = rk();
     return { sizing: r.sizing, target_vol_pct: r.target, vol_window: r.window, max_position_pct: r.maxPos, stop_loss_pct: opt(r.stop), take_profit_pct: opt(r.take), trailing_stop_pct: opt(r.trail), rebalance: r.rebalance };
   };
-  const buildReq = (): BacktestRequest => ({
+  const baseReq = (): BacktestRequest => ({
     strategy: sid(), params: params(), symbols: symbols().split(/[\s,]+/).filter(Boolean).map((s) => s.toUpperCase()),
     start: dayTs(start()), end: dayTs(end()), initial_cash: cash(), risk: riskControls(),
   });
+  const buildReq = (): BacktestRequest => ({ ...baseReq(), realistic_option_costs: realOpt() });
   const riskTag = () => {
     const r = rk();
     const t = [r.sizing === "vol_target" ? `vol ${r.target}%` : "", r.maxPos < 100 ? `max ${r.maxPos}%` : "", opt(r.stop) != null ? `SL ${r.stop}%` : "", opt(r.take) != null ? `TP ${r.take}%` : "", opt(r.trail) != null ? `trail ${r.trail}%` : "", r.rebalance !== "daily" ? r.rebalance : ""];
@@ -96,7 +99,7 @@ export function Backtest() {
     try {
       const res = await call<BacktestResult>("backtest", { request: buildReq() });
       setResult(res);
-      saveRun(`${res.name} · ${res.symbols.join("+")}${riskTag() ? ` · ${riskTag()}` : ""}`, res);
+      saveRun(`${res.name} · ${res.symbols.join("+")}${riskTag() ? ` · ${riskTag()}` : ""}${realOpt() ? " · real option costs" : ""}`, res);
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     setBusy(false);
   };
@@ -240,6 +243,9 @@ export function Backtest() {
               </label>
             </div>
           </details>
+          <label class="chk" data-tip="Option fills pay part of a modelled bid-ask spread that widens for out-of-the-money and short-dated legs and when the VIX is high (never below one tick), instead of a flat 2.5% of mid. SPY's vol follows the VIX term structure by expiry, and cash earns the T-bill yield as a bond-equivalent rate. Off reproduces earlier results.">
+            <input type="checkbox" data-testid="bt-real-option-costs" checked={realOpt()} onChange={(e) => setRealOpt(e.currentTarget.checked)} />Realistic option costs
+          </label>
           <button class="btn primary" data-testid="run-backtest" disabled={busy() || !sid()} onClick={run}>{busy() ? "Running…" : "Run backtest"}</button>
         </div>
         <Show when={error()}><div class="err" data-testid="bt-error">{error()}</div></Show>

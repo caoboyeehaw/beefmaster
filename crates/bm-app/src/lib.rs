@@ -903,6 +903,11 @@ impl AppService {
         };
         let required = symbols.clone();
         symbols.extend(info.optional_symbols.iter().cloned());
+        if req.realistic_option_costs && info.synthetic_options {
+            // SPY's vol by tenor reads the whole VIX term structure (optional: missing ones fall
+            // back to ^VIX alone, and the result says so).
+            symbols.extend(bm_backtest::VIX_TERM.iter().map(|(s, _)| s.to_string()));
+        }
         symbols.push(req.benchmark.clone().unwrap_or_else(|| "SPY".into()));
         let data = self.load_history(&symbols, &required, from, end)?;
         let mut req = req.clone();

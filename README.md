@@ -64,6 +64,17 @@ stats, monthly-returns heat grid and rolling Sharpe. Robustness: a parameter swe
 walk-forward folds and Monte Carlo bands; Compare overlays several runs. Hover any chart for a dot
 on every line; hover a trade to trace it on the equity curve from entry to exit.
 
+Option strategies are priced with a model (there are no free historical chains). **Realistic
+option costs** (off by default, so earlier results are unchanged;
+`BacktestRequest::realistic_option_costs`) makes them more honest: each fill pays part of a full
+bid-ask spread set by |delta|, days to expiry and the VIX level (index ETFs at a quarter of a
+single name's width, never below one tick: $0.01 under $3, $0.05 from $3, SPY/QQQ/IWM $0.01
+throughout), filled 0.75 of the way across the quote for one leg down to 0.53 for four (ORATS;
+`option_fill_fraction` overrides it), instead of a flat 2.5% of mid. SPY's vol follows the VIX
+term structure by expiry (`^VIX9D`/`^VIX`/`^VIX3M`/`^VIX6M`, interpolated in total variance),
+and cash earns `^IRX` as a bond-equivalent yield rather than a discount rate. A run without
+`^IRX` says in its notes that cash earned an assumed 2%.
+
 | Hover: a dot on every line | Trades traced on the curve | Sweep, walk-forward, Monte Carlo | A blend in the Backtest tab |
 |---|---|---|---|
 | ![](docs/screenshots/backtest-hover.png) | ![](docs/screenshots/backtest-trades.png) | ![](docs/screenshots/backtest-robustness-top.png) | ![](docs/screenshots/backtest-blend.png) |

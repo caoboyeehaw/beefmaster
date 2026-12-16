@@ -12,6 +12,7 @@ pub mod grid;
 pub mod indicators;
 mod metrics;
 mod montecarlo;
+mod optcost;
 mod optmodel;
 mod risk;
 mod robust;
@@ -27,6 +28,7 @@ pub use analytics::{
 };
 pub use engine::{BarContext, Bars, ComboView, LegSpec, OpenCombo, Params, Sizing, Strategy};
 pub use montecarlo::{monte_carlo, DdProb, McMode, McResult, McSpec};
+pub use optcost::VIX_TERM;
 pub use robust::{
     sweep, walk_forward_run, SweepAxis, SweepBest, SweepResult, SweepSpec, WalkForwardFold,
     WalkForwardResult, WalkForwardSpec,

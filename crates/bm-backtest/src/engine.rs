@@ -9,6 +9,7 @@
 use crate::analytics;
 use crate::indicators::{civil_from_days, month_key};
 use crate::metrics;
+use crate::optcost;
 use crate::optmodel::{intrinsic, mid_price, round_strike, strike_for_delta};
 use crate::risk::Guard;
 use crate::types::{
@@ -79,11 +80,14 @@ pub struct Market {
     pub(crate) cal: Vec<i64>,
     pub(crate) day: Vec<i64>,
     pub(crate) series: HashMap<String, Series>,
-    /// Forward-filled closes of `^VIX` / `^VIX3M` / `^IRX` / `^TNX`, NaN before the first print.
+    /// Forward-filled closes of the VIX term structure (`^VIX9D` / `^VIX` / `^VIX3M` /
+    /// `^VIX6M`), `^IRX` and `^TNX`, NaN before the first print.
     pub(crate) aux: HashMap<String, Vec<f64>>,
     /// Month boundaries per bar (calendar knowledge, not prices).
     last_of_month: Vec<usize>,
     first_of_month: Vec<usize>,
+    /// `BacktestRequest::realistic_option_costs`: tenor-aware SPY vol and a BEY cash yield.
+    pub(crate) realistic_options: bool,
 }
 
 /// Split/dividend-adjusted OHLC rows: O/H/L scaled by `adj_close / close`.
@@ -161,7 +165,7 @@ impl Market {
         let day: Vec<i64> = cal.iter().map(|t| t.div_euclid(86_400)).collect();
 
         let mut aux = HashMap::new();
-        for name in ["^VIX", "^VIX3M", "^IRX", "^TNX"] {
+        for name in ["^VIX", "^VIX9D", "^VIX3M", "^VIX6M", "^IRX", "^TNX"] {
             let Some(bars) = data.get(name) else { continue };
             let mut v: Vec<(i64, f64)> = bars
                 .iter()
@@ -210,6 +214,7 @@ impl Market {
             aux,
             last_of_month,
             first_of_month,
+            realistic_options: false,
         })
     }
 }
@@ -421,7 +426,7 @@ impl<'a> BarContext<'a> {
             right,
             spot,
             f64::from(dte) / 365.0,
-            self.m.atm_vol(sym, self.i),
+            self.m.atm_vol(sym, self.i, f64::from(dte) / 365.0),
             self.m.rate(self.i),
             delta,
         ))
@@ -437,7 +442,7 @@ impl<'a> BarContext<'a> {
             self.bars(sym).last(),
             strike,
             f64::from(dte) / 365.0,
-            self.m.atm_vol(sym, self.i),
+            self.m.atm_vol(sym, self.i, f64::from(dte) / 365.0),
             self.m.rate(self.i),
         )
     }
@@ -449,7 +454,7 @@ impl<'a> BarContext<'a> {
             self.bars(sym).last(),
             strike,
             days.max(0.0) / 365.0,
-            self.m.atm_vol(sym, self.i),
+            self.m.atm_vol(sym, self.i, days.max(0.0) / 365.0),
             self.m.rate(self.i),
         )
     }
@@ -483,7 +488,7 @@ impl<'a> BarContext<'a> {
 
 /// Dollar value of the combo's legs (negative for short exposure).
 fn combo_value(m: &Market, c: &Combo, spot: f64, ts: i64, vol_i: usize) -> f64 {
-    let (atm, r) = (m.atm_vol(&c.underlying, vol_i), m.rate(vol_i));
+    let r = m.rate(vol_i);
     c.units
         * OPTION_MULTIPLIER
         * c.legs
@@ -491,6 +496,7 @@ fn combo_value(m: &Market, c: &Combo, spot: f64, ts: i64, vol_i: usize) -> f64 {
             .zip(&c.leg_expiry)
             .map(|(l, e)| {
                 let t = ((e - ts) as f64 / SECS_PER_YEAR).max(0.0);
+                let atm = m.atm_vol(&c.underlying, vol_i, t);
                 l.qty * mid_price(l.right, spot, l.strike, t, atm, r)
             })
             .sum::<f64>()
@@ -696,6 +702,33 @@ impl Sim<'_> {
         }
     }
 
+    /// Model mid of one option leg and the dollars past mid its fill pays, priced at
+    /// `(vol bar, spot)`: the flat half-spread, or with realistic option costs a share of the
+    /// modelled full spread (`optcost`) for a combo of `legs` legs.
+    fn leg_quote(
+        &self,
+        m: &Market,
+        sym: &str,
+        (vol_i, spot): (usize, f64),
+        l: &LegSpec,
+        t_years: f64,
+        legs: usize,
+    ) -> (f64, f64) {
+        let (atm, r) = (m.atm_vol(sym, vol_i, t_years), m.rate(vol_i));
+        let mid = mid_price(l.right, spot, l.strike, t_years, atm, r);
+        if !self.req.realistic_option_costs {
+            return (mid, self.half_spread(mid));
+        }
+        let abs_delta = crate::optmodel::delta(l.right, spot, l.strike, t_years, atm, r).abs();
+        let vix = m.aux.get("^VIX").map(|v| v[vol_i]);
+        let full = optcost::full_spread(sym, mid, abs_delta, t_years * 365.0, vix);
+        let k = self
+            .req
+            .option_fill_fraction
+            .unwrap_or_else(|| optcost::orats_fraction(legs));
+        (mid, optcost::leg_cost(full, k))
+    }
+
     fn open_combo(&mut self, m: &Market, i: usize, o: OpenCombo, physical: bool, equity: f64) {
         let Some(s) = m.series.get(&o.underlying) else {
             return;
@@ -718,7 +751,8 @@ impl Sim<'_> {
             .iter()
             .map(|e| (e - t) as f64 / SECS_PER_YEAR)
             .collect();
-        let (atm, r) = (m.atm_vol(&o.underlying, i - 1), m.rate(i - 1));
+        let r = m.rate(i - 1);
+        let n_legs = o.legs.len();
 
         // Per-unit fill prices: buy at mid + half-spread, sell at mid - half-spread.
         let fills: Vec<f64> = o
@@ -726,11 +760,11 @@ impl Sim<'_> {
             .iter()
             .zip(&t_legs)
             .map(|(l, &t_years)| {
-                let mid = mid_price(l.right, spot, l.strike, t_years, atm, r);
+                let (mid, h) = self.leg_quote(m, &o.underlying, (i - 1, spot), l, t_years, n_legs);
                 if l.qty > 0.0 {
-                    mid + self.half_spread(mid)
+                    mid + h
                 } else {
-                    (mid - self.half_spread(mid)).max(0.01)
+                    (mid - h).max(0.01)
                 }
             })
             .collect();
@@ -757,7 +791,7 @@ impl Sim<'_> {
                 expiry_days: t_years * 365.0,
                 qty: l.qty,
                 premium: *p,
-                vol: atm,
+                vol: m.atm_vol(&o.underlying, i - 1, *t_years),
             })
             .collect();
         let max_loss_unit = risk_profile(&profile_legs, spot, r, 0.0, 0.0)
@@ -816,19 +850,19 @@ impl Sim<'_> {
         let c = self.pf.combos.remove(pos);
         let t = m.cal[i];
         let spot = m.series[&c.underlying].o[i];
-        let (atm, r) = (m.atm_vol(&c.underlying, i - 1), m.rate(i - 1));
         let mut cash = 0.0;
         for (l, e) in c.legs.iter().zip(&c.leg_expiry) {
             let t_years = ((e - t) as f64 / SECS_PER_YEAR).max(0.0);
-            let mid = mid_price(l.right, spot, l.strike, t_years, atm, r);
+            let (mid, h) =
+                self.leg_quote(m, &c.underlying, (i - 1, spot), l, t_years, c.legs.len());
             // Closing a long sells at the bid; closing a short buys at the ask.
             cash += if l.qty > 0.0 {
-                let px = (mid - self.half_spread(mid)).max(0.0);
+                let px = (mid - h).max(0.0);
                 // A long leg whose bid is below the commission is left to lapse, not sold
                 // for less than nothing (that drove equity negative on cheap far-OTM options).
                 l.qty * c.units * (px * OPTION_MULTIPLIER - self.req.option_commission).max(0.0)
             } else {
-                let px = mid + self.half_spread(mid);
+                let px = mid + h;
                 l.qty * px * OPTION_MULTIPLIER * c.units
                     - l.qty.abs() * self.req.option_commission * c.units
             };
@@ -864,7 +898,6 @@ impl Sim<'_> {
                 continue;
             }
             let ts = t + OPEN_TO_CLOSE;
-            let (atm, r) = (m.atm_vol(&c.underlying, i), m.rate(i));
             let mut cash = 0.0;
             for (l, e) in c.legs.iter().zip(&c.leg_expiry) {
                 if *e <= c.expiry_ts {
@@ -873,11 +906,12 @@ impl Sim<'_> {
                 } else {
                     // A later leg outlives the combo: sell it at the model bid.
                     let t_years = (e - ts) as f64 / SECS_PER_YEAR;
-                    let mid = mid_price(l.right, spot, l.strike, t_years, atm, r);
+                    let (mid, h) =
+                        self.leg_quote(m, &c.underlying, (i, spot), l, t_years, c.legs.len());
                     let px = if l.qty > 0.0 {
-                        (mid - self.half_spread(mid)).max(0.0)
+                        (mid - h).max(0.0)
                     } else {
-                        mid + self.half_spread(mid)
+                        mid + h
                     };
                     cash += c.units
                         * (l.qty * px * OPTION_MULTIPLIER
@@ -953,7 +987,8 @@ pub(crate) fn execute(
     universe: &[String],
     data: &HashMap<String, Vec<Bar>>,
 ) -> Result<BacktestResult> {
-    let m = Market::build(universe, data, req.end)?;
+    let mut m = Market::build(universe, data, req.end)?;
+    m.realistic_options = req.realistic_option_costs;
     let n = m.cal.len();
     let start = req.start.map_or(0, |s| m.cal.partition_point(|t| *t < s));
     if n.saturating_sub(start) < 2 {
@@ -962,6 +997,7 @@ pub(crate) fn execute(
         ));
     }
     req.risk.validate()?;
+    optcost::validate(req)?;
     if !(req.initial_cash.is_finite() && req.initial_cash > 0.0) {
         return Err(BacktestError::Invalid(
             "initial_cash must be positive".into(),
@@ -1078,9 +1114,13 @@ pub(crate) fn execute(
             ));
         }
     }
-    if !m.aux.contains_key("^IRX") {
-        notes.push("^IRX not supplied: cash earns a flat 2%.".to_string());
-    }
+    notes.extend(optcost::notes(
+        req,
+        &m,
+        info.synthetic_options,
+        universe,
+        start,
+    ));
 
     Ok(BacktestResult {
         strategy: info.id.clone(),
