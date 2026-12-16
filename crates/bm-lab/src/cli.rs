@@ -22,7 +22,7 @@ use crate::universe::{
     VIX_SYMBOLS,
 };
 
-const UNIVERSES: [&str; 8] = [
+pub(crate) const UNIVERSES: [&str; 8] = [
     "index", "tech", "highrisk", "biotech", "highvol", "assets", "largecap", "pairs",
 ];
 /// `--universe custom` tests exactly the `--symbols` list as single symbols; not part of `all`.
@@ -103,7 +103,8 @@ const USAGE: &str =
                                --costs adds trading costs and late fills,
                                --holdout scores them on new holdout shapes against a random draw,
                                --intraday day-trades the survivor blends on SYNTHETIC minute bars)
-       bm-lab report --help  (draft research-report issue body from the lab CSVs, no network)";
+       bm-lab report --help  (draft research-report issue body from the lab CSVs, no network)
+       bm-lab fetch --help  (fill the daily cache from Yahoo, Cboe, FRED, Tiingo and Stooq; writes which source served each symbol)";
 
 pub(crate) fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
@@ -114,7 +115,7 @@ pub(crate) fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-fn parse_date(s: &str) -> Result<i64, String> {
+pub(crate) fn parse_date(s: &str) -> Result<i64, String> {
     let p: Vec<i64> = s.split('-').filter_map(|x| x.parse().ok()).collect();
     match p[..] {
         [y, m, d] if (1..=12).contains(&m) && (1..=31).contains(&d) => {
@@ -221,7 +222,11 @@ pub(crate) fn fetch(y: &Yahoo, sym: &str, from: i64, to: i64) -> Result<Vec<Bar>
     Err(last)
 }
 
-fn universe_symbols(name: &str, highvol: &[String], custom: Option<&[String]>) -> Vec<String> {
+pub(crate) fn universe_symbols(
+    name: &str,
+    highvol: &[String],
+    custom: Option<&[String]>,
+) -> Vec<String> {
     let s = |l: &[&str]| l.iter().map(|x| x.to_string()).collect();
     match name {
         CUSTOM => custom.map(<[String]>::to_vec).unwrap_or_default(),
@@ -347,6 +352,7 @@ pub fn main(args: Vec<String>) -> i32 {
         Some("stress") => crate::stress::main(&args[1..]),
         Some("generate") => crate::generated::main(&args[1..]),
         Some("report") => crate::research_report::main(&args[1..]),
+        Some("fetch") => crate::fetch::main(&args[1..]),
         _ => real_main(&args),
     };
     match res {
@@ -391,8 +397,9 @@ fn real_main(args: &[String]) -> Result<(), String> {
     let mut all: HashMap<String, Vec<Bar>> = HashMap::new();
     let mut gaps = String::from("symbol,reason\n");
     eprintln!(
-        "loading {} symbols from Yahoo (cache: {})",
+        "loading {} symbols from {} (cache: {})",
         need.len(),
+        yahoo.source_ids().join(", "),
         cache_dir().display()
     );
     for s in &need {
@@ -408,18 +415,19 @@ fn real_main(args: &[String]) -> Result<(), String> {
     }
 
     // ---- data summary
-    let mut summary = String::from("symbol,first_bar,last_bar,bars,avg_dollar_volume_60d\n");
+    let mut summary = String::from("symbol,first_bar,last_bar,bars,avg_dollar_volume_60d,source\n");
     let mut syms: Vec<&String> = all.keys().collect();
     syms.sort();
     for s in syms {
         let b = &all[s];
         let _ = writeln!(
             summary,
-            "{s},{},{},{},{:.0}",
+            "{s},{},{},{},{:.0},{}",
             ymd(b[0].t),
             ymd(b[b.len() - 1].t),
             b.len(),
-            adv(b)
+            adv(b),
+            yahoo.source_of(s).unwrap_or("unknown")
         );
     }
     write(&o.out.join("data_summary.csv"), &summary)?;

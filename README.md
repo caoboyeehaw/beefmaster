@@ -291,7 +291,9 @@ refit walk-forward (that is what `bm-lab` does).
   order notional 10%, max 10 positions, 2% daily loss halts the account, kill switch rejects
   everything. Agents propose; the rules dispose.
 - **Market data** (`bm-data`): keyless Yahoo Finance history, quotes and option chains, cached
-  locally (daily history refetches only the missing tail).
+  locally (daily history refetches only the missing tail). Daily history falls back to Cboe (VIX
+  family), FRED (yields, spreads, any `FRED:<SERIES>`), Tiingo (free `TIINGO_API_KEY`, delisted
+  stocks included) and Stooq, and records which source served each symbol.
 - **Backtester** (`bm-backtest`): event-driven over daily bars, signal at close *t*, fill at open
   *t+1*, adjusted prices, commission and slippage, a test proving future bars are invisible.
   Metrics: total return, CAGR, vol, Sharpe, Sortino, max drawdown, Calmar, win rate, profit factor,
@@ -378,7 +380,7 @@ also runs a real crew cycle first.
 
 ```
 crates/bm-core      shared types (ts-rs bindings for the UI)
-crates/bm-data      Yahoo client + cache
+crates/bm-data      Yahoo client + Cboe/FRED/Tiingo/Stooq fallbacks + cache
 crates/bm-options   pricing, Greeks, IV, risk profile
 crates/bm-risk      deterministic risk rules
 crates/bm-broker    paper broker + SQLite journal

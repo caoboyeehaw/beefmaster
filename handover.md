@@ -81,8 +81,10 @@ poll the log.
 
 ## Gotchas
 
-- The real-data hosts (Yahoo) are blocked from the cloud sandbox. Real-price results come only
-  from the files already in `docs/lab/zoo` and `docs/lab/study`.
+- The real-data hosts (Yahoo, Cboe, FRED, Tiingo, Stooq) are blocked from the cloud sandbox.
+  Real-price results come only from the files already in `docs/lab/zoo` and `docs/lab/study`, or
+  from a cache filled on a machine that can reach them: `bm-lab fetch --universe all` (add
+  `TIINGO_API_KEY` for delisted stocks), then copy `BEEFMASTER_HOME/cache` over.
 - Rerunning `generate` changes the survivors. That moves pinned numbers in tests (for example
   the gen_0001 pin in `crates/bm-app/src/generated_tests.rs`), so update them.
 - CI uses the newest stable Rust; run `rustup update stable` first so clippy matches.

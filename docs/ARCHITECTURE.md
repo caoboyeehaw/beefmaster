@@ -39,6 +39,19 @@ impl Yahoo {
 ```
 Daily history is cached on disk and only the missing tail is refetched. Quotes cached ~15 s.
 
+Daily history walks a source chain (`bm-data/src/sources.rs`): `yahoo,cboe,fred,tiingo,stooq`
+by default, reordered or trimmed by `BEEFMASTER_DATA_SOURCES`. Cboe serves the VIX family
+(`^VIX ^VIX9D ^VIX3M ^VIX6M ^VVIX ^SKEW`) from its own index files; FRED serves `^TNX ^IRX ^FVX
+^TYX` as Treasury yields and any `FRED:<SERIES>` (credit spreads, curve, policy rate); Tiingo
+(free key in `TIINGO_API_KEY`, sent as a header and never stored) serves US stocks and ETFs,
+delisted ones included; Stooq serves US stocks and ETFs keyless, already adjusted. The first
+source that supports a symbol and returns bars wins; `Yahoo::source_of(symbol)` says which one,
+and `history_from(source, ..)` pins one. A Yahoo transport failure skips Yahoo for 5 minutes (its
+disk cache still serves when it is recent), and each fallback caches under `<cache>/<id>/`.
+Intraday bars, quotes and option chains are Yahoo only. `bm-lab fetch` fills the cache and writes
+`docs/lab/data_sources.csv` (source, first and last bar per symbol); `bm-lab`'s
+`data_summary.csv` carries a `source` column.
+
 ### bm-options
 ```rust
 pub enum Style { European, American }
