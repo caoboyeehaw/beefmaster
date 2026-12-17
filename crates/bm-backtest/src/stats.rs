@@ -51,6 +51,17 @@ pub fn returns(eq: &[f64]) -> Vec<f64> {
 /// Annual cash yield (decimal) at each bar, forward-filled from `^IRX` exactly like the engine
 /// (percent, clamped 0..25%), 2% when the series has not printed yet.
 pub fn rf_series(t: &[i64], irx: Option<&[Bar]>) -> Vec<f64> {
+    cash_rf(t, irx, false)
+}
+
+/// [`rf_series`] as the engine credits it for `req`: with
+/// `BacktestRequest::realistic_option_costs` on, `^IRX` (a discount rate) becomes the
+/// bill's bond-equivalent yield, so excess returns match the cash the engine paid.
+pub fn rf_series_for(req: &crate::BacktestRequest, t: &[i64], irx: Option<&[Bar]>) -> Vec<f64> {
+    cash_rf(t, irx, req.realistic_option_costs)
+}
+
+fn cash_rf(t: &[i64], irx: Option<&[Bar]>, bey: bool) -> Vec<f64> {
     let mut v: Vec<(i64, f64)> = irx
         .unwrap_or(&[])
         .iter()
@@ -67,7 +78,12 @@ pub fn rf_series(t: &[i64], irx: Option<&[Bar]>) -> Vec<f64> {
                 p += 1;
             }
             if last.is_finite() {
-                (last / 100.0).clamp(0.0, 0.25)
+                let d = (last / 100.0).clamp(0.0, 0.25);
+                if bey {
+                    crate::optcost::bill_bey(d)
+                } else {
+                    d
+                }
             } else {
                 0.02
             }
