@@ -151,5 +151,50 @@
     "source": "GitHub issue #13",
     "url": "https://github.com/caoboyeehaw/beefmaster/issues/13",
     "file": "round-26.md"
+  },
+  {
+    "id": "survey-2026-12-data",
+    "title": "Survey, more market data sources",
+    "rounds": "survey",
+    "date": "2026-12-16",
+    "source": "research dump",
+    "url": "",
+    "file": "survey-2026-12-data.md"
+  },
+  {
+    "id": "survey-2026-12-options",
+    "title": "Survey, historical options data and honest option pricing",
+    "rounds": "survey",
+    "date": "2026-12-16",
+    "source": "research dump",
+    "url": "",
+    "file": "survey-2026-12-options.md"
+  },
+  {
+    "id": "survey-2026-12-accuracy",
+    "title": "Survey, what inflates backtest results and how to fix it",
+    "rounds": "survey",
+    "date": "2026-12-16",
+    "source": "research dump",
+    "url": "",
+    "file": "survey-2026-12-accuracy.md"
+  },
+  {
+    "id": "survey-2026-12-blending",
+    "title": "Survey, blending many strategies and volatile names",
+    "rounds": "survey",
+    "date": "2026-12-16",
+    "source": "research dump",
+    "url": "",
+    "file": "survey-2026-12-blending.md"
+  },
+  {
+    "id": "survey-2026-12-ui",
+    "title": "Survey, the research workflow in the app",
+    "rounds": "survey",
+    "date": "2026-12-16",
+    "source": "research dump",
+    "url": "",
+    "file": "survey-2026-12-ui.md"
   }
 ]
