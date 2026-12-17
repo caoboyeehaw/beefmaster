@@ -1,12 +1,14 @@
 //! Keyless Yahoo Finance client: history, quotes and option chains as `bm_core` types.
 //! Daily history falls back to other keyless or free-key sources (Cboe, FRED, Tiingo,
 //! Stooq; see [`sources`]) when Yahoo fails or cannot serve a symbol, and every series
-//! remembers which source it came from ([`Yahoo::source_of`]).
+//! remembers which source it came from ([`Yahoo::source_of`]). [`membership`] loads
+//! point-in-time S&P 500 membership for survivorship-aware universes.
 //!
 //! Auth follows yfinance: a cookie from `fc.yahoo.com`, then a crumb from
 //! `getcrumb`. Both are fetched lazily and refreshed once on a 401/403.
 
 mod cache;
+pub mod membership;
 pub mod news;
 mod parse;
 pub mod sources;
@@ -71,25 +73,45 @@ pub struct Yahoo {
     chain: Vec<Step>,
     yahoo_down_until: Mutex<Option<Instant>>,
     provenance: Mutex<HashMap<String, &'static str>>,
+    /// Sources left out at construction (a missing key), with why.
+    left_out: Vec<(&'static str, String)>,
+    /// Sources taken out while running ([`sources::DailySource::unavailable`]), with why.
+    disabled: Mutex<HashMap<&'static str, String>>,
 }
 
 impl Yahoo {
     /// Client with the daily chain from the environment: `BEEFMASTER_DATA_SOURCES` for the
-    /// order and `TIINGO_API_KEY` for Tiingo (left out of the chain without a key).
+    /// order, `TIINGO_API_KEY` for Tiingo and `STOOQ_API_KEY` for Stooq (each left out of the
+    /// chain without its key; see [`Yahoo::skipped_sources`]).
     pub fn new(cache_dir: PathBuf) -> Self {
         let order = std::env::var(sources::ORDER_ENV).ok();
-        let key = std::env::var(sources::TIINGO_ENV).ok();
-        Self::with_sources(cache_dir, &sources::order_from(order.as_deref()), key)
+        Self::with_sources(
+            cache_dir,
+            &sources::order_from(order.as_deref()),
+            sources::Keys::from_env(),
+        )
     }
 
     /// Client with an explicit chain (ids from [`sources::DEFAULT_ORDER`]; unknown ids and
-    /// Tiingo without a key are skipped).
-    pub fn with_sources(cache_dir: PathBuf, order: &[&str], tiingo_key: Option<String>) -> Self {
+    /// keyed sources without a key are skipped).
+    pub fn with_sources(cache_dir: PathBuf, order: &[&str], keys: sources::Keys) -> Self {
+        let mut left_out = Vec::new();
         let chain = order
             .iter()
             .filter_map(|id| match *id {
                 "yahoo" => Some(Step::Yahoo),
-                other => sources::build(other, tiingo_key.clone()).map(Step::Other),
+                other => {
+                    let built = sources::build(other, &keys);
+                    if built.is_none() {
+                        if let (Some(k), Some(why)) = (
+                            sources::DEFAULT_ORDER.iter().find(|k| **k == other),
+                            sources::skip_reason(other, &keys),
+                        ) {
+                            left_out.push((*k, why));
+                        }
+                    }
+                    built.map(Step::Other)
+                }
             })
             .collect();
         Self {
@@ -103,12 +125,58 @@ impl Yahoo {
             chain,
             yahoo_down_until: Mutex::new(None),
             provenance: Mutex::new(HashMap::new()),
+            left_out,
+            disabled: Mutex::new(HashMap::new()),
         }
     }
 
-    /// The daily chain in the order it is tried, e.g. `["yahoo", "cboe", "fred", "stooq"]`.
+    /// Sources that are not being tried, with why: left out for a missing key, or taken out
+    /// after answering with something that is not data (Stooq's HTML key page). In chain
+    /// order where known.
+    pub fn skipped_sources(&self) -> Vec<(&'static str, String)> {
+        let mut out = self.left_out.clone();
+        let disabled = lock(&self.disabled);
+        for step in &self.chain {
+            if let Some(why) = disabled.get(step.id()) {
+                out.push((step.id(), why.clone()));
+            }
+        }
+        out
+    }
+
+    /// The point-in-time S&P 500 membership table (see [`membership`]): cached for a week
+    /// under `<cache>/membership/`, else downloaded from raw GitHub.
+    pub fn sp500_membership(&self) -> Result<(membership::Membership, membership::Origin)> {
+        membership::load_sp500(&self.agent, &self.cache_dir, now())
+    }
+
+    /// Daily bars for `symbol` from the disk cache only (Yahoo's, then each fallback's in
+    /// chain order), never the network; `None` when nothing is cached.
+    pub fn cached_daily(&self, symbol: &str) -> Option<Vec<Bar>> {
+        self.chain
+            .iter()
+            .filter_map(|step| match step {
+                Step::Yahoo => cache::load(&self.cache_dir, symbol),
+                Step::Other(src) => cache::load(&self.cache_dir.join(src.id()), symbol),
+            })
+            .map(|c| c.bars)
+            .find(|b| !b.is_empty())
+    }
+
+    /// The disk cache folder this client uses.
+    pub fn cache_dir(&self) -> &std::path::Path {
+        &self.cache_dir
+    }
+
+    /// The daily chain in the order it is tried, e.g. `["yahoo", "cboe", "fred", "stooq"]`,
+    /// without sources taken out while running.
     pub fn source_ids(&self) -> Vec<&'static str> {
-        self.chain.iter().map(Step::id).collect()
+        let disabled = lock(&self.disabled);
+        self.chain
+            .iter()
+            .map(Step::id)
+            .filter(|id| !disabled.contains_key(id))
+            .collect()
     }
 
     /// Which source served the last daily history of `symbol` in this process, if any.
@@ -145,7 +213,16 @@ impl Yahoo {
                     r
                 }
                 Step::Other(src) if !src.supports(symbol) => continue,
-                Step::Other(src) => self.fallback_daily(src.as_ref(), symbol, start, end),
+                Step::Other(src) if lock(&self.disabled).contains_key(src.id()) => continue,
+                Step::Other(src) => {
+                    let r = self.fallback_daily(src.as_ref(), symbol, start, end);
+                    if let Err(e) = &r {
+                        if let Some(why) = src.unavailable(e) {
+                            lock(&self.disabled).insert(src.id(), why);
+                        }
+                    }
+                    r
+                }
             };
             match res {
                 Ok(bars) if !bars.is_empty() => {
@@ -473,14 +550,29 @@ mod tests {
     #[test]
     fn chain_from_order() {
         let dir = std::env::temp_dir();
-        let y = Yahoo::with_sources(dir.clone(), &sources::DEFAULT_ORDER, None);
+        let y = Yahoo::with_sources(dir.clone(), &sources::DEFAULT_ORDER, Default::default());
         assert_eq!(
             y.source_ids(),
-            vec!["yahoo", "cboe", "fred", "stooq"],
-            "no key, no tiingo"
+            vec!["yahoo", "cboe", "fred"],
+            "no keys: no tiingo, no stooq"
         );
-        let y = Yahoo::with_sources(dir, &["tiingo", "yahoo"], Some("k".into()));
+        let skipped = y.skipped_sources();
+        assert_eq!(
+            skipped.iter().map(|s| s.0).collect::<Vec<_>>(),
+            vec!["tiingo", "stooq"]
+        );
+        assert!(skipped[1].1.contains(sources::STOOQ_ENV));
+        let keys = sources::Keys::new(Some("k".into()), Some("s".into()));
+        let y = Yahoo::with_sources(dir.clone(), &sources::DEFAULT_ORDER, keys);
+        assert_eq!(
+            y.source_ids(),
+            vec!["yahoo", "cboe", "fred", "tiingo", "stooq"]
+        );
+        assert!(y.skipped_sources().is_empty());
+        let keys = sources::Keys::new(Some("k".into()), None);
+        let y = Yahoo::with_sources(dir, &["tiingo", "yahoo"], keys);
         assert_eq!(y.source_ids(), vec!["tiingo", "yahoo"]);
+        assert!(y.skipped_sources().is_empty(), "stooq was not asked for");
         assert!(y.source_of("SPY").is_none());
     }
 
@@ -488,6 +580,82 @@ mod tests {
     fn routing() {
         assert!(yahoo_supports("SPY") && yahoo_supports("^TNX"));
         assert!(!yahoo_supports("FRED:DGS10") && !yahoo_supports("fred:dgs10"));
+    }
+
+    /// A source that answers with a page instead of data (Stooq without a valid key) is taken
+    /// out after the first failure, says why, and the chain moves on to the next source.
+    #[test]
+    fn unavailable_source_is_skipped_cleanly() {
+        struct HtmlOnly(std::sync::atomic::AtomicUsize);
+        impl sources::DailySource for HtmlOnly {
+            fn id(&self) -> &'static str {
+                "stooq"
+            }
+            fn supports(&self, _: &str) -> bool {
+                true
+            }
+            fn fetch(&self, _: &ureq::Agent, _: &str, start: i64, end: i64) -> Result<Vec<Bar>> {
+                self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                sources::parse_stooq("<html>get a key</html>", start, end)
+            }
+            fn unavailable(&self, e: &Error) -> Option<String> {
+                matches!(e, Error::Api(m) if m.starts_with(sources::STOOQ_HTML))
+                    .then(|| "html".to_owned())
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("bm-data-skip-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let t0 = sources::session_time("2024-01-02").unwrap();
+        let bar = Bar {
+            t: t0,
+            open: 1.0,
+            high: 1.0,
+            low: 1.0,
+            close: 1.0,
+            adj_close: 1.0,
+            volume: 0.0,
+        };
+        let c = cache::Cached {
+            covered_from: t0,
+            bars: vec![bar],
+            fetched_at: now(),
+        };
+        cache::store(&dir.join("cboe"), "^VIX", &c);
+        let mut y = Yahoo::with_sources(dir.clone(), &["cboe"], Default::default());
+        let html = std::sync::Arc::new(HtmlOnly(Default::default()));
+        struct Shared(std::sync::Arc<HtmlOnly>);
+        impl sources::DailySource for Shared {
+            fn id(&self) -> &'static str {
+                self.0.id()
+            }
+            fn supports(&self, s: &str) -> bool {
+                self.0.supports(s)
+            }
+            fn fetch(&self, a: &ureq::Agent, s: &str, f: i64, t: i64) -> Result<Vec<Bar>> {
+                self.0.fetch(a, s, f, t)
+            }
+            fn unavailable(&self, e: &Error) -> Option<String> {
+                self.0.unavailable(e)
+            }
+        }
+        y.chain
+            .insert(0, Step::Other(Box::new(Shared(html.clone()))));
+        assert_eq!(y.source_ids(), vec!["stooq", "cboe"]);
+        assert_eq!(y.history("^VIX", t0, t0, "1d").unwrap().len(), 1);
+        assert_eq!(
+            y.source_of("^VIX"),
+            Some("cboe"),
+            "moved on to the next source"
+        );
+        assert_eq!(y.history("^VIX", t0, t0, "1d").unwrap().len(), 1);
+        assert_eq!(
+            html.0.load(std::sync::atomic::Ordering::Relaxed),
+            1,
+            "asked once, then skipped"
+        );
+        assert_eq!(y.source_ids(), vec!["cboe"]);
+        assert_eq!(y.skipped_sources(), vec![("stooq", "html".to_owned())]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A fallback's fresh disk cache serves without network; a source that does not serve
@@ -512,11 +680,13 @@ mod tests {
             fetched_at: now(),
         };
         cache::store(&dir.join("cboe"), "^SKEW", &c);
-        let y = Yahoo::with_sources(dir.clone(), &["cboe"], None);
+        let y = Yahoo::with_sources(dir.clone(), &["cboe"], Default::default());
         let got = y.history("^SKEW", t0, now(), "1d").unwrap();
         assert_eq!(got.len(), 2);
         assert_eq!(y.source_of("^SKEW"), Some("cboe"));
         assert_eq!(y.history_from("cboe", "^SKEW", t0, now()).unwrap().len(), 2);
+        assert_eq!(y.cached_daily("^SKEW").map(|b| b.len()), Some(2));
+        assert!(y.cached_daily("SPY").is_none());
         match y.history("SPY", t0, now(), "1d") {
             Err(Error::Api(m)) => assert!(m.contains("no source serves SPY"), "{m}"),
             other => panic!("{other:?}"),

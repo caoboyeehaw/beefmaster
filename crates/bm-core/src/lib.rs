@@ -363,6 +363,40 @@ pub struct ResearchDumpDoc {
     pub images: Vec<ResearchDumpImage>,
 }
 
+// --------------------------------------------------------------- survivorship
+
+/// How much a backtest on today's S&P 500 list flatters itself: the members on a start date
+/// (point-in-time, from github.com/fja05680/sp500) against the latest list in the file.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SurvivorshipSummary {
+    /// The start date, `YYYY-MM-DD`.
+    pub date: String,
+    /// The membership file's first and last change dates.
+    pub file_first: String,
+    pub file_last: String,
+    /// Members on `date` and on `file_last`.
+    pub start_count: u32,
+    pub today_count: u32,
+    /// Today's members that were not members on `date` (held with hindsight by a
+    /// today's-list backtest).
+    pub joined_since: Vec<String>,
+    /// `date` members no longer in the index (never held by a today's-list backtest).
+    pub left_since: Vec<String>,
+    /// Price status of the `date` members: full history over the window, partial (starts late
+    /// or stops early), no data from any source, not checked.
+    pub prices_full: u32,
+    pub prices_partial: u32,
+    pub prices_no_data: u32,
+    pub prices_unchecked: u32,
+    /// How prices were checked, e.g. `disk cache only`.
+    pub prices_checked: String,
+    /// Where the membership table came from this time: `cache`, `download` or `stale cache`.
+    pub origin: String,
+    /// Data attribution to show beside the numbers.
+    pub attribution: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

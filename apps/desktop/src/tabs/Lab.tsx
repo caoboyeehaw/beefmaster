@@ -1,6 +1,7 @@
 // Lab: the research crew (Opus lead + Sonnet researchers), the Library of the strategy
-// performance sheets they publish, and the Research dump (every long research report, with its
-// tables and charts, compiled into the app). Research runs only when you press Run (it spends your
+// performance sheets they publish, the Research dump (every long research report, with its
+// tables and charts, compiled into the app), and the Survivorship check (S&P 500 members on a
+// start date vs today, from point-in-time membership). Research runs only when you press Run (it spends your
 // Claude subscription usage); it is backtest-only and never touches the broker.
 import { For, Match, Show, Switch, createMemo, createResource, createSignal, onCleanup } from "solid-js";
 import { AgentSprite } from "../components/AgentSprite";
@@ -16,12 +17,13 @@ import { MicButton } from "../components/MicButton";
 import { MdDoc } from "../components/MdDoc";
 import type { ResearchDumpDoc } from "../lib/bindings/ResearchDumpDoc";
 import type { ResearchDumpEntry } from "../lib/bindings/ResearchDumpEntry";
+import type { SurvivorshipSummary } from "../lib/bindings/SurvivorshipSummary";
 
 const MODELS = ["opus", "sonnet", "haiku"];
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-type View = "crew" | "library" | "dump";
+type View = "crew" | "library" | "dump" | "survivorship";
 // Module-level so the open document survives switching tabs.
 const [view, setView] = createSignal<View>("crew");
 const [openDoc, setOpenDoc] = createSignal<string | null>(null);
@@ -84,6 +86,7 @@ export function Lab() {
           <button classList={{ on: view() === "crew" }} data-testid="lab-view-crew" onClick={() => setView("crew")}>Research agents</button>
           <button classList={{ on: view() === "library" }} data-testid="lab-view-library" onClick={() => setView("library")}>Library ({docs.data()?.length ?? 0})</button>
           <button classList={{ on: view() === "dump" }} data-testid="lab-view-dump" onClick={() => setView("dump")}>Research dump</button>
+          <button classList={{ on: view() === "survivorship" }} data-testid="lab-view-survivorship" onClick={() => setView("survivorship")}>Survivorship</button>
         </div>
         <Show when={status.data()?.running}><span class="badge st-working">round running: {status.data()?.phase}</span></Show>
       </div>
@@ -91,6 +94,7 @@ export function Lab() {
         <Match when={view() === "crew"}><Crew agents={agents} status={status} docs={docs} nameOf={nameOf} /></Match>
         <Match when={view() === "library"}><Library docs={docs.data() ?? []} error={docs.error()} nameOf={nameOf} /></Match>
         <Match when={view() === "dump"}><ResearchDump /></Match>
+        <Match when={view() === "survivorship"}><Survivorship /></Match>
       </Switch>
     </div>
   );
@@ -468,6 +472,55 @@ function DumpReport(props: { id: string; onBack: () => void }) {
             <div class="meta">Rounds {d().entry.rounds} · {d().entry.date} · {d().entry.source}</div>
             <MdDoc text={d().markdown} image={(src) => images().get(src) ?? null} onLink={open} />
           </article>
+        )}
+      </Show>
+    </>
+  );
+}
+
+/** How much a backtest on today's S&P 500 list flatters itself: the members on a start date
+ *  against the latest list, and how many start-date members the price cache can serve. */
+function Survivorship() {
+  const [date, setDate] = createSignal("2005-01-03");
+  const [asked, setAsked] = createSignal("2005-01-03");
+  const [r] = createResource(asked, (d) => call<SurvivorshipSummary>("survivorship", { date: d }));
+  const share = (n: number, d: number) => (d > 0 ? `${Math.round((100 * n) / d)}%` : "");
+  return (
+    <>
+      <div class="lab-filters">
+        <label>Start date
+          <input data-testid="surv-date" type="date" value={date()} onInput={(e) => setDate(e.currentTarget.value)} />
+        </label>
+        <button class="btn" data-testid="surv-check" onClick={() => setAsked(date())}>Check</button>
+        <span class="dim">S&P 500 members on the start date vs the latest list: what a backtest on today's list flatters</span>
+      </div>
+      <Show when={r.error}><div class="err">{msg(r.error)}</div></Show>
+      <Show when={r()} fallback={<Show when={r.loading}><div class="empty">loading membership…</div></Show>}>
+        {(s) => (
+          <div class="pane" data-testid="surv-result">
+            <table class="grid">
+              <thead><tr><th></th><th>names</th><th>share</th></tr></thead>
+              <tbody>
+                <tr><td>Members on {s().date}</td><td>{s().start_count}</td><td></td></tr>
+                <tr><td>Members on {s().file_last} (latest in the file)</td><td>{s().today_count}</td><td></td></tr>
+                <tr><td>Today's members that were not members on {s().date}</td><td>{s().joined_since.length}</td><td>{share(s().joined_since.length, s().today_count)} of today's list</td></tr>
+                <tr><td>{s().date} members that have since left</td><td>{s().left_since.length}</td><td>{share(s().left_since.length, s().start_count)} of the {s().date} list</td></tr>
+              </tbody>
+            </table>
+            <table class="grid">
+              <thead><tr><th>Prices for the {s().date} members</th><th>members</th></tr></thead>
+              <tbody>
+                <tr><td>full history in the cache</td><td>{s().prices_full}</td></tr>
+                <tr><td>partial (starts late or stops early)</td><td>{s().prices_partial}</td></tr>
+                <tr><td>no data</td><td>{s().prices_no_data}</td></tr>
+                <tr><td>not checked</td><td>{s().prices_unchecked}</td></tr>
+              </tbody>
+            </table>
+            <p class="dim">Prices: {s().prices_checked}. A backtest on today's list holds the names that joined since {s().date} from day one, picked with hindsight, and never holds the ones that left, which include the failures: its results are an upper bound. Run <code>bm-lab --universe sp500pit --from {s().date}</code> to backtest the factor baskets on the {s().date} members instead.</p>
+            <details><summary>Left since {s().date} ({s().left_since.length})</summary><p class="dim">{s().left_since.join(", ")}</p></details>
+            <details><summary>Joined since {s().date} ({s().joined_since.length})</summary><p class="dim">{s().joined_since.join(", ")}</p></details>
+            <p class="dim">{s().attribution} · file {s().file_first} to {s().file_last} · membership from {s().origin}</p>
+          </div>
         )}
       </Show>
     </>

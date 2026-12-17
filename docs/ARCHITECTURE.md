@@ -44,7 +44,10 @@ by default, reordered or trimmed by `BEEFMASTER_DATA_SOURCES`. Cboe serves the V
 (`^VIX ^VIX9D ^VIX3M ^VIX6M ^VVIX ^SKEW`) from its own index files; FRED serves `^TNX ^IRX ^FVX
 ^TYX` as Treasury yields and any `FRED:<SERIES>` (credit spreads, curve, policy rate); Tiingo
 (free key in `TIINGO_API_KEY`, sent as a header and never stored) serves US stocks and ETFs,
-delisted ones included; Stooq serves US stocks and ETFs keyless, already adjusted. The first
+delisted ones included; Stooq serves US stocks and ETFs, already adjusted, only with
+`STOOQ_API_KEY` (it has needed a key since March 2026 and answers keyless requests with an HTML
+page; an HTML answer takes it out of the chain for the process, and `Yahoo::skipped_sources`
+says why for the Connections web). The first
 source that supports a symbol and returns bars wins; `Yahoo::source_of(symbol)` says which one,
 and `history_from(source, ..)` pins one. A Yahoo transport failure skips Yahoo for 5 minutes (its
 disk cache still serves when it is recent), and each fallback caches under `<cache>/<id>/`.
