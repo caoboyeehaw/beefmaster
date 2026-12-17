@@ -59,6 +59,7 @@ pub const FILES: &[(&str, &str)] = files![
     "montecarlo.rs",
     "robust.rs",
     "optmodel.rs",
+    "optcost.rs",
     "source.rs",
     "tests.rs",
 ];

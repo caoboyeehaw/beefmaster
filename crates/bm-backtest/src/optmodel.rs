@@ -2,7 +2,9 @@
 //!
 //! ATM vol is 0.9 x `^VIX` for SPY when the VIX series is supplied, otherwise
 //! 1.1 x trailing 20-day realised vol. A quadratic skew in standardised moneyness
-//! is applied per strike. Prices are European BSM from `bm-options`.
+//! is applied per strike. Prices are European BSM from `bm-options`. With
+//! `BacktestRequest::realistic_option_costs` on, SPY's ATM vol follows the VIX term structure
+//! by tenor and spreads come from `optcost`.
 
 use crate::engine::Market;
 use crate::indicators::stdev_sample;
@@ -18,18 +20,35 @@ const RV_MULT: f64 = 1.1;
 const RV_WINDOW: usize = 20;
 
 impl Market {
-    /// Cash yield known at bar `i`: `^IRX` (percent) or a 2% default.
+    /// Cash yield known at bar `i`: `^IRX` (percent) or a 2% default. `^IRX` is a discount
+    /// rate; with realistic option costs on it is converted to a bond-equivalent yield.
     pub(crate) fn rate(&self, i: usize) -> f64 {
         match self.aux.get("^IRX").map(|v| v[i]) {
-            Some(y) if y.is_finite() => (y / 100.0).clamp(0.0, 0.25),
+            Some(y) if y.is_finite() => {
+                let d = (y / 100.0).clamp(0.0, 0.25);
+                if self.realistic_options {
+                    crate::optcost::bill_bey(d)
+                } else {
+                    d
+                }
+            }
             _ => DEFAULT_RATE,
         }
     }
 
-    /// At-the-money implied vol model for `sym` using data up to and including bar `i`.
-    pub(crate) fn atm_vol(&self, sym: &str, i: usize) -> f64 {
+    /// At-the-money implied vol model for `sym` and an option `t_years` from expiry, using
+    /// data up to and including bar `i`. The tenor matters only with realistic option costs
+    /// on, for SPY, where the VIX term structure is interpolated in total variance.
+    pub(crate) fn atm_vol(&self, sym: &str, i: usize, t_years: f64) -> f64 {
         if sym == "SPY" {
-            if let Some(v) = self.aux.get("^VIX").map(|v| v[i]).filter(|v| v.is_finite()) {
+            // In VIX points, as the index prints.
+            let vix = if self.realistic_options {
+                crate::optcost::term_vol(&self.aux, i, t_years).map(|v| v * 100.0)
+            } else {
+                None
+            };
+            let vix = vix.or_else(|| self.aux.get("^VIX").map(|v| v[i]).filter(|v| v.is_finite()));
+            if let Some(v) = vix {
                 return (VIX_TO_ATM * v / 100.0).clamp(0.05, 2.0);
             }
         }

@@ -176,6 +176,17 @@ pub struct BacktestRequest {
     pub benchmark: Option<String>,
     /// Sizing, stops and rebalance frequency (defaults change nothing).
     pub risk: RiskControls,
+    /// Realistic option costs (off by default, so earlier results are unchanged). On, each
+    /// option fill pays a share of a full bid-ask spread that depends on |delta|, days to
+    /// expiry and the VIX level (index ETFs at a quarter of a single name's spread, never below
+    /// one tick), instead of `option_half_spread_pct`; SPY's ATM vol follows the VIX term
+    /// structure (`^VIX9D` / `^VIX` / `^VIX3M` / `^VIX6M`, whichever are loaded) by tenor; and
+    /// cash earns `^IRX` converted from a discount rate to a bond-equivalent yield.
+    pub realistic_option_costs: bool,
+    /// With `realistic_option_costs`: the share of the full spread paid, measured from the
+    /// favourable side of the quote (0.5 = mid, 1.0 = the far side). None = by leg count, after
+    /// ORATS's backtests: 0.75 for one leg, 0.65 for two, 0.58 for three, 0.53 for four or more.
+    pub option_fill_fraction: Option<f64>,
 }
 
 impl Default for BacktestRequest {
@@ -194,6 +205,8 @@ impl Default for BacktestRequest {
             option_half_spread_pct: 0.025,
             benchmark: None,
             risk: RiskControls::default(),
+            realistic_option_costs: false,
+            option_fill_fraction: None,
         }
     }
 }

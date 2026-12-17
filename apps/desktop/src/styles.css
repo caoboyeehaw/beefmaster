@@ -218,6 +218,8 @@ input[type="checkbox"] { height: auto; width: 13px; accent-color: var(--coral); 
 .form { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px; margin-bottom: 8px; }
 .form.col { grid-template-columns: 1fr; }
 .form label { display: flex; flex-direction: column; gap: 2px; color: var(--dim); font-size: var(--fs-xs); }
+.form label.chk { flex-direction: row; align-items: center; gap: 6px; font-size: var(--fs-sm); }
+.form label.chk input { width: 13px; flex: none; }
 .form input, .form select { width: 100%; color: var(--cream); font-size: var(--fs); }
 .kv { display: grid; grid-template-columns: auto 1fr auto 1fr; gap: 2px 12px; margin: 8px 0; font-size: var(--fs-sm); }
 .kv span { color: var(--dim); }

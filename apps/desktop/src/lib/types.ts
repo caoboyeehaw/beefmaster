@@ -98,6 +98,10 @@ export type { Analytics } from "./bindings/Analytics";
 export interface BacktestRequest {
   strategy: string; params: Record<string, number>; symbols: string[];
   start: number | null; end: number | null; initial_cash: number;
+  /** Delta/DTE/VIX option spreads, SPY vol by tenor, BEY cash yield; absent or false = off. */
+  realistic_option_costs?: boolean;
+  /** With realistic_option_costs: share of the quote's width paid (0.5 mid to 1); null = by leg count. */
+  option_fill_fraction?: number | null;
   risk?: RiskControls;
   /** Square-root market impact coefficient on stock fills; 0 or absent = off. */
   impact?: number;

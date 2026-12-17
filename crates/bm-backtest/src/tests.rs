@@ -4888,6 +4888,167 @@ mod round21 {
     }
 }
 
+// ------------------------------------------------------------ realistic option costs
+
+mod realistic_option_costs {
+    use super::*;
+
+    fn on(mut r: BacktestRequest) -> BacktestRequest {
+        r.realistic_option_costs = true;
+        r
+    }
+
+    fn last(r: &BacktestResult) -> f64 {
+        *r.equity.last().unwrap()
+    }
+
+    /// The full VIX term structure on top of `market`: backwardated at the front (VIX9D above
+    /// VIX), in contango behind it.
+    fn with_term(mut data: HashMap<String, Vec<Bar>>) -> HashMap<String, Vec<Bar>> {
+        let vix: Vec<f64> = data["^VIX"].iter().map(|b| b.close).collect();
+        let scaled = |f: f64| {
+            let px: Vec<f64> = vix.iter().map(|v| v * f).collect();
+            weekday_stamps(px.len())
+                .into_iter()
+                .zip(px)
+                .map(|(t, x)| Bar {
+                    t,
+                    open: x,
+                    high: x,
+                    low: x,
+                    close: x,
+                    adj_close: x,
+                    volume: 0.0,
+                })
+                .collect::<Vec<Bar>>()
+        };
+        data.insert("^VIX9D".into(), scaled(1.4));
+        data.insert("^VIX3M".into(), scaled(1.1));
+        data.insert("^VIX6M".into(), scaled(1.15));
+        data
+    }
+
+    #[test]
+    fn off_by_default_and_off_changes_nothing() {
+        let d = BacktestRequest::default();
+        assert!(!d.realistic_option_costs);
+        assert_eq!(d.option_fill_fraction, None);
+        // Extra term-structure series and a fill fraction are ignored while the option is off.
+        let data = market(1500);
+        let more = with_term(data.clone());
+        for id in ["covered_call", "iron_condor", "golden_cross", "rsi2"] {
+            let base = run(&req(id), &data).unwrap();
+            let mut r = req(id);
+            r.option_fill_fraction = Some(0.9);
+            let same = run(&r, &more).unwrap();
+            assert_eq!(base.equity, same.equity, "{id}");
+            assert_eq!(base.trades, same.trades, "{id}");
+            assert!(!same.notes.iter().any(|n| n.contains("Realistic")), "{id}");
+        }
+    }
+
+    #[test]
+    fn on_reprices_option_fills_and_says_so() {
+        let data = market(1500);
+        for id in ["covered_call", "iron_condor"] {
+            let off = run(&req(id), &data).unwrap();
+            let real = run(&on(req(id)), &data).unwrap();
+            assert_ne!(last(&off), last(&real), "{id}");
+            assert!(
+                real.notes
+                    .iter()
+                    .any(|n| n.starts_with("Realistic option costs")),
+                "{id}: {:?}",
+                real.notes
+            );
+        }
+        // Paying the far side of every quote costs more than filling at mid.
+        let at = |k: f64| {
+            let mut r = on(req("iron_condor"));
+            r.option_fill_fraction = Some(k);
+            last(&run(&r, &data).unwrap())
+        };
+        assert!(at(1.0) < at(0.5), "far {} mid {}", at(1.0), at(0.5));
+        let mut bad = on(req("iron_condor"));
+        bad.option_fill_fraction = Some(0.3);
+        assert!(run(&bad, &data).is_err());
+    }
+
+    /// On a single name the model vol comes from realised vol, so the VIX level changes only
+    /// the spread: with the option off it changes nothing, on a high VIX costs more.
+    #[test]
+    fn spreads_widen_when_vix_is_high() {
+        let base = market(1500);
+        let n = base["SPY"].len();
+        let run_at = |vix: f64, realistic: bool| {
+            let mut data = HashMap::from([("XYZ".to_string(), base["SPY"].clone())]);
+            data.insert("^VIX".into(), level(n, vix));
+            let mut r = req("covered_call");
+            r.symbols = vec!["XYZ".into()];
+            r.benchmark = Some("XYZ".into());
+            r.realistic_option_costs = realistic;
+            last(&run(&r, &data).unwrap())
+        };
+        assert_eq!(run_at(14.0, false), run_at(40.0, false));
+        let (calm, stress) = (run_at(14.0, true), run_at(40.0, true));
+        assert!(stress < calm, "VIX 40 {stress} vs VIX 14 {calm}");
+    }
+
+    #[test]
+    fn spy_vol_follows_the_term_structure_when_loaded() {
+        let mut data = market(1500);
+        let term = with_term(data.clone());
+        data.remove("^VIX3M");
+        let flat = run(&on(req("covered_call")), &data).unwrap();
+        let curve = run(&on(req("covered_call")), &term).unwrap();
+        assert_ne!(last(&flat), last(&curve));
+        assert!(curve
+            .notes
+            .iter()
+            .any(|n| n.contains("term structure") && n.contains("^VIX9D")));
+        assert!(flat.notes.iter().any(|n| n.contains("flat across tenors")));
+    }
+
+    #[test]
+    fn cash_earns_the_bond_equivalent_yield_and_a_missing_irx_is_noted() {
+        let data = market(1500);
+        // rsi2 sits mostly in cash, so the yield conversion shows in its result.
+        let off = run(&req("rsi2"), &data).unwrap();
+        let real = run(&on(req("rsi2")), &data).unwrap();
+        assert!(
+            last(&real) > last(&off),
+            "{} vs {}",
+            last(&real),
+            last(&off)
+        );
+        assert!(real.notes.iter().any(|n| n.contains("bond-equivalent")));
+        assert!(!off.notes.iter().any(|n| n.contains("bond-equivalent")));
+
+        let mut no_irx = data.clone();
+        no_irx.remove("^IRX");
+        let r = run(&req("rsi2"), &no_irx).unwrap();
+        assert!(
+            r.notes.iter().any(|n| n.contains("assumed 2%")),
+            "{:?}",
+            r.notes
+        );
+
+        // ^IRX that starts late: the bars before its first print are noted too.
+        let mut late = data.clone();
+        let irx = late.remove("^IRX").unwrap();
+        late.insert("^IRX".into(), irx[300..].to_vec());
+        let r = run(&req("rsi2"), &late).unwrap();
+        assert!(
+            r.notes
+                .iter()
+                .any(|n| n.contains("no value for the first") && n.contains("assumed 2%")),
+            "{:?}",
+            r.notes
+        );
+        assert!(!off.notes.iter().any(|n| n.contains("assumed 2%")));
+    }
+}
+
 // ------------------------------------------------------------ volume-aware fills
 
 /// Buys `w` of equity in SPY on bar 29's close (filled at bar 30's open).
