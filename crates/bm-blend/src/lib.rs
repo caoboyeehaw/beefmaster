@@ -128,7 +128,10 @@ pub fn family(strategy: &str) -> &'static str {
         | "consensus_slow"
         | "consensus_itm_calls"
         | "lrr_sma_leverage"
-        | "lev_century_trend" => "trend",
+        | "lev_century_trend"
+        | "turbo_ensemble"
+        | "kelly_ensemble"
+        | "turbo_dip_ensemble" => "trend",
         "xs_momentum"
         | "high52_momentum"
         | "sector_rotation"
@@ -143,7 +146,11 @@ pub fn family(strategy: &str) -> &'static str {
         | "defensive_sector_rotation"
         | "intl_em_momentum"
         | "lev_sector_momentum"
-        | "beta_momentum_brake" => "momentum",
+        | "beta_momentum_brake"
+        | "residual_momentum"
+        | "risk_managed_momentum"
+        | "dynamic_momentum"
+        | "frog_momentum" => "momentum",
         "rsi2"
         | "bollinger"
         | "ibs_reversion"
@@ -153,7 +160,12 @@ pub fn family(strategy: &str) -> &'static str {
         | "vix_spike_reversion"
         | "lev_dip_buyer"
         | "daily_reversal"
-        | "lev_dip_contango" => "mean reversion",
+        | "lev_dip_contango"
+        | "residual_reversal"
+        | "lev_ibs_dip"
+        | "three_day_hl"
+        | "connors_rsi"
+        | "ibs_rotation" => "mean reversion",
         "turn_of_month" | "sell_in_may" | "lev_seasonal" => "seasonal",
         "vol_target"
         | "low_vol_stocks"
