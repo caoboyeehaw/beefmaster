@@ -5,6 +5,7 @@ pub(crate) mod allocation;
 pub(crate) mod consensus;
 mod crashaware;
 mod diversifiers;
+mod ensemble;
 mod equity;
 /// Generated rules (`gen_0001`...): built by `resolve`, not listed in `catalog()`.
 pub(crate) mod generated;
@@ -43,6 +44,7 @@ pub(crate) fn defs() -> Vec<Def> {
     d.extend(allocation::defs());
     d.extend(volcarry::defs());
     d.extend(momentum::defs());
+    d.extend(ensemble::defs());
     d
 }
 

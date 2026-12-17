@@ -87,9 +87,7 @@ fn market(n: usize) -> HashMap<String, Vec<Bar>> {
     // the exact paths the pinned baseline
     // was recorded on.
     let group = |id: &str| {
-        if ROUND28_LEVERAGE.contains(&id) || ROUND28_ALLOCATION.contains(&id) || VOLCARRY.contains(&id) || ROUND28_MOMENTUM.contains(&id) {
-            5
-        } else if ROUND16.contains(&id) || ROUND17.contains(&id) || ROUND21.contains(&id) {
+        if ROUND28_LEVERAGE.contains(&id) || ROUND28_ALLOCATION.contains(&id) || VOLCARRY.contains(&id) || ROUND28_MOMENTUM.contains(&id) || ROUND16.contains(&id) || ROUND17.contains(&id) || ROUND21.contains(&id) || ROUND28_ENSEMBLE.contains(&id) {
             4
         } else if ROUND11.contains(&id) {
             3
@@ -2651,6 +2649,7 @@ fn round6_additions_are_cited_bounded_diversified_and_call_only() {
         "77 strategies before round six, plus ten, plus seven in round eleven, plus three consensus rules in round sixteen, two in round seventeen, one in round twenty-one and three leverage rules in round 28"
         104,
         "77 strategies before round six, plus ten, plus seven in round eleven, plus three consensus rules in round sixteen, two in round seventeen and one in round twenty-one, plus four momentum rules in round twenty-eight"
+        "77 strategies before round six, plus ten, plus seven in round eleven, plus three consensus rules in round sixteen, two in round seventeen, one in round twenty-one and three ensembles in round twenty-eight"
     );
     for id in ROUND6 {
         let i = cat
@@ -5247,6 +5246,173 @@ mod round28_leverage {
             let (_, ws) = watched_weights(&req(id), &data);
             for (bar, total) in per_bar(&ws) {
                 assert!(total <= 1.0 + 1e-9, "{id}: bar {bar} asks {total}");
+
+// --- round 28: ensemble ---
+
+const ROUND28_ENSEMBLE: [&str; 3] = ["turbo_ensemble", "kelly_ensemble", "turbo_dip_ensemble"];
+
+mod round28_ensemble {
+    use super::*;
+
+    const UNDER: [&str; 4] = ["SPY", "QQQ", "TLT", "GLD"];
+    const TWINS: [(&str, usize, f64); 4] = [
+        ("UPRO", 0, 3.0),
+        ("TQQQ", 1, 3.0),
+        ("TMF", 2, 3.0),
+        ("UGL", 3, 2.0),
+    ];
+
+    fn closes(rets: &[f64]) -> Vec<f64> {
+        let mut x = 100.0;
+        rets.iter()
+            .map(|r| {
+                x *= (1.0 + r).max(0.01);
+                x
+            })
+            .collect()
+    }
+
+    /// The four underlyings from daily returns (`mu`, `sd` per symbol; QQQ shares most of
+    /// SPY's shock), their exact k-times twins and a flat 2% bill rate.
+    fn ens_market(seed: u64, n: usize, spec: [(f64, f64); 4]) -> HashMap<String, Vec<Bar>> {
+        let mut rng = Lcg(seed);
+        let mut rets: Vec<Vec<f64>> = vec![Vec::new(); 4];
+        for k in 0..n {
+            let z = rng.gauss();
+            for (j, (mu, sd)) in spec.iter().enumerate() {
+                let shock = if j == 1 {
+                    0.8 * z + 0.6 * rng.gauss()
+                } else if j == 0 {
+                    z
+                } else {
+                    rng.gauss()
+                };
+                rets[j].push(if k == 0 { 0.0 } else { mu + sd * shock });
+            }
+        }
+        series_from(&rets)
+    }
+
+    fn series_from(rets: &[Vec<f64>]) -> HashMap<String, Vec<Bar>> {
+        let n = rets[0].len();
+        let mut m = HashMap::new();
+        for (j, s) in UNDER.iter().enumerate() {
+            m.insert(s.to_string(), path_bars(&closes(&rets[j]), 0.004));
+        }
+        for (s, j, k) in TWINS {
+            let r: Vec<f64> = rets[j].iter().map(|x| k * x).collect();
+            m.insert(s.to_string(), path_bars(&closes(&r), 0.004));
+        }
+        m.insert("^IRX".into(), level(n, 2.0));
+        m
+    }
+
+    fn calm() -> HashMap<String, Vec<Bar>> {
+        ens_market(
+            281,
+            1400,
+            [
+                (0.0006, 0.006),
+                (0.0007, 0.007),
+                (0.0002, 0.004),
+                (0.0002, 0.005),
+            ],
+        )
+    }
+
+    fn run_with(
+        id: &str,
+        data: &HashMap<String, Vec<Bar>>,
+        params: &[(&str, f64)],
+        syms: &[&str],
+    ) -> (BacktestResult, Vec<(usize, String, f64)>) {
+        let r = with_syms(id, syms, params);
+        watched_weights(&r, data)
+    }
+
+    const ALL: [&str; 8] = ["SPY", "QQQ", "TLT", "GLD", "UPRO", "TQQQ", "TMF", "UGL"];
+
+    #[test]
+    fn ensembles_are_cited_bounded_and_list_their_twins() {
+        let cat = catalog();
+        for id in ROUND28_ENSEMBLE {
+            let info = cat
+                .iter()
+                .find(|i| i.id == id)
+                .unwrap_or_else(|| panic!("{id}"));
+            assert_eq!(
+                info.required_symbols,
+                ALL.map(String::from).to_vec(),
+                "{id}"
+            );
+            assert_eq!((info.min_symbols, info.max_symbols), (4, 8), "{id}");
+            assert!(info.description.contains("Risk, plainly"), "{id}");
+            assert!(info.citation.contains("Grossman & Zhou"), "{id}");
+        }
+    }
+
+    #[test]
+    fn leverage_comes_only_from_twins_and_only_while_calm() {
+        let data = calm();
+        let hot = [("target_vol", 0.35), ("max_lev", 3.0)];
+        for id in ROUND28_ENSEMBLE {
+            let (_, ws) = run_with(id, &data, &hot, &ALL);
+            assert!(
+                per_bar(&ws).values().all(|t| *t <= 1.0 + 1e-9),
+                "{id}: over 100%"
+            );
+            let twin = ws
+                .iter()
+                .any(|(_, s, w)| TWINS.iter().any(|t| t.0 == s) && *w > 0.0);
+            assert!(
+                twin,
+                "{id}: a calm market at a 35% target should use the twins"
+            );
+            // Only the four plain funds: never above 1x, never a twin.
+            let (_, plain) = run_with(id, &data, &hot, &UNDER);
+            assert!(per_bar(&plain).values().all(|t| *t <= 1.0 + 1e-9), "{id}");
+            assert!(
+                plain.iter().all(|(_, s, _)| UNDER.contains(&s.as_str())),
+                "{id}"
+            );
+        }
+        // A wild index (about 48% vol): above `calm_vol`, so the twins are never bought.
+        let wild = ens_market(
+            282,
+            1400,
+            [
+                (0.0008, 0.03),
+                (0.0008, 0.03),
+                (0.0002, 0.004),
+                (0.0002, 0.005),
+            ],
+        );
+        for id in ROUND28_ENSEMBLE {
+            let (_, ws) = run_with(id, &wild, &hot, &ALL);
+            assert!(
+                ws.iter()
+                    .all(|(_, s, w)| !TWINS.iter().any(|t| t.0 == s) || *w == 0.0),
+                "{id}: levered while the index was wild"
+            );
+        }
+    }
+
+    #[test]
+    fn ensembles_ignore_future_bars() {
+        let data = calm();
+        let t = &data["SPY"];
+        let cut = (1000..t.len())
+            .find(|&k| {
+                crate::indicators::month_key(t[k].t) != crate::indicators::month_key(t[k - 1].t)
+            })
+            .unwrap();
+        let short = truncate(&data, cut);
+        for id in ROUND28_ENSEMBLE {
+            let r = with_syms(id, &ALL, &[("target_vol", 0.35), ("max_lev", 3.0)]);
+            let a = run(&r, &data).unwrap();
+            let b = run(&r, &short).unwrap();
+            for k in 0..cut {
+                assert_eq!(a.equity[k], b.equity[k], "{id}: bar {k}");
             }
         }
     }
@@ -6047,4 +6213,129 @@ fn frog_momentum_prefers_the_smooth_winner() {
         ws.iter().filter(|x| x.2 > 0.0).all(|x| x.1 == "SMOOTH"),
         "{ws:?}"
     );
+}
+    fn kelly_drops_a_sleeve_that_loses_and_equal_risk_keeps_it() {
+        // SPY slides at low vol: its vol-target sleeve loses steadily; QQQ, TLT, GLD rise.
+        let data = ens_market(
+            283,
+            1400,
+            [
+                (-0.0004, 0.006),
+                (0.0008, 0.007),
+                (0.0003, 0.004),
+                (0.0003, 0.005),
+            ],
+        );
+        let spy_after = |ws: &[(usize, String, f64)]| {
+            ws.iter()
+                .filter(|(i, s, _)| *i > 700 && (s == "SPY" || s == "UPRO"))
+                .map(|x| x.2)
+                .fold(0.0f64, f64::max)
+        };
+        let (_, k) = run_with("kelly_ensemble", &data, &[], &ALL);
+        let (_, t) = run_with("turbo_ensemble", &data, &[], &ALL);
+        assert_eq!(spy_after(&k), 0.0, "kelly held the losing sleeve");
+        assert!(spy_after(&t) > 0.05, "equal risk keeps every sleeve");
+        assert!(
+            k.iter().any(|(i, s, w)| *i > 700 && s == "QQQ" && *w > 0.0)
+                || k.iter()
+                    .any(|(i, s, w)| *i > 700 && s == "TQQQ" && *w > 0.0)
+        );
+    }
+
+    #[test]
+    fn drawdown_brake_cuts_the_loss_in_a_crash() {
+        // A calm rise, then SPY and QQQ fall about 45% over 80 bars, then drift sideways.
+        let mut rng = Lcg(284);
+        let n = 1300;
+        let mut rets: Vec<Vec<f64>> = vec![Vec::new(); 4];
+        for k in 0..n {
+            let (mu, sd) = if (900..980).contains(&k) {
+                (-0.0075, 0.012)
+            } else if k < 900 {
+                (0.0006, 0.007)
+            } else {
+                (0.0, 0.01)
+            };
+            let z = rng.gauss();
+            rets[0].push(if k == 0 { 0.0 } else { mu + sd * z });
+            rets[1].push(if k == 0 {
+                0.0
+            } else {
+                mu * 1.2 + sd * (0.8 * z + 0.6 * rng.gauss())
+            });
+            rets[2].push(if k == 0 {
+                0.0
+            } else {
+                0.0001 + 0.004 * rng.gauss()
+            });
+            rets[3].push(if k == 0 {
+                0.0
+            } else {
+                0.0001 + 0.005 * rng.gauss()
+            });
+        }
+        let data = series_from(&rets);
+        let base = [("target_vol", 0.35), ("max_lev", 3.0)];
+        let dd = |extra: f64| {
+            let mut p = base.to_vec();
+            p.push(("dd_max", extra));
+            run_with("turbo_ensemble", &data, &p, &ALL)
+                .0
+                .metrics
+                .max_drawdown
+        };
+        let (braked, free) = (dd(0.25), dd(0.0));
+        assert!(braked < free - 0.01, "brake {braked} vs none {free}");
+    }
+
+    #[test]
+    fn dip_sleeve_adds_index_exposure_after_a_sharp_dip() {
+        // SPY rises quietly, then falls 1.5% three days running at bar 700.
+        let mut rng = Lcg(285);
+        let n = 760;
+        let mut rets: Vec<Vec<f64>> = vec![Vec::new(); 4];
+        for k in 0..n {
+            let z = rng.gauss();
+            let spy = if (700..703).contains(&k) {
+                -0.015
+            } else {
+                0.0008 + 0.004 * z
+            };
+            rets[0].push(if k == 0 { 0.0 } else { spy });
+            rets[1].push(if k == 0 {
+                0.0
+            } else {
+                0.0006 + 0.006 * rng.gauss()
+            });
+            rets[2].push(if k == 0 {
+                0.0
+            } else {
+                0.0002 + 0.004 * rng.gauss()
+            });
+            rets[3].push(if k == 0 {
+                0.0
+            } else {
+                0.0002 + 0.005 * rng.gauss()
+            });
+        }
+        let data = series_from(&rets);
+        // SPY-equivalent exposure queued at or before bar `i` (twin at 3x).
+        let exposure = |ws: &[(usize, String, f64)], i: usize| {
+            let mut cur: HashMap<&str, f64> = HashMap::new();
+            for (b, s, w) in ws.iter().filter(|x| x.0 <= i) {
+                let _ = b;
+                cur.insert(s.as_str(), *w);
+            }
+            cur.get("SPY").copied().unwrap_or(0.0) + 3.0 * cur.get("UPRO").copied().unwrap_or(0.0)
+        };
+        let ratio = |id: &str| {
+            let (_, ws) = run_with(id, &data, &[], &ALL);
+            let before = exposure(&ws, 699);
+            assert!(before > 0.0, "{id}: no SPY before the dip");
+            exposure(&ws, 702) / before
+        };
+        let (dip, plain) = (ratio("turbo_dip_ensemble"), ratio("turbo_ensemble"));
+        assert!(dip > 1.2 * plain, "dip sleeve {dip} vs plain {plain}");
+    }
 }

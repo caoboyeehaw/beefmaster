@@ -583,6 +583,22 @@ pub fn axes(id: &str, ctx: GridCtx) -> Axes {
             ("mom", vec![63.0, 126.0]),
             ("target_vol", vec![0.4, 0.8]),
         ],
+        // Round 28 (ensemble).
+        "turbo_ensemble" => vec![
+            ("target_vol", vec![0.15, 0.25, 0.35]),
+            ("max_lev", vec![1.0, 2.0, 3.0]),
+            ("dd_max", vec![0.0, 0.25]),
+        ],
+        "turbo_dip_ensemble" => vec![
+            ("target_vol", vec![0.15, 0.25, 0.35]),
+            ("max_lev", vec![1.0, 2.0, 3.0]),
+            ("dd_max", vec![0.0, 0.25]),
+        ],
+        "kelly_ensemble" => vec![
+            ("target_vol", vec![0.15, 0.25, 0.35]),
+            ("kelly", vec![0.25, 0.5, 1.0]),
+            ("dd_max", vec![0.0, 0.25]),
+        ],
         "lev_risk_parity" => vec![
             ("target_vol", vec![0.15, 0.25, 0.35]),
             ("vol_window", vec![63.0, 126.0]),
