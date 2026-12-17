@@ -49,6 +49,7 @@ pub const FILES: &[(&str, &str)] = files![
     "strategies/consensus.rs",
     "strategies/allocation.rs",
     "strategies/volcarry.rs",
+    "strategies/momentum.rs",
     "strategies/guard.rs",
     "strategies/leverage.rs",
     "strategies/generated.rs",
