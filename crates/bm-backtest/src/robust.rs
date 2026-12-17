@@ -4,7 +4,7 @@
 
 use crate::grid::{axes, configs, Config, GridCtx};
 use crate::run;
-use crate::stats::{dsr, pbo, pbo_blocks, returns, rf_series, sharpe_variance, Score, Stats};
+use crate::stats::{dsr, pbo, pbo_blocks, returns, rf_series_for, sharpe_variance, Score, Stats};
 use crate::types::{BacktestError, BacktestRequest, BacktestResult, Metrics, Result};
 use crate::walkforward::{folds, walk_forward, Curve};
 use bm_core::Bar;
@@ -200,7 +200,9 @@ pub fn sweep(spec: &SweepSpec, data: &HashMap<String, Vec<Bar>>) -> Result<Sweep
             }
         }
     }
-    let luck = best_job.map(|j| luck(&ran, j, data)).unwrap_or_default();
+    let luck = best_job
+        .map(|j| luck(&ran, j, &spec.request, data))
+        .unwrap_or_default();
     Ok(SweepResult {
         metric: spec.metric.clone(),
         higher_is_better: higher,
@@ -232,7 +234,12 @@ type Ran = Option<(f64, Vec<i64>, Vec<f64>)>;
 
 /// (deflated Sharpe of run `best`, PBO) over the sweep's successful runs. The deflation uses
 /// every successful run; PBO only those on the best run's calendar, ranked by Sharpe.
-fn luck(ran: &[Ran], best: usize, data: &HashMap<String, Vec<Bar>>) -> (Option<f64>, Option<f64>) {
+fn luck(
+    ran: &[Ran],
+    best: usize,
+    req: &BacktestRequest,
+    data: &HashMap<String, Vec<Bar>>,
+) -> (Option<f64>, Option<f64>) {
     let irx = data.get("^IRX").map(Vec::as_slice);
     let Some((_, t, _)) = &ran[best] else {
         return (None, None);
@@ -243,7 +250,7 @@ fn luck(ran: &[Ran], best: usize, data: &HashMap<String, Vec<Bar>>) -> (Option<f
         .enumerate()
         .filter_map(|(j, o)| {
             let (_, tj, r) = o.as_ref()?;
-            Some((j, tj == t, excess(r, &rf_series(tj, irx))))
+            Some((j, tj == t, excess(r, &rf_series_for(req, tj, irx))))
         })
         .collect();
     let all: Vec<&[f64]> = ex.iter().map(|(_, _, r)| r.as_slice()).collect();
@@ -434,7 +441,7 @@ pub fn walk_forward_run(
         }
     }
 
-    let rf = rf_series(&t, data.get("^IRX").map(Vec::as_slice));
+    let rf = rf_series_for(&spec.request, &t, data.get("^IRX").map(Vec::as_slice));
     let rf = &rf[..t.len() - 1];
     let bench = returns(&base.benchmark);
     let wf = walk_forward(&curves, &bench, rf, &t, &fs, score);

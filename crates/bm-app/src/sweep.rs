@@ -25,7 +25,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use bm_backtest::grid::{axes, configs, GridCtx};
-use bm_backtest::stats::{returns, rf_series, Score};
+use bm_backtest::stats::{returns, rf_series_for, Score};
 use bm_backtest::walkforward::{folds, walk_forward, Curve, Fold, YEAR};
 use bm_backtest::{catalog, BacktestRequest, StrategyInfo};
 use bm_core::Bar;
@@ -390,7 +390,7 @@ fn run_strategy(
         kept.push(rest[i].clone());
         curves.push(c);
     }
-    let rf = rf_series(&t, data.get("^IRX").map(Vec::as_slice));
+    let rf = rf_series_for(&base_req, &t, data.get("^IRX").map(Vec::as_slice));
     let rf = &rf[..t.len() - 1];
     let bench = returns(&base.benchmark);
     let wf = walk_forward(&curves, &bench, rf, &t, &fs, Score::Sharpe);

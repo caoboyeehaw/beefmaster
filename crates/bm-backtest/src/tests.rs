@@ -5153,3 +5153,41 @@ fn impact_is_capped() {
     let expect = flat.equity[30] / (1.0 + crate::engine::IMPACT_CAP);
     assert!((on.equity[30] - expect).abs() < 1e-6 * expect);
 }
+
+#[test]
+fn luck_tests_measure_cash_at_the_rate_the_engine_pays() {
+    use crate::stats::{returns, rf_series, rf_series_for};
+    // A falling fund the golden cross never buys: the run sits in cash the whole time.
+    let n = 400;
+    let mut data = data_of(&[("DOWN", smooth(n, 100.0, -0.002))]);
+    data.insert("^IRX".into(), level(n, 5.0));
+    let mut r = with_syms("golden_cross", &["DOWN"], &[]);
+    for realistic in [false, true] {
+        r.realistic_option_costs = realistic;
+        let res = run(&r, &data).unwrap();
+        assert_eq!(res.metrics.trades, 0);
+        let irx = data.get("^IRX").map(Vec::as_slice);
+        let rf = rf_series_for(&r, &res.t, irx);
+        let raw = rf_series(&res.t, irx);
+        let want = if realistic {
+            365.0 * 0.05 / (360.0 - 91.0 * 0.05)
+        } else {
+            0.05
+        };
+        assert!(rf.iter().all(|f| (f - want).abs() < 1e-12), "{realistic}");
+        assert!(raw.iter().all(|f| (f - 0.05).abs() < 1e-12));
+        // Cash earns what the rate series says, so its excess return is about nil.
+        let ex: Vec<f64> = returns(&res.equity)
+            .iter()
+            .zip(&rf)
+            .map(|(x, f)| x - f / 252.0)
+            .collect();
+        let mean = ex.iter().sum::<f64>() / ex.len() as f64;
+        assert!(mean.abs() < 0.005 * want / 252.0, "{realistic}: {mean}");
+        if realistic {
+            // The discount rate understates that cash by about 0.13% a year at 5%.
+            let gap = want - 0.05;
+            assert!(gap > 0.001 && mean.abs() < 0.1 * gap / 252.0);
+        }
+    }
+}
