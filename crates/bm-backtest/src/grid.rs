@@ -580,6 +580,35 @@ pub fn axes(id: &str, ctx: GridCtx) -> Axes {
             ("exposure", vec![1.0, 1.5, 2.0]),
             ("dte", vec![60.0, 90.0, 120.0]),
         ],
+        // Round 28: short-term reversion.
+        "residual_reversal" => vec![
+            ("lookback", vec![5.0, 21.0]),
+            ("top_frac", vec![0.1, 0.2]),
+            ("exit_frac", vec![0.1, 0.3, 0.5]),
+            ("rebalance", vec![1.0, 5.0, 21.0]),
+        ],
+        "lev_ibs_dip" => vec![
+            ("down", vec![0.0, 1.0, 2.0]),
+            ("ibs_entry", vec![0.15, 0.25, 0.4]),
+            ("max_hold", vec![3.0, 5.0, 10.0]),
+            ("vix_max", vec![0.0, 30.0]),
+        ],
+        "three_day_hl" => vec![
+            ("trend", vec![100.0, 200.0]),
+            ("exit_sma", vec![3.0, 5.0, 10.0]),
+            ("days", vec![2.0, 3.0]),
+        ],
+        "connors_rsi" => vec![
+            ("entry", vec![5.0, 10.0, 15.0, 25.0]),
+            ("exit", vec![50.0, 70.0]),
+            ("trend", vec![0.0, 200.0]),
+        ],
+        "ibs_rotation" => vec![
+            ("ibs_entry", vec![0.1, 0.2, 0.3]),
+            ("ibs_exit", vec![0.5, 0.7]),
+            ("slots", vec![1.0, 2.0, 4.0]),
+            ("trend", vec![0.0, 200.0]),
+        ],
         // Round 8: the aggressive rules without a grid of their own search the crash guard
         // only (their position-size and signal knobs stay at the defaults).
         "daily_momentum" | "daily_reversal" | "breakout_runner" | "gap_go" | "momentum_calls" => {

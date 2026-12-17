@@ -2644,8 +2644,8 @@ fn round6_additions_are_cited_bounded_diversified_and_call_only() {
     let cat = catalog();
     assert_eq!(
         cat.len(),
-        100,
-        "77 strategies before round six, plus ten, plus seven in round eleven, plus three consensus rules in round sixteen, two in round seventeen and one in round twenty-one"
+        105,
+        "77 strategies before round six, plus ten, plus seven in round eleven, plus three consensus rules in round sixteen, two in round seventeen, one in round twenty-one and five reversion rules in round twenty-eight"
     );
     for id in ROUND6 {
         let i = cat
@@ -5190,4 +5190,332 @@ fn luck_tests_measure_cash_at_the_rate_the_engine_pays() {
             assert!(gap > 0.001 && mean.abs() < 0.1 * gap / 252.0);
         }
     }
+}
+
+// --- round 28: reversion ---
+
+const ROUND28_REVERSION: [&str; 5] = [
+    "residual_reversal",
+    "lev_ibs_dip",
+    "three_day_hl",
+    "connors_rsi",
+    "ibs_rotation",
+];
+
+#[test]
+fn round28_reversion_rules_are_cited_bounded_and_gridded() {
+    let cat = catalog();
+    for id in ROUND28_REVERSION {
+        let i = cat
+            .iter()
+            .find(|i| i.id == id)
+            .unwrap_or_else(|| panic!("{id} missing"));
+        assert!(
+            i.citation.contains("19") || i.citation.contains("20"),
+            "{id}"
+        );
+        assert_eq!(i.category, StrategyCategory::Equity, "{id}");
+        assert!(!i.synthetic_options, "{id}");
+        let ax = crate::grid::axes(
+            id,
+            crate::grid::GridCtx {
+                median_price: 100.0,
+                n_symbols: i.required_symbols.len(),
+            },
+        );
+        assert!(!ax.is_empty(), "{id} has no grid");
+    }
+    let lev = cat.iter().find(|i| i.id == "lev_ibs_dip").unwrap();
+    assert!(lev.optional_symbols.iter().any(|s| s == "^VIX"));
+    let rr = cat.iter().find(|i| i.id == "residual_reversal").unwrap();
+    assert_eq!(rr.required_symbols[0], "SPY", "market proxy first");
+}
+
+#[test]
+fn round28_reversion_rules_trade_the_synthetic_market_within_the_rules() {
+    let data = market(1500);
+    for id in ROUND28_REVERSION {
+        let (res, ws) = watched_weights(&req(id), &data);
+        assert!(res.metrics.trades > 0, "{id}: no trades");
+        for (bar, w) in per_bar(&ws) {
+            assert!(w <= 1.0 + 1e-9, "{id}: bar {bar} asks for {w}");
+        }
+    }
+}
+
+#[test]
+fn residual_score_strips_beta_and_scales_by_residual_vol() {
+    use crate::strategies::reversion::residual_score;
+    // Market with a deterministic wobble; a 2x-beta stock has no residual, a stock that
+    // drops 5% on its own in the formation window has a negative one.
+    let n = 400;
+    let mkt: Vec<f64> = wobble_px(n, 100.0, 0.0005, 0.01);
+    let mr: Vec<f64> = mkt.windows(2).map(|w| w[1] / w[0] - 1.0).collect();
+    let mut beta2 = vec![50.0];
+    let mut idio = vec![50.0];
+    for (k, r) in mr.iter().enumerate() {
+        beta2.push(beta2[k] * (1.0 + 2.0 * r));
+        // A small own wobble before the formation window, a 5% own drop inside it.
+        let own = if k == n - 15 {
+            -0.05
+        } else if k % 3 == 0 {
+            0.002
+        } else {
+            -0.001
+        };
+        idio.push(idio[k] * (1.0 + r + own));
+    }
+    let raw = residual_score(&beta2, &mkt, 21, 1, 252, false).unwrap();
+    assert!(raw.abs() < 1e-9, "pure beta leaves no residual: {raw}");
+    let r = residual_score(&idio, &mkt, 21, 1, 252, false).unwrap();
+    assert!((r + 0.05).abs() < 0.01, "residual {r}");
+    let z = residual_score(&idio, &mkt, 21, 1, 252, true).unwrap();
+    assert!(z < -3.0, "a 5% own drop is many residual sigmas: {z}");
+    // The drop sits inside the skipped bars when skip is large enough: no longer counted.
+    let skipped = residual_score(&idio, &mkt, 5, 15, 252, false).unwrap();
+    assert!(skipped > -0.01, "{skipped}");
+    assert!(residual_score(&idio[..200], &mkt[..200], 21, 1, 252, false).is_none());
+}
+
+#[test]
+fn residual_reversal_buys_the_residual_loser_not_the_high_beta_faller() {
+    let n = 400;
+    // The market falls 10% over the last month; HIB (beta 2) falls 20% with it, IDIO falls
+    // 8% on its own while the rest track the market.
+    let mut mkt = wobble_px(n - 22, 100.0, 0.0008, 0.01);
+    for _ in 0..22 {
+        let last = *mkt.last().unwrap();
+        mkt.push(last * (1.0 - 0.0048));
+    }
+    let mr: Vec<f64> = mkt.windows(2).map(|w| w[1] / w[0] - 1.0).collect();
+    let follow = |beta: f64, own_drop_at: Option<usize>, wobble: f64| -> Vec<f64> {
+        let mut v = vec![50.0];
+        for (k, r) in mr.iter().enumerate() {
+            let own = if Some(k) == own_drop_at {
+                -0.08
+            } else if k % 2 == 0 {
+                wobble
+            } else {
+                -wobble
+            };
+            v.push(v[k] * (1.0 + beta * r + own));
+        }
+        v
+    };
+    let data = data_of(&[
+        ("MKT", mkt.clone()),
+        ("HIB", follow(2.0, None, 0.003)),
+        ("IDIO", follow(1.0, Some(n - 12), 0.003)),
+        ("A", follow(1.0, None, 0.004)),
+        ("B", follow(0.8, None, 0.005)),
+        ("C", follow(1.2, None, 0.002)),
+    ]);
+    let mut r = with_syms(
+        "residual_reversal",
+        &["MKT", "HIB", "IDIO", "A", "B", "C"],
+        &[
+            ("top_frac", 0.2),
+            ("exit_frac", 0.2),
+            ("rebalance", 1.0),
+            ("scale", 0.0),
+        ],
+    );
+    r.end = Some(data["MKT"][n - 2].t);
+    let (_, ws) = watched_weights(&r, &data);
+    let last_buy = ws.iter().rev().find(|w| w.2 > 0.0).expect("no buy");
+    assert_eq!(last_buy.1, "IDIO", "{ws:?}");
+    assert!(
+        ws.iter().all(|w| w.1 != "MKT"),
+        "the market proxy is never held"
+    );
+}
+
+#[test]
+fn residual_reversal_rank_bands_cut_turnover() {
+    let data = market(1500);
+    let trades = |exit_frac: f64| {
+        let mut r = req("residual_reversal");
+        r.params = HashMap::from([
+            ("exit_frac".to_string(), exit_frac),
+            ("rebalance".to_string(), 1.0),
+        ]);
+        run(&r, &data).unwrap().metrics.trades
+    };
+    let (narrow, wide) = (trades(0.1), trades(0.5));
+    assert!(
+        wide * 2 < narrow,
+        "wide band {wide} trades vs narrow {narrow}"
+    );
+}
+
+/// Uptrend closes with a weak close (IBS 0 on a down day) at bar `k`.
+fn weak_close_at(n: usize, k: usize, g: f64) -> Vec<Bar> {
+    let px: Vec<f64> = (0..n)
+        .map(|j| {
+            let base = 100.0 * (1.0 + g).powi(j as i32);
+            if j == k {
+                base * 0.98
+            } else {
+                base
+            }
+        })
+        .collect();
+    let mut bars = path_bars(&px, 0.002);
+    bars[k].low = bars[k].close;
+    bars
+}
+
+#[test]
+fn lev_ibs_dip_buys_a_weak_close_in_an_uptrend_and_exits_on_strength() {
+    let n = 320;
+    let k = 280;
+    let idx = weak_close_at(n, k, 0.002);
+    let mut data = one_symbol("IDX", idx.clone());
+    data.insert("LEV".into(), bars_of(&smooth(n, 50.0, 0.006)));
+    let r = with_syms("lev_ibs_dip", &["IDX", "LEV"], &[]);
+    let res = watched(&r, &data);
+    assert!(!res.trades.is_empty(), "no trade after a weak close");
+    assert!(res.trades.iter().all(|t| t.symbol == "LEV"));
+    let entry = idx
+        .iter()
+        .position(|b| b.t == res.trades[0].entry_t)
+        .unwrap();
+    assert_eq!(entry, k + 1, "fills at the next open");
+    let exit = idx
+        .iter()
+        .position(|b| b.t == res.trades[0].exit_t)
+        .unwrap();
+    assert!(
+        exit <= k + 3,
+        "the bounce above the prior high exits quickly: {exit}"
+    );
+    // A VIX above the cap blocks the entry.
+    data.insert("^VIX".into(), level(n, 40.0));
+    let capped = with_syms("lev_ibs_dip", &["IDX", "LEV"], &[("vix_max", 30.0)]);
+    assert_eq!(watched(&capped, &data).metrics.trades, 0);
+    // In a downtrend (below the 200-day SMA) it never buys.
+    let down = weak_close_at(n, k, -0.002);
+    data.insert("IDX".into(), down);
+    data.remove("^VIX");
+    assert_eq!(watched(&r, &data).metrics.trades, 0);
+}
+
+#[test]
+fn three_day_hl_buys_three_lower_highs_and_lows_and_sells_above_the_sma() {
+    let n = 300;
+    let mut px = smooth(n, 100.0, 0.002);
+    // Three lower closes in a row inside an uptrend, then recovery.
+    let k = 260;
+    for (j, f) in [(k - 2, 0.99), (k - 1, 0.98), (k, 0.97)] {
+        px[j] = px[k - 3] * f;
+    }
+    let mut bars = path_bars(&px, 0.001);
+    // Each of the three sessions has a lower high and a lower low than the one before.
+    for j in k - 2..=k {
+        bars[j].high = bars[j - 1].high * 0.995;
+        bars[j].low = (bars[j - 1].low * 0.995).min(bars[j].close * 0.999);
+    }
+    let data = one_symbol("SPY", bars.clone());
+    let res = watched(&with_syms("three_day_hl", &["SPY"], &[]), &data);
+    assert_eq!(res.trades.len(), 1, "{:?}", res.trades);
+    let entry = bars
+        .iter()
+        .position(|b| b.t == res.trades[0].entry_t)
+        .unwrap();
+    assert_eq!(entry, k + 1);
+    assert!(res.trades[0].exit_t > res.trades[0].entry_t);
+    // Two-symbol form: the signal is read from the first symbol, the second is traded.
+    let mut two = data.clone();
+    two.insert("LEV".into(), bars_of(&smooth(n, 30.0, 0.006)));
+    let res = watched(&with_syms("three_day_hl", &["SPY", "LEV"], &[]), &two);
+    assert_eq!(res.trades.len(), 1);
+    assert_eq!(res.trades[0].symbol, "LEV");
+    // Requiring four sessions: three are not enough.
+    let res = watched(
+        &with_syms("three_day_hl", &["SPY"], &[("days", 4.0)]),
+        &data,
+    );
+    assert!(res.trades.is_empty());
+}
+
+#[test]
+fn connors_rsi_is_bounded_low_after_drops_and_high_after_rises() {
+    use crate::strategies::reversion::connors_rsi;
+    let mut px = wobble_px(200, 100.0, 0.001, 0.004);
+    assert!(connors_rsi(&px[..100]).is_none(), "needs 102 closes");
+    let mid = connors_rsi(&px).unwrap();
+    assert!((0.0..=100.0).contains(&mid));
+    for j in 0..3 {
+        let last = *px.last().unwrap();
+        px.push(last * (0.985 - 0.005 * j as f64));
+    }
+    let low = connors_rsi(&px).unwrap();
+    assert!(
+        low < 15.0,
+        "three falling closes, the last the worst: {low}"
+    );
+    for _ in 0..4 {
+        let last = *px.last().unwrap();
+        px.push(last * 1.02);
+    }
+    let high = connors_rsi(&px).unwrap();
+    assert!(high > 80.0, "{high}");
+}
+
+#[test]
+fn connors_rsi_rule_buys_dips_only_above_the_trend() {
+    let n = 500;
+    let data = one_symbol("IDX", bars_of(&dips(n, 0.003)));
+    let res = watched(&with_syms("connors_rsi", &["IDX"], &[]), &data);
+    assert!(res.metrics.trades >= 3, "{}", res.metrics.trades);
+    assert!(res.metrics.exposure < 0.5);
+    let down: Vec<f64> = dips(n, 0.003).iter().rev().copied().collect();
+    let data = one_symbol("IDX", bars_of(&down));
+    assert_eq!(
+        watched(&with_syms("connors_rsi", &["IDX"], &[]), &data)
+            .metrics
+            .trades,
+        0
+    );
+}
+
+#[test]
+fn ibs_rotation_fills_slots_with_the_weakest_closes() {
+    let n = 300;
+    let k = 260;
+    // Three ETFs in an uptrend; on bar k, A closes on its low, B near its low, C on its high.
+    let mut a = path_bars(&smooth(n, 100.0, 0.001), 0.003);
+    let mut b = path_bars(&smooth(n, 80.0, 0.001), 0.003);
+    let mut c = path_bars(&smooth(n, 60.0, 0.001), 0.003);
+    a[k].low = a[k].close;
+    b[k].low = b[k].close * 0.9995;
+    c[k].high = c[k].close;
+    let data = HashMap::from([
+        ("A".to_string(), a.clone()),
+        ("B".to_string(), b),
+        ("C".to_string(), c),
+    ]);
+    let r = with_syms("ibs_rotation", &["A", "B", "C"], &[("slots", 1.0)]);
+    let (res, ws) = watched_weights(&r, &data);
+    let at_k: Vec<&(usize, String, f64)> = ws.iter().filter(|w| w.0 == k && w.2 > 0.0).collect();
+    assert_eq!(at_k.len(), 1, "{ws:?}");
+    assert_eq!(at_k[0].1, "A", "the weakest close takes the one slot");
+    for (bar, w) in per_bar(&ws) {
+        assert!(w <= 1.0 + 1e-9, "bar {bar}: {w}");
+    }
+    assert!(ws.iter().all(|w| w.2 <= 1.0 + 1e-12));
+    assert!(res.metrics.trades >= 1);
+    let r = with_syms("ibs_rotation", &["A", "B", "C"], &[("slots", 2.0)]);
+    let (_, ws) = watched_weights(&r, &data);
+    let mut at_k: Vec<String> = ws
+        .iter()
+        .filter(|w| w.0 == k && w.2 > 0.0)
+        .map(|w| w.1.clone())
+        .collect();
+    at_k.sort();
+    assert_eq!(at_k, vec!["A".to_string(), "B".to_string()]);
+    assert!(ws
+        .iter()
+        .filter(|w| w.2 > 0.0)
+        .all(|w| (w.2 - 0.5).abs() < 1e-12));
 }

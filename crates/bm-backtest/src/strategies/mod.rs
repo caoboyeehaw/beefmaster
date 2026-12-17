@@ -9,6 +9,7 @@ mod equity;
 pub(crate) mod generated;
 pub(crate) mod guard;
 mod options;
+pub(crate) mod reversion;
 mod riskmanaged;
 mod rotation;
 mod spreads;
@@ -34,6 +35,7 @@ pub(crate) fn defs() -> Vec<Def> {
     d.extend(diversifiers::defs());
     d.extend(crashaware::defs());
     d.extend(consensus::defs());
+    d.extend(reversion::defs());
     d
 }
 
