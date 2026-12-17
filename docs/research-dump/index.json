@@ -196,5 +196,95 @@
     "source": "research dump",
     "url": "",
     "file": "survey-2026-12-ui.md"
+  },
+  {
+    "id": "round-27",
+    "title": "Round 27, the best strategies after honest checks",
+    "rounds": "27",
+    "date": "2026-12-17",
+    "source": "research dump",
+    "url": "",
+    "file": "round-27.md"
+  },
+  {
+    "id": "round-27-deflated",
+    "title": "Round 27, which real-price results survive counting every trial",
+    "rounds": "27",
+    "date": "2026-12-17",
+    "source": "research dump",
+    "url": "",
+    "file": "round-27-deflated.md"
+  },
+  {
+    "id": "round-27-blends",
+    "title": "Round 27, blends that hold up with past-only choices",
+    "rounds": "27",
+    "date": "2026-12-17",
+    "source": "research dump",
+    "url": "",
+    "file": "round-27-blends.md"
+  },
+  {
+    "id": "round-27-volatile",
+    "title": "Round 27, do strategies work better on volatile stocks",
+    "rounds": "27",
+    "date": "2026-12-17",
+    "source": "research dump",
+    "url": "",
+    "file": "round-27-volatile.md"
+  },
+  {
+    "id": "round-27-volatile-tables",
+    "title": "Round 27, volatile stocks: full tables",
+    "rounds": "27",
+    "date": "2026-12-17",
+    "source": "research dump",
+    "url": "",
+    "file": "round-27-volatile-tables.md"
+  },
+  {
+    "id": "round-27-options",
+    "title": "Round 27, option strategies with realistic costs",
+    "rounds": "27",
+    "date": "2026-12-17",
+    "source": "research dump",
+    "url": "",
+    "file": "round-27-options.md"
+  },
+  {
+    "id": "round-27-generated",
+    "title": "Round 27, which generated rules survive",
+    "rounds": "27",
+    "date": "2026-12-17",
+    "source": "research dump",
+    "url": "",
+    "file": "round-27-generated.md"
+  },
+  {
+    "id": "round-27-published",
+    "title": "Round 27, published evidence after costs and decay",
+    "rounds": "27",
+    "date": "2026-12-17",
+    "source": "research dump",
+    "url": "",
+    "file": "round-27-published.md"
+  },
+  {
+    "id": "round-27-new-strategies",
+    "title": "Round 27, new strategy candidates tested",
+    "rounds": "27",
+    "date": "2026-12-17",
+    "source": "research dump",
+    "url": "",
+    "file": "round-27-new-strategies.md"
+  },
+  {
+    "id": "round-27-real-data",
+    "title": "Round 27, real daily data offline from GitHub",
+    "rounds": "27",
+    "date": "2026-12-17",
+    "source": "research dump",
+    "url": "",
+    "file": "round-27-real-data.md"
   }
 ]
