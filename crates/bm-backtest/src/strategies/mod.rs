@@ -4,6 +4,7 @@ mod aggressive;
 pub(crate) mod consensus;
 mod crashaware;
 mod diversifiers;
+mod ensemble;
 mod equity;
 /// Generated rules (`gen_0001`...): built by `resolve`, not listed in `catalog()`.
 pub(crate) mod generated;
@@ -34,6 +35,7 @@ pub(crate) fn defs() -> Vec<Def> {
     d.extend(diversifiers::defs());
     d.extend(crashaware::defs());
     d.extend(consensus::defs());
+    d.extend(ensemble::defs());
     d
 }
 
