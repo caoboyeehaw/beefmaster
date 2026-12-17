@@ -99,6 +99,8 @@ export interface BacktestRequest {
   strategy: string; params: Record<string, number>; symbols: string[];
   start: number | null; end: number | null; initial_cash: number;
   risk?: RiskControls;
+  /** Square-root market impact coefficient on stock fills; 0 or absent = off. */
+  impact?: number;
 }
 export interface Metrics {
   total_return: number; cagr: number; vol: number; sharpe: number;
