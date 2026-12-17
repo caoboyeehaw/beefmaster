@@ -158,7 +158,10 @@ pub fn family(strategy: &str) -> &'static str {
         | "lev_tsmom_vol"
         | "drawdown_floor_trend"
         | "vol_regime_leverage"
-        | "credit_curve_switch" => "risk-managed",
+        | "credit_curve_switch"
+        | "short_vol_carry"
+        | "vol_curve_switch"
+        | "vrp_etp_switch" => "risk-managed",
         "equal_weight"
         | "sixty_forty"
         | "permanent_portfolio"
