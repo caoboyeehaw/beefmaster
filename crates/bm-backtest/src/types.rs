@@ -201,6 +201,10 @@ pub struct Metrics {
     pub vol: f64,
     /// Excess over the cash yield, annualised (252 days).
     pub sharpe: f64,
+    /// Standard error of `sharpe`, annualised, allowing for skew and fat tails (Mertens 2002).
+    /// None when the Sharpe is undefined (fewer than two days or no spread).
+    #[serde(default)]
+    pub sharpe_se: Option<f64>,
     pub sortino: f64,
     /// Positive fraction, e.g. 0.23 = -23%.
     pub max_drawdown: f64,

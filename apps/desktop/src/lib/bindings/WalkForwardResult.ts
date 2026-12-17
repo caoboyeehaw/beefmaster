@@ -14,4 +14,10 @@ default_equity: Array<number>, oos: Stats, bench: Stats, default: Stats,
 /**
  * Mean out-of-sample score over mean in-sample score (near 1 = the optimum held up).
  */
-efficiency: number | null, folds_profitable: number, folds_beat_bench: number, notes: Array<string>, };
+efficiency: number | null, 
+/**
+ * Deflated Sharpe ratio of the stitched out-of-sample run: the chance its true Sharpe beats
+ * what the luckiest of the `configs` tried in each window would show on the same days, the
+ * spread of Sharpes taken across every config over those days. None without spread.
+ */
+deflated_sharpe: number | null, folds_profitable: number, folds_beat_bench: number, notes: Array<string>, };

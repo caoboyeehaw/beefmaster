@@ -101,7 +101,9 @@ export interface BacktestRequest {
   risk?: RiskControls;
 }
 export interface Metrics {
-  total_return: number; cagr: number; vol: number; sharpe: number; sortino: number; max_drawdown: number;
+  total_return: number; cagr: number; vol: number; sharpe: number;
+  /** Annualised standard error of `sharpe`; absent on runs saved before it existed. */
+  sharpe_se?: number | null; sortino: number; max_drawdown: number;
   calmar: number; win_rate: number | null; profit_factor: number | null; exposure: number; trades: number;
 }
 export interface TradeRecord { symbol: string; label: string; entry_t: number; exit_t: number; pnl: number; ret: number; open: boolean }
@@ -156,7 +158,9 @@ export interface RoundStatus {
 }
 export interface DocSource { kind: "data" | "method" | "reference" | string; title: string; detail: string; url: string | null }
 export interface DocMetrics {
-  total_return: number; cagr: number; vol: number; sharpe: number; sortino: number; max_drawdown: number;
+  total_return: number; cagr: number; vol: number; sharpe: number;
+  /** Annualised standard error of `sharpe`; absent on runs saved before it existed. */
+  sharpe_se?: number | null; sortino: number; max_drawdown: number;
   calmar: number; win_rate: number | null; profit_factor: number | null; exposure: number; trades: number;
 }
 export interface DocSummary {
