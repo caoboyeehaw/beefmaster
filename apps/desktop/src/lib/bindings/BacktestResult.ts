@@ -16,4 +16,9 @@ hold: Array<number>,
 /**
  * Drawdown from the running peak, positive fractions.
  */
-drawdown: Array<number>, metrics: Metrics, benchmark_metrics: Metrics, trades: Array<TradeRecord>, notes: Array<string>, analytics: Analytics, };
+drawdown: Array<number>, metrics: Metrics, benchmark_metrics: Metrics, trades: Array<TradeRecord>, notes: Array<string>, analytics: Analytics, 
+/**
+ * Allocating blends only: the effective number of independent bets the split held
+ * (bm-blend `cluster::effective_bets`, averaged over the invested closes); absent elsewhere.
+ */
+effective_bets?: number, };

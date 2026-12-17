@@ -162,6 +162,12 @@ pub struct BacktestRequest {
     pub commission_bps: f64,
     /// Stock slippage per side, basis points.
     pub slippage_bps: f64,
+    /// Square-root market impact per stock fill, on top of `slippage_bps`: the fill pays
+    /// `impact x daily sigma x sqrt(order dollars / average daily dollar volume)`, both from
+    /// the 20 bars before the fill (capped at 10% of price). 0 = off (the default, so earlier
+    /// results are unchanged); 1.0 is a common conservative setting. Big orders in thin names
+    /// cost more than the flat slippage says; no volume history means no impact is charged.
+    pub impact: f64,
     /// Option commission per contract.
     pub option_commission: f64,
     /// Option half-spread: max($0.025, this fraction of mid).
@@ -183,6 +189,7 @@ impl Default for BacktestRequest {
             initial_cash: 100_000.0,
             commission_bps: 0.0,
             slippage_bps: 2.0,
+            impact: 0.0,
             option_commission: 0.65,
             option_half_spread_pct: 0.025,
             benchmark: None,
@@ -201,6 +208,10 @@ pub struct Metrics {
     pub vol: f64,
     /// Excess over the cash yield, annualised (252 days).
     pub sharpe: f64,
+    /// Standard error of `sharpe`, annualised, allowing for skew and fat tails (Mertens 2002).
+    /// None when the Sharpe is undefined (fewer than two days or no spread).
+    #[serde(default)]
+    pub sharpe_se: Option<f64>,
     pub sortino: f64,
     /// Positive fraction, e.g. 0.23 = -23%.
     pub max_drawdown: f64,
@@ -255,6 +266,11 @@ pub struct BacktestResult {
     pub trades: Vec<TradeRecord>,
     pub notes: Vec<String>,
     pub analytics: Analytics,
+    /// Allocating blends only: the effective number of independent bets the split held
+    /// (bm-blend `cluster::effective_bets`, averaged over the invested closes); absent elsewhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub effective_bets: Option<f64>,
 }
 
 #[derive(Debug, thiserror::Error)]

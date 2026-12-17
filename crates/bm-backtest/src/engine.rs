@@ -49,6 +49,37 @@ pub(crate) struct Series {
     pub h: Vec<f64>,
     pub l: Vec<f64>,
     pub c: Vec<f64>,
+    /// Mean dollar volume of the [`IMPACT_WINDOW`] bars before bar `i` (known at its open);
+    /// NaN until there are that many bars with volume.
+    pub adv: Vec<f64>,
+    /// Daily return stdev over the same bars before bar `i`; NaN until known.
+    pub sigma: Vec<f64>,
+}
+
+/// Bars of volume and returns behind the market-impact estimate (about one trading month).
+pub const IMPACT_WINDOW: usize = 20;
+/// Ceiling on the impact cost of one fill, as a fraction of price (an order this large would
+/// be worked over days; the cap keeps a thin series from erasing the account in one fill).
+pub const IMPACT_CAP: f64 = 0.10;
+
+/// Trailing [`IMPACT_WINDOW`] dollar volume and return stdev per bar, using only bars before
+/// it. A bar with no volume (index and rate series, some fallback sources) leaves `adv` NaN
+/// for the windows that contain it, so impact is not charged where it can't be estimated.
+fn impact_inputs(c: &[f64], dollar_vol: &[f64]) -> (Vec<f64>, Vec<f64>) {
+    let n = c.len();
+    let w = IMPACT_WINDOW;
+    let (mut adv, mut sigma) = (vec![f64::NAN; n], vec![f64::NAN; n]);
+    for i in w + 1..n {
+        let dv = &dollar_vol[i - w..i];
+        if dv.iter().all(|x| x.is_finite() && *x > 0.0) {
+            adv[i] = dv.iter().sum::<f64>() / w as f64;
+        }
+        let r: Vec<f64> = (i - w..i).map(|k| c[k] / c[k - 1] - 1.0).collect();
+        let mean = r.iter().sum::<f64>() / w as f64;
+        let var = r.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / (w - 1) as f64;
+        sigma[i] = var.sqrt();
+    }
+    (adv, sigma)
 }
 
 /// Bars up to and including the current one.
@@ -73,7 +104,8 @@ impl Bars<'_> {
     }
 }
 
-type Row = (i64, f64, f64, f64, f64);
+/// (t, adjusted open, high, low, close, dollar volume = raw close x shares).
+type Row = (i64, f64, f64, f64, f64, f64);
 
 pub struct Market {
     pub(crate) cal: Vec<i64>,
@@ -97,7 +129,12 @@ fn adjusted(bars: &[Bar]) -> Vec<Row> {
         })
         .map(|b| {
             let f = b.adj_close / b.close;
-            (b.t, b.open * f, b.high * f, b.low * f, b.adj_close)
+            let dv = if b.volume.is_finite() && b.volume > 0.0 {
+                b.close * b.volume
+            } else {
+                0.0
+            };
+            (b.t, b.open * f, b.high * f, b.low * f, b.adj_close, dv)
         })
         .collect();
     v.sort_by_key(|x| x.0);
@@ -147,6 +184,9 @@ impl Market {
         let mut series = HashMap::new();
         for (s, a) in raw {
             let rows: Vec<Row> = a.into_iter().filter(|x| keep.contains(&x.0)).collect();
+            let c: Vec<f64> = rows.iter().map(|x| x.4).collect();
+            let dv: Vec<f64> = rows.iter().map(|x| x.5).collect();
+            let (adv, sigma) = impact_inputs(&c, &dv);
             series.insert(
                 s.clone(),
                 Series {
@@ -154,7 +194,9 @@ impl Market {
                     o: rows.iter().map(|x| x.1).collect(),
                     h: rows.iter().map(|x| x.2).collect(),
                     l: rows.iter().map(|x| x.3).collect(),
-                    c: rows.iter().map(|x| x.4).collect(),
+                    c,
+                    adv,
+                    sigma,
                 },
             );
         }
@@ -554,6 +596,25 @@ impl Sim<'_> {
         self.pf.cash + stocks + opts
     }
 
+    /// Cost of one stock fill of `notional` dollars in `sym` at bar `i`, as a fraction of
+    /// price: the flat slippage plus, when `impact` is on, the square-root market impact
+    /// `impact x daily sigma x sqrt(notional / ADV)` from the bars before `i`, capped at
+    /// [`IMPACT_CAP`]. With no volume history the flat slippage alone applies.
+    pub(crate) fn slip(&self, m: &Market, sym: &str, i: usize, notional: f64) -> f64 {
+        let flat = self.req.slippage_bps / 1e4;
+        if self.req.impact <= 0.0 {
+            return flat;
+        }
+        let Some(s) = m.series.get(sym) else {
+            return flat;
+        };
+        let (adv, sigma) = (s.adv[i], s.sigma[i]);
+        if !(adv.is_finite() && adv > 0.0 && sigma.is_finite()) {
+            return flat;
+        }
+        flat + (self.req.impact * sigma * (notional.abs() / adv).sqrt()).min(IMPACT_CAP)
+    }
+
     fn half_spread(&self, mid: f64) -> f64 {
         (self.req.option_half_spread_pct * mid).max(0.025)
     }
@@ -588,7 +649,6 @@ impl Sim<'_> {
     fn rebalance(&mut self, m: &Market, i: usize, weights: &BTreeMap<String, f64>) {
         let t = m.cal[i];
         let eq = self.equity_open(m, i);
-        let slip = self.req.slippage_bps / 1e4;
         let comm = self.req.commission_bps / 1e4;
         let targets: Vec<(&String, f64, f64)> = weights
             .iter()
@@ -601,6 +661,7 @@ impl Sim<'_> {
                 continue;
             }
             let qty = cur - target;
+            let slip = self.slip(m, sym, i, qty * open);
             let gross = qty * open * (1.0 - slip);
             let net = gross * (1.0 - comm);
             self.pf.cash += net;
@@ -621,7 +682,8 @@ impl Sim<'_> {
             .iter()
             .filter_map(|&(sym, target, open)| {
                 let cur = self.pf.shares.get(sym).copied().unwrap_or(0.0);
-                (target - cur > EPS).then_some((sym, target - cur, open * (1.0 + slip)))
+                let q = target - cur;
+                (q > EPS).then(|| (sym, q, open * (1.0 + self.slip(m, sym, i, q * open))))
             })
             .collect();
         let need: f64 = buys.iter().map(|(_, q, p)| q * p * (1.0 + comm)).sum();
@@ -672,7 +734,7 @@ impl Sim<'_> {
             return;
         }
         let t = m.cal[i];
-        let keep = (1.0 - self.req.slippage_bps / 1e4) * (1.0 - self.req.commission_bps / 1e4);
+        let comm = self.req.commission_bps / 1e4;
         let held: Vec<String> = self.pf.shares.keys().cloned().collect();
         for sym in held {
             if self.pf.cash >= -EPS {
@@ -681,6 +743,7 @@ impl Sim<'_> {
             let s = &m.series[&sym];
             let px = if at_close { s.c[i] } else { s.o[i] };
             let have = self.pf.shares[&sym];
+            let keep = (1.0 - self.slip(m, &sym, i, -self.pf.cash)) * (1.0 - comm);
             let qty = (-self.pf.cash / (px * keep)).min(have);
             let net = qty * px * keep;
             self.pf.cash += net;
@@ -1098,6 +1161,7 @@ pub(crate) fn execute(
         benchmark_metrics,
         trades: sim.trades,
         notes,
+        effective_bets: None,
     })
 }
 

@@ -437,6 +437,11 @@ export function BlendHistory(props: {
                 </tbody>
                 </table>
               </Show>
+              <Show when={r().effective_bets != null}>
+                <div class="small" data-testid="history-bets" data-tip="How many independent bets the blend really held: strategies that move together count as one. Equal to the number of strategies only when they are uncorrelated and carry equal risk (Meucci's entropy measure, averaged over the days invested)">
+                  Effective bets <b>{num(r().effective_bets ?? 0, 1)}</b>{r().sleeves.length ? ` of ${r().sleeves.length} strategies traded` : ""}
+                </div>
+              </Show>
               <Show when={r().sleeves.length}>
                 <h3>What each strategy added</h3>
                 <div class="bh-sleeves" data-testid="history-sleeves">

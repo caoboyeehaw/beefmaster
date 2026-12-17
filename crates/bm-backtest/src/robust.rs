@@ -4,7 +4,7 @@
 
 use crate::grid::{axes, configs, Config, GridCtx};
 use crate::run;
-use crate::stats::{returns, rf_series, Score, Stats};
+use crate::stats::{dsr, pbo, pbo_blocks, returns, rf_series, sharpe_variance, Score, Stats};
 use crate::types::{BacktestError, BacktestRequest, BacktestResult, Metrics, Result};
 use crate::walkforward::{folds, walk_forward, Curve};
 use bm_core::Bar;
@@ -60,6 +60,20 @@ pub struct SweepResult {
     pub best: Option<SweepBest>,
     pub runs: u32,
     pub failed: u32,
+    /// Settings that produced a result: the N the best one is deflated against.
+    #[serde(default)]
+    pub trials: u32,
+    /// Deflated Sharpe ratio of the best cell's run (Bailey & Lopez de Prado 2014): the chance
+    /// its true Sharpe is above what the best of `trials` would show by luck, given the spread
+    /// of Sharpes across the grid. None when the best run's returns have no spread.
+    #[serde(default)]
+    pub deflated_sharpe: Option<f64>,
+    /// Probability of backtest overfitting (CSCV, 8 or 16 blocks): over every half/half split
+    /// of the dates, the share where the setting with the best Sharpe on one half ranks at or
+    /// below the median on the other. Near 0.5 or above: the grid's winner is luck. None with
+    /// fewer than two settings on the same calendar or too little history.
+    #[serde(default)]
+    pub pbo: Option<f64>,
 }
 
 fn metric_of(m: &Metrics, name: &str) -> Result<(Option<f64>, bool)> {
@@ -159,15 +173,17 @@ pub fn sweep(spec: &SweepSpec, data: &HashMap<String, Vec<Bar>>) -> Result<Sweep
     }
     // A bad key or an unrunnable base request fails the whole sweep up front, not cell by cell.
     run(&jobs[0], data)?;
-    let outcome = par_map(&jobs, |req| {
-        run(req, data)
-            .ok()
-            .and_then(|r| metric_of(&r.metrics, &spec.metric).ok()?.0)
-            .filter(|v| v.is_finite())
+    let ran = par_map(&jobs, |req| {
+        run(req, data).ok().and_then(|r| {
+            let v = metric_of(&r.metrics, &spec.metric).ok()?.0?;
+            v.is_finite().then(|| (v, r.t, returns(&r.equity)))
+        })
     });
+    let outcome: Vec<Option<f64>> = ran.iter().map(|o| o.as_ref().map(|x| x.0)).collect();
     let cols = spec.x.values.len();
     let cells: Vec<Vec<Option<f64>>> = outcome.chunks(cols).map(<[_]>::to_vec).collect();
     let mut best: Option<SweepBest> = None;
+    let mut best_job = None;
     for (r, row) in cells.iter().enumerate() {
         for (c, v) in row.iter().enumerate() {
             let Some(v) = *v else { continue };
@@ -180,9 +196,11 @@ pub fn sweep(spec: &SweepSpec, data: &HashMap<String, Vec<Bar>>) -> Result<Sweep
                     y: ys[r],
                     value: v,
                 });
+                best_job = Some(r * cols + c);
             }
         }
     }
+    let luck = best_job.map(|j| luck(&ran, j, data)).unwrap_or_default();
     Ok(SweepResult {
         metric: spec.metric.clone(),
         higher_is_better: higher,
@@ -196,9 +214,48 @@ pub fn sweep(spec: &SweepSpec, data: &HashMap<String, Vec<Bar>>) -> Result<Sweep
             .unwrap_or_default(),
         failed: outcome.iter().filter(|v| v.is_none()).count() as u32,
         runs: outcome.len() as u32,
+        trials: outcome.iter().flatten().count() as u32,
+        deflated_sharpe: luck.0,
+        pbo: luck.1,
         cells,
         best,
     })
+}
+
+/// Daily excess returns over the cash yield (`rf[k]` known at the start of day k).
+fn excess(r: &[f64], rf: &[f64]) -> Vec<f64> {
+    r.iter().zip(rf).map(|(x, f)| x - f / 252.0).collect()
+}
+
+/// A successful sweep run: (metric value, calendar, daily returns).
+type Ran = Option<(f64, Vec<i64>, Vec<f64>)>;
+
+/// (deflated Sharpe of run `best`, PBO) over the sweep's successful runs. The deflation uses
+/// every successful run; PBO only those on the best run's calendar, ranked by Sharpe.
+fn luck(ran: &[Ran], best: usize, data: &HashMap<String, Vec<Bar>>) -> (Option<f64>, Option<f64>) {
+    let irx = data.get("^IRX").map(Vec::as_slice);
+    let Some((_, t, _)) = &ran[best] else {
+        return (None, None);
+    };
+    // (job, same calendar as the best run, excess returns)
+    let ex: Vec<(usize, bool, Vec<f64>)> = ran
+        .iter()
+        .enumerate()
+        .filter_map(|(j, o)| {
+            let (_, tj, r) = o.as_ref()?;
+            Some((j, tj == t, excess(r, &rf_series(tj, irx))))
+        })
+        .collect();
+    let all: Vec<&[f64]> = ex.iter().map(|(_, _, r)| r.as_slice()).collect();
+    let mine = &ex.iter().find(|(j, _, _)| *j == best).expect("best ran").2;
+    let d = dsr(mine, sharpe_variance(&all), all.len());
+    let aligned: Vec<&[f64]> = ex
+        .iter()
+        .filter(|(_, same, _)| *same)
+        .map(|(_, _, r)| r.as_slice())
+        .collect();
+    let p = pbo(&aligned, pbo_blocks(mine.len()));
+    (d, p)
 }
 
 // ------------------------------------------------------------------ walk-forward
@@ -266,6 +323,10 @@ pub struct WalkForwardResult {
     pub default: Stats,
     /// Mean out-of-sample score over mean in-sample score (near 1 = the optimum held up).
     pub efficiency: Option<f64>,
+    /// Deflated Sharpe ratio of the stitched out-of-sample run: the chance its true Sharpe beats
+    /// what the luckiest of the `configs` tried in each window would show on the same days, the
+    /// spread of Sharpes taken across every config over those days. None without spread.
+    pub deflated_sharpe: Option<f64>,
     pub folds_profitable: f64,
     pub folds_beat_bench: f64,
     pub notes: Vec<String>,
@@ -392,6 +453,20 @@ pub fn walk_forward_run(
     let first = t[fs[0].oos.0];
     st.insert(0, first);
 
+    // Every config over the same stitched out-of-sample days sets the luck bar for the pick.
+    let oos_ex = |r: &[f64]| -> Vec<f64> {
+        fs.iter()
+            .flat_map(|f| excess(&r[f.oos.0..f.oos.1], &rf[f.oos.0..f.oos.1]))
+            .collect()
+    };
+    let all_ex: Vec<Vec<f64>> = curves.iter().map(|c| oos_ex(&c.r)).collect();
+    let all_ref: Vec<&[f64]> = all_ex.iter().map(Vec::as_slice).collect();
+    let deflated_sharpe = dsr(
+        &excess(&wf.chosen.r, &wf.chosen.rf),
+        sharpe_variance(&all_ref),
+        curves.len(),
+    );
+
     let nf = wf.folds.len() as f64;
     let mean = |f: &dyn Fn(&crate::walkforward::FoldRecord) -> f64| {
         wf.folds.iter().map(f).sum::<f64>() / nf
@@ -447,6 +522,7 @@ pub fn walk_forward_run(
         bench: wf.bench.stats(),
         default: wf.default.stats(),
         efficiency: (is_mean.abs() > 1e-9).then(|| oos_mean / is_mean),
+        deflated_sharpe,
         folds_profitable: mean(&|f| f64::from(f.oos_ret > 0.0)),
         folds_beat_bench: mean(&|f| f64::from(f.oos_ret > f.bench_ret)),
         notes,

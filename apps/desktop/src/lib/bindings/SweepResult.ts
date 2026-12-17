@@ -13,4 +13,21 @@ y_values: Array<number>,
 /**
  * `cells[row][col]`: row = y value (one row without y), col = x value. `None` = run failed.
  */
-cells: Array<Array<number | null>>, best: SweepBest | null, runs: number, failed: number, };
+cells: Array<Array<number | null>>, best: SweepBest | null, runs: number, failed: number, 
+/**
+ * Settings that produced a result: the N the best one is deflated against.
+ */
+trials: number, 
+/**
+ * Deflated Sharpe ratio of the best cell's run (Bailey & Lopez de Prado 2014): the chance
+ * its true Sharpe is above what the best of `trials` would show by luck, given the spread
+ * of Sharpes across the grid. None when the best run's returns have no spread.
+ */
+deflated_sharpe: number | null, 
+/**
+ * Probability of backtest overfitting (CSCV, 8 or 16 blocks): over every half/half split
+ * of the dates, the share where the setting with the best Sharpe on one half ranks at or
+ * below the median on the other. Near 0.5 or above: the grid's winner is luck. None with
+ * fewer than two settings on the same calendar or too little history.
+ */
+pbo: number | null, };

@@ -135,6 +135,7 @@ pub fn walk_forward_run(spec: &SearchSpec, wf: &WfSpec, r: &WfResult, at: i64) -
             .as_ref()
             .and_then(|b| serde_json::to_string(b).ok())
             .unwrap_or_default(),
+        effective_bets: None,
     }
 }
 

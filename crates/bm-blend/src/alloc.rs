@@ -28,6 +28,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::caps::{self, Exposure};
+use crate::cluster::CLUSTER_CORR;
 use crate::signals::{self, Aux};
 use crate::{
     evaluate, Act, Blend, Cadence, Caps, Cond, Guard, Inputs, Lever, Members, Node, Op, Operand,
@@ -831,7 +832,15 @@ fn weighted(node: &NodePlan, ratios: &[Vec<f64>], k: usize) -> Vec<f64> {
                 })
                 .collect(),
         ),
-        WeightMode::InverseVol | WeightMode::Momentum => base.clone(),
+        WeightMode::Cluster if k >= l => {
+            let rets: Vec<Vec<f64>> = held
+                .iter()
+                .map(|&i| window(i).iter().map(|g| g - 1.0).collect())
+                .collect();
+            let (shares, _) = crate::cluster::risk_budget(&rets, CLUSTER_CORR, VOL_FLOOR);
+            scale(held.iter().copied().zip(shares).collect())
+        }
+        WeightMode::InverseVol | WeightMode::Momentum | WeightMode::Cluster => base.clone(),
         WeightMode::Family => {
             let fam = |i: usize| node.family.get(i).copied().unwrap_or("");
             // Families in order of first appearance; a missing family map = each its own.
@@ -965,11 +974,86 @@ impl LeverBrake {
     }
 }
 
+/// Kelly limit of one series of daily excess returns over cash: `kelly x S / vol`, with `S`
+/// the annualised Sharpe of `sharpe_on` shrunk by the days it traded (`S x d / (d + 20)`, at
+/// least 0) and `vol` the annualised volatility of `vol_on`. `None` (no cap) with under
+/// [`crate::KELLY_MIN_DAYS`] returns or no variance.
+fn kelly_limit(kelly: f64, sharpe_on: &[f64], vol_on: &[f64]) -> Option<f64> {
+    if sharpe_on.len() < crate::KELLY_MIN_DAYS || vol_on.len() < 2 {
+        return None;
+    }
+    let sd = crate::cluster::stdev(sharpe_on);
+    let vol = crate::cluster::stdev(vol_on) * 252f64.sqrt();
+    if sd <= 1e-12 || vol <= 1e-12 {
+        return None;
+    }
+    let mean = sharpe_on.iter().sum::<f64>() / sharpe_on.len() as f64;
+    let d = sharpe_on.iter().filter(|x| x.abs() > 1e-12).count() as f64;
+    let s = mean / sd * 252f64.sqrt() * d / (d + crate::KELLY_SHRINK_DAYS);
+    Some(kelly * s.max(0.0) / vol)
+}
+
+/// Daily excess returns over cash of the split `w` (each strategy's own return minus the
+/// cash yield, weighted) from bar `from` to bar `k`.
+fn excess(w: &[f64], f: &Frame, ratios: &[Vec<f64>], from: usize, k: usize) -> Vec<f64> {
+    (from..=k)
+        .map(|j| {
+            w.iter()
+                .zip(ratios)
+                .filter(|(x, _)| **x != 0.0)
+                .map(|(x, r)| x * (r[j] - f.cash[j]))
+                .sum()
+        })
+        .collect()
+}
+
+/// The two trailing windows of a Kelly cap at bar `k`: the Sharpe's ([`crate::KELLY_LOOKBACK`]
+/// closes) and the volatility's (the overlay's `lookback`), as start bars.
+fn kelly_windows(l: &Lever, k: usize) -> (usize, usize) {
+    (
+        (k + 1).saturating_sub(crate::KELLY_LOOKBACK).max(1),
+        (k + 1).saturating_sub(l.lookback as usize).max(1),
+    )
+}
+
+/// A [`Lever`]'s Kelly cap on each strategy of the split `w` at the close of bar `k`: each
+/// share held to at most the Kelly limit of that strategy's own returns (the rest is cash).
+/// Reads bars up to `k` only; unchanged when the cap is off.
+pub fn kelly_sleeves(l: &Lever, w: &mut [f64], f: &Frame, ratios: &[Vec<f64>], k: usize) {
+    let Some(kelly) = l.kelly else { return };
+    let (sf, vf) = kelly_windows(l, k);
+    for (i, x) in w.iter_mut().enumerate() {
+        if *x <= 0.0 || k < 1 {
+            continue;
+        }
+        let r: Vec<f64> = (sf..=k).map(|j| ratios[i][j] - f.cash[j]).collect();
+        let v = &r[vf - sf..];
+        if let Some(cap) = kelly_limit(kelly, &r, v) {
+            *x = x.min(cap);
+        }
+    }
+}
+
+/// A [`Lever`]'s Kelly cap on the multiple of the (sleeve-capped) split `w` at the close of bar
+/// `k`: the Kelly limit of the split's own excess returns over its gross, rounded down to 0.05
+/// (`None` = no cap: off, too little history or no variance).
+fn kelly_multiple(l: &Lever, w: &[f64], f: &Frame, ratios: &[Vec<f64>], k: usize) -> Option<f64> {
+    let kelly = l.kelly?;
+    if k < 1 {
+        return None;
+    }
+    let (sf, vf) = kelly_windows(l, k);
+    let r = excess(w, f, ratios, sf, k);
+    let cap = kelly_limit(kelly, &r, &r[vf - sf..])?;
+    Some((cap * 20.0 + 1e-9).floor() / 20.0)
+}
+
 /// The multiple a [`Lever`] puts on the unscaled split `w` at the close of bar `k`: `max`, or
 /// with a volatility target, the target over the annualised volatility of `w`'s daily returns
 /// (each strategy's own return, the rest at the cash yield) over the trailing `lookback` bars up
 /// to `k`, capped at `max` and rounded down to 0.05 (1, capped at `max`, while there are under
-/// `lookback` / 2 returns); at most `brake_to` while `braked`. Reads bars up to `k` only.
+/// `lookback` / 2 returns); at most the Kelly cap's multiple when it is on ([`Lever::kelly`]);
+/// at most `brake_to` while `braked`. Reads bars up to `k` only.
 pub fn lever_multiple(
     l: &Lever,
     w: &[f64],
@@ -1004,6 +1088,9 @@ pub fn lever_multiple(
                 l.max
             }
         };
+    }
+    if let Some(cap) = kelly_multiple(l, w, f, ratios, k) {
+        x = x.min(cap);
     }
     if braked {
         x = x.min(l.brake_to);
@@ -1147,6 +1234,7 @@ pub fn simulate_range(
                     sel.map_or_else(|| vec![0.0; m], |i| node_weights(&nodes[i], ratios, k));
                 raw.clone_from(&w);
                 if let Some(l) = lever {
+                    kelly_sleeves(l, &mut w, f, ratios, k);
                     let x = lever_multiple(l, &w, f, ratios, k, braked);
                     w.iter_mut().for_each(|v| *v *= x);
                     lever_week = Some(week);
@@ -1212,6 +1300,7 @@ pub fn simulate_range(
                 if brake_moved || lever_week != Some(week) {
                     lever_week = Some(week);
                     let mut w = node_weights(&nodes[i], ratios, k);
+                    kelly_sleeves(l, &mut w, f, ratios, k);
                     let x = lever_multiple(l, &w, f, ratios, k, braked);
                     w.iter_mut().for_each(|v| *v *= x);
                     let gross = if total > 0.0 {
@@ -1373,6 +1462,9 @@ pub struct Run {
     pub held: Vec<Vec<bool>>,
     /// The strategy for idle money and the strategies it holds idle money of ([`idle_plan`]).
     pub idle: Option<(usize, Vec<usize>)>,
+    /// Per sleeve: its growth from bar k-1 to k as the simulation compounded it ([`Frame::ratios`],
+    /// with idle money parked where the blend says).
+    pub ratios: Vec<Vec<f64>>,
 }
 
 impl Run {
@@ -1408,6 +1500,43 @@ impl Run {
             }
         }
         sum / n as f64
+    }
+
+    /// Effective number of bets ([`crate::cluster::effective_bets`]) of the split held at each
+    /// close, on the covariance of the strategies' daily returns over the whole window, averaged
+    /// over the closes with money invested. `None` when nothing was invested. Descriptive only:
+    /// it reads the whole window and never feeds a decision.
+    pub fn effective_bets(&self) -> Option<f64> {
+        let n = self.frame.len();
+        let m = self.sleeves.len();
+        if n < 3 || m == 0 {
+            return None;
+        }
+        let rets: Vec<Vec<f64>> = self
+            .ratios
+            .iter()
+            .map(|r| r[1..n].iter().map(|g| g - 1.0).collect())
+            .collect();
+        let cov = crate::cluster::covariance(&rets);
+        let (mut sum, mut days) = (0.0, 0usize);
+        let mut sets = self.sim.sets.iter().peekable();
+        let mut w: Vec<f64> = vec![0.0; m];
+        let mut cached: Option<f64> = None;
+        for k in 0..n {
+            let mut changed = false;
+            while let Some((_, split)) = sets.next_if(|(at, _)| *at <= k) {
+                w.clone_from(split);
+                changed = true;
+            }
+            if changed {
+                cached = crate::cluster::effective_bets(&cov, &w);
+            }
+            if let Some(e) = cached {
+                sum += e;
+                days += 1;
+            }
+        }
+        (days > 0).then(|| sum / days as f64)
     }
 }
 
@@ -1452,6 +1581,7 @@ pub fn run(
         sim,
         held,
         idle,
+        ratios,
     })
 }
 
@@ -1468,6 +1598,7 @@ pub fn backtest(
 ) -> Result<BacktestResult, String> {
     let blend_run = run(b, req, data)?;
     let in_market = blend_run.time_in_market();
+    let effective_bets = blend_run.effective_bets();
     let Run {
         frame: f,
         sleeves,
@@ -1493,6 +1624,7 @@ pub fn backtest(
     }
     r.symbols = syms;
     r.hold = Vec::new();
+    r.effective_bets = effective_bets;
     r.synthetic_option_prices = runs.iter().any(|x| x.synthetic_option_prices);
     let mut notes = vec![format!(
         "Allocating blend: each of {} strategies ran as its own sub-account on these dates; the tree, read on {} at each close, moved capital between them at that close ({} switches, {cost:.1} bps on every dollar moved).",
@@ -1510,6 +1642,15 @@ pub fn backtest(
         }
         if let Some(g) = &n.guard {
             notes.push(format!("ALLOCATE `{}`: {}.", n.id, g.text()));
+        }
+        if let Some(l) = n.lever.as_ref().filter(|l| l.kelly.is_some()) {
+            notes.push(format!(
+                "ALLOCATE `{}`: {} (Sharpe over cash of the trailing {} closes shrunk by days traded, volatility over {} closes; read at the close it trades, checked weekly).",
+                n.id,
+                l.text(),
+                crate::KELLY_LOOKBACK,
+                l.lookback
+            ));
         }
         if let Some(c) = &n.caps {
             notes.push(format!(
@@ -2306,3 +2447,7 @@ mod idle_tests;
 #[cfg(test)]
 #[path = "alloc_members_tests.rs"]
 mod members_tests;
+
+#[cfg(test)]
+#[path = "alloc_cluster_tests.rs"]
+mod cluster_tests;

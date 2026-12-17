@@ -499,6 +499,7 @@ fn metrics_on_known_curves() {
     assert_eq!(m.calmar, 0.0);
     assert_eq!(m.sortino, 0.0);
     assert!(m.win_rate.is_none() && m.profit_factor.is_none());
+    assert_eq!(m.sharpe_se, None, "no spread, no standard error");
 
     // 100 -> 110 -> 99 -> 120: max drawdown 10%.
     let e = [100.0, 110.0, 99.0, 120.0];
@@ -529,6 +530,11 @@ fn metrics_on_known_curves() {
     assert_eq!(m.profit_factor, Some(3.0));
     assert_eq!(m.trades, 2);
     assert!(m.sortino > 0.0 && m.sharpe > 0.0);
+    // Returns 10%, -10%, 21.21%: the standard error of their Sharpe, annualised.
+    let r = [0.1, -0.1, 120.0 / 99.0 - 1.0];
+    let (mu, sd, sk, ku) = crate::stats::moments(&r);
+    let want = crate::stats::sharpe_se(mu / sd, sk, ku, 3) * 252f64.sqrt();
+    assert!((m.sharpe_se.unwrap() - want).abs() < 1e-12);
 }
 
 // ------------------------------------------------------------ options
@@ -1524,6 +1530,43 @@ fn sweep_fills_a_grid_and_matches_single_runs() {
     assert_eq!(best.value, max);
     assert!(best.y.is_some() && s.higher_is_better);
 
+    // Luck accounting: 6 settings tried, so the best one is deflated below its plain PSR.
+    assert_eq!(s.trials, 6);
+    let mut top = req("golden_cross");
+    top.params.insert("fast".into(), best.x);
+    top.risk.stop_loss_pct = best.y;
+    let top = run(&top, &data).unwrap();
+    let rf = crate::stats::rf_series(&top.t, data.get("^IRX").map(Vec::as_slice));
+    let ex: Vec<f64> = crate::stats::returns(&top.equity)
+        .iter()
+        .zip(&rf)
+        .map(|(x, f)| x - f / 252.0)
+        .collect();
+    let d = s.deflated_sharpe.unwrap();
+    assert!((0.0..=1.0).contains(&d));
+    assert!(d <= crate::stats::psr(&ex, 0.0).unwrap() + 1e-12);
+    assert!(s.pbo.is_some_and(|p| (0.0..=1.0).contains(&p)));
+    // Daily Sharpe's standard error is near Lo's normal value sqrt((1 + SR^2/2) / (T - 1)).
+    let sr = top.metrics.sharpe / 252f64.sqrt();
+    let lo = ((1.0 + sr * sr / 2.0) / (ex.len() - 1) as f64).sqrt() * 252f64.sqrt();
+    let se = top.metrics.sharpe_se.unwrap();
+    assert!(se > 0.5 * lo && se < 2.0 * lo, "{se} vs {lo}");
+
+    // One setting: nothing to deflate against and no split to overfit.
+    let one = sweep(
+        &SweepSpec {
+            x: SweepAxis {
+                key: "fast".into(),
+                values: vec![20.0],
+            },
+            y: None,
+            ..spec.clone()
+        },
+        &data,
+    )
+    .unwrap();
+    assert_eq!((one.trials, one.pbo), (1, None));
+
     // Drawdown is minimised, not maximised.
     let dd = sweep(
         &SweepSpec {
@@ -1584,6 +1627,7 @@ fn walk_forward_stitches_only_out_of_sample_windows() {
     );
     assert_eq!(w.t[0], w.folds[0].oos_start);
     assert!(w.oos.cagr.is_finite() && w.efficiency.is_some());
+    assert!(w.deflated_sharpe.is_some_and(|d| (0.0..=1.0).contains(&d)));
     // The first fold's out-of-sample return is its own slice of the stitched curve.
     let i = w.t.iter().position(|t| *t == w.folds[0].oos_end).unwrap();
     assert!((w.equity[i] / w.equity[0] - 1.0 - w.folds[0].oos_ret).abs() < 1e-9);
@@ -4842,4 +4886,109 @@ mod round21 {
             calls.iter().map(|t| (t.exit_t - t.entry_t) / day).max()
         );
     }
+}
+
+// ------------------------------------------------------------ volume-aware fills
+
+/// Buys `w` of equity in SPY on bar 29's close (filled at bar 30's open).
+struct BuyOnBar29(f64);
+impl Strategy for BuyOnBar29 {
+    fn info(&self) -> StrategyInfo {
+        Probe { seen: vec![] }.info()
+    }
+    fn on_bar(&mut self, ctx: &mut BarContext) {
+        if ctx.i == 29 {
+            ctx.set_weight("SPY", self.0);
+        }
+    }
+}
+
+fn with_volume(data: &HashMap<String, Vec<Bar>>, volume: f64) -> HashMap<String, Vec<Bar>> {
+    let mut d = data.clone();
+    for b in d.get_mut("SPY").unwrap() {
+        b.volume = volume;
+    }
+    d
+}
+
+#[test]
+fn impact_off_changes_nothing_and_charges_by_size_when_on() {
+    let data = market(60);
+    let spy = ["SPY".to_string()];
+    let mut r = req("probe");
+    r.slippage_bps = 0.0;
+    let flat = run_strategy(&r, &mut BuyOnBar29(1.0), &spy, &data).unwrap();
+    // Explicit 0 = the default.
+    r.impact = 0.0;
+    let off = run_strategy(&r, &mut BuyOnBar29(1.0), &spy, &data).unwrap();
+    assert_eq!(flat.equity, off.equity);
+
+    // On: the fill pays sigma x sqrt(order / ADV) from bars 10..30 (raw close x volume).
+    r.impact = 1.0;
+    let thin = with_volume(&data, 50.0);
+    let on = run_strategy(&r, &mut BuyOnBar29(1.0), &spy, &thin).unwrap();
+    let bars = &thin["SPY"];
+    let adv = bars[10..30].iter().map(|b| b.close * b.volume).sum::<f64>() / 20.0;
+    let rets: Vec<f64> = (10..30)
+        .map(|k| bars[k].adj_close / bars[k - 1].adj_close - 1.0)
+        .collect();
+    let mean = rets.iter().sum::<f64>() / 20.0;
+    let sigma = (rets.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / 19.0).sqrt();
+    let f = bars[30].adj_close / bars[30].close;
+    let open = bars[30].open * f;
+    // Cash at the fill, read off the free fill (it bought eq / open shares).
+    let eq = flat.equity[30] / bars[30].adj_close * open;
+    let cost = (sigma * (eq / adv).sqrt()).min(crate::engine::IMPACT_CAP);
+    assert!(cost > 0.0005, "thin volume must cost something: {cost}");
+    let expect = eq / (open * (1.0 + cost)) * bars[30].adj_close;
+    assert!(
+        (on.equity[30] - expect).abs() < 1e-6 * expect,
+        "{} vs {expect}",
+        on.equity[30]
+    );
+    assert!(on.equity[30] < flat.equity[30]);
+
+    // Deep volume: the same order costs almost nothing extra.
+    let deep = run_strategy(&r, &mut BuyOnBar29(1.0), &spy, &with_volume(&data, 1e12)).unwrap();
+    assert!((deep.equity[30] - flat.equity[30]).abs() < 1e-4 * flat.equity[30]);
+
+    // A smaller order pays a smaller fraction (square root of size).
+    let small = run_strategy(&r, &mut BuyOnBar29(0.1), &spy, &thin).unwrap();
+    let mut rf = r.clone();
+    rf.impact = 0.0;
+    let small_flat = run_strategy(&rf, &mut BuyOnBar29(0.1), &spy, &thin).unwrap();
+    let frac = |a: f64, b: f64, base: f64| (b - a) / base;
+    let big_loss = frac(on.equity[30], flat.equity[30], 1.0 * flat.equity[30]);
+    let small_loss = frac(
+        small.equity[30],
+        small_flat.equity[30],
+        0.1 * small_flat.equity[30],
+    );
+    assert!(small_loss < big_loss * 0.5, "{small_loss} vs {big_loss}");
+}
+
+#[test]
+fn impact_skips_series_without_volume() {
+    // No volume history: flat slippage only, whatever the coefficient.
+    let data = with_volume(&market(60), 0.0);
+    let spy = ["SPY".to_string()];
+    let mut r = req("probe");
+    let flat = run_strategy(&r, &mut BuyOnBar29(1.0), &spy, &data).unwrap();
+    r.impact = 5.0;
+    let on = run_strategy(&r, &mut BuyOnBar29(1.0), &spy, &data).unwrap();
+    assert_eq!(flat.equity, on.equity);
+}
+
+#[test]
+fn impact_is_capped() {
+    let data = with_volume(&market(60), 1e-6);
+    let spy = ["SPY".to_string()];
+    let mut r = req("probe");
+    r.slippage_bps = 0.0;
+    r.impact = 1e6;
+    let on = run_strategy(&r, &mut BuyOnBar29(1.0), &spy, &data).unwrap();
+    r.impact = 0.0;
+    let flat = run_strategy(&r, &mut BuyOnBar29(1.0), &spy, &data).unwrap();
+    let expect = flat.equity[30] / (1.0 + crate::engine::IMPACT_CAP);
+    assert!((on.equity[30] - expect).abs() < 1e-6 * expect);
 }

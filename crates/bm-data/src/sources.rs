@@ -6,11 +6,18 @@
 //! | `cboe` | `^VIX ^VIX9D ^VIX3M ^VIX6M ^VVIX ^SKEW`, Cboe's own index history CSVs | none |
 //! | `fred` | `^TNX ^IRX ^FVX ^TYX` (as FRED yields) and any `FRED:<SERIES>` | none |
 //! | `tiingo` | US stocks and ETFs, delisted tickers included, with adjusted closes | `TIINGO_API_KEY` |
-//! | `stooq` | US stocks and ETFs (`<ticker>.us`), prices as Stooq adjusts them | none |
+//! | `stooq` | US stocks and ETFs (`<ticker>.us`), prices as Stooq adjusts them | `STOOQ_API_KEY` |
 //!
 //! The order is `yahoo,cboe,fred,tiingo,stooq`; `BEEFMASTER_DATA_SOURCES` (comma list of ids)
 //! overrides it, for example `tiingo,yahoo` to prefer a survivor-free source. Keys come from
-//! the environment only: they are never written to the cache, the logs or an error.
+//! the environment only ([`Keys::from_env`]): they are never written to the cache, the logs or
+//! an error. A source whose key is missing is left out of the chain, and [`skip_reason`] says
+//! why, so status views can show it.
+//!
+//! Stooq has required an API key for its `q/d/l` CSV downloads since March 2026 (reported in
+//! pandas-datareader issue 1012); without one it answers with an HTML page. So Stooq joins the
+//! chain only with `STOOQ_API_KEY`, and an HTML answer even with a key takes it out of the chain
+//! for the rest of the process ([`DailySource::unavailable`]) instead of failing every symbol.
 //!
 //! Every parser is pure and tested on fixtures; nothing here runs in a test without network.
 //! Each fallback keeps its own disk cache under `<cache>/<id>/`.
@@ -28,6 +35,14 @@ pub const SESSION_SECS: i64 = 14 * 3600 + 1800;
 pub const ORDER_ENV: &str = "BEEFMASTER_DATA_SOURCES";
 /// Environment variable holding the Tiingo API token (free account).
 pub const TIINGO_ENV: &str = "TIINGO_API_KEY";
+/// Environment variable holding a Stooq API key.
+pub const STOOQ_ENV: &str = "STOOQ_API_KEY";
+/// Query parameter that carries the Stooq key. UNCONFIRMED: Stooq's key scheme could not be
+/// checked from here (no account, and Stooq's own pages are not reachable from the build
+/// sandbox). Change it here, in one place, once the real name is known.
+pub const STOOQ_KEY_PARAM: &str = "apikey";
+/// Start of the error a Stooq HTML answer produces (its "get an API key" page, a sign-in wall).
+pub const STOOQ_HTML: &str = "stooq sent an HTML page instead of CSV";
 /// The default chain, best first.
 pub const DEFAULT_ORDER: [&str; 5] = ["yahoo", "cboe", "fred", "tiingo", "stooq"];
 
@@ -39,6 +54,60 @@ pub trait DailySource: Send + Sync {
     fn supports(&self, symbol: &str) -> bool;
     /// Every bar from `start` to `end` (Unix seconds), oldest first.
     fn fetch(&self, agent: &ureq::Agent, symbol: &str, start: i64, end: i64) -> Result<Vec<Bar>>;
+    /// When `err` (from [`DailySource::fetch`]) means the whole source is unusable, not just
+    /// this symbol, the reason; the chain then skips this source for the rest of the process.
+    fn unavailable(&self, _err: &Error) -> Option<String> {
+        None
+    }
+}
+
+/// API keys for the sources that need one. Blank values count as unset.
+#[derive(Clone, Default)]
+pub struct Keys {
+    pub tiingo: Option<String>,
+    pub stooq: Option<String>,
+}
+
+impl std::fmt::Debug for Keys {
+    // Never print a key, only whether it is set.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Keys")
+            .field("tiingo", &self.tiingo.is_some())
+            .field("stooq", &self.stooq.is_some())
+            .finish()
+    }
+}
+
+fn clean(k: Option<String>) -> Option<String> {
+    k.map(|k| k.trim().to_owned()).filter(|k| !k.is_empty())
+}
+
+impl Keys {
+    pub fn new(tiingo: Option<String>, stooq: Option<String>) -> Self {
+        Self {
+            tiingo: clean(tiingo),
+            stooq: clean(stooq),
+        }
+    }
+
+    /// `TIINGO_API_KEY` and `STOOQ_API_KEY` from the environment.
+    pub fn from_env() -> Self {
+        Self::new(
+            std::env::var(TIINGO_ENV).ok(),
+            std::env::var(STOOQ_ENV).ok(),
+        )
+    }
+}
+
+/// Why a known source is left out of the chain with these keys, or `None` when it joins.
+pub fn skip_reason(id: &str, keys: &Keys) -> Option<String> {
+    match id {
+        "tiingo" if keys.tiingo.is_none() => Some(format!("no {TIINGO_ENV} set")),
+        "stooq" if keys.stooq.is_none() => Some(format!(
+            "no {STOOQ_ENV} set (Stooq needs a key since March 2026)"
+        )),
+        _ => None,
+    }
 }
 
 /// Ids with an implementation, whether or not they are usable right now.
@@ -72,17 +141,13 @@ pub fn order_from(env: Option<&str>) -> Vec<&'static str> {
 }
 
 /// The fallback source for `id` (not `yahoo`), or `None` when it is unknown or needs a key
-/// that is not set.
-pub fn build(id: &str, tiingo_key: Option<String>) -> Option<Box<dyn DailySource>> {
+/// that is not set ([`skip_reason`] says which).
+pub fn build(id: &str, keys: &Keys) -> Option<Box<dyn DailySource>> {
     match id {
         "cboe" => Some(Box::new(Cboe)),
         "fred" => Some(Box::new(Fred)),
-        "stooq" => Some(Box::new(Stooq)),
-        "tiingo" => tiingo_key.filter(|k| !k.trim().is_empty()).map(|k| {
-            Box::new(Tiingo {
-                key: k.trim().to_owned(),
-            }) as Box<dyn DailySource>
-        }),
+        "stooq" => clean(keys.stooq.clone()).map(|key| Box::new(Stooq { key }) as _),
+        "tiingo" => clean(keys.tiingo.clone()).map(|key| Box::new(Tiingo { key }) as _),
         _ => None,
     }
 }
@@ -361,12 +426,31 @@ pub fn us_ticker(symbol: &str) -> Option<String> {
 
 // -------------------------------------------------------------------- Stooq
 
-/// Stooq's keyless daily CSV (`stooq.com/q/d/l`). Stooq publishes prices already adjusted
-/// for splits and dividends, so `adj_close` is the close.
-pub struct Stooq;
+/// Stooq's daily CSV (`stooq.com/q/d/l`), with the key in `STOOQ_API_KEY`. Stooq publishes
+/// prices already adjusted for splits and dividends, so `adj_close` is the close.
+pub struct Stooq {
+    key: String,
+}
 
-/// Parse `Date,Open,High,Low,Close,Volume` rows (ISO dates). `No data` is an API error.
+/// Whether a body is an HTML page rather than data.
+fn looks_like_html(body: &str) -> bool {
+    let head: String = body
+        .trim_start_matches('\u{feff}')
+        .trim_start()
+        .chars()
+        .take(512)
+        .collect::<String>()
+        .to_ascii_lowercase();
+    head.starts_with('<') || head.contains("<html") || head.contains("<!doctype")
+}
+
+/// Parse `Date,Open,High,Low,Close,Volume` rows (ISO dates). `No data` is an API error for
+/// that symbol; an HTML page (Stooq's answer without a valid key) is an error that starts
+/// with [`STOOQ_HTML`].
 pub fn parse_stooq(body: &str, start: i64, end: i64) -> Result<Vec<Bar>> {
+    if looks_like_html(body) {
+        return Err(Error::Api(format!("{STOOQ_HTML} (check {STOOQ_ENV})")));
+    }
     let mut bars = Vec::new();
     for line in csv_rows(body, &["Date"])? {
         let f: Vec<&str> = line.split(',').collect();
@@ -406,12 +490,40 @@ impl DailySource for Stooq {
     }
     fn fetch(&self, agent: &ureq::Agent, symbol: &str, start: i64, end: i64) -> Result<Vec<Bar>> {
         let t = us_ticker(symbol).ok_or_else(|| Error::Api(format!("stooq has no {symbol}")))?;
-        let url = format!(
-            "https://stooq.com/q/d/l/?s={t}.us&i=d&d1={}&d2={}",
-            ymd(start).replace('-', ""),
-            ymd(end).replace('-', "")
-        );
-        parse_stooq(&get_text(agent, &url)?, start, end)
+        // The key rides in the query string, so no error below may include the URL: ureq's
+        // transport errors print it, hence only their kind is kept.
+        let resp = agent
+            .get("https://stooq.com/q/d/l/")
+            .query("s", &format!("{t}.us"))
+            .query("i", "d")
+            .query("d1", &ymd(start).replace('-', ""))
+            .query("d2", &ymd(end).replace('-', ""))
+            .query(STOOQ_KEY_PARAM, &self.key)
+            .call();
+        let body = match resp {
+            Ok(r) => r
+                .into_string()
+                .map_err(|_| Error::Http("stooq: could not read the body".into()))?,
+            Err(ureq::Error::Status(404, _)) => return Err(Error::Api("not found".into())),
+            Err(ureq::Error::Status(code @ (401 | 403), _)) => {
+                return Err(Error::Api(format!(
+                    "{STOOQ_HTML}: status {code} (check {STOOQ_ENV})"
+                )))
+            }
+            Err(ureq::Error::Status(code, _)) => return Err(Error::Http(format!("status {code}"))),
+            Err(ureq::Error::Transport(e)) => {
+                return Err(Error::Http(format!("stooq: {}", e.kind())))
+            }
+        };
+        parse_stooq(&body, start, end)
+    }
+    fn unavailable(&self, err: &Error) -> Option<String> {
+        match err {
+            Error::Api(m) if m.starts_with(STOOQ_HTML) => Some(format!(
+                "Stooq sent an HTML page instead of CSV: check {STOOQ_ENV}"
+            )),
+            _ => None,
+        }
     }
 }
 
@@ -530,12 +642,48 @@ mod tests {
     }
 
     #[test]
-    fn tiingo_needs_a_key() {
-        assert!(build("tiingo", None).is_none());
-        assert!(build("tiingo", Some("  ".into())).is_none());
-        assert_eq!(build("tiingo", Some("k".into())).unwrap().id(), "tiingo");
-        assert!(build("yahoo", None).is_none());
-        assert_eq!(build("cboe", None).unwrap().id(), "cboe");
+    fn keyed_sources_need_a_key() {
+        let none = Keys::default();
+        assert!(build("tiingo", &none).is_none());
+        assert!(build("tiingo", &Keys::new(Some("  ".into()), None)).is_none());
+        assert_eq!(
+            build("tiingo", &Keys::new(Some("k".into()), None))
+                .unwrap()
+                .id(),
+            "tiingo"
+        );
+        assert!(build("yahoo", &none).is_none());
+        assert_eq!(build("cboe", &none).unwrap().id(), "cboe");
+        // Stooq: left out without a key, with a reason a status view can show.
+        assert!(build("stooq", &none).is_none());
+        assert!(skip_reason("stooq", &none).unwrap().contains(STOOQ_ENV));
+        assert!(skip_reason("tiingo", &none).unwrap().contains(TIINGO_ENV));
+        assert!(skip_reason("cboe", &none).is_none());
+        let k = Keys::new(None, Some(" s ".into()));
+        assert_eq!(build("stooq", &k).unwrap().id(), "stooq");
+        assert!(skip_reason("stooq", &k).is_none());
+        let dbg = format!(
+            "{:?}",
+            Keys::new(Some("secret-t".into()), Some("secret-s".into()))
+        );
+        assert!(!dbg.contains("secret"), "{dbg}");
+    }
+
+    #[test]
+    fn stooq_html_takes_the_source_out() {
+        let page = "<!DOCTYPE html>\n<html><body>Get your API key</body></html>";
+        let err = parse_stooq(page, 0, 1).unwrap_err();
+        assert!(
+            matches!(&err, Error::Api(m) if m.starts_with(STOOQ_HTML)),
+            "{err}"
+        );
+        let s = Stooq { key: "k".into() };
+        assert!(s.unavailable(&err).unwrap().contains(STOOQ_ENV));
+        // "No data" is about one symbol, not the source.
+        let nodata = parse_stooq("No data", 0, 1).unwrap_err();
+        assert!(s.unavailable(&nodata).is_none());
+        assert!(s.unavailable(&Error::Http("status 500".into())).is_none());
+        assert!(looks_like_html("  \u{feff}<html>") && !looks_like_html("Date,Open\n"));
     }
 
     #[test]

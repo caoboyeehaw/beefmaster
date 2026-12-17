@@ -272,6 +272,7 @@ mod tests {
             trades,
             notes: vec![],
             analytics: Analytics::default(),
+            effective_bets: None,
         }
     }
 

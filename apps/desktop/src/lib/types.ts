@@ -99,9 +99,13 @@ export interface BacktestRequest {
   strategy: string; params: Record<string, number>; symbols: string[];
   start: number | null; end: number | null; initial_cash: number;
   risk?: RiskControls;
+  /** Square-root market impact coefficient on stock fills; 0 or absent = off. */
+  impact?: number;
 }
 export interface Metrics {
-  total_return: number; cagr: number; vol: number; sharpe: number; sortino: number; max_drawdown: number;
+  total_return: number; cagr: number; vol: number; sharpe: number;
+  /** Annualised standard error of `sharpe`; absent on runs saved before it existed. */
+  sharpe_se?: number | null; sortino: number; max_drawdown: number;
   calmar: number; win_rate: number | null; profit_factor: number | null; exposure: number; trades: number;
 }
 export interface TradeRecord { symbol: string; label: string; entry_t: number; exit_t: number; pnl: number; ret: number; open: boolean }
@@ -112,6 +116,8 @@ export interface BacktestResult {
   hold?: number[];
   metrics: Metrics; benchmark_metrics: Metrics; trades: TradeRecord[]; notes: string[];
   analytics: Analytics;
+  /** Allocating blends: how many independent bets the split held (correlated strategies count as one). */
+  effective_bets?: number | null;
 }
 
 export interface SchedulerStatus {
@@ -156,7 +162,9 @@ export interface RoundStatus {
 }
 export interface DocSource { kind: "data" | "method" | "reference" | string; title: string; detail: string; url: string | null }
 export interface DocMetrics {
-  total_return: number; cagr: number; vol: number; sharpe: number; sortino: number; max_drawdown: number;
+  total_return: number; cagr: number; vol: number; sharpe: number;
+  /** Annualised standard error of `sharpe`; absent on runs saved before it existed. */
+  sharpe_se?: number | null; sortino: number; max_drawdown: number;
   calmar: number; win_rate: number | null; profit_factor: number | null; exposure: number; trades: number;
 }
 export interface DocSummary {
