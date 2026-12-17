@@ -2644,8 +2644,8 @@ fn round6_additions_are_cited_bounded_diversified_and_call_only() {
     let cat = catalog();
     assert_eq!(
         cat.len(),
-        100,
-        "77 strategies before round six, plus ten, plus seven in round eleven, plus three consensus rules in round sixteen, two in round seventeen and one in round twenty-one"
+        103,
+        "77 strategies before round six, plus ten, plus seven in round eleven, plus three consensus rules in round sixteen, two in round seventeen, one in round twenty-one and three option strategies in round twenty-eight"
     );
     for id in ROUND6 {
         let i = cat
@@ -5189,5 +5189,204 @@ fn luck_tests_measure_cash_at_the_rate_the_engine_pays() {
             let gap = want - 0.05;
             assert!(gap > 0.001 && mean.abs() < 0.1 * gap / 252.0);
         }
+    }
+}
+
+// --- round 28: optaggr ---
+
+const ROUND28: [&str; 3] = ["levered_put_write", "vix_risk_reversal", "vix_collar"];
+
+mod round28 {
+    use super::*;
+    use crate::engine::Order;
+    use crate::strategies::optaggr::tranches;
+
+    #[test]
+    fn optaggr_entries_are_cited_bounded_synthetic_and_gridded() {
+        let cat = catalog();
+        for id in ROUND28 {
+            let i = cat.iter().find(|i| i.id == id).unwrap();
+            assert_eq!(i.category, StrategyCategory::Options, "{id}");
+            assert!(i.synthetic_options, "{id}");
+            assert!(
+                i.citation.contains("20") && i.description.len() > 150,
+                "{id}"
+            );
+            assert!(i.description.contains("Synthetic"), "{id}");
+            assert!(i.description.contains("RISK") || id == "vix_collar", "{id}");
+            assert!(crate::strategy_span(id).is_some(), "{id}: no source span");
+            assert_eq!(i.required_symbols, vec!["SPY".to_string()], "{id}");
+            assert!(i.optional_symbols.iter().any(|s| s == "^VIX"), "{id}");
+            for spec in &i.params {
+                assert!(spec.min <= spec.default && spec.default <= spec.max, "{id}");
+                for bad in [spec.min - 1.0, spec.max + 1.0, f64::NAN] {
+                    let o = HashMap::from([(spec.key.clone(), bad)]);
+                    assert!(strategy(id, &o).is_err(), "{id}.{}={bad}", spec.key);
+                }
+            }
+            let ax = crate::grid::axes(
+                id,
+                crate::grid::GridCtx {
+                    median_price: 100.0,
+                    n_symbols: 1,
+                },
+            );
+            let n = crate::grid::configs(id, &ax).len();
+            assert!((10..=120).contains(&n), "{id}: {n} grid configs");
+        }
+        let lpw = cat.iter().find(|i| i.id == "levered_put_write").unwrap();
+        assert!(lpw.optional_symbols.iter().any(|s| s == "^VIX3M"));
+    }
+
+    #[test]
+    fn tranches_split_evenly_and_never_exceed_the_cap() {
+        assert_eq!(tranches(10, 3), vec![3, 3, 2, 2]);
+        assert_eq!(tranches(6, 6), vec![6]);
+        assert_eq!(tranches(7, 100), vec![7]);
+        assert!(tranches(0, 5).is_empty() && tranches(5, 0).is_empty());
+        for units in 1..60u64 {
+            for cap in 1..15u64 {
+                let t = tranches(units, cap);
+                assert_eq!(t.iter().sum::<u64>(), units);
+                assert!(t.iter().all(|&u| u >= 1 && u <= cap));
+                assert_eq!(t.len() as u64, units.div_ceil(cap));
+                let (lo, hi) = (t.iter().min().unwrap(), t.iter().max().unwrap());
+                assert!(hi - lo <= 1, "{units}/{cap}: {t:?}");
+            }
+        }
+    }
+
+    /// Records, for each put-write opened, its strike notional over the equity it was
+    /// written against (strike x 100 x contracts / equity at the close it was queued on).
+    struct Notional {
+        inner: Box<dyn Strategy>,
+        seen: std::collections::BTreeSet<u64>,
+        pending: Option<(f64, f64)>,
+        out: std::rc::Rc<std::cell::RefCell<Vec<f64>>>,
+    }
+    impl Strategy for Notional {
+        fn info(&self) -> StrategyInfo {
+            self.inner.info()
+        }
+        fn on_bar(&mut self, ctx: &mut BarContext) {
+            let fresh: Vec<_> = ctx
+                .combos()
+                .into_iter()
+                .filter(|c| c.tag == "lpw" && !self.seen.contains(&c.id))
+                .collect();
+            if let Some((k, eq)) = self.pending.take() {
+                let units: f64 = fresh.iter().map(|c| c.units).sum();
+                if units > 0.0 {
+                    self.out.borrow_mut().push(units * 100.0 * k / eq);
+                }
+            }
+            self.seen.extend(fresh.iter().map(|c| c.id));
+            self.inner.on_bar(ctx);
+            let ks: Vec<f64> = ctx
+                .queued()
+                .iter()
+                .filter_map(|q| match q {
+                    Order::Open(c, _) if c.tag == "lpw" => Some(c.legs[0].strike),
+                    _ => None,
+                })
+                .collect();
+            if let Some(&k) = ks.first() {
+                assert!(ks.iter().all(|&x| x == k), "tranches share one strike");
+                self.pending = Some((k, ctx.equity()));
+            }
+        }
+    }
+
+    fn notionals(params: &[(&str, f64)], data: &HashMap<String, Vec<Bar>>) -> Vec<f64> {
+        let r = with_syms("levered_put_write", &["SPY"], params);
+        let (info, inner) = strategy(&r.strategy, &r.params).unwrap();
+        let out = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let mut p = Notional {
+            inner,
+            seen: Default::default(),
+            pending: None,
+            out: out.clone(),
+        };
+        run_strategy(&r, &mut p, &info.required_symbols, data).unwrap();
+        drop(p);
+        std::rc::Rc::try_unwrap(out).ok().unwrap().into_inner()
+    }
+
+    fn rising(n: usize, vix: f64) -> HashMap<String, Vec<Bar>> {
+        let mut d = data_of(&[("SPY", trend_px(n, 40.0, 0.0005))]);
+        d.insert("^VIX".into(), level(n, vix));
+        d.insert("^VIX3M".into(), level(n, vix + 1.0));
+        d
+    }
+
+    #[test]
+    fn put_write_notional_is_leverage_times_equity_across_tranches() {
+        // If the engine ever reserved collateral across combos, the later tranches would be
+        // sized to nothing and the notional would fall back to about 1x.
+        for lev in [1.0, 2.0, 3.0] {
+            let params = [("leverage", lev), ("trend", 0.0), ("vix_ref", 0.0)];
+            let got = notionals(&params, &market(800));
+            assert!(got.len() >= 10, "{lev}x: {} writes", got.len());
+            for x in &got {
+                assert!((x / lev - 1.0).abs() < 0.08, "{lev}x: notional {x}");
+            }
+        }
+    }
+
+    #[test]
+    fn put_write_scales_down_with_the_vix_and_sits_out_a_downtrend() {
+        // vix_ref 20 at a VIX of 40 halves the notional.
+        let params = [("leverage", 2.0), ("trend", 0.0), ("vix_ref", 20.0)];
+        let got = notionals(&params, &rising(500, 40.0));
+        assert!(
+            !got.is_empty() && got.iter().all(|x| (x - 1.0).abs() < 0.08),
+            "{got:?}"
+        );
+        // Below the SMA with bear_lev 0 it writes nothing.
+        let mut down = data_of(&[("SPY", trend_px(500, 60.0, -0.0005))]);
+        down.insert("^VIX".into(), level(500, 20.0));
+        let params = [("trend", 50.0), ("bear_lev", 0.0)];
+        assert!(notionals(&params, &down).is_empty());
+        // Backwardation blocks new writes when `contango` is on, and only then.
+        let mut back = rising(500, 25.0);
+        back.insert("^VIX3M".into(), level(500, 20.0));
+        let on = [("trend", 0.0), ("contango", 1.0)];
+        assert!(notionals(&on, &back).is_empty());
+        assert!(!notionals(&[("trend", 0.0)], &back).is_empty());
+    }
+
+    fn option_trades(id: &str, tag: &str, params: &[(&str, f64)], vix: f64) -> usize {
+        let r = with_syms(id, &["SPY"], params);
+        let res = run(&r, &rising(600, vix)).unwrap();
+        assert!(res.equity.iter().all(|e| e.is_finite() && *e > 0.0), "{id}");
+        res.trades.iter().filter(|t| t.label == tag).count()
+    }
+
+    #[test]
+    fn risk_reversal_respects_its_vix_band() {
+        let id = "vix_risk_reversal";
+        let base = [("trend", 0.0), ("vix_max", 35.0)];
+        assert!(option_trades(id, "vrr", &base, 20.0) > 0);
+        assert_eq!(option_trades(id, "vrr", &base, 40.0), 0);
+        let rich = [("trend", 0.0), ("vix_min", 25.0)];
+        assert_eq!(option_trades(id, "vrr", &rich, 20.0), 0);
+        assert!(option_trades(id, "vrr", &rich, 30.0) > 0);
+    }
+
+    #[test]
+    fn collar_is_bought_only_when_the_vix_is_cheap() {
+        let id = "vix_collar";
+        let p = [("vix_cheap", 16.0), ("vix_rich", 30.0)];
+        assert!(option_trades(id, "vcol", &p, 12.0) > 0);
+        assert_eq!(option_trades(id, "vcol", &p, 20.0), 0);
+        // Cheap but past the rich bar is impossible by construction; at 12 with rich at 10
+        // every collar is closed the bar after it opens.
+        let r = with_syms(id, &["SPY"], &[("vix_cheap", 12.0), ("vix_rich", 10.0)]);
+        let res = run(&r, &rising(300, 12.0)).unwrap();
+        assert!(res
+            .trades
+            .iter()
+            .filter(|t| t.label == "vcol")
+            .all(|t| t.exit_t - t.entry_t <= 7 * 86_400 || t.open));
     }
 }

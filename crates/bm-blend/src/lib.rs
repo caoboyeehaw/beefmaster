@@ -81,6 +81,9 @@ pub const PUT_STRATEGIES: &[&str] = &[
     "jade_lizard",
     "vol_regime_spreads",
     "breakdown_puts",
+    "levered_put_write",
+    "vix_risk_reversal",
+    "vix_collar",
 ];
 
 /// True when the catalog strategy `id` trades puts.
