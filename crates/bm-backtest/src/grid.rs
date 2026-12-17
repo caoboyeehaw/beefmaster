@@ -130,6 +130,23 @@ pub fn axes(id: &str, ctx: GridCtx) -> Axes {
             ("smooth", vec![1.0, 5.0]),
             ("w_low", vec![0.0, 0.5]),
         ],
+        // Round 28 (volcarry): the breaker and the cap stay at their defaults.
+        "short_vol_carry" => vec![
+            ("enter_below", vec![0.9, 0.95]),
+            ("exit_above", vec![1.0, 1.05]),
+            ("smooth", vec![1.0, 5.0]),
+            ("target_vol", vec![0.0, 0.5]),
+        ],
+        "vol_curve_switch" => vec![
+            ("enter_below", vec![0.9, 0.95]),
+            ("long_above", vec![1.05, 1.1]),
+            ("max_days", vec![5.0, 10.0]),
+        ],
+        "vrp_etp_switch" => vec![
+            ("hv_window", vec![10.0, 20.0]),
+            ("smooth", vec![1.0, 5.0]),
+            ("threshold", vec![0.0, 2.0]),
+        ],
         "xs_momentum" => vec![
             ("lookback_months", vec![6.0, 9.0, 12.0]),
             ("skip_months", vec![0.0, 1.0]),
@@ -640,6 +657,7 @@ fn valid(id: &str, c: &Config) -> bool {
         "golden_cross" | "macd" => g("fast") < g("slow"),
         "donchian" => g("exit") < g("entry"),
         "vix_term_structure" => g("enter_below") <= g("exit_above"),
+        "short_vol_carry" => g("enter_below") <= g("exit_above"),
         "xs_momentum" => g("skip_months") < g("lookback_months"),
         "trend_ensemble" => g("l1") < g("l2") && g("l2") < g("l3"),
         "vol_regime_spreads" => g("lo_rank") < g("hi_rank"),

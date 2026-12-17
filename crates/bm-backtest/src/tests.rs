@@ -86,7 +86,7 @@ fn market(n: usize) -> HashMap<String, Vec<Bar>> {
     // get seeds after the rest, so the older symbols keep the exact paths the pinned baseline
     // was recorded on.
     let group = |id: &str| {
-        if ROUND28_LEVERAGE.contains(&id) || ROUND28_ALLOCATION.contains(&id) {
+        if ROUND28_LEVERAGE.contains(&id) || ROUND28_ALLOCATION.contains(&id) || VOLCARRY.contains(&id) {
             5
         } else if ROUND16.contains(&id) || ROUND17.contains(&id) || ROUND21.contains(&id) {
             4
@@ -5437,6 +5437,63 @@ const ROUND28_ALLOCATION: [&str; 3] = [
 fn round28_allocation_additions_are_cited_bounded_and_registered() {
     let cat = catalog();
     for id in ROUND28_ALLOCATION {
+
+// --- round 28: volcarry ---
+
+const VOLCARRY: [&str; 3] = ["short_vol_carry", "vol_curve_switch", "vrp_etp_switch"];
+
+/// `n` weekdays of a VIX-futures market: the inverse fund (SVXY) drifts up `g` a day in
+/// contango and loses `crash` in one session at bar `at` (VIX doubles that day); VIXY mirrors
+/// it; SPY rises quietly. VIX / VIX3M at 15 / 18 (contango) unless `inverted`.
+fn vol_market(
+    n: usize,
+    g: f64,
+    at: usize,
+    crash: f64,
+    inverted: bool,
+) -> HashMap<String, Vec<Bar>> {
+    let mut sv = vec![100.0];
+    let mut lv = vec![100.0];
+    for k in 1..n {
+        let r = if k == at {
+            -crash
+        } else {
+            g * if k % 2 == 0 { 1.0 } else { 0.6 }
+        };
+        sv.push(sv[k - 1] * (1.0 + r));
+        lv.push(lv[k - 1] * (1.0 - r).max(0.05));
+    }
+    let vix: Vec<f64> = (0..n)
+        .map(|k| match (inverted, k >= at && k < at + 5) {
+            (true, _) => 30.0,
+            (false, true) => 35.0,
+            (false, false) => 15.0,
+        })
+        .collect();
+    let v3: Vec<f64> = (0..n)
+        .map(|k| {
+            if inverted {
+                25.0
+            } else {
+                18.0 + 0.0 * k as f64
+            }
+        })
+        .collect();
+    let spy = trend_px(n, 100.0, 0.0004);
+    let idx = |v: &[f64]| path_bars(v, 0.0);
+    HashMap::from([
+        ("SVXY".to_string(), bars_of(&sv)),
+        ("VIXY".to_string(), bars_of(&lv)),
+        ("SPY".to_string(), bars_of(&spy)),
+        ("^VIX".to_string(), idx(&vix)),
+        ("^VIX3M".to_string(), idx(&v3)),
+    ])
+}
+
+#[test]
+fn volcarry_rules_are_cited_capped_and_state_the_blowup_risk() {
+    let cat = catalog();
+    for id in VOLCARRY {
         let i = cat
             .iter()
             .find(|i| i.id == id)
@@ -5463,6 +5520,32 @@ fn round28_allocation_additions_are_cited_bounded_and_registered() {
     let carry = cat.iter().find(|i| i.id == "treasury_carry").unwrap();
     for s in ["^TNX", "^FVX", "^TYX"] {
         assert!(carry.optional_symbols.iter().any(|x| x == s), "{s}");
+        assert!(i.citation.contains("20"), "{id}: citation year");
+        assert!(
+            i.description.contains("80-100%"),
+            "{id}: say the one-day loss"
+        );
+        assert!(
+            i.description.contains("5 Feb 2018"),
+            "{id}: name the blow-up"
+        );
+        assert_eq!(i.required_symbols[0], "SVXY", "{id}");
+        assert!(i.optional_symbols.iter().any(|s| s == "^VIX"), "{id}");
+        let cap = i.params.iter().find(|p| p.key == "cap").unwrap();
+        assert!(
+            cap.max <= crate::strategies::volcarry_hard_cap() + 1e-12,
+            "{id}"
+        );
+        for k in ["crash_stop", "vix_jump", "cool_off"] {
+            assert!(i.params.iter().any(|p| p.key == k), "{id}: {k}");
+        }
+        // The cap cannot be raised past its bound.
+        let mut r = req(id);
+        r.params.insert("cap".into(), 0.9);
+        assert!(
+            run(&r, &vol_market(300, 0.002, 400, 0.0, false)).is_err(),
+            "{id}"
+        );
     }
 }
 
@@ -5647,4 +5730,126 @@ fn lev_century_trend_reads_the_index_trades_the_fund_and_caps_risk() {
     // Unpaired: every symbol is its own signal, so the rising index is held too.
     let (_, un) = weights(&[("paired", 0.0)]);
     assert!(un.contains_key("UP") && un.contains_key("UP3") && !un.contains_key("DOWN"));
+fn volcarry_a_one_day_wipeout_costs_at_most_the_cap() {
+    // A 96% one-session loss of the inverse fund (5 Feb 2018) after a long calm run that
+    // lets the position drift up: the trim keeps it near the cap, so the account loses at
+    // most about half, and the breaker keeps the short side out for `cool_off` bars.
+    let (n, at) = (400, 300);
+    let data = vol_market(n, 0.004, at, 0.96, false);
+    for id in VOLCARRY {
+        let r = with_syms(
+            id,
+            &match id {
+                "short_vol_carry" => vec!["SVXY"],
+                "vol_curve_switch" => vec!["SVXY", "VIXY"],
+                _ => vec!["SVXY", "VIXY", "SPY"],
+            },
+            &[("cap", 0.5)],
+        );
+        // vrp_etp_switch needs VIX above the S&P's realised vol: quiet SPY, VIX 15: rich.
+        let (res, w) = watched_weights(&r, &data);
+        let svxy: Vec<f64> = w.iter().filter(|x| x.1 == "SVXY").map(|x| x.2).collect();
+        assert!(!svxy.is_empty(), "{id}: never short vol in contango");
+        assert!(svxy.iter().all(|x| *x <= 0.5 + 1e-12), "{id}: {svxy:?}");
+        let day = res
+            .equity
+            .windows(2)
+            .map(|e| e[1] / e[0] - 1.0)
+            .fold(0.0, f64::min);
+        assert!(day > -0.56, "{id}: one-day loss {day}");
+        assert!(
+            day < -0.3,
+            "{id}: the crash should have hit the capped position ({day})"
+        );
+        // No new SVXY order within `cool_off` (10) bars after the crash, other than the exit.
+        let reentry = w
+            .iter()
+            .filter(|x| x.1 == "SVXY" && x.2 > 0.0 && x.0 > at)
+            .map(|x| x.0)
+            .min()
+            .unwrap_or(n);
+        assert!(reentry > at + 10, "{id}: back in at bar {reentry}");
+    }
+}
+
+#[test]
+fn volcarry_inverted_curve_or_missing_vix_keeps_the_short_side_out() {
+    let n = 300;
+    let inv = vol_market(n, 0.002, n + 1, 0.0, true);
+    for id in ["short_vol_carry", "vol_curve_switch"] {
+        let r = with_syms(
+            id,
+            if id == "short_vol_carry" {
+                &["SVXY"]
+            } else {
+                &["SVXY", "VIXY"]
+            },
+            &[],
+        );
+        let (_, w) = watched_weights(&r, &inv);
+        assert!(
+            w.iter().all(|x| x.1 != "SVXY" || x.2 == 0.0),
+            "{id}: short vol in backwardation"
+        );
+    }
+    let mut none = vol_market(n, 0.002, n + 1, 0.0, false);
+    none.remove("^VIX");
+    for id in VOLCARRY {
+        let syms: &[&str] = match id {
+            "short_vol_carry" => &["SVXY"],
+            "vol_curve_switch" => &["SVXY", "VIXY"],
+            _ => &["SVXY", "VIXY", "SPY"],
+        };
+        let res = run(&with_syms(id, syms, &[]), &none).unwrap();
+        assert_eq!(res.metrics.trades, 0, "{id}: traded without ^VIX");
+    }
+}
+
+#[test]
+fn vol_curve_switch_goes_long_vol_only_while_the_front_is_inverted_and_on_time() {
+    let n = 300;
+    let mut data = vol_market(n, 0.002, n + 1, 0.0, true);
+    // VIX9D above VIX: the front still rising.
+    data.insert("^VIX9D".into(), path_bars(&vec![34.0; n], 0.0));
+    let r = with_syms("vol_curve_switch", &["SVXY", "VIXY"], &[("max_days", 5.0)]);
+    let (_, w) = watched_weights(&r, &data);
+    let longs: Vec<&(usize, String, f64)> = w.iter().filter(|x| x.1 == "VIXY").collect();
+    assert!(longs.iter().any(|x| x.2 > 0.0), "never long vol");
+    assert!(longs.iter().all(|x| x.2 <= 0.3 + 1e-12));
+    // Opened once, closed after max_days, and not re-armed while the curve stays inverted.
+    let opens = longs.iter().filter(|x| x.2 > 0.0).count();
+    let first = longs.iter().find(|x| x.2 > 0.0).unwrap().0;
+    let close = longs.iter().find(|x| x.2 == 0.0).map(|x| x.0).unwrap();
+    assert_eq!(close - first, 5);
+    assert!(opens <= 2, "{opens}");
+    // VIX9D below VIX (the spike is already fading): no long trade.
+    data.insert("^VIX9D".into(), path_bars(&vec![20.0; n], 0.0));
+    let (_, w) = watched_weights(&r, &data);
+    assert!(w.iter().all(|x| x.1 != "VIXY" || x.2 == 0.0));
+}
+
+#[test]
+fn vrp_etp_switch_follows_the_sign_of_implied_minus_realised() {
+    let n = 300;
+    // SPY swinging 3% a day (realised vol near 48) under a VIX of 15: VRP negative.
+    let px: Vec<f64> = (0..n)
+        .map(|k| 100.0 * if k % 2 == 0 { 1.0 } else { 1.03 })
+        .collect();
+    let mut data = vol_market(n, 0.002, n + 1, 0.0, false);
+    data.insert("SPY".into(), bars_of(&px));
+    let r = with_syms("vrp_etp_switch", &["SVXY", "VIXY", "SPY"], &[]);
+    let (_, w) = watched_weights(&r, &data);
+    assert!(
+        w.iter().all(|x| x.2 == 0.0),
+        "cash when VRP < 0: {:?}",
+        &w[..w.len().min(3)]
+    );
+    let r = with_syms(
+        "vrp_etp_switch",
+        &["SVXY", "VIXY", "SPY"],
+        &[("long_w", 0.2)],
+    );
+    let (_, w) = watched_weights(&r, &data);
+    assert!(w.iter().any(|x| x.1 == "VIXY" && (x.2 - 0.2).abs() < 1e-12));
+    assert!(w.iter().all(|x| x.1 != "SVXY" || x.2 == 0.0));
 }
