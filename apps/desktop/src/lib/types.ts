@@ -114,6 +114,8 @@ export interface BacktestResult {
   hold?: number[];
   metrics: Metrics; benchmark_metrics: Metrics; trades: TradeRecord[]; notes: string[];
   analytics: Analytics;
+  /** Allocating blends: how many independent bets the split held (correlated strategies count as one). */
+  effective_bets?: number | null;
 }
 
 export interface SchedulerStatus {

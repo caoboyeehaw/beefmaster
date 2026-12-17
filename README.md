@@ -91,6 +91,16 @@ blend to an agent and it gets the evaluated tree in every prompt.
 Pools can be **mixed**: give blends and catalog strategies a percentage of a pool, the agents
 trade the rest, and Rebalance moves each sleeve to its target through the same risk checks.
 
+**Allocating blends** split money across whole catalog strategies. Besides fixed, equal,
+inverse-volatility, momentum and per-family shares, the **Correlation clusters** split groups
+strategies whose returns move together (average correlation 0.7 or more) and gives each group the
+same risk, inverse-vol inside it, so ten copies of one rule count as one bet. An optional **Kelly
+cap** (off by default; half Kelly when on) holds the blend and each strategy to a fraction of
+shrunk Sharpe over volatility, so strategies on very volatile names stay small. Every allocating
+backtest reports its **effective bets**: how many independent bets its strategies really were
+(N for uncorrelated strategies of equal risk, 1 for copies of one). The blend search can **drop
+near-duplicates** before it enumerates sets, using only the in-sample bars.
+
 | Blend editor | Pool mix |
 |---|---|
 | ![](docs/screenshots/blend-edit.png) | ![](docs/screenshots/pool-mix.png) |

@@ -259,6 +259,11 @@ pub struct BacktestResult {
     pub trades: Vec<TradeRecord>,
     pub notes: Vec<String>,
     pub analytics: Analytics,
+    /// Allocating blends only: the effective number of independent bets the split held
+    /// (bm-blend `cluster::effective_bets`, averaged over the invested closes); absent elsewhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub effective_bets: Option<f64>,
 }
 
 #[derive(Debug, thiserror::Error)]

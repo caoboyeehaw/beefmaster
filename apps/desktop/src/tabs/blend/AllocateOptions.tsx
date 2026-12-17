@@ -12,12 +12,14 @@
 // a split set by the strategies' own positions: a concentrated pool (the money of strategies that
 // hold nothing shared among those that hold a position, each capped) or breadth timing (the
 // node held in full, at half or not at all by the share of signal strategies holding a
-// position). The backtest,
+// position); and a Kelly cap (bm-blend `Lever::kelly`) that holds the blend and each strategy to a
+// fraction of shrunk Sharpe over volatility. The backtest,
 // the live check and the pool's rebalance all apply them the same way (bm-blend `alloc::simulate`).
 import { For, Show } from "solid-js";
 import type { Cadence } from "../../lib/bindings/Cadence";
 import type { Caps } from "../../lib/bindings/Caps";
 import type { Guard } from "../../lib/bindings/Guard";
+import type { Lever } from "../../lib/bindings/Lever";
 import type { Members } from "../../lib/bindings/Members";
 import type { Node } from "../../lib/bindings/Node";
 import type { SleeveSpec } from "../../lib/bindings/SleeveSpec";
@@ -33,6 +35,7 @@ const MODES: [WeightMode, string, string][] = [
   ["inverse_vol", "Inverse volatility", "More to the calmer strategies: shares in proportion to 1 / volatility of each strategy's own equity over the lookback"],
   ["momentum", "Momentum tilt", "Each share times (1 + tilt x the strategy's return over the lookback), floored at 0; all cash if every strategy is floored"],
   ["family", "Equal per family", "Each strategy family (trend, momentum, mean reversion, seasonal, risk-managed, allocation, calls) gets the same money, split evenly inside it (tilt 0) or tilted to the trailing return (tilt above 0)"],
+  ["cluster", "Correlation clusters", "Strategies whose returns moved together over the lookback (average correlation 0.7 or more) form one cluster. Each cluster gets the same risk, and inverse volatility splits it inside, so ten near-copies of one rule count as one bet"],
 ];
 const CADENCES: [Cadence, string][] = [
   ["never", "only when the tree switches"],
@@ -43,6 +46,12 @@ const CADENCES: [Cadence, string][] = [
 const FIXED: Weighting = { mode: "fixed", lookback: 63, rebalance: "never", tilt: 2 };
 const GUARD: Guard = { max_drawdown: 0.15, recover: 0.05, cooldown_days: 20, fallback: "" };
 const NO_CAPS: Caps = { max_per_symbol: 0, max_per_sector: 0 };
+/** The leverage overlay off (1x, no volatility target, no brake): bm-blend `Lever::default`. */
+const LEVER_OFF: Lever = { target_vol: 0, max: 1, lookback: 63, brake_dd: 0, brake_to: 1, cooldown_days: 63, borrow_spread: 0.01, band: 0.1 };
+/** Half Kelly: bm-blend `DEFAULT_KELLY`. */
+const KELLY = 0.5;
+/** A lever that only carries a Kelly cap (everything else at its default). */
+const onlyKelly = (l: Lever) => (Object.keys(LEVER_OFF) as (keyof Lever)[]).every((k) => k === "kelly" || l[k] === LEVER_OFF[k]);
 /** The round-22 template's idle-money rule: SPY while above its 10-month average, checked monthly. */
 const IDLE_TREND: SleeveSpec = { strategy: "faber_gtaa", symbols: ["SPY"], params: { lookback_months: 10 }, weight: 0 };
 
@@ -79,7 +88,13 @@ export function AllocateOptions(p: { node: AllocNode; nodes: Node[]; tid: string
     n.caps = next.max_per_symbol > 0 || next.max_per_sector > 0 ? next : null;
   });
   const pct = (v: string) => { const x = int(v, 0, 100); return x === null ? null : x / 100; };
-  const reads = () => w().mode === "inverse_vol" || w().mode === "momentum" || (w().mode === "family" && w().tilt > 0);
+  const reads = () => w().mode === "inverse_vol" || w().mode === "momentum" || w().mode === "cluster" || (w().mode === "family" && w().tilt > 0);
+  const kelly = () => p.node.lever?.kelly ?? null;
+  /** Turn the Kelly cap on or off; a lever left with nothing else on is removed. */
+  const setKelly = (k: number | null) => p.edit((n) => {
+    const l: Lever = { ...LEVER_OFF, ...(n.lever ?? {}), kelly: k };
+    n.lever = k === null && onlyKelly(l) ? null : l;
+  });
   /** Family starts plain equal inside each family; momentum needs a tilt to do anything. */
   const setMode = (mode: WeightMode) => setW(mode === "family" ? { mode, tilt: 0 } : mode === "momentum" && w().tilt === 0 ? { mode, tilt: 2 } : { mode });
 
@@ -187,7 +202,7 @@ export function AllocateOptions(p: { node: AllocNode; nodes: Node[]; tid: string
       <div class="bl-row">
         <span class="al-tag" classList={{ "al-off": !p.node.members }}>POSITIONS</span>
         <Show when={p.node.members} fallback={
-          <Show when={others().length === 0 && !p.node.idle && !p.node.lever} fallback={<span class="dim small">only on a blend's single ALLOCATE, without idle money or leverage</span>}>
+          <Show when={others().length === 0 && !p.node.idle && !p.node.lever} fallback={<span class="dim small">only on a blend's single ALLOCATE, without idle money, leverage or a Kelly cap</span>}>
             <span class="dim small">the split does not follow the strategies' positions</span>
             <button class="btn" data-testid={`${p.tid}-conc-on`} data-tip="Concentrated pool: at each close the shares of strategies that hold nothing go pro rata to those that hold a position, each at most 2x its own share; cash while none is in. At most 100% invested, no margin; every dollar moved pays the backtest's costs"
               onClick={() => p.edit((n) => { n.members = { ...CONCENTRATE }; })}>Concentrate</button>
@@ -234,6 +249,24 @@ export function AllocateOptions(p: { node: AllocNode; nodes: Node[]; tid: string
               }}
             </Show>
           )}
+        </Show>
+      </div>
+      <div class="bl-row">
+        <span class="al-tag" classList={{ "al-off": kelly() === null }}>KELLY</span>
+        <Show when={!p.node.members} fallback={<span class="dim small">not with a split set by the strategies' positions</span>}>
+          <label data-tip="Never hold more than a fraction of the Kelly bet: Sharpe over the past year (shrunk toward 0) divided by recent volatility, for the blend and for each strategy. A strategy on a very volatile name, or with a weak edge, stays small; the rest waits in cash. Checked weekly">
+            <input type="checkbox" checked={kelly() !== null} data-testid={`${p.tid}-kelly`}
+              onChange={(e) => setKelly(e.currentTarget.checked ? KELLY : null)} />
+            Kelly cap
+          </label>
+          <Show when={kelly() !== null}>
+            <label data-tip="Share of the full Kelly bet allowed: 50% (half Kelly) keeps about three quarters of the growth with far smaller drawdowns; less is safer">
+              at
+              <input type="number" class="bl-num" min={5} max={100} value={Math.round((kelly() ?? KELLY) * 100)} data-testid={`${p.tid}-kelly-frac`}
+                onChange={(e) => { const v = int(e.currentTarget.value, 5, 100); if (v !== null) setKelly(v / 100); }} />
+              % of Kelly
+            </label>
+          </Show>
         </Show>
       </div>
       <div class="bl-row">

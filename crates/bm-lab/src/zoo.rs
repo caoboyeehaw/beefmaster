@@ -1504,6 +1504,7 @@ pub fn history(
         synthetic_data: false,
         notes,
         blend_json: serde_json::to_string(blend).unwrap_or_default(),
+        effective_bets: None,
     }
 }
 
