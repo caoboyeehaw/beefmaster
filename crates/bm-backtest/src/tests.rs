@@ -86,7 +86,9 @@ fn market(n: usize) -> HashMap<String, Vec<Bar>> {
     // get seeds after the rest, so the older symbols keep the exact paths the pinned baseline
     // was recorded on.
     let group = |id: &str| {
-        if ROUND16.contains(&id) || ROUND17.contains(&id) || ROUND21.contains(&id) {
+        if ROUND28_ALLOCATION.contains(&id) {
+            5
+        } else if ROUND16.contains(&id) || ROUND17.contains(&id) || ROUND21.contains(&id) {
             4
         } else if ROUND11.contains(&id) {
             3
@@ -109,7 +111,7 @@ fn market(n: usize) -> HashMap<String, Vec<Bar>> {
         v
     };
     let mut all = syms(0);
-    for g in [1, 2, 3, 4] {
+    for g in [1, 2, 3, 4, 5] {
         let extra: Vec<String> = syms(g).into_iter().filter(|s| !all.contains(s)).collect();
         all.extend(extra);
     }
@@ -2644,8 +2646,8 @@ fn round6_additions_are_cited_bounded_diversified_and_call_only() {
     let cat = catalog();
     assert_eq!(
         cat.len(),
-        100,
-        "77 strategies before round six, plus ten, plus seven in round eleven, plus three consensus rules in round sixteen, two in round seventeen and one in round twenty-one"
+        103,
+        "77 strategies before round six, plus ten, plus seven in round eleven, plus three consensus rules in round sixteen, two in round seventeen, one in round twenty-one and three allocation rules in round twenty-eight"
     );
     for id in ROUND6 {
         let i = cat
@@ -5190,4 +5192,228 @@ fn luck_tests_measure_cash_at_the_rate_the_engine_pays() {
             assert!(gap > 0.001 && mean.abs() < 0.1 * gap / 252.0);
         }
     }
+}
+
+// --- round 28: allocation ---
+
+const ROUND28_ALLOCATION: [&str; 3] = [
+    "adaptive_asset_allocation",
+    "treasury_carry",
+    "lev_century_trend",
+];
+
+#[test]
+fn round28_allocation_additions_are_cited_bounded_and_registered() {
+    let cat = catalog();
+    for id in ROUND28_ALLOCATION {
+        let i = cat
+            .iter()
+            .find(|i| i.id == id)
+            .unwrap_or_else(|| panic!("{id} missing"));
+        assert!(i.citation.contains("20"), "{id}");
+        assert!(i.description.len() > 300, "{id}: describe it and its risk");
+        assert!(!i.synthetic_options && i.optional_symbols.iter().any(|s| s == "^IRX"));
+        assert!(strategy(id, &HashMap::new()).is_ok(), "{id}");
+        for spec in &i.params {
+            for bad in [spec.min - 1.0, spec.max + 1.0, f64::NAN] {
+                let o = HashMap::from([(spec.key.clone(), bad)]);
+                assert!(strategy(id, &o).is_err(), "{id}.{} = {bad}", spec.key);
+            }
+        }
+        let ax = crate::grid::axes(
+            id,
+            crate::grid::GridCtx {
+                median_price: 100.0,
+                n_symbols: i.required_symbols.len(),
+            },
+        );
+        assert!(!ax.is_empty(), "{id}: no grid");
+    }
+    let carry = cat.iter().find(|i| i.id == "treasury_carry").unwrap();
+    for s in ["^TNX", "^FVX", "^TYX"] {
+        assert!(carry.optional_symbols.iter().any(|x| x == s), "{s}");
+    }
+}
+
+#[test]
+fn min_var_matches_the_closed_form_and_stays_on_the_simplex() {
+    use crate::strategies::allocation::min_var;
+    // Uncorrelated: weights in proportion to 1 / variance.
+    let w = min_var(&[vec![1.0, 0.0], vec![0.0, 4.0]]);
+    assert!(
+        (w[0] - 0.8).abs() < 1e-6 && (w[1] - 0.2).abs() < 1e-6,
+        "{w:?}"
+    );
+    // A riskier asset strongly correlated with a calmer one gets nothing (long only).
+    let w = min_var(&[
+        vec![1.0, 1.8, 0.0],
+        vec![1.8, 4.0, 0.0],
+        vec![0.0, 0.0, 2.0],
+    ]);
+    assert!(w.iter().all(|x| *x >= 0.0) && (w.iter().sum::<f64>() - 1.0).abs() < 1e-9);
+    assert!(w[1] < 1e-6, "{w:?}");
+    assert!(w[0] > w[2] && w[2] > 0.2, "{w:?}");
+}
+
+#[test]
+fn adaptive_asset_allocation_picks_momentum_and_leans_on_the_calm_asset() {
+    let n = 500;
+    let data = data_of(&[
+        ("CALM", wobble_px(n, 50.0, 0.0008, 0.004)),
+        ("WILD", wobble_px(n, 50.0, 0.0012, 0.03)),
+        ("FALL", smooth(n, 50.0, -0.001)),
+    ]);
+    let syms = ["CALM", "WILD", "FALL"];
+    let r = with_syms(
+        "adaptive_asset_allocation",
+        &syms,
+        &[("top_k", 2.0), ("lookback", 63.0)],
+    );
+    let (res, ws) = watched_weights(&r, &data);
+    assert!(res.metrics.trades > 0);
+    let mx = max_weight(&ws);
+    assert!(!mx.contains_key("FALL"), "{mx:?}");
+    let get = |k: &str| mx.get(k).copied().unwrap_or(0.0);
+    assert!(get("CALM") > get("WILD"), "{mx:?}");
+    assert!(per_bar(&ws).values().all(|t| *t <= 1.0 + 1e-9));
+    // Three slots, the falling asset filtered out: a third of the book stays in cash.
+    let r = with_syms("adaptive_asset_allocation", &syms, &[("top_k", 3.0)]);
+    let (_, ws) = watched_weights(&r, &data);
+    assert!(
+        per_bar(&ws).values().all(|t| *t <= 2.0 / 3.0 + 1e-6),
+        "{ws:?}"
+    );
+    // Without the filter the slot is filled.
+    let r = with_syms(
+        "adaptive_asset_allocation",
+        &syms,
+        &[("top_k", 3.0), ("abs_filter", 0.0)],
+    );
+    let (_, ws) = watched_weights(&r, &data);
+    assert!(max_weight(&ws).contains_key("FALL"));
+    // A vol target scales a calm basket up, never past 100% of equity.
+    let calm = |tv: f64| {
+        let r = with_syms(
+            "adaptive_asset_allocation",
+            &["CALM", "FALL"],
+            &[("top_k", 1.0), ("target_vol", tv)],
+        );
+        let (_, ws) = watched_weights(&r, &data);
+        max_weight(&ws).get("CALM").copied().unwrap_or(0.0)
+    };
+    let (lo, hi) = (calm(0.02), calm(0.5));
+    assert!(
+        lo > 0.0 && lo < 0.5 && hi > 0.99 && hi <= 1.0 + 1e-9,
+        "{lo} {hi}"
+    );
+}
+
+#[test]
+fn treasury_carry_curve_math() {
+    use crate::strategies::allocation::{carry_per_duration, par_duration, yield_at};
+    let curve = [(0.25, 0.01), (5.0, 0.03), (10.0, 0.04), (30.0, 0.045)];
+    assert!((yield_at(&curve, 0.1) - 0.01).abs() < 1e-12);
+    assert!((yield_at(&curve, 7.5) - 0.035).abs() < 1e-12);
+    assert!((yield_at(&curve, 40.0) - 0.045).abs() < 1e-12);
+    // A 10-year par bond at 4%: modified duration 8.18 years.
+    assert!((par_duration(10.0, 0.04) - 8.18).abs() < 0.01);
+    assert!((par_duration(5.0, 0.0) - 5.0).abs() < 1e-9);
+    // Steep front end: the 2-year earns the most per unit of duration.
+    let c2 = carry_per_duration(&curve, 2.0);
+    let c8 = carry_per_duration(&curve, 8.0);
+    let c25 = carry_per_duration(&curve, 25.0);
+    assert!(c2 > c8 && c8 > c25 && c25 > 0.0, "{c2} {c8} {c25}");
+    // Inverted: every fund has negative carry.
+    let inv = [(0.25, 0.05), (5.0, 0.04), (10.0, 0.038), (30.0, 0.04)];
+    assert!(carry_per_duration(&inv, 2.0) < 0.0 && carry_per_duration(&inv, 8.0) < 0.0);
+}
+
+fn carry_data(n: usize, irx: f64, fvx: f64, tnx: f64, tyx: f64) -> HashMap<String, Vec<Bar>> {
+    let mut d = data_of(&[
+        ("SHY", smooth(n, 80.0, 0.0001)),
+        ("IEF", smooth(n, 100.0, 0.0002)),
+        ("TLT", smooth(n, 120.0, -0.0003)),
+    ]);
+    for (s, y) in [("^IRX", irx), ("^FVX", fvx), ("^TNX", tnx), ("^TYX", tyx)] {
+        if y.is_finite() {
+            d.insert(s.into(), level(n, y));
+        }
+    }
+    d
+}
+
+#[test]
+fn treasury_carry_holds_the_best_carry_and_goes_to_bills_when_inverted() {
+    let n = 300;
+    let syms = ["SHY", "IEF", "TLT"];
+    let r = with_syms("treasury_carry", &syms, &[]);
+    // Steep front end: all in the short fund.
+    let res = watched(&r, &carry_data(n, 1.0, 3.0, 4.0, 4.5));
+    assert!(res.metrics.trades > 0 && res.trades.iter().all(|t| t.symbol == "SHY"));
+    // Front flat, back steep: the long fund earns the most per unit of duration.
+    let res = watched(&r, &carry_data(n, 2.0, 2.05, 2.1, 6.0));
+    assert!(res.metrics.trades > 0 && res.trades.iter().all(|t| t.symbol == "TLT"));
+    // ...unless it has been falling and the momentum gate is on.
+    let gated = with_syms("treasury_carry", &syms, &[("mom", 63.0)]);
+    let res = watched(&gated, &carry_data(n, 2.0, 2.05, 2.1, 6.0));
+    assert!(res.trades.iter().all(|t| t.symbol != "TLT"));
+    // Inverted curve, or no 10-year print: cash.
+    let res = watched(&r, &carry_data(n, 5.0, 4.0, 3.9, 4.0));
+    assert_eq!(res.metrics.trades, 0);
+    let res = watched(&r, &carry_data(n, 1.0, 3.0, f64::NAN, 4.5));
+    assert_eq!(res.metrics.trades, 0);
+    // Two funds held at half each.
+    let two = with_syms("treasury_carry", &syms, &[("top_n", 2.0)]);
+    let (_, ws) = watched_weights(&two, &carry_data(n, 1.0, 3.0, 4.0, 4.5));
+    let mx = max_weight(&ws);
+    assert!(
+        mx.len() == 2 && mx.values().all(|w| (*w - 0.5).abs() < 1e-9),
+        "{mx:?}"
+    );
+}
+
+#[test]
+fn lev_century_trend_reads_the_index_trades_the_fund_and_caps_risk() {
+    let n = 600;
+    let data = data_of(&[
+        ("UP", wobble_px(n, 50.0, 0.0008, 0.008)),
+        ("DOWN", wobble_px(n, 50.0, -0.0008, 0.008)),
+        ("UP3", wobble_px(n, 20.0, 0.0024, 0.024)),
+        ("DOWN3", wobble_px(n, 20.0, -0.0024, 0.024)),
+    ]);
+    let syms = ["UP", "DOWN", "UP3", "DOWN3"];
+    let weights = |params: &[(&str, f64)]| {
+        let r = with_syms("lev_century_trend", &syms, params);
+        let (res, ws) = watched_weights(&r, &data);
+        assert!(per_bar(&ws).values().all(|t| *t <= 1.0 + 1e-9));
+        (res, max_weight(&ws))
+    };
+    let (res, mx) = weights(&[]);
+    assert!(res.metrics.trades > 0);
+    // Only the leveraged fund of the rising index is bought; signal symbols never are.
+    assert!(mx.keys().all(|s| s == "UP3"), "{mx:?}");
+    assert!(mx["UP3"] <= 0.6 + 1e-9);
+    // A lower target holds less; the per-fund cap binds a high one.
+    let (_, lo) = weights(&[("target_vol", 0.1)]);
+    let (_, hi) = weights(&[("target_vol", 0.6), ("max_w", 1.0)]);
+    assert!(
+        lo["UP3"] < mx["UP3"] && hi["UP3"] > mx["UP3"],
+        "{lo:?} {hi:?}"
+    );
+    // A sleeve without a trend leaves its risk in cash: the rising fund is not levered up to
+    // the whole book's target, so it holds less than it would on its own.
+    let r = with_syms(
+        "lev_century_trend",
+        &["UP", "UP3"],
+        &[("target_vol", 0.3), ("max_w", 1.0)],
+    );
+    let (_, alone) = watched_weights(&r, &data);
+    let (_, both) = weights(&[("target_vol", 0.3), ("max_w", 1.0)]);
+    assert!(
+        both["UP3"] < 0.9 * max_weight(&alone)["UP3"],
+        "{both:?} {alone:?}"
+    );
+    // Unpaired: every symbol is its own signal, so the rising index is held too.
+    let (_, un) = weights(&[("paired", 0.0)]);
+    assert!(un.contains_key("UP") && un.contains_key("UP3") && !un.contains_key("DOWN"));
 }

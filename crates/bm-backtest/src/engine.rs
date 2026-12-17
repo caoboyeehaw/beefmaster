@@ -113,7 +113,7 @@ pub struct Market {
     pub(crate) day: Vec<i64>,
     pub(crate) series: HashMap<String, Series>,
     /// Forward-filled closes of the VIX term structure (`^VIX9D` / `^VIX` / `^VIX3M` /
-    /// `^VIX6M`), `^IRX` and `^TNX`, NaN before the first print.
+    /// `^VIX6M`), `^IRX`, `^FVX`, `^TNX` and `^TYX`, NaN before the first print.
     pub(crate) aux: HashMap<String, Vec<f64>>,
     /// Month boundaries per bar (calendar knowledge, not prices).
     last_of_month: Vec<usize>,
@@ -207,7 +207,9 @@ impl Market {
         let day: Vec<i64> = cal.iter().map(|t| t.div_euclid(86_400)).collect();
 
         let mut aux = HashMap::new();
-        for name in ["^VIX", "^VIX9D", "^VIX3M", "^VIX6M", "^IRX", "^TNX"] {
+        for name in [
+            "^VIX", "^VIX9D", "^VIX3M", "^VIX6M", "^IRX", "^TNX", "^FVX", "^TYX",
+        ] {
             let Some(bars) = data.get(name) else { continue };
             let mut v: Vec<(i64, f64)> = bars
                 .iter()
@@ -390,7 +392,8 @@ impl<'a> BarContext<'a> {
             },
         }
     }
-    /// Latest close of an auxiliary index (`^VIX`, `^VIX3M`, `^IRX`, `^TNX`), if supplied.
+    /// Latest close of an auxiliary index (`^VIX`, `^VIX3M`, `^IRX`, `^FVX`, `^TNX`, `^TYX`), if
+    /// supplied.
     pub fn aux(&self, name: &str) -> Option<f64> {
         self.m
             .aux

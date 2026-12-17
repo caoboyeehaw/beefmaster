@@ -1,6 +1,7 @@
 //! The strategy catalog. Each entry is a `Def`: a `StrategyInfo` plus a builder.
 
 mod aggressive;
+pub(crate) mod allocation;
 pub(crate) mod consensus;
 mod crashaware;
 mod diversifiers;
@@ -34,6 +35,7 @@ pub(crate) fn defs() -> Vec<Def> {
     d.extend(diversifiers::defs());
     d.extend(crashaware::defs());
     d.extend(consensus::defs());
+    d.extend(allocation::defs());
     d
 }
 
