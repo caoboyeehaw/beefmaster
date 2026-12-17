@@ -123,7 +123,8 @@ pub fn family(strategy: &str) -> &'static str {
         | "consensus_lev"
         | "consensus_lev_braked"
         | "consensus_slow"
-        | "consensus_itm_calls" => "trend",
+        | "consensus_itm_calls"
+        | "lrr_sma_leverage" => "trend",
         "xs_momentum"
         | "high52_momentum"
         | "sector_rotation"
@@ -158,13 +159,15 @@ pub fn family(strategy: &str) -> &'static str {
         | "lev_tsmom_vol"
         | "drawdown_floor_trend"
         | "vol_regime_leverage"
-        | "credit_curve_switch" => "risk-managed",
+        | "credit_curve_switch"
+        | "kelly_vol_leverage" => "risk-managed",
         "equal_weight"
         | "sixty_forty"
         | "permanent_portfolio"
         | "buy_hold"
         | "vaa_breadth"
-        | "lev_risk_parity" => "allocation",
+        | "lev_risk_parity"
+        | "lev_balanced_vol_target" => "allocation",
         "covered_call"
         | "pmcc"
         | "momentum_calls"

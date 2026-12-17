@@ -8,6 +8,7 @@ mod equity;
 /// Generated rules (`gen_0001`...): built by `resolve`, not listed in `catalog()`.
 pub(crate) mod generated;
 pub(crate) mod guard;
+pub(crate) mod leverage;
 mod options;
 mod riskmanaged;
 mod rotation;
@@ -34,6 +35,7 @@ pub(crate) fn defs() -> Vec<Def> {
     d.extend(diversifiers::defs());
     d.extend(crashaware::defs());
     d.extend(consensus::defs());
+    d.extend(leverage::defs());
     d
 }
 

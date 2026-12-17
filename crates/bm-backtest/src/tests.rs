@@ -86,7 +86,9 @@ fn market(n: usize) -> HashMap<String, Vec<Bar>> {
     // get seeds after the rest, so the older symbols keep the exact paths the pinned baseline
     // was recorded on.
     let group = |id: &str| {
-        if ROUND16.contains(&id) || ROUND17.contains(&id) || ROUND21.contains(&id) {
+        if ROUND28_LEVERAGE.contains(&id) {
+            5
+        } else if ROUND16.contains(&id) || ROUND17.contains(&id) || ROUND21.contains(&id) {
             4
         } else if ROUND11.contains(&id) {
             3
@@ -109,7 +111,7 @@ fn market(n: usize) -> HashMap<String, Vec<Bar>> {
         v
     };
     let mut all = syms(0);
-    for g in [1, 2, 3, 4] {
+    for g in [1, 2, 3, 4, 5] {
         let extra: Vec<String> = syms(g).into_iter().filter(|s| !all.contains(s)).collect();
         all.extend(extra);
     }
@@ -2644,8 +2646,8 @@ fn round6_additions_are_cited_bounded_diversified_and_call_only() {
     let cat = catalog();
     assert_eq!(
         cat.len(),
-        100,
-        "77 strategies before round six, plus ten, plus seven in round eleven, plus three consensus rules in round sixteen, two in round seventeen and one in round twenty-one"
+        103,
+        "77 strategies before round six, plus ten, plus seven in round eleven, plus three consensus rules in round sixteen, two in round seventeen, one in round twenty-one and three leverage rules in round 28"
     );
     for id in ROUND6 {
         let i = cat
@@ -5189,5 +5191,236 @@ fn luck_tests_measure_cash_at_the_rate_the_engine_pays() {
             let gap = want - 0.05;
             assert!(gap > 0.001 && mean.abs() < 0.1 * gap / 252.0);
         }
+    }
+}
+
+// --- round 28: leverage ---
+
+const ROUND28_LEVERAGE: [&str; 3] = [
+    "lrr_sma_leverage",
+    "kelly_vol_leverage",
+    "lev_balanced_vol_target",
+];
+
+mod round28_leverage {
+    use super::*;
+    use crate::strategies::leverage::blend;
+
+    /// The last weight queued for each symbol up to and including bar `upto`.
+    fn last_weights(ws: &[(usize, String, f64)], upto: usize) -> HashMap<String, f64> {
+        let mut m = HashMap::new();
+        for (i, s, w) in ws.iter().filter(|x| x.0 <= upto) {
+            let _ = i;
+            m.insert(s.clone(), *w);
+        }
+        m
+    }
+
+    fn w(m: &HashMap<String, f64>, s: &str) -> f64 {
+        m.get(s).copied().unwrap_or(0.0)
+    }
+
+    #[test]
+    fn leverage_rules_are_cited_bounded_and_have_a_source_span() {
+        let cat = catalog();
+        for id in ROUND28_LEVERAGE {
+            let i = cat.iter().find(|i| i.id == id).unwrap();
+            assert_eq!(i.category, StrategyCategory::Equity, "{id}");
+            assert!(
+                i.citation.contains("20") && i.description.len() > 300,
+                "{id}"
+            );
+            assert!(crate::strategy_span(id).is_some(), "{id}: no source span");
+            assert!(i.optional_symbols.iter().any(|s| s == "^IRX"), "{id}");
+            assert!(strategy(id, &HashMap::new()).is_ok(), "{id}");
+            for spec in &i.params {
+                for bad in [spec.min - 1.0, spec.max + 1.0, f64::NAN] {
+                    let o = HashMap::from([(spec.key.clone(), bad)]);
+                    assert!(strategy(id, &o).is_err(), "{id}.{} = {bad}", spec.key);
+                }
+            }
+            // Runs on the shared synthetic market without a breach (no weight above 1).
+            let data = market(1500);
+            let (_, ws) = watched_weights(&req(id), &data);
+            for (bar, total) in per_bar(&ws) {
+                assert!(total <= 1.0 + 1e-9, "{id}: bar {bar} asks {total}");
+            }
+        }
+    }
+
+    #[test]
+    fn blend_builds_the_asked_leverage_from_the_index_and_the_fund() {
+        let lev = |(a, b): (f64, f64), m: f64| a + m * b;
+        for (l, m) in [
+            (0.0, 3.0),
+            (0.6, 3.0),
+            (1.0, 3.0),
+            (2.0, 3.0),
+            (3.0, 3.0),
+            (1.5, 2.0),
+        ] {
+            let x = blend(l, m, 1.0);
+            assert!((lev(x, m) - l).abs() < 1e-12, "{l} on {m}x");
+            assert!(x.0 + x.1 <= 1.0 + 1e-12 && x.0 >= 0.0 && x.1 >= 0.0);
+        }
+        assert_eq!(blend(2.0, 3.0, 1.0), (0.5, 0.5));
+        assert_eq!(blend(0.6, 3.0, 1.0), (0.6, 0.0));
+        // Below 1x the rest is cash; above the fund's multiple it is clamped; capital scales.
+        assert_eq!(blend(9.0, 3.0, 1.0), (0.0, 1.0));
+        assert_eq!(blend(f64::NAN, 3.0, 1.0), (0.0, 0.0));
+        let (a, b) = blend(2.0, 3.0, 0.4);
+        assert!((a - 0.2).abs() < 1e-12 && (b - 0.2).abs() < 1e-12);
+    }
+
+    #[test]
+    fn lrr_holds_the_blend_above_the_sma_and_bills_or_the_defensive_fund_below() {
+        let n = 520;
+        // Up for 320 bars, then down hard: below the 200-bar SMA well before the end.
+        let mut px = trend_px(320, 100.0, 0.002);
+        let top = px[319];
+        px.extend((1..=200).map(|k| top * (1.0 - 0.004 * k as f64)));
+        let data = data_of(&[
+            ("SPY", px.clone()),
+            ("UPRO", trend_px(n, 50.0, 0.003)),
+            ("SHY", trend_px(n, 80.0, 0.0001)),
+        ]);
+        let r = with_syms("lrr_sma_leverage", &["SPY", "UPRO"], &[]);
+        let (_, ws) = watched_weights(&r, &data);
+        let on = last_weights(&ws, 300);
+        assert!((w(&on, "SPY") - 0.5).abs() < 1e-9 && (w(&on, "UPRO") - 0.5).abs() < 1e-9);
+        let off = last_weights(&ws, n - 1);
+        assert_eq!((w(&off, "SPY"), w(&off, "UPRO")), (0.0, 0.0));
+        // Nothing before the SMA is warm.
+        assert!(ws.iter().all(|x| x.0 >= 199));
+
+        let r = with_syms("lrr_sma_leverage", &["SPY", "UPRO", "SHY"], &[("lev", 3.0)]);
+        let (_, ws) = watched_weights(&r, &data);
+        let on = last_weights(&ws, 300);
+        assert_eq!(
+            (w(&on, "SPY"), w(&on, "UPRO"), w(&on, "SHY")),
+            (0.0, 1.0, 0.0)
+        );
+        let off = last_weights(&ws, n - 1);
+        assert_eq!((w(&off, "UPRO"), w(&off, "SHY")), (0.0, 1.0));
+    }
+
+    #[test]
+    fn kelly_levers_up_in_calm_markets_down_in_wild_ones_and_brakes_on_drawdown() {
+        let n = 600;
+        let calm = wobble_px(n, 100.0, 0.001, 0.002);
+        let wild = wobble_px(n, 100.0, 0.001, 0.03);
+        let fund = trend_px(n, 50.0, 0.002);
+        let params = [("trend", 0.0), ("dd_brake", 0.0)];
+        // Calm: half Kelly at a 0.4 Sharpe is far above the cap, so all in the 3x fund.
+        let data = data_of(&[("SPY", calm.clone()), ("UPRO", fund.clone())]);
+        let (_, ws) = watched_weights(
+            &with_syms("kelly_vol_leverage", &["SPY", "UPRO"], &params),
+            &data,
+        );
+        let m = last_weights(&ws, n - 1);
+        assert!(
+            (w(&m, "UPRO") - 1.0).abs() < 1e-9 && w(&m, "SPY") == 0.0,
+            "{m:?}"
+        );
+        // Wild (about 48% vol): 0.5 x 0.4 x vol / vol^2 is under 1x, so no fund at all.
+        let data = data_of(&[("SPY", wild), ("UPRO", fund.clone())]);
+        let (_, ws) = watched_weights(
+            &with_syms("kelly_vol_leverage", &["SPY", "UPRO"], &params),
+            &data,
+        );
+        let m = last_weights(&ws, n - 1);
+        assert!(
+            w(&m, "UPRO") == 0.0 && w(&m, "SPY") > 0.2 && w(&m, "SPY") < 0.7,
+            "{m:?}"
+        );
+        assert!(
+            ws.iter().all(|x| x.0 >= 252),
+            "needs the long vol window first"
+        );
+
+        // Brake: the fund collapses 40% while the calm index climbs; once the strategy's
+        // own drawdown tops 20%, leverage is capped at 1x (the index only).
+        let mut crash = fund.clone();
+        for (k, x) in crash.iter_mut().enumerate().skip(400) {
+            *x *= (1.0 - 0.02f64).powi((k - 399).min(25) as i32);
+        }
+        let data = data_of(&[("SPY", calm), ("UPRO", crash)]);
+        let r = with_syms(
+            "kelly_vol_leverage",
+            &["SPY", "UPRO"],
+            &[("trend", 0.0), ("dd_brake", 0.2)],
+        );
+        let (res, ws) = watched_weights(&r, &data);
+        let before = last_weights(&ws, 399);
+        assert!((w(&before, "UPRO") - 1.0).abs() < 1e-9);
+        let after = last_weights(&ws, n - 1);
+        assert!(w(&after, "UPRO") == 0.0 && (w(&after, "SPY") - 1.0).abs() < 1e-9);
+        let peak = res.equity[..=420].iter().copied().fold(0.0, f64::max);
+        let low = res.equity[400..].iter().copied().fold(f64::MAX, f64::min);
+        assert!(low < 0.8 * peak, "the setup must breach the brake");
+        // Braked to 1x on the calm index, the loss stops near the brake level.
+        assert!(low > 0.6 * peak, "{low} vs {peak}");
+    }
+
+    #[test]
+    fn kelly_trend_gate_holds_cash_below_the_sma() {
+        let n = 520;
+        let mut px = wobble_px(320, 100.0, 0.001, 0.002);
+        let top = px[318];
+        px.extend((1..=200).map(|k| top * (1.0 - 0.003 * k as f64)));
+        let data = data_of(&[("SPY", px), ("UPRO", trend_px(n, 50.0, 0.002))]);
+        let (_, ws) = watched_weights(
+            &with_syms("kelly_vol_leverage", &["SPY", "UPRO"], &[]),
+            &data,
+        );
+        let m = last_weights(&ws, n - 1);
+        assert_eq!((w(&m, "SPY"), w(&m, "UPRO")), (0.0, 0.0));
+        assert!(w(&last_weights(&ws, 315), "UPRO") > 0.0);
+    }
+
+    #[test]
+    fn balanced_book_splits_capital_levers_each_sleeve_and_gates_bonds() {
+        let n = 500;
+        let spy = wobble_px(n, 100.0, 0.0008, 0.006);
+        let tlt_up = wobble_px(n, 100.0, 0.0003, 0.004);
+        let mut tlt_down = tlt_up[..300].to_vec();
+        let top = tlt_down[298];
+        tlt_down.extend((1..=200).map(|k| top * (1.0 - 0.002 * k as f64)));
+        let data = |tlt: &[f64]| {
+            data_of(&[
+                ("SPY", spy.clone()),
+                ("UPRO", trend_px(n, 50.0, 0.002)),
+                ("TLT", tlt.to_vec()),
+                ("TMF", trend_px(n, 20.0, 0.001)),
+            ])
+        };
+        let r = with_syms(
+            "lev_balanced_vol_target",
+            &["SPY", "UPRO", "TLT", "TMF"],
+            &[("target_vol", 0.15)],
+        );
+        let (_, ws) = watched_weights(&r, &data(&tlt_up));
+        for (bar, total) in per_bar(&ws) {
+            assert!(total <= 1.0 + 1e-9, "bar {bar}: {total}");
+        }
+        let m = last_weights(&ws, n - 1);
+        // A low-vol mix is levered above 1x: every leg is held, and the split is 55/45.
+        for s in ["SPY", "UPRO", "TLT", "TMF"] {
+            assert!(w(&m, s) > 0.0, "{s}: {m:?}");
+        }
+        let eq = w(&m, "SPY") + w(&m, "UPRO");
+        let bd = w(&m, "TLT") + w(&m, "TMF");
+        assert!(
+            (eq - 0.55).abs() < 1e-9 && (bd - 0.45).abs() < 1e-9,
+            "{eq} {bd}"
+        );
+        // Same leverage on both sleeves: fund share of each sleeve is equal.
+        assert!((w(&m, "UPRO") / eq - w(&m, "TMF") / bd).abs() < 1e-9);
+
+        // Bonds below their 200-bar SMA: the bond sleeve goes to cash, stocks keep 55%.
+        let (_, ws) = watched_weights(&r, &data(&tlt_down));
+        let m = last_weights(&ws, n - 1);
+        assert_eq!((w(&m, "TLT"), w(&m, "TMF")), (0.0, 0.0));
+        assert!(w(&m, "SPY") + w(&m, "UPRO") <= 0.55 + 1e-9);
     }
 }

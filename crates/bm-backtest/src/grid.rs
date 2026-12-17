@@ -531,6 +531,25 @@ pub fn axes(id: &str, ctx: GridCtx) -> Axes {
             ("trend", vec![0.0, 200.0]),
             ("max_corr", vec![0.0, 0.3, 1.0]),
         ],
+        // Round 28 (leverage). The leverage level itself (`lev`, `max_lev`, `target_vol`) is
+        // searched only where it is the rule's own question.
+        "lrr_sma_leverage" => vec![
+            ("sma", vec![100.0, 150.0, 200.0]),
+            ("lev", vec![1.5, 2.0, 3.0]),
+            ("band", vec![0.0, 0.01]),
+        ],
+        "kelly_vol_leverage" => vec![
+            ("kelly_frac", vec![0.25, 0.5, 0.75]),
+            ("short_vol", vec![21.0, 63.0]),
+            ("trend", vec![0.0, 200.0]),
+            ("dd_brake", vec![0.0, 0.2]),
+        ],
+        "lev_balanced_vol_target" => vec![
+            ("eq_share", vec![0.4, 0.55, 0.7]),
+            ("target_vol", vec![0.15, 0.2, 0.3]),
+            ("bond_trend", vec![0.0, 200.0]),
+            ("eq_trend", vec![0.0, 200.0]),
+        ],
         "beta_momentum_brake" => vec![
             ("lookback", vec![63.0, 126.0, 252.0]),
             (
