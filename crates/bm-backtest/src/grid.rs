@@ -704,6 +704,28 @@ pub fn axes(id: &str, ctx: GridCtx) -> Axes {
         ],
         // Round 8: the aggressive rules without a grid of their own search the crash guard
         // only (their position-size and signal knobs stay at the defaults).
+        // Round 28 (optaggr). Leverage is searched on purpose: it is the strategy's point,
+        // and the walk-forward reports what choosing it in-sample did out of sample.
+        "levered_put_write" => vec![
+            ("delta", vec![0.15, 0.3, 0.5]),
+            ("dte", vec![7.0, 30.0]),
+            ("leverage", vec![1.0, 2.0, 3.0]),
+            ("bear_lev", vec![0.0, 1.0]),
+            ("vix_ref", vec![0.0, 20.0]),
+        ],
+        "vix_risk_reversal" => vec![
+            ("put_delta", vec![0.2, 0.35]),
+            ("call_delta", vec![0.3, 0.5]),
+            ("leverage", vec![1.0, 2.0]),
+            ("trend", vec![0.0, 200.0]),
+            ("vix_min", vec![0.0, 18.0]),
+        ],
+        "vix_collar" => vec![
+            ("put_pct", vec![0.9, 0.95]),
+            ("call_delta", vec![0.1, 0.25]),
+            ("vix_cheap", vec![14.0, 18.0, 22.0]),
+            ("vix_rich", vec![25.0, 35.0]),
+        ],
         "daily_momentum" | "daily_reversal" | "breakout_runner" | "gap_go" | "momentum_calls" => {
             guarded(Vec::new())
         }

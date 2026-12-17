@@ -13,6 +13,7 @@ pub(crate) mod guard;
 pub(crate) mod leverage;
 /// Round 28: residual, risk-managed, dynamic and frog-in-the-pan stock momentum.
 mod momentum;
+pub(crate) mod optaggr;
 mod options;
 pub(crate) mod reversion;
 mod riskmanaged;
@@ -47,6 +48,7 @@ pub(crate) fn defs() -> Vec<Def> {
     d.extend(momentum::defs());
     d.extend(ensemble::defs());
     d.extend(reversion::defs());
+    d.extend(optaggr::defs());
     d
 }
 
