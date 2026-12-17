@@ -286,5 +286,86 @@
     "source": "research dump",
     "url": "",
     "file": "round-27-real-data.md"
+  },
+  {
+    "id": "round-28",
+    "title": "Round 28, the most aggressive strategies that keep a high Sharpe",
+    "rounds": "28",
+    "date": "2026-12-17",
+    "source": "research dump",
+    "url": "",
+    "file": "round-28.md"
+  },
+  {
+    "id": "round-28-leverage",
+    "title": "Round 28, leveraged index rotations, Kelly sizing and a levered balanced mix",
+    "rounds": "28",
+    "date": "2026-12-17",
+    "source": "research dump",
+    "url": "",
+    "file": "round-28-leverage.md"
+  },
+  {
+    "id": "round-28-allocation",
+    "title": "Round 28, Adaptive Asset Allocation, Treasury carry and levered trend",
+    "rounds": "28",
+    "date": "2026-12-17",
+    "source": "research dump",
+    "url": "",
+    "file": "round-28-allocation.md"
+  },
+  {
+    "id": "round-28-volcarry",
+    "title": "Round 28, volatility carry on VIX futures funds",
+    "rounds": "28",
+    "date": "2026-12-17",
+    "source": "research dump",
+    "url": "",
+    "file": "round-28-volcarry.md"
+  },
+  {
+    "id": "round-28-momentum",
+    "title": "Round 28, concentrated stock momentum",
+    "rounds": "28",
+    "date": "2026-12-17",
+    "source": "research dump",
+    "url": "",
+    "file": "round-28-momentum.md"
+  },
+  {
+    "id": "round-28-ensemble",
+    "title": "Round 28, multi-sleeve books levered to a vol target",
+    "rounds": "28",
+    "date": "2026-12-17",
+    "source": "research dump",
+    "url": "",
+    "file": "round-28-ensemble.md"
+  },
+  {
+    "id": "round-28-reversion",
+    "title": "Round 28, short-term reversion and fill timing",
+    "rounds": "28",
+    "date": "2026-12-17",
+    "source": "research dump",
+    "url": "",
+    "file": "round-28-reversion.md"
+  },
+  {
+    "id": "round-28-optaggr",
+    "title": "Round 28, aggressive index option strategies",
+    "rounds": "28",
+    "date": "2026-12-17",
+    "source": "research dump",
+    "url": "",
+    "file": "round-28-optaggr.md"
+  },
+  {
+    "id": "round-28-data-scout",
+    "title": "Round 28, long real price histories from GitHub",
+    "rounds": "28",
+    "date": "2026-12-17",
+    "source": "research dump",
+    "url": "",
+    "file": "round-28-data-scout.md"
   }
 ]
