@@ -24,7 +24,9 @@
 //! `--intraday` day-trades the survivor blends on SYNTHETIC minute bars (see `intraday`). `bm-lab
 //! fetch` fills the daily cache from the source chain and records which source served what
 //! (see `fetch`). `bm-lab dump add` files a research report in the app's Research dump (see
-//! `dump`).
+//! `dump`). `bm-lab survivorship` compares the S&P 500 members on a start date with today's
+//! and `--universe sp500pit` runs the factor baskets on the start-date members (see
+//! `survivorship`).
 
 pub mod caps;
 pub mod check;
@@ -60,6 +62,7 @@ pub mod stress_blends;
 pub mod stress_guard;
 pub mod stress_unseen;
 pub mod study;
+pub mod survivorship;
 pub mod target;
 pub mod universe;
 pub mod wf;

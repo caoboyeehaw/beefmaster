@@ -116,6 +116,18 @@ fn opt_arg<T: for<'de> Deserialize<'de>>(args: &Value, key: &str) -> Result<Opti
     }
 }
 
+/// `; skipped: stooq (no STOOQ_API_KEY set ...)` for status lines, or nothing.
+fn skipped_note(skipped: &[(&'static str, String)]) -> String {
+    if skipped.is_empty() {
+        return String::new();
+    }
+    let parts: Vec<String> = skipped
+        .iter()
+        .map(|(id, why)| format!("{id} ({why})"))
+        .collect();
+    format!("; skipped: {}", parts.join(", "))
+}
+
 fn to_value<T: serde::Serialize>(v: T) -> Result<Value, String> {
     serde_json::to_value(v).map_err(|e| e.to_string())
 }
@@ -481,6 +493,12 @@ impl AppService {
             }
             // The Research dump: every research report, compiled into the app (see bm_lab::dump).
             "research_dump" => to_value(bm_lab::dump::entries()),
+            // S&P 500 members on a start date vs today (point-in-time membership; prices from
+            // the disk cache only). See bm_lab::survivorship.
+            "survivorship" => {
+                let date: Option<String> = opt_arg(a, "date")?;
+                to_value(bm_lab::survivorship::summary(&self.yahoo, date.as_deref())?)
+            }
             "research_dump_doc" => {
                 let id: String = arg(a, "id")?;
                 to_value(
@@ -548,8 +566,9 @@ impl AppService {
             "last_report": s.last_report,
             "mirror": if self.mirror.enabled() { "alpaca-paper" } else { "off (no APCA keys)" },
             "data": format!(
-                "Yahoo Finance (keyless, may be delayed); daily history falls back to {}",
-                self.yahoo.source_ids().into_iter().filter(|s| *s != "yahoo").collect::<Vec<_>>().join(", ")
+                "Yahoo Finance (keyless, may be delayed); daily history falls back to {}{}",
+                self.yahoo.source_ids().into_iter().filter(|s| *s != "yahoo").collect::<Vec<_>>().join(", "),
+                skipped_note(&self.yahoo.skipped_sources())
             ),
         })
     }
@@ -680,14 +699,17 @@ impl AppService {
                     .into_iter()
                     .filter(|s| *s != "yahoo")
                     .collect();
+                let skipped = self.yahoo.skipped_sources();
+                let note = skipped_note(&skipped);
+                let stooq_off = skipped.iter().any(|(id, _)| *id == "stooq");
                 if fallbacks.contains(&"tiingo") {
                     link(
                         "data_sources",
                         "History fallbacks",
                         "market_data",
                         Ok,
-                        format!("{}; Tiingo adds delisted stocks", fallbacks.join(", ")),
-                        None,
+                        format!("{}; Tiingo adds delisted stocks{note}", fallbacks.join(", ")),
+                        stooq_off.then_some("Optional: set STOOQ_API_KEY (Stooq has needed a key since March 2026) as a user environment variable, then restart."),
                     )
                 } else {
                     link(
@@ -695,8 +717,8 @@ impl AppService {
                         "History fallbacks",
                         "market_data",
                         Warn,
-                        format!("{} (no Tiingo key)", fallbacks.join(", ")),
-                        Some("Optional: set TIINGO_API_KEY (a free Tiingo account's token) as a user environment variable, then restart. It adds delisted stocks, for backtests without survivor bias."),
+                        format!("{} (no Tiingo key){note}", fallbacks.join(", ")),
+                        Some("Optional: set TIINGO_API_KEY (a free Tiingo account's token) as a user environment variable, then restart. It adds delisted stocks, for backtests without survivor bias. STOOQ_API_KEY likewise turns Stooq back on (it has needed a key since March 2026)."),
                     )
                 }
             },

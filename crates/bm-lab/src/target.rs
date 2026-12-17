@@ -119,68 +119,8 @@ pub fn seg(r: &[f64], rf: &[f64], trades: usize) -> Seg {
     }
 }
 
-/// Standard normal CDF (Abramowitz & Stegun 7.1.26, error < 1.5e-7).
-pub fn norm_cdf(x: f64) -> f64 {
-    let z = x.abs() / std::f64::consts::SQRT_2;
-    let t = 1.0 / (1.0 + 0.327_591_1 * z);
-    let y = 1.0
-        - (((((1.061_405_429 * t - 1.453_152_027) * t) + 1.421_413_741) * t - 0.284_496_736) * t
-            + 0.254_829_592)
-            * t
-            * (-z * z).exp();
-    if x >= 0.0 {
-        0.5 * (1.0 + y)
-    } else {
-        0.5 * (1.0 - y)
-    }
-}
-
-/// Inverse standard normal CDF (Acklam's rational approximation, relative error < 1.2e-9).
-pub fn norm_inv(p: f64) -> f64 {
-    let p = p.clamp(1e-300, 1.0 - 1e-16);
-    let a = [
-        -3.969_683_028_665_376e1,
-        2.209_460_984_245_205e2,
-        -2.759_285_104_469_687e2,
-        1.383_577_518_672_69e2,
-        -3.066_479_806_614_716e1,
-        2.506_628_277_459_239,
-    ];
-    let b = [
-        -5.447_609_879_822_406e1,
-        1.615_858_368_580_409e2,
-        -1.556_989_798_598_866e2,
-        6.680_131_188_771_972e1,
-        -1.328_068_155_288_572e1,
-    ];
-    let c = [
-        -7.784_894_002_430_293e-3,
-        -3.223_964_580_411_365e-1,
-        -2.400_758_277_161_838,
-        -2.549_732_539_343_734,
-        4.374_664_141_464_968,
-        2.938_163_982_698_783,
-    ];
-    let d = [
-        7.784_695_709_041_462e-3,
-        3.224_671_290_700_398e-1,
-        2.445_134_137_142_996,
-        3.754_408_661_907_416,
-    ];
-    let lo = 0.02425;
-    if p < lo {
-        let q = (-2.0 * p.ln()).sqrt();
-        (((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5])
-            / ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1.0)
-    } else if p <= 1.0 - lo {
-        let q = p - 0.5;
-        let r = q * q;
-        (((((a[0] * r + a[1]) * r + a[2]) * r + a[3]) * r + a[4]) * r + a[5]) * q
-            / (((((b[0] * r + b[1]) * r + b[2]) * r + b[3]) * r + b[4]) * r + 1.0)
-    } else {
-        -norm_inv(1.0 - p)
-    }
-}
+/// Normal CDF and its inverse, shared with the app through `bm_backtest::stats`.
+pub use bm_backtest::stats::{norm_cdf, norm_inv};
 
 /// Mean, sample stdev, skewness and (non-excess) kurtosis.
 fn moments(r: &[f64]) -> (f64, f64, f64, f64) {
@@ -207,17 +147,9 @@ pub fn deflated_sharpe(r: &[f64], trial_sr_var: f64, trials: usize) -> (f64, f64
     if sd <= 0.0 || trials < 2 {
         return (f64::NAN, 0.0);
     }
-    let sr = m / sd;
-    let g = std::f64::consts::EULER_GAMMA;
-    let n = trials as f64;
-    let sr0 = trial_sr_var.max(0.0).sqrt()
-        * ((1.0 - g) * norm_inv(1.0 - 1.0 / n)
-            + g * norm_inv(1.0 - 1.0 / (n * std::f64::consts::E)));
-    let t = r.len() as f64;
-    let den = (1.0 - skew * sr + (kurt - 1.0) / 4.0 * sr * sr)
-        .max(1e-12)
-        .sqrt();
-    (norm_cdf((sr - sr0) * (t - 1.0).sqrt() / den), sr0)
+    let sr0 = bm_backtest::stats::expected_max_sharpe(trial_sr_var, trials);
+    let p = bm_backtest::stats::psr_of(m / sd, sr0, skew, kurt, r.len());
+    (p, sr0)
 }
 
 /// Per-day Sharpe of excess returns; 0 for a flat (cash-like) series instead of noise / noise.

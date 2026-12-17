@@ -47,4 +47,16 @@ borrow_spread: number,
 /**
  * Gross-exposure gap that makes a weekly check trade (0.1 = 10 points of equity).
  */
-band: number, };
+band: number, 
+/**
+ * Kelly cap (absent = off): the fraction of the Kelly exposure `S / vol` allowed, for the
+ * blend and for each strategy ([`DEFAULT_KELLY`] when turned on). `S` is the Sharpe over
+ * cash of the daily returns over the trailing [`KELLY_LOOKBACK`] closes, shrunk toward 0 by
+ * the days it traded, `S x d / (d + `[`KELLY_SHRINK_DAYS`]`)`; `vol` is their annualised
+ * volatility over the trailing `lookback`. Each strategy's share is held to at most
+ * `kelly x S / vol` of its own returns, then the multiple `L` to at most `kelly x S / vol`
+ * of the capped split's returns (rounded down to 0.05). A negative `S` caps at 0 (cash).
+ * Nothing is capped while there are under [`KELLY_MIN_DAYS`] returns. Strategies on very
+ * volatile names stay small: their volatility is in the denominator.
+ */
+kelly?: number | null, };

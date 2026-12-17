@@ -83,6 +83,11 @@ pub struct BlendRun {
     pub notes: Vec<String>,
     /// The blend as it was when it ran (JSON), so later edits don't rewrite history.
     pub blend_json: String,
+    /// Effective number of independent bets the split held (allocating blends; absent on
+    /// older runs and elsewhere). See `BacktestResult::effective_bets`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub effective_bets: Option<f64>,
 }
 
 /// Thin a curve to at most `max` points, keeping the first and last.
@@ -154,6 +159,7 @@ impl BlendRun {
             synthetic_data: false,
             notes: r.notes.clone(),
             blend_json: serde_json::to_string(blend).unwrap_or_default(),
+            effective_bets: r.effective_bets,
         }
     }
 }

@@ -667,3 +667,104 @@ fn every_risk_off_side_and_core_candidate_saves_valid_and_backtests_as_searched(
         );
     }
 }
+
+/// A deterministic wiggle in (-1, 1).
+fn wiggle(k: usize, salt: u64) -> f64 {
+    let mut x = (k as u64 + 1).wrapping_mul(6_364_136_223_846_793_005) ^ salt;
+    x ^= x >> 33;
+    x = x.wrapping_mul(0xff51_afd7_ed55_8ccd);
+    x ^= x >> 33;
+    (x % 20_001) as f64 / 10_000.0 - 1.0
+}
+
+#[test]
+fn dedup_drops_near_copies_from_in_sample_bars_only() {
+    let n = 400;
+    let qqq = |k: usize| 1.0005 + 0.015 * wiggle(k, 1);
+    let data = |late: bool| {
+        HashMap::from([
+            ("SPY".to_string(), bars(&path(n, |_| 1.0004))),
+            ("QQQ".to_string(), bars(&path(n, qqq))),
+            (
+                "QQQX".to_string(),
+                // A near-copy of QQQ; with `late`, its own series after bar 300 (after the split).
+                bars(&path(n, |k| {
+                    if late && k > 300 {
+                        1.0 + 0.02 * wiggle(k, 9)
+                    } else {
+                        qqq(k) + 0.001 * wiggle(k, 7)
+                    }
+                })),
+            ),
+            (
+                "IWM".to_string(),
+                bars(&path(n, |k| 1.0004 + 0.012 * wiggle(k, 2))),
+            ),
+            ("TLT".to_string(), bars(&path(n, |_| 1.0001))),
+        ])
+    };
+    let base = SearchSpec {
+        candidates: vec![
+            SleeveSpec::new("buy_hold", &["QQQ"], &[], 1.0),
+            SleeveSpec::new("buy_hold", &["QQQX"], &[], 1.0),
+            SleeveSpec::new("buy_hold", &["IWM"], &[], 1.0),
+        ],
+        defensive: vec![SleeveSpec::new("buy_hold", &["TLT"], &[], 1.0)],
+        smas: vec![0, 100],
+        vix_max: vec![0.0],
+        max_sleeves: 3,
+        top: 50,
+        max_drawdown: 1.0,
+        ..Default::default()
+    };
+    // Off by default, and not written when off.
+    assert_eq!(SearchSpec::default().dedup_corr, None);
+    assert!(!serde_json::to_string(&base).unwrap().contains("dedup_corr"));
+    let plain = run(&base, &data(false)).unwrap();
+    assert!(!plain.notes.iter().any(|x| x.contains("near-duplicate")));
+    let spec = SearchSpec {
+        dedup_corr: Some(crate::cluster::CLUSTER_CORR),
+        ..base.clone()
+    };
+    let d = data(false);
+    let r = run(&spec, &d).unwrap();
+    // QQQ and QQQX are one bet: one of them is dropped, so fewer sets are tried.
+    assert!(r.tried < plain.tried, "{} vs {}", r.tried, plain.tried);
+    assert_eq!(r.sleeves.len(), plain.sleeves.len() - 1);
+    let note = r
+        .notes
+        .iter()
+        .find(|x| x.contains("near-duplicate"))
+        .expect("a dedup note");
+    assert!(note.contains("1 near-duplicate"), "{note}");
+    // The kept member is the copy with the higher in-sample Sharpe.
+    let split = |m: usize| ((m as f64) * 0.7) as usize;
+    let pool = prepare(&spec, &d, &split).unwrap();
+    let all = prepare(&base, &d, &split).unwrap();
+    let sharpe = |label: &str| {
+        all.all
+            .iter()
+            .find(|x| x.sleeve.label() == label)
+            .map(|x| x.stat.is.sharpe)
+            .unwrap()
+    };
+    let q = SleeveSpec::new("buy_hold", &["QQQ"], &[], 1.0).label();
+    let qx = SleeveSpec::new("buy_hold", &["QQQX"], &[], 1.0).label();
+    let kept = if sharpe(&q) >= sharpe(&qx) { &q } else { &qx };
+    assert_eq!(pool.n_on, 2);
+    assert!(pool.all.iter().any(|x| &x.sleeve.label() == kept));
+    // No look-ahead: QQQX parting ways with QQQ after the split changes nothing dropped.
+    let later = prepare(&spec, &data(true), &split).unwrap();
+    assert_eq!(later.merged, pool.merged);
+    // Without copies nothing is dropped, and the note says so.
+    let apart = SearchSpec {
+        candidates: vec![
+            SleeveSpec::new("buy_hold", &["QQQ"], &[], 1.0),
+            SleeveSpec::new("buy_hold", &["IWM"], &[], 1.0),
+        ],
+        ..spec
+    };
+    let s = run(&apart, &d).unwrap();
+    assert_eq!(s.sleeves.len(), 3);
+    assert!(s.notes.iter().any(|x| x.contains("none were found")));
+}

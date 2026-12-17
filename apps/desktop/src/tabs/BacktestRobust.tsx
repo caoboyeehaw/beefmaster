@@ -176,6 +176,18 @@ export function Robustness(props: { buildReq: () => BacktestRequest; info: () =>
                   best {sweep()!.metric}: {num(sweep()!.best!.value, 3)} at {sweep()!.x_key}={sweep()!.best!.x}{sweep()!.best!.y != null ? `, ${sweep()!.y_key}=${sweep()!.best!.y}` : ""} · {sweep()!.runs} runs, {sweep()!.failed} failed. Outlined cell = best.
                 </Show>
               </div>
+              <Show when={sweep()!.best}>
+                <div class="small" data-testid="sweep-luck">
+                  <span data-tip={`Deflated Sharpe: the chance the best cell's true Sharpe beats what the luckiest of ${sweep()!.trials} settings with no real edge would show. 0.95 or more passes.`}>
+                    Deflated Sharpe {sweep()!.deflated_sharpe == null ? "—" : num(sweep()!.deflated_sharpe!)}: chance the best of {sweep()!.trials} settings beats luck
+                  </span>
+                  <Show when={sweep()!.pbo != null}>
+                    {" · "}<span data-tip="Probability of backtest overfitting: split the dates in half every way, pick the best Sharpe on one half, and count how often it ranks in the bottom half of the other. Near 50%: the winner is luck.">
+                      Overfit chance {pct(sweep()!.pbo!, 0)}: how often the winner lands in the bottom half on unseen dates
+                    </span>
+                  </Show>
+                </div>
+              </Show>
             </>
           )}
         </Show>
@@ -209,6 +221,7 @@ export function Robustness(props: { buildReq: () => BacktestRequest; info: () =>
                     {([label, k, isPct, tip]) => <tr data-tip={tip}><td>{label}</td>
                       <td class="r">{isPct ? pct(w().oos[k]) : num(w().oos[k])}</td><td class="r dim">{isPct ? pct(w().default[k]) : num(w().default[k])}</td><td class="r dim">{isPct ? pct(w().bench[k]) : num(w().bench[k])}</td></tr>}
                   </For>
+                  <tr data-tip={`Deflated Sharpe: the chance the walk-forward's true Sharpe beats what the luckiest of the ${w().configs} settings tried in each window would show on the same days, if none had a real edge. 0.95 or more passes.`}><td>Deflated Sharpe</td><td class="r" data-testid="wf-dsr">{w().deflated_sharpe == null ? "—" : num(w().deflated_sharpe!)}</td><td class="dim" colspan="2">chance the pick from {w().configs} settings beats luck</td></tr>
                   <tr data-tip="Mean out-of-sample score over mean in-sample score. Near 1: the optimum held up on unseen data. Near 0 or negative: it was curve-fit."><td>Efficiency (OOS / IS)</td><td class="r">{w().efficiency == null ? "—" : num(w().efficiency!)}</td><td></td><td></td></tr>
                   <tr data-tip="Share of folds whose unseen window ended with a gain."><td>Folds profitable</td><td class="r">{pct(w().folds_profitable, 0)}</td><td></td><td></td></tr>
                   <tr data-tip="Share of folds where the walk-forward pick beat buy and hold."><td>Folds beating buy &amp; hold</td><td class="r">{pct(w().folds_beat_bench, 0)}</td><td></td><td></td></tr>

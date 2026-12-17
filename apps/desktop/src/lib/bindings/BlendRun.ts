@@ -38,4 +38,9 @@ synthetic_data: boolean, notes: Array<string>,
 /**
  * The blend as it was when it ran (JSON), so later edits don't rewrite history.
  */
-blend_json: string, };
+blend_json: string, 
+/**
+ * Effective number of independent bets the split held (allocating blends; absent on
+ * older runs and elsewhere). See `BacktestResult::effective_bets`.
+ */
+effective_bets?: number, };

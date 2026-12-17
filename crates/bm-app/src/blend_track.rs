@@ -1042,6 +1042,7 @@ pub fn as_run(t: &Track) -> BlendRun {
         synthetic_data: false,
         notes,
         blend_json: t.start.blend_json.clone(),
+        effective_bets: None,
     }
 }
 

@@ -8,6 +8,7 @@ import { LineChart, type Mark, type Series } from "../components/SvgCharts";
 import { call } from "../lib/backend";
 import { num, pct, pnlClass } from "../lib/fmt";
 import type { BlendReport as Report } from "../lib/bindings/BlendReport";
+import type { BlendRun } from "../lib/bindings/BlendRun";
 import type { Metrics } from "../lib/bindings/Metrics";
 import type { ReportBacktest } from "../lib/bindings/ReportBacktest";
 import type { ReportCurve } from "../lib/bindings/ReportCurve";
@@ -43,8 +44,11 @@ function MetricsTable(p: { cols: [string, Metrics | null | undefined][]; testid:
   );
 }
 
-function Backtest(p: { b: ReportBacktest; name: string; walk?: boolean }) {
+function Backtest(p: { b: ReportBacktest; name: string; walk?: boolean; strategies?: number }) {
   const bench = () => p.b.benchmark_symbol || "Benchmark";
+  // The effective number of bets is kept on the run itself (allocating blends, newer runs).
+  const [run] = createResource(() => (p.walk ? null : p.b.run_id), (id) => call<BlendRun>("blend_run", { id }).catch(() => null));
+  const bets = () => run()?.effective_bets ?? null;
   return (
     <>
       <div class="dim small">
@@ -56,6 +60,11 @@ function Backtest(p: { b: ReportBacktest; name: string; walk?: boolean }) {
         testid={p.walk ? "report-wf-metrics" : "report-metrics"}
         cols={p.walk ? [["Walk-forward", p.b.metrics], [bench(), p.b.benchmark_metrics]] : [["Full", p.b.metrics], ["In-sample", p.b.is_metrics], ["Out-of-sample", p.b.oos_metrics], [bench(), p.b.benchmark_metrics]]}
       />
+      <Show when={bets() != null}>
+        <div class="small" data-testid="report-bets" data-tip="How many independent bets the blend really held: strategies that move together count as one. Equal to the number of strategies only when they are uncorrelated and carry equal risk (Meucci's entropy measure, averaged over the days invested)">
+          Effective bets <b>{num(bets() ?? 0, 1)}</b>{p.strategies ? ` of ${p.strategies} strategies` : ""}
+        </div>
+      </Show>
       <Show when={!p.walk && p.b.oos_metrics}>
         <div class="dim small">Out-of-sample from {p.b.split_date || "—"}{p.b.split_run_id ? ` (split from run ${p.b.split_run_id})` : ""}.</div>
       </Show>
@@ -110,7 +119,7 @@ export function BlendReport(props: { id: string; onClose: () => void }) {
 
             <section class="rp-sec" data-testid="report-backtest">
               <h4>Backtest</h4>
-              <Show when={r().backtest} fallback={<div class="dim small">No backtest yet.</div>}>{(b) => <Backtest b={b()} name={r().blend_name} />}</Show>
+              <Show when={r().backtest} fallback={<div class="dim small">No backtest yet.</div>}>{(b) => <Backtest b={b()} name={r().blend_name} strategies={r().sleeves.length} />}</Show>
             </section>
 
             <section class="rp-sec" data-testid="report-walk-forward">

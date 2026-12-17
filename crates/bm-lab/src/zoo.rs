@@ -361,59 +361,9 @@ pub fn bootstrap_ci(
     Some((c, s))
 }
 
-/// Mean, sample stdev, skewness and (non-excess) kurtosis; skew and kurtosis use the population
-/// stdev, as in Bailey & Lopez de Prado.
-pub fn moments(r: &[f64]) -> (f64, f64, f64, f64) {
-    let n = r.len() as f64;
-    if r.is_empty() {
-        return (0.0, 0.0, 0.0, 3.0);
-    }
-    let m = r.iter().sum::<f64>() / n;
-    let var = r.iter().map(|x| (x - m).powi(2)).sum::<f64>() / n;
-    let sd = var.sqrt();
-    if sd < 1e-12 || r.len() < 2 {
-        return (m, 0.0, 0.0, 3.0);
-    }
-    let skew = r.iter().map(|x| ((x - m) / sd).powi(3)).sum::<f64>() / n;
-    let kurt = r.iter().map(|x| ((x - m) / sd).powi(4)).sum::<f64>() / n;
-    (m, sd * (n / (n - 1.0)).sqrt(), skew, kurt)
-}
-
-/// Probabilistic Sharpe ratio (Bailey & Lopez de Prado 2012): the probability that the true
-/// per-period Sharpe is above `benchmark`, given the estimate from `rets` (n periods), its
-/// skewness and kurtosis. None without spread or with fewer than two periods.
-pub fn psr(rets: &[f64], benchmark: f64) -> Option<f64> {
-    let (m, sd, skew, kurt) = moments(rets);
-    if sd <= 0.0 || rets.len() < 2 {
-        return None;
-    }
-    let sr = m / sd;
-    let den = (1.0 - skew * sr + (kurt - 1.0) / 4.0 * sr * sr)
-        .max(1e-12)
-        .sqrt();
-    Some(crate::target::norm_cdf(
-        (sr - benchmark) * ((rets.len() - 1) as f64).sqrt() / den,
-    ))
-}
-
-/// The Sharpe the best of `trials` skill-less strategies is expected to show by luck alone,
-/// when the trials' Sharpe estimates vary with `sr_var` (Bailey & Lopez de Prado 2014):
-/// sqrt(V) x ((1 - g) Z(1 - 1/N) + g Z(1 - 1/(N e))), g the Euler-Mascheroni constant.
-pub fn expected_max_sharpe(sr_var: f64, trials: usize) -> f64 {
-    if trials < 2 {
-        return 0.0;
-    }
-    let g = std::f64::consts::EULER_GAMMA;
-    let n = trials as f64;
-    sr_var.max(0.0).sqrt()
-        * ((1.0 - g) * crate::target::norm_inv(1.0 - 1.0 / n)
-            + g * crate::target::norm_inv(1.0 - 1.0 / (n * std::f64::consts::E)))
-}
-
-/// Deflated Sharpe ratio: the PSR against the Sharpe expected from the best of `trials` by luck.
-pub fn dsr(rets: &[f64], sr_var: f64, trials: usize) -> Option<f64> {
-    psr(rets, expected_max_sharpe(sr_var, trials))
-}
+/// Moments, PSR, expected maximum Sharpe and DSR (Bailey & Lopez de Prado), shared with the
+/// app's sweeps and walk-forward through `bm_backtest::stats`.
+pub use bm_backtest::stats::{dsr, expected_max_sharpe, moments, psr};
 
 /// One row's luck statistics. None where the row has fewer than [`MIN_LUCK_FOLDS`] full folds.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -1554,6 +1504,7 @@ pub fn history(
         synthetic_data: false,
         notes,
         blend_json: serde_json::to_string(blend).unwrap_or_default(),
+        effective_bets: None,
     }
 }
 

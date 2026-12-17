@@ -17,6 +17,7 @@
 
 pub mod alloc;
 pub mod caps;
+pub mod cluster;
 pub mod history;
 pub mod search;
 pub mod signals;
@@ -356,6 +357,14 @@ pub enum WeightMode {
     /// strategies are all floored keeps its part, split evenly). Every family always holds its
     /// equal part.
     Family,
+    /// Correlation clusters: the strategies are clustered by the correlation of their own
+    /// daily returns over the trailing `lookback` (average linkage on `sqrt((1 - rho) / 2)`,
+    /// cut at an average correlation of [`cluster::CLUSTER_CORR`]); each cluster gets an equal
+    /// risk budget (its share times the volatility of its own mix is the same for every
+    /// cluster) and inverse-vol shares inside it ([`cluster::risk_budget`]). Ten near-copies of
+    /// one rule then share one budget instead of taking ten shares. Read at the close it trades
+    /// from closes up to it; too little history keeps the shares as written.
+    Cluster,
 }
 
 /// How often an ALLOCATE's split is recomputed and traded back to target, besides when the
@@ -466,6 +475,11 @@ impl Weighting {
                 self.lookback
             ),
             WeightMode::Family => "equal per strategy family, equal within each".to_string(),
+            WeightMode::Cluster => format!(
+                "equal risk per correlation cluster (average correlation {} or more), inverse-vol within each, over {} days",
+                fmt_num(cluster::CLUSTER_CORR),
+                self.lookback
+            ),
         };
         let when = match self.rebalance {
             Cadence::Never => "only when the tree switches",
@@ -610,7 +624,30 @@ pub struct Lever {
     pub borrow_spread: f64,
     /// Gross-exposure gap that makes a weekly check trade (0.1 = 10 points of equity).
     pub band: f64,
+    /// Kelly cap (absent = off): the fraction of the Kelly exposure `S / vol` allowed, for the
+    /// blend and for each strategy ([`DEFAULT_KELLY`] when turned on). `S` is the Sharpe over
+    /// cash of the daily returns over the trailing [`KELLY_LOOKBACK`] closes, shrunk toward 0 by
+    /// the days it traded, `S x d / (d + `[`KELLY_SHRINK_DAYS`]`)`; `vol` is their annualised
+    /// volatility over the trailing `lookback`. Each strategy's share is held to at most
+    /// `kelly x S / vol` of its own returns, then the multiple `L` to at most `kelly x S / vol`
+    /// of the capped split's returns (rounded down to 0.05). A negative `S` caps at 0 (cash).
+    /// Nothing is capped while there are under [`KELLY_MIN_DAYS`] returns. Strategies on very
+    /// volatile names stay small: their volatility is in the denominator.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub kelly: Option<f64>,
 }
+
+/// Kelly fraction a [`Lever`]'s Kelly cap takes when turned on: half Kelly, about 75% of full
+/// Kelly's growth with far shallower drawdowns (MacLean, Thorp and Ziemba).
+pub const DEFAULT_KELLY: f64 = 0.5;
+/// Trailing closes of the Sharpe a Kelly cap reads (a year; a shorter Sharpe is mostly noise).
+pub const KELLY_LOOKBACK: usize = 252;
+/// Shrink of a Kelly cap's Sharpe toward 0: `S x d / (d + KELLY_SHRINK_DAYS)`, `d` the days the
+/// series moved off cash (the lab's rounds 24-25 shrink).
+pub const KELLY_SHRINK_DAYS: f64 = 20.0;
+/// Fewest trailing returns before a Kelly cap applies.
+pub const KELLY_MIN_DAYS: usize = 20;
 
 impl Default for Lever {
     fn default() -> Self {
@@ -623,6 +660,7 @@ impl Default for Lever {
             cooldown_days: 63,
             borrow_spread: 0.01,
             band: 0.1,
+            kelly: None,
         }
     }
 }
@@ -651,6 +689,9 @@ impl Lever {
         if !within(self.borrow_spread, 0.0, 0.2) || !within(self.band, 0.0, 1.0) {
             return Err("a borrow spread is 0% to 20% and a band 0 to 1".into());
         }
+        if self.kelly.is_some_and(|k| !within(k, 0.05, 1.0)) {
+            return Err("a Kelly cap takes 5% to 100% of the Kelly exposure".into());
+        }
         Ok(())
     }
 
@@ -675,6 +716,12 @@ impl Lever {
                 fmt_num(self.brake_to),
                 self.brake_dd * 100.0,
                 self.cooldown_days
+            ));
+        }
+        if let Some(k) = self.kelly {
+            s.push_str(&format!(
+                ", Kelly cap at {}x of shrunk Sharpe over volatility for the blend and each strategy",
+                fmt_num(k)
             ));
         }
         s

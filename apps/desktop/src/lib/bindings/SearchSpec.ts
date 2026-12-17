@@ -99,4 +99,12 @@ core_shares: Array<number>,
  * most 20) through `bm-lab`'s synthetic stress scenarios (3 seeds each) and drops those
  * whose worst scenario's median max drawdown is deeper than this (0..1). [`run`] ignores it.
  */
-max_stress_dd?: number | null, };
+max_stress_dd?: number | null, 
+/**
+ * De-duplicate the risk-on candidates before enumerating sets (`null` = off): cluster
+ * them by the correlation of their daily returns before the split (the in-sample part;
+ * for a walk-forward, its first training window), at this average correlation (0.5..0.99,
+ * [`crate::cluster::CLUSTER_CORR`] is the usual one), and keep the member of each cluster
+ * with the highest in-sample Sharpe. Fewer near-copies, fewer sets to fit noise with.
+ */
+dedup_corr?: number | null, };

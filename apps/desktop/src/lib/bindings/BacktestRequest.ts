@@ -27,6 +27,14 @@ commission_bps: number,
  */
 slippage_bps: number, 
 /**
+ * Square-root market impact per stock fill, on top of `slippage_bps`: the fill pays
+ * `impact x daily sigma x sqrt(order dollars / average daily dollar volume)`, both from
+ * the 20 bars before the fill (capped at 10% of price). 0 = off (the default, so earlier
+ * results are unchanged); 1.0 is a common conservative setting. Big orders in thin names
+ * cost more than the flat slippage says; no volume history means no impact is charged.
+ */
+impact: number, 
+/**
  * Option commission per contract.
  */
 option_commission: number, 

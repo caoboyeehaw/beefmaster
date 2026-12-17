@@ -44,7 +44,10 @@ by default, reordered or trimmed by `BEEFMASTER_DATA_SOURCES`. Cboe serves the V
 (`^VIX ^VIX9D ^VIX3M ^VIX6M ^VVIX ^SKEW`) from its own index files; FRED serves `^TNX ^IRX ^FVX
 ^TYX` as Treasury yields and any `FRED:<SERIES>` (credit spreads, curve, policy rate); Tiingo
 (free key in `TIINGO_API_KEY`, sent as a header and never stored) serves US stocks and ETFs,
-delisted ones included; Stooq serves US stocks and ETFs keyless, already adjusted. The first
+delisted ones included; Stooq serves US stocks and ETFs, already adjusted, only with
+`STOOQ_API_KEY` (it has needed a key since March 2026 and answers keyless requests with an HTML
+page; an HTML answer takes it out of the chain for the process, and `Yahoo::skipped_sources`
+says why for the Connections web). The first
 source that supports a symbol and returns bars wins; `Yahoo::source_of(symbol)` says which one,
 and `history_from(source, ..)` pins one. A Yahoo transport failure skips Yahoo for 5 minutes (its
 disk cache still serves when it is recent), and each fallback caches under `<cache>/<id>/`.
@@ -145,7 +148,9 @@ that sleeve. Agent orders in the pool are held when they would put more than the
 
 Allocate options (`bm-blend/src/alloc.rs`, `simulate`): an ALLOCATE may carry `weighting`
 (`fixed` | `equal` | `inverse_vol` | `momentum` tilt | `family`, equal money per strategy family from
-`bm_blend::family()`, split evenly or by trailing return inside a family, over a trailing `lookback` of each strategy's
+`bm_blend::family()`, split evenly or by trailing return inside a family | `cluster`, average-linkage
+clusters on the correlation distance `sqrt((1 - rho) / 2)` cut at `cluster::CLUSTER_CORR` (0.7), an
+equal risk budget per cluster and inverse-vol inside it (`cluster::risk_budget`), over a trailing `lookback` of each strategy's
 own equity, recomputed on a `rebalance` cadence `never` | `weekly` | `monthly` | `quarterly`, cost on
 every dollar moved), a drawdown `guard` (below `max_drawdown` from the peak, hold cash or another
 ALLOCATE until the left split, followed on paper, is up `recover` or `cooldown_days` pass) and
@@ -157,12 +162,23 @@ sleeves with room, iterated until stable, else cash), a weighting `band` (a cade
 when a share is more than that far off; a switch always trades) and the node's `confirm_days` (leave this
 node only after the tree picks another split that many closes in a row; `alloc::confirmed`, causal;
 `RegimeSpec` sets it with `confirm_days`, `reentry_days` for every node but risk-on, and
-`rebalance_band`). All are optional (`null` = the old
-behavior, so saved blends load unchanged). Live, `blend_eval` runs such a
+`rebalance_band`). A `lever` (the round-19 overlay) may carry `kelly` (default absent = off; the
+editor turns it on at `DEFAULT_KELLY` 0.5): each strategy's share and then the split's multiple are
+held to at most `kelly x S / vol` of their own excess returns over cash, `S` the trailing
+`KELLY_LOOKBACK` (252) closes' Sharpe shrunk by days traded (`S x d / (d + 20)`, floored at 0) and
+`vol` over the lever's `lookback` (`alloc::kelly_sleeves`, `lever_multiple`; causal, checked when the
+split is set and weekly). All are optional (`null` = the old
+behavior, so saved blends load unchanged). An allocating backtest sets
+`BacktestResult.effective_bets` (and `BlendRun.effective_bets`): Meucci's effective number of bets
+(`cluster::effective_bets`, the exponential of the entropy of the split's variance across the
+principal portfolios of the strategies' whole-window covariance), averaged over the invested
+closes; descriptive only, it feeds no decision. Live, `blend_eval` runs such a
 blend over the last two years and its trace carries the split that run ends on, so the pool's
 rebalance and the agents' brief use the backtest's own weights. `blend_search` takes
 `weightings` (default `["equal"]`), `lookback` and `rebalance` as one more dimension, and
-`caps` (default `null`) to try each blend capped too; above
+`caps` (default `null`) to try each blend capped too, and `dedup_corr` (default `null` = off) to
+cluster the risk-on candidates by the correlation of their returns before the split (for a
+walk-forward, its first training window) and keep each cluster's best in-sample Sharpe; above
 `MAX_SETS` (4,096) sleeve sets it keeps every one- and two-strategy set and samples larger ones at
 an even stride.
 Risk off holds cash or a side of `defensive_pool()` (9 no-put diversifiers: dual momentum, bond

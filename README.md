@@ -58,7 +58,9 @@ own watchlist.
 ### Backtesting
 
 Every catalog strategy, and every saved blend (pick it under **Blends** in the strategy list),
-backtests against buy-and-hold with commission and slippage. Risk controls: stop-loss, take-profit, trailing stop, fixed-fraction or vol-target
+backtests against buy-and-hold with commission and slippage, and optionally volume-aware fills
+(**Market impact**: each stock fill also pays the square-root impact of its size against the
+stock's average daily dollar volume, so big orders in thin names cost what they would). Risk controls: stop-loss, take-profit, trailing stop, fixed-fraction or vol-target
 sizing, rebalance frequency. Analytics: drawdown table, alpha/beta, capture ratios, VaR/CVaR, trade
 stats, monthly-returns heat grid and rolling Sharpe. Robustness: a parameter sweep heat map,
 walk-forward folds and Monte Carlo bands; Compare overlays several runs. Hover any chart for a dot
@@ -101,6 +103,16 @@ blend to an agent and it gets the evaluated tree in every prompt.
 
 Pools can be **mixed**: give blends and catalog strategies a percentage of a pool, the agents
 trade the rest, and Rebalance moves each sleeve to its target through the same risk checks.
+
+**Allocating blends** split money across whole catalog strategies. Besides fixed, equal,
+inverse-volatility, momentum and per-family shares, the **Correlation clusters** split groups
+strategies whose returns move together (average correlation 0.7 or more) and gives each group the
+same risk, inverse-vol inside it, so ten copies of one rule count as one bet. An optional **Kelly
+cap** (off by default; half Kelly when on) holds the blend and each strategy to a fraction of
+shrunk Sharpe over volatility, so strategies on very volatile names stay small. Every allocating
+backtest reports its **effective bets**: how many independent bets its strategies really were
+(N for uncorrelated strategies of equal risk, 1 for copies of one). The blend search can **drop
+near-duplicates** before it enumerates sets, using only the in-sample bars.
 
 | Blend editor | Pool mix |
 |---|---|
@@ -215,6 +227,22 @@ cargo run --release -p bm-app --bin bm-lab -- --universe all
 # any list of tickers: --universe custom --symbols IWM,GLD,XLV
 ```
 
+**Survivorship.** `bm-lab survivorship --date 2005-01-03` compares the S&P 500 members on that
+date with today's list: in the membership file, 280 of today's 503 members joined after
+2005-01-03 and 272 of that day's 495 members have since left, so a backtest on today's list holds
+the winners from day one and never holds the losers (ticker changes count on both sides, so
+these include renames). It also counts how many start-date members
+the price chain still serves (most delisted names have no Yahoo history) and writes
+`docs/lab/survivorship.md` and `survivorship_members.csv`. `--universe sp500pit --from <date>` runs
+the factor baskets on the members as of `--from` instead of today's list; members without full
+price history are counted in `sp500pit_members.csv`, never dropped silently, and the result is
+still an upper bound. The Lab tab's **Survivorship** view shows the same counts.
+
+```powershell
+cargo run --release -p bm-app --bin bm-lab -- survivorship --date 2005-01-03
+cargo run --release -p bm-app --bin bm-lab -- --universe sp500pit --from 2005-01-03
+```
+
 Round four asked for strategies averaging more than 5% a day over the last 6 months (9,614
 configs: leveraged ETFs, top movers, short-dated long calls and puts, all-in sizing). None did out
 of sample, by arithmetic or compounded mean; the best honest walk-forward result compounded about
@@ -308,9 +336,14 @@ refit walk-forward (that is what `bm-lab` does).
 - **Market data** (`bm-data`): keyless Yahoo Finance history, quotes and option chains, cached
   locally (daily history refetches only the missing tail). Daily history falls back to Cboe (VIX
   family), FRED (yields, spreads, any `FRED:<SERIES>`), Tiingo (free `TIINGO_API_KEY`, delisted
-  stocks included) and Stooq, and records which source served each symbol.
+  stocks included) and Stooq (`STOOQ_API_KEY`: Stooq has needed a key since March 2026, so
+  without one it is skipped and the Connections web says why), and records which source served
+  each symbol. Point-in-time S&P 500 membership (since 1996, from the MIT-licensed
+  [fja05680/sp500](https://github.com/fja05680/sp500)) is cached weekly for survivorship checks.
 - **Backtester** (`bm-backtest`): event-driven over daily bars, signal at close *t*, fill at open
-  *t+1*, adjusted prices, commission and slippage, a test proving future bars are invisible.
+  *t+1*, adjusted prices, commission and slippage, optional square-root market impact from the
+  20 days of volume before each fill (`BacktestRequest::impact`, off by default), a test proving
+  future bars are invisible.
   Metrics: total return, CAGR, vol, Sharpe, Sortino, max drawdown, Calmar, win rate, profit factor,
   exposure, trades, always against buy-and-hold.
 - **Research catalog**: 24 strategies with citations, from [docs/RESEARCH.md](docs/RESEARCH.md):
