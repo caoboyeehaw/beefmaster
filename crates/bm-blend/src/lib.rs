@@ -81,6 +81,9 @@ pub const PUT_STRATEGIES: &[&str] = &[
     "jade_lizard",
     "vol_regime_spreads",
     "breakdown_puts",
+    "levered_put_write",
+    "vix_risk_reversal",
+    "vix_collar",
 ];
 
 /// True when the catalog strategy `id` trades puts.
@@ -123,7 +126,12 @@ pub fn family(strategy: &str) -> &'static str {
         | "consensus_lev"
         | "consensus_lev_braked"
         | "consensus_slow"
-        | "consensus_itm_calls" => "trend",
+        | "consensus_itm_calls"
+        | "lrr_sma_leverage"
+        | "lev_century_trend"
+        | "turbo_ensemble"
+        | "kelly_ensemble"
+        | "turbo_dip_ensemble" => "trend",
         "xs_momentum"
         | "high52_momentum"
         | "sector_rotation"
@@ -138,7 +146,11 @@ pub fn family(strategy: &str) -> &'static str {
         | "defensive_sector_rotation"
         | "intl_em_momentum"
         | "lev_sector_momentum"
-        | "beta_momentum_brake" => "momentum",
+        | "beta_momentum_brake"
+        | "residual_momentum"
+        | "risk_managed_momentum"
+        | "dynamic_momentum"
+        | "frog_momentum" => "momentum",
         "rsi2"
         | "bollinger"
         | "ibs_reversion"
@@ -148,7 +160,12 @@ pub fn family(strategy: &str) -> &'static str {
         | "vix_spike_reversion"
         | "lev_dip_buyer"
         | "daily_reversal"
-        | "lev_dip_contango" => "mean reversion",
+        | "lev_dip_contango"
+        | "residual_reversal"
+        | "lev_ibs_dip"
+        | "three_day_hl"
+        | "connors_rsi"
+        | "ibs_rotation" => "mean reversion",
         "turn_of_month" | "sell_in_may" | "lev_seasonal" => "seasonal",
         "vol_target"
         | "low_vol_stocks"
@@ -158,13 +175,20 @@ pub fn family(strategy: &str) -> &'static str {
         | "lev_tsmom_vol"
         | "drawdown_floor_trend"
         | "vol_regime_leverage"
-        | "credit_curve_switch" => "risk-managed",
+        | "credit_curve_switch"
+        | "kelly_vol_leverage"
+        | "short_vol_carry"
+        | "vol_curve_switch"
+        | "vrp_etp_switch" => "risk-managed",
         "equal_weight"
         | "sixty_forty"
         | "permanent_portfolio"
         | "buy_hold"
         | "vaa_breadth"
-        | "lev_risk_parity" => "allocation",
+        | "lev_risk_parity"
+        | "lev_balanced_vol_target"
+        | "adaptive_asset_allocation"
+        | "treasury_carry" => "allocation",
         "covered_call"
         | "pmcc"
         | "momentum_calls"

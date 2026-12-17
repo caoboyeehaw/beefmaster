@@ -83,10 +83,20 @@ fn market(n: usize) -> HashMap<String, Vec<Bar>> {
     let mut m = HashMap::new();
     let mut seed = 1;
     // Symbols of the S69-S78 additions, then of the S89-S98 ones, then of the S99-S105 ones,
-    // get seeds after the rest, so the older symbols keep the exact paths the pinned baseline
-    // was recorded on.
+    // (then of round 28's leverage, allocation, volcarry and momentum rules) get seeds after the
+    // rest, so the older symbols keep the exact paths the pinned baseline was recorded on.
     let group = |id: &str| {
-        if ROUND16.contains(&id) || ROUND17.contains(&id) || ROUND21.contains(&id) {
+        if ROUND28_LEVERAGE.contains(&id)
+            || ROUND28_ALLOCATION.contains(&id)
+            || VOLCARRY.contains(&id)
+            || ROUND28_MOMENTUM.contains(&id)
+        {
+            5
+        } else if ROUND16.contains(&id)
+            || ROUND17.contains(&id)
+            || ROUND21.contains(&id)
+            || ROUND28_ENSEMBLE.contains(&id)
+        {
             4
         } else if ROUND11.contains(&id) {
             3
@@ -109,7 +119,7 @@ fn market(n: usize) -> HashMap<String, Vec<Bar>> {
         v
     };
     let mut all = syms(0);
-    for g in [1, 2, 3, 4] {
+    for g in [1, 2, 3, 4, 5] {
         let extra: Vec<String> = syms(g).into_iter().filter(|s| !all.contains(s)).collect();
         all.extend(extra);
     }
@@ -2644,8 +2654,8 @@ fn round6_additions_are_cited_bounded_diversified_and_call_only() {
     let cat = catalog();
     assert_eq!(
         cat.len(),
-        100,
-        "77 strategies before round six, plus ten, plus seven in round eleven, plus three consensus rules in round sixteen, two in round seventeen and one in round twenty-one"
+        124,
+        "77 strategies before round six, plus ten, plus seven in round eleven, plus three consensus rules in round sixteen, two in round seventeen, one in round twenty-one and 24 in round twenty-eight (3 leverage, 3 allocation, 3 volcarry, 4 momentum, 3 ensemble, 5 reversion, 3 optaggr)"
     );
     for id in ROUND6 {
         let i = cat
@@ -5189,5 +5199,1699 @@ fn luck_tests_measure_cash_at_the_rate_the_engine_pays() {
             let gap = want - 0.05;
             assert!(gap > 0.001 && mean.abs() < 0.1 * gap / 252.0);
         }
+    }
+}
+
+// --- round 28: leverage ---
+
+const ROUND28_LEVERAGE: [&str; 3] = [
+    "lrr_sma_leverage",
+    "kelly_vol_leverage",
+    "lev_balanced_vol_target",
+];
+
+mod round28_leverage {
+    use super::*;
+    use crate::strategies::leverage::blend;
+
+    /// The last weight queued for each symbol up to and including bar `upto`.
+    fn last_weights(ws: &[(usize, String, f64)], upto: usize) -> HashMap<String, f64> {
+        let mut m = HashMap::new();
+        for (i, s, w) in ws.iter().filter(|x| x.0 <= upto) {
+            let _ = i;
+            m.insert(s.clone(), *w);
+        }
+        m
+    }
+
+    fn w(m: &HashMap<String, f64>, s: &str) -> f64 {
+        m.get(s).copied().unwrap_or(0.0)
+    }
+
+    #[test]
+    fn leverage_rules_are_cited_bounded_and_have_a_source_span() {
+        let cat = catalog();
+        for id in ROUND28_LEVERAGE {
+            let i = cat.iter().find(|i| i.id == id).unwrap();
+            assert_eq!(i.category, StrategyCategory::Equity, "{id}");
+            assert!(
+                i.citation.contains("20") && i.description.len() > 300,
+                "{id}"
+            );
+            assert!(crate::strategy_span(id).is_some(), "{id}: no source span");
+            assert!(i.optional_symbols.iter().any(|s| s == "^IRX"), "{id}");
+            assert!(strategy(id, &HashMap::new()).is_ok(), "{id}");
+            for spec in &i.params {
+                for bad in [spec.min - 1.0, spec.max + 1.0, f64::NAN] {
+                    let o = HashMap::from([(spec.key.clone(), bad)]);
+                    assert!(strategy(id, &o).is_err(), "{id}.{} = {bad}", spec.key);
+                }
+            }
+            // Runs on the shared synthetic market without a breach (no weight above 1).
+            let data = market(1500);
+            let (_, ws) = watched_weights(&req(id), &data);
+            for (bar, total) in per_bar(&ws) {
+                assert!(total <= 1.0 + 1e-9, "{id}: bar {bar} asks {total}");
+            }
+        }
+    }
+
+    #[test]
+    fn blend_builds_the_asked_leverage_from_the_index_and_the_fund() {
+        let lev = |(a, b): (f64, f64), m: f64| a + m * b;
+        for (l, m) in [
+            (0.0, 3.0),
+            (0.6, 3.0),
+            (1.0, 3.0),
+            (2.0, 3.0),
+            (3.0, 3.0),
+            (1.5, 2.0),
+        ] {
+            let x = blend(l, m, 1.0);
+            assert!((lev(x, m) - l).abs() < 1e-12, "{l} on {m}x");
+            assert!(x.0 + x.1 <= 1.0 + 1e-12 && x.0 >= 0.0 && x.1 >= 0.0);
+        }
+        assert_eq!(blend(2.0, 3.0, 1.0), (0.5, 0.5));
+        assert_eq!(blend(0.6, 3.0, 1.0), (0.6, 0.0));
+        // Below 1x the rest is cash; above the fund's multiple it is clamped; capital scales.
+        assert_eq!(blend(9.0, 3.0, 1.0), (0.0, 1.0));
+        assert_eq!(blend(f64::NAN, 3.0, 1.0), (0.0, 0.0));
+        let (a, b) = blend(2.0, 3.0, 0.4);
+        assert!((a - 0.2).abs() < 1e-12 && (b - 0.2).abs() < 1e-12);
+    }
+
+    #[test]
+    fn lrr_holds_the_blend_above_the_sma_and_bills_or_the_defensive_fund_below() {
+        let n = 520;
+        // Up for 320 bars, then down hard: below the 200-bar SMA well before the end.
+        let mut px = trend_px(320, 100.0, 0.002);
+        let top = px[319];
+        px.extend((1..=200).map(|k| top * (1.0 - 0.004 * k as f64)));
+        let data = data_of(&[
+            ("SPY", px.clone()),
+            ("UPRO", trend_px(n, 50.0, 0.003)),
+            ("SHY", trend_px(n, 80.0, 0.0001)),
+        ]);
+        let r = with_syms("lrr_sma_leverage", &["SPY", "UPRO"], &[]);
+        let (_, ws) = watched_weights(&r, &data);
+        let on = last_weights(&ws, 300);
+        assert!((w(&on, "SPY") - 0.5).abs() < 1e-9 && (w(&on, "UPRO") - 0.5).abs() < 1e-9);
+        let off = last_weights(&ws, n - 1);
+        assert_eq!((w(&off, "SPY"), w(&off, "UPRO")), (0.0, 0.0));
+        // Nothing before the SMA is warm.
+        assert!(ws.iter().all(|x| x.0 >= 199));
+
+        let r = with_syms("lrr_sma_leverage", &["SPY", "UPRO", "SHY"], &[("lev", 3.0)]);
+        let (_, ws) = watched_weights(&r, &data);
+        let on = last_weights(&ws, 300);
+        assert_eq!(
+            (w(&on, "SPY"), w(&on, "UPRO"), w(&on, "SHY")),
+            (0.0, 1.0, 0.0)
+        );
+        let off = last_weights(&ws, n - 1);
+        assert_eq!((w(&off, "UPRO"), w(&off, "SHY")), (0.0, 1.0));
+    }
+
+    #[test]
+    fn kelly_levers_up_in_calm_markets_down_in_wild_ones_and_brakes_on_drawdown() {
+        let n = 600;
+        let calm = wobble_px(n, 100.0, 0.001, 0.002);
+        let wild = wobble_px(n, 100.0, 0.001, 0.03);
+        let fund = trend_px(n, 50.0, 0.002);
+        let params = [("trend", 0.0), ("dd_brake", 0.0)];
+        // Calm: half Kelly at a 0.4 Sharpe is far above the cap, so all in the 3x fund.
+        let data = data_of(&[("SPY", calm.clone()), ("UPRO", fund.clone())]);
+        let (_, ws) = watched_weights(
+            &with_syms("kelly_vol_leverage", &["SPY", "UPRO"], &params),
+            &data,
+        );
+        let m = last_weights(&ws, n - 1);
+        assert!(
+            (w(&m, "UPRO") - 1.0).abs() < 1e-9 && w(&m, "SPY") == 0.0,
+            "{m:?}"
+        );
+        // Wild (about 48% vol): 0.5 x 0.4 x vol / vol^2 is under 1x, so no fund at all.
+        let data = data_of(&[("SPY", wild), ("UPRO", fund.clone())]);
+        let (_, ws) = watched_weights(
+            &with_syms("kelly_vol_leverage", &["SPY", "UPRO"], &params),
+            &data,
+        );
+        let m = last_weights(&ws, n - 1);
+        assert!(
+            w(&m, "UPRO") == 0.0 && w(&m, "SPY") > 0.2 && w(&m, "SPY") < 0.7,
+            "{m:?}"
+        );
+        assert!(
+            ws.iter().all(|x| x.0 >= 252),
+            "needs the long vol window first"
+        );
+
+        // Brake: the fund collapses 40% while the calm index climbs; once the strategy's
+        // own drawdown tops 20%, leverage is capped at 1x (the index only).
+        let mut crash = fund.clone();
+        for (k, x) in crash.iter_mut().enumerate().skip(400) {
+            *x *= (1.0 - 0.02f64).powi((k - 399).min(25) as i32);
+        }
+        let data = data_of(&[("SPY", calm), ("UPRO", crash)]);
+        let r = with_syms(
+            "kelly_vol_leverage",
+            &["SPY", "UPRO"],
+            &[("trend", 0.0), ("dd_brake", 0.2)],
+        );
+        let (res, ws) = watched_weights(&r, &data);
+        let before = last_weights(&ws, 399);
+        assert!((w(&before, "UPRO") - 1.0).abs() < 1e-9);
+        let after = last_weights(&ws, n - 1);
+        assert!(w(&after, "UPRO") == 0.0 && (w(&after, "SPY") - 1.0).abs() < 1e-9);
+        let peak = res.equity[..=420].iter().copied().fold(0.0, f64::max);
+        let low = res.equity[400..].iter().copied().fold(f64::MAX, f64::min);
+        assert!(low < 0.8 * peak, "the setup must breach the brake");
+        // Braked to 1x on the calm index, the loss stops near the brake level.
+        assert!(low > 0.6 * peak, "{low} vs {peak}");
+    }
+
+    #[test]
+    fn kelly_trend_gate_holds_cash_below_the_sma() {
+        let n = 520;
+        let mut px = wobble_px(320, 100.0, 0.001, 0.002);
+        let top = px[318];
+        px.extend((1..=200).map(|k| top * (1.0 - 0.003 * k as f64)));
+        let data = data_of(&[("SPY", px), ("UPRO", trend_px(n, 50.0, 0.002))]);
+        let (_, ws) = watched_weights(
+            &with_syms("kelly_vol_leverage", &["SPY", "UPRO"], &[]),
+            &data,
+        );
+        let m = last_weights(&ws, n - 1);
+        assert_eq!((w(&m, "SPY"), w(&m, "UPRO")), (0.0, 0.0));
+        assert!(w(&last_weights(&ws, 315), "UPRO") > 0.0);
+    }
+
+    #[test]
+    fn balanced_book_splits_capital_levers_each_sleeve_and_gates_bonds() {
+        let n = 500;
+        let spy = wobble_px(n, 100.0, 0.0008, 0.006);
+        let tlt_up = wobble_px(n, 100.0, 0.0003, 0.004);
+        let mut tlt_down = tlt_up[..300].to_vec();
+        let top = tlt_down[298];
+        tlt_down.extend((1..=200).map(|k| top * (1.0 - 0.002 * k as f64)));
+        let data = |tlt: &[f64]| {
+            data_of(&[
+                ("SPY", spy.clone()),
+                ("UPRO", trend_px(n, 50.0, 0.002)),
+                ("TLT", tlt.to_vec()),
+                ("TMF", trend_px(n, 20.0, 0.001)),
+            ])
+        };
+        let r = with_syms(
+            "lev_balanced_vol_target",
+            &["SPY", "UPRO", "TLT", "TMF"],
+            &[("target_vol", 0.15)],
+        );
+        let (_, ws) = watched_weights(&r, &data(&tlt_up));
+        for (bar, total) in per_bar(&ws) {
+            assert!(total <= 1.0 + 1e-9, "bar {bar}: {total}");
+        }
+        let m = last_weights(&ws, n - 1);
+        // A low-vol mix is levered above 1x: every leg is held, and the split is 55/45.
+        for s in ["SPY", "UPRO", "TLT", "TMF"] {
+            assert!(w(&m, s) > 0.0, "{s}: {m:?}");
+        }
+        let eq = w(&m, "SPY") + w(&m, "UPRO");
+        let bd = w(&m, "TLT") + w(&m, "TMF");
+        assert!(
+            (eq - 0.55).abs() < 1e-9 && (bd - 0.45).abs() < 1e-9,
+            "{eq} {bd}"
+        );
+        // Same leverage on both sleeves: fund share of each sleeve is equal.
+        assert!((w(&m, "UPRO") / eq - w(&m, "TMF") / bd).abs() < 1e-9);
+
+        // Bonds below their 200-bar SMA: the bond sleeve goes to cash, stocks keep 55%.
+        let (_, ws) = watched_weights(&r, &data(&tlt_down));
+        let m = last_weights(&ws, n - 1);
+        assert_eq!((w(&m, "TLT"), w(&m, "TMF")), (0.0, 0.0));
+        assert!(w(&m, "SPY") + w(&m, "UPRO") <= 0.55 + 1e-9);
+    }
+}
+
+// --- round 28: allocation ---
+
+const ROUND28_ALLOCATION: [&str; 3] = [
+    "adaptive_asset_allocation",
+    "treasury_carry",
+    "lev_century_trend",
+];
+
+#[test]
+fn round28_allocation_additions_are_cited_bounded_and_registered() {
+    let cat = catalog();
+    for id in ROUND28_ALLOCATION {
+        let i = cat
+            .iter()
+            .find(|i| i.id == id)
+            .unwrap_or_else(|| panic!("{id} missing"));
+        assert!(i.citation.contains("20"), "{id}");
+        assert!(i.description.len() > 300, "{id}: describe it and its risk");
+        assert!(!i.synthetic_options && i.optional_symbols.iter().any(|s| s == "^IRX"));
+        assert!(strategy(id, &HashMap::new()).is_ok(), "{id}");
+        for spec in &i.params {
+            for bad in [spec.min - 1.0, spec.max + 1.0, f64::NAN] {
+                let o = HashMap::from([(spec.key.clone(), bad)]);
+                assert!(strategy(id, &o).is_err(), "{id}.{} = {bad}", spec.key);
+            }
+        }
+        let ax = crate::grid::axes(
+            id,
+            crate::grid::GridCtx {
+                median_price: 100.0,
+                n_symbols: i.required_symbols.len(),
+            },
+        );
+        assert!(!ax.is_empty(), "{id}: no grid");
+    }
+    let carry = cat.iter().find(|i| i.id == "treasury_carry").unwrap();
+    for s in ["^TNX", "^FVX", "^TYX"] {
+        assert!(carry.optional_symbols.iter().any(|x| x == s), "{s}");
+    }
+}
+
+#[test]
+fn min_var_matches_the_closed_form_and_stays_on_the_simplex() {
+    use crate::strategies::allocation::min_var;
+    // Uncorrelated: weights in proportion to 1 / variance.
+    let w = min_var(&[vec![1.0, 0.0], vec![0.0, 4.0]]);
+    assert!(
+        (w[0] - 0.8).abs() < 1e-6 && (w[1] - 0.2).abs() < 1e-6,
+        "{w:?}"
+    );
+    // A riskier asset strongly correlated with a calmer one gets nothing (long only).
+    let w = min_var(&[
+        vec![1.0, 1.8, 0.0],
+        vec![1.8, 4.0, 0.0],
+        vec![0.0, 0.0, 2.0],
+    ]);
+    assert!(w.iter().all(|x| *x >= 0.0) && (w.iter().sum::<f64>() - 1.0).abs() < 1e-9);
+    assert!(w[1] < 1e-6, "{w:?}");
+    assert!(w[0] > w[2] && w[2] > 0.2, "{w:?}");
+}
+
+#[test]
+fn adaptive_asset_allocation_picks_momentum_and_leans_on_the_calm_asset() {
+    let n = 500;
+    let data = data_of(&[
+        ("CALM", wobble_px(n, 50.0, 0.0008, 0.004)),
+        ("WILD", wobble_px(n, 50.0, 0.0012, 0.03)),
+        ("FALL", smooth(n, 50.0, -0.001)),
+    ]);
+    let syms = ["CALM", "WILD", "FALL"];
+    let r = with_syms(
+        "adaptive_asset_allocation",
+        &syms,
+        &[("top_k", 2.0), ("lookback", 63.0)],
+    );
+    let (res, ws) = watched_weights(&r, &data);
+    assert!(res.metrics.trades > 0);
+    let mx = max_weight(&ws);
+    assert!(!mx.contains_key("FALL"), "{mx:?}");
+    let get = |k: &str| mx.get(k).copied().unwrap_or(0.0);
+    assert!(get("CALM") > get("WILD"), "{mx:?}");
+    assert!(per_bar(&ws).values().all(|t| *t <= 1.0 + 1e-9));
+    // Three slots, the falling asset filtered out: a third of the book stays in cash.
+    let r = with_syms("adaptive_asset_allocation", &syms, &[("top_k", 3.0)]);
+    let (_, ws) = watched_weights(&r, &data);
+    assert!(
+        per_bar(&ws).values().all(|t| *t <= 2.0 / 3.0 + 1e-6),
+        "{ws:?}"
+    );
+    // Without the filter the slot is filled.
+    let r = with_syms(
+        "adaptive_asset_allocation",
+        &syms,
+        &[("top_k", 3.0), ("abs_filter", 0.0)],
+    );
+    let (_, ws) = watched_weights(&r, &data);
+    assert!(max_weight(&ws).contains_key("FALL"));
+    // A vol target scales a calm basket up, never past 100% of equity.
+    let calm = |tv: f64| {
+        let r = with_syms(
+            "adaptive_asset_allocation",
+            &["CALM", "FALL"],
+            &[("top_k", 1.0), ("target_vol", tv)],
+        );
+        let (_, ws) = watched_weights(&r, &data);
+        max_weight(&ws).get("CALM").copied().unwrap_or(0.0)
+    };
+    let (lo, hi) = (calm(0.02), calm(0.5));
+    assert!(
+        lo > 0.0 && lo < 0.5 && hi > 0.99 && hi <= 1.0 + 1e-9,
+        "{lo} {hi}"
+    );
+}
+
+#[test]
+fn treasury_carry_curve_math() {
+    use crate::strategies::allocation::{carry_per_duration, par_duration, yield_at};
+    let curve = [(0.25, 0.01), (5.0, 0.03), (10.0, 0.04), (30.0, 0.045)];
+    assert!((yield_at(&curve, 0.1) - 0.01).abs() < 1e-12);
+    assert!((yield_at(&curve, 7.5) - 0.035).abs() < 1e-12);
+    assert!((yield_at(&curve, 40.0) - 0.045).abs() < 1e-12);
+    // A 10-year par bond at 4%: modified duration 8.18 years.
+    assert!((par_duration(10.0, 0.04) - 8.18).abs() < 0.01);
+    assert!((par_duration(5.0, 0.0) - 5.0).abs() < 1e-9);
+    // Steep front end: the 2-year earns the most per unit of duration.
+    let c2 = carry_per_duration(&curve, 2.0);
+    let c8 = carry_per_duration(&curve, 8.0);
+    let c25 = carry_per_duration(&curve, 25.0);
+    assert!(c2 > c8 && c8 > c25 && c25 > 0.0, "{c2} {c8} {c25}");
+    // Inverted: every fund has negative carry.
+    let inv = [(0.25, 0.05), (5.0, 0.04), (10.0, 0.038), (30.0, 0.04)];
+    assert!(carry_per_duration(&inv, 2.0) < 0.0 && carry_per_duration(&inv, 8.0) < 0.0);
+}
+
+fn carry_data(n: usize, irx: f64, fvx: f64, tnx: f64, tyx: f64) -> HashMap<String, Vec<Bar>> {
+    let mut d = data_of(&[
+        ("SHY", smooth(n, 80.0, 0.0001)),
+        ("IEF", smooth(n, 100.0, 0.0002)),
+        ("TLT", smooth(n, 120.0, -0.0003)),
+    ]);
+    for (s, y) in [("^IRX", irx), ("^FVX", fvx), ("^TNX", tnx), ("^TYX", tyx)] {
+        if y.is_finite() {
+            d.insert(s.into(), level(n, y));
+        }
+    }
+    d
+}
+
+#[test]
+fn treasury_carry_holds_the_best_carry_and_goes_to_bills_when_inverted() {
+    let n = 300;
+    let syms = ["SHY", "IEF", "TLT"];
+    let r = with_syms("treasury_carry", &syms, &[]);
+    // Steep front end: all in the short fund.
+    let res = watched(&r, &carry_data(n, 1.0, 3.0, 4.0, 4.5));
+    assert!(res.metrics.trades > 0 && res.trades.iter().all(|t| t.symbol == "SHY"));
+    // Front flat, back steep: the long fund earns the most per unit of duration.
+    let res = watched(&r, &carry_data(n, 2.0, 2.05, 2.1, 6.0));
+    assert!(res.metrics.trades > 0 && res.trades.iter().all(|t| t.symbol == "TLT"));
+    // ...unless it has been falling and the momentum gate is on.
+    let gated = with_syms("treasury_carry", &syms, &[("mom", 63.0)]);
+    let res = watched(&gated, &carry_data(n, 2.0, 2.05, 2.1, 6.0));
+    assert!(res.trades.iter().all(|t| t.symbol != "TLT"));
+    // Inverted curve, or no 10-year print: cash.
+    let res = watched(&r, &carry_data(n, 5.0, 4.0, 3.9, 4.0));
+    assert_eq!(res.metrics.trades, 0);
+    let res = watched(&r, &carry_data(n, 1.0, 3.0, f64::NAN, 4.5));
+    assert_eq!(res.metrics.trades, 0);
+    // Two funds held at half each.
+    let two = with_syms("treasury_carry", &syms, &[("top_n", 2.0)]);
+    let (_, ws) = watched_weights(&two, &carry_data(n, 1.0, 3.0, 4.0, 4.5));
+    let mx = max_weight(&ws);
+    assert!(
+        mx.len() == 2 && mx.values().all(|w| (*w - 0.5).abs() < 1e-9),
+        "{mx:?}"
+    );
+}
+
+#[test]
+fn lev_century_trend_reads_the_index_trades_the_fund_and_caps_risk() {
+    let n = 600;
+    let data = data_of(&[
+        ("UP", wobble_px(n, 50.0, 0.0008, 0.008)),
+        ("DOWN", wobble_px(n, 50.0, -0.0008, 0.008)),
+        ("UP3", wobble_px(n, 20.0, 0.0024, 0.024)),
+        ("DOWN3", wobble_px(n, 20.0, -0.0024, 0.024)),
+    ]);
+    let syms = ["UP", "DOWN", "UP3", "DOWN3"];
+    let weights = |params: &[(&str, f64)]| {
+        let r = with_syms("lev_century_trend", &syms, params);
+        let (res, ws) = watched_weights(&r, &data);
+        assert!(per_bar(&ws).values().all(|t| *t <= 1.0 + 1e-9));
+        (res, max_weight(&ws))
+    };
+    let (res, mx) = weights(&[]);
+    assert!(res.metrics.trades > 0);
+    // Only the leveraged fund of the rising index is bought; signal symbols never are.
+    assert!(mx.keys().all(|s| s == "UP3"), "{mx:?}");
+    assert!(mx["UP3"] <= 0.6 + 1e-9);
+    // A lower target holds less; the per-fund cap binds a high one.
+    let (_, lo) = weights(&[("target_vol", 0.1)]);
+    let (_, hi) = weights(&[("target_vol", 0.6), ("max_w", 1.0)]);
+    assert!(
+        lo["UP3"] < mx["UP3"] && hi["UP3"] > mx["UP3"],
+        "{lo:?} {hi:?}"
+    );
+    // A sleeve without a trend leaves its risk in cash: the rising fund is not levered up to
+    // the whole book's target, so it holds less than it would on its own.
+    let r = with_syms(
+        "lev_century_trend",
+        &["UP", "UP3"],
+        &[("target_vol", 0.3), ("max_w", 1.0)],
+    );
+    let (_, alone) = watched_weights(&r, &data);
+    let (_, both) = weights(&[("target_vol", 0.3), ("max_w", 1.0)]);
+    assert!(
+        both["UP3"] < 0.9 * max_weight(&alone)["UP3"],
+        "{both:?} {alone:?}"
+    );
+    // Unpaired: every symbol is its own signal, so the rising index is held too.
+    let (_, un) = weights(&[("paired", 0.0)]);
+    assert!(un.contains_key("UP") && un.contains_key("UP3") && !un.contains_key("DOWN"));
+}
+
+// --- round 28: volcarry ---
+
+const VOLCARRY: [&str; 3] = ["short_vol_carry", "vol_curve_switch", "vrp_etp_switch"];
+
+/// `n` weekdays of a VIX-futures market: the inverse fund (SVXY) drifts up `g` a day in
+/// contango and loses `crash` in one session at bar `at` (VIX doubles that day); VIXY mirrors
+/// it; SPY rises quietly. VIX / VIX3M at 15 / 18 (contango) unless `inverted`.
+fn vol_market(
+    n: usize,
+    g: f64,
+    at: usize,
+    crash: f64,
+    inverted: bool,
+) -> HashMap<String, Vec<Bar>> {
+    let mut sv = vec![100.0];
+    let mut lv = vec![100.0];
+    for k in 1..n {
+        let r = if k == at {
+            -crash
+        } else {
+            g * if k % 2 == 0 { 1.0 } else { 0.6 }
+        };
+        sv.push(sv[k - 1] * (1.0 + r));
+        lv.push(lv[k - 1] * (1.0 - r).max(0.05));
+    }
+    let vix: Vec<f64> = (0..n)
+        .map(|k| match (inverted, k >= at && k < at + 5) {
+            (true, _) => 30.0,
+            (false, true) => 35.0,
+            (false, false) => 15.0,
+        })
+        .collect();
+    let v3: Vec<f64> = (0..n)
+        .map(|k| {
+            if inverted {
+                25.0
+            } else {
+                18.0 + 0.0 * k as f64
+            }
+        })
+        .collect();
+    let spy = trend_px(n, 100.0, 0.0004);
+    let idx = |v: &[f64]| path_bars(v, 0.0);
+    HashMap::from([
+        ("SVXY".to_string(), bars_of(&sv)),
+        ("VIXY".to_string(), bars_of(&lv)),
+        ("SPY".to_string(), bars_of(&spy)),
+        ("^VIX".to_string(), idx(&vix)),
+        ("^VIX3M".to_string(), idx(&v3)),
+    ])
+}
+
+#[test]
+fn volcarry_rules_are_cited_capped_and_state_the_blowup_risk() {
+    let cat = catalog();
+    for id in VOLCARRY {
+        let i = cat
+            .iter()
+            .find(|i| i.id == id)
+            .unwrap_or_else(|| panic!("{id} missing"));
+        assert!(i.citation.contains("20"), "{id}: citation year");
+        assert!(
+            i.description.contains("80-100%"),
+            "{id}: say the one-day loss"
+        );
+        assert!(
+            i.description.contains("5 Feb 2018"),
+            "{id}: name the blow-up"
+        );
+        assert_eq!(i.required_symbols[0], "SVXY", "{id}");
+        assert!(i.optional_symbols.iter().any(|s| s == "^VIX"), "{id}");
+        let cap = i.params.iter().find(|p| p.key == "cap").unwrap();
+        assert!(
+            cap.max <= crate::strategies::volcarry_hard_cap() + 1e-12,
+            "{id}"
+        );
+        for k in ["crash_stop", "vix_jump", "cool_off"] {
+            assert!(i.params.iter().any(|p| p.key == k), "{id}: {k}");
+        }
+        // The cap cannot be raised past its bound.
+        let mut r = req(id);
+        r.params.insert("cap".into(), 0.9);
+        assert!(
+            run(&r, &vol_market(300, 0.002, 400, 0.0, false)).is_err(),
+            "{id}"
+        );
+    }
+}
+
+#[test]
+fn volcarry_a_one_day_wipeout_costs_at_most_the_cap() {
+    // A 96% one-session loss of the inverse fund (5 Feb 2018) after a long calm run that
+    // lets the position drift up: the trim keeps it near the cap, so the account loses at
+    // most about half, and the breaker keeps the short side out for `cool_off` bars.
+    let (n, at) = (400, 300);
+    let data = vol_market(n, 0.004, at, 0.96, false);
+    for id in VOLCARRY {
+        let r = with_syms(
+            id,
+            &match id {
+                "short_vol_carry" => vec!["SVXY"],
+                "vol_curve_switch" => vec!["SVXY", "VIXY"],
+                _ => vec!["SVXY", "VIXY", "SPY"],
+            },
+            &[("cap", 0.5)],
+        );
+        // vrp_etp_switch needs VIX above the S&P's realised vol: quiet SPY, VIX 15: rich.
+        let (res, w) = watched_weights(&r, &data);
+        let svxy: Vec<f64> = w.iter().filter(|x| x.1 == "SVXY").map(|x| x.2).collect();
+        assert!(!svxy.is_empty(), "{id}: never short vol in contango");
+        assert!(svxy.iter().all(|x| *x <= 0.5 + 1e-12), "{id}: {svxy:?}");
+        let day = res
+            .equity
+            .windows(2)
+            .map(|e| e[1] / e[0] - 1.0)
+            .fold(0.0, f64::min);
+        assert!(day > -0.56, "{id}: one-day loss {day}");
+        assert!(
+            day < -0.3,
+            "{id}: the crash should have hit the capped position ({day})"
+        );
+        // No new SVXY order within `cool_off` (10) bars after the crash, other than the exit.
+        let reentry = w
+            .iter()
+            .filter(|x| x.1 == "SVXY" && x.2 > 0.0 && x.0 > at)
+            .map(|x| x.0)
+            .min()
+            .unwrap_or(n);
+        assert!(reentry > at + 10, "{id}: back in at bar {reentry}");
+    }
+}
+
+#[test]
+fn volcarry_inverted_curve_or_missing_vix_keeps_the_short_side_out() {
+    let n = 300;
+    let inv = vol_market(n, 0.002, n + 1, 0.0, true);
+    for id in ["short_vol_carry", "vol_curve_switch"] {
+        let r = with_syms(
+            id,
+            if id == "short_vol_carry" {
+                &["SVXY"]
+            } else {
+                &["SVXY", "VIXY"]
+            },
+            &[],
+        );
+        let (_, w) = watched_weights(&r, &inv);
+        assert!(
+            w.iter().all(|x| x.1 != "SVXY" || x.2 == 0.0),
+            "{id}: short vol in backwardation"
+        );
+    }
+    let mut none = vol_market(n, 0.002, n + 1, 0.0, false);
+    none.remove("^VIX");
+    for id in VOLCARRY {
+        let syms: &[&str] = match id {
+            "short_vol_carry" => &["SVXY"],
+            "vol_curve_switch" => &["SVXY", "VIXY"],
+            _ => &["SVXY", "VIXY", "SPY"],
+        };
+        let res = run(&with_syms(id, syms, &[]), &none).unwrap();
+        assert_eq!(res.metrics.trades, 0, "{id}: traded without ^VIX");
+    }
+}
+
+#[test]
+fn vol_curve_switch_goes_long_vol_only_while_the_front_is_inverted_and_on_time() {
+    let n = 300;
+    let mut data = vol_market(n, 0.002, n + 1, 0.0, true);
+    // VIX9D above VIX: the front still rising.
+    data.insert("^VIX9D".into(), path_bars(&vec![34.0; n], 0.0));
+    let r = with_syms("vol_curve_switch", &["SVXY", "VIXY"], &[("max_days", 5.0)]);
+    let (_, w) = watched_weights(&r, &data);
+    let longs: Vec<&(usize, String, f64)> = w.iter().filter(|x| x.1 == "VIXY").collect();
+    assert!(longs.iter().any(|x| x.2 > 0.0), "never long vol");
+    assert!(longs.iter().all(|x| x.2 <= 0.3 + 1e-12));
+    // Opened once, closed after max_days, and not re-armed while the curve stays inverted.
+    let opens = longs.iter().filter(|x| x.2 > 0.0).count();
+    let first = longs.iter().find(|x| x.2 > 0.0).unwrap().0;
+    let close = longs.iter().find(|x| x.2 == 0.0).map(|x| x.0).unwrap();
+    assert_eq!(close - first, 5);
+    assert!(opens <= 2, "{opens}");
+    // VIX9D below VIX (the spike is already fading): no long trade.
+    data.insert("^VIX9D".into(), path_bars(&vec![20.0; n], 0.0));
+    let (_, w) = watched_weights(&r, &data);
+    assert!(w.iter().all(|x| x.1 != "VIXY" || x.2 == 0.0));
+}
+
+#[test]
+fn vrp_etp_switch_follows_the_sign_of_implied_minus_realised() {
+    let n = 300;
+    // SPY swinging 3% a day (realised vol near 48) under a VIX of 15: VRP negative.
+    let px: Vec<f64> = (0..n)
+        .map(|k| 100.0 * if k % 2 == 0 { 1.0 } else { 1.03 })
+        .collect();
+    let mut data = vol_market(n, 0.002, n + 1, 0.0, false);
+    data.insert("SPY".into(), bars_of(&px));
+    let r = with_syms("vrp_etp_switch", &["SVXY", "VIXY", "SPY"], &[]);
+    let (_, w) = watched_weights(&r, &data);
+    assert!(
+        w.iter().all(|x| x.2 == 0.0),
+        "cash when VRP < 0: {:?}",
+        &w[..w.len().min(3)]
+    );
+    let r = with_syms(
+        "vrp_etp_switch",
+        &["SVXY", "VIXY", "SPY"],
+        &[("long_w", 0.2)],
+    );
+    let (_, w) = watched_weights(&r, &data);
+    assert!(w.iter().any(|x| x.1 == "VIXY" && (x.2 - 0.2).abs() < 1e-12));
+    assert!(w.iter().all(|x| x.1 != "SVXY" || x.2 == 0.0));
+}
+
+// --- round 28: momentum ---
+
+const ROUND28_MOMENTUM: [&str; 4] = [
+    "residual_momentum",
+    "risk_managed_momentum",
+    "dynamic_momentum",
+    "frog_momentum",
+];
+
+/// A market path and two names: `HB` is 2x the market with tiny noise (no stock-specific
+/// return); `IDIO` is 0.5x the market whose own return turns from -0.1% to +0.2% a day for
+/// the last 300 bars. HB has the bigger 12-1 total return, IDIO the bigger residual return.
+fn beta_vs_idio(n: usize) -> HashMap<String, Vec<Bar>> {
+    let mut rng = Lcg(28);
+    let (mut m, mut hb, mut id) = (100.0, 100.0, 100.0);
+    let (mut pm, mut ph, mut pi) = (vec![], vec![], vec![]);
+    for k in 0..n {
+        let rm = 0.002 + 0.012 * rng.gauss();
+        let own = if k + 300 >= n { 0.002 } else { -0.001 };
+        m *= 1.0 + rm;
+        hb *= 1.0 + 2.0 * rm + 0.002 * rng.gauss();
+        id *= 1.0 + 0.5 * rm + own + 0.006 * rng.gauss();
+        pm.push(m);
+        ph.push(hb);
+        pi.push(id);
+    }
+    data_of(&[("SPY", pm), ("HB", ph), ("IDIO", pi)])
+}
+
+#[test]
+fn round28_momentum_entries_are_cited_bounded_and_never_buy_spy() {
+    let cat = catalog();
+    for id in ROUND28_MOMENTUM {
+        let i = cat
+            .iter()
+            .find(|i| i.id == id)
+            .unwrap_or_else(|| panic!("{id} missing"));
+        assert!(
+            i.citation.contains("20") || i.citation.contains("19"),
+            "{id}"
+        );
+        assert!(i.description.len() > 300, "{id}: describe it");
+        assert!(i.description.contains("SPY"), "{id}: say what SPY does");
+        assert_eq!(i.required_symbols[0], "SPY", "{id}");
+        assert_eq!(i.required_symbols.len(), 51, "{id}: SPY + bm-lab LARGECAP");
+        assert!(strategy(id, &HashMap::new()).is_ok(), "{id}");
+    }
+    let data = beta_vs_idio(900);
+    for id in ROUND28_MOMENTUM {
+        let r = with_syms(id, &["SPY", "HB", "IDIO"], &[("top_n", 1.0)]);
+        let (res, ws) = watched_weights(&r, &data);
+        assert!(res.metrics.trades > 0, "{id} never traded");
+        assert!(
+            ws.iter().all(|(_, s, w)| s != "SPY" || *w == 0.0),
+            "{id} bought the market factor"
+        );
+        assert!(ws.iter().all(|(_, _, w)| *w <= 1.0 + 1e-12), "{id}");
+    }
+}
+
+#[test]
+fn residual_momentum_prefers_stock_specific_return_over_beta() {
+    let data = beta_vs_idio(900);
+    let syms = ["SPY", "HB", "IDIO"];
+    // Plain 12-1 momentum (risk-managed, a high vol target = full exposure) holds the
+    // high-beta name; residual momentum holds the one with stock-specific return.
+    let plain = with_syms(
+        "risk_managed_momentum",
+        &syms,
+        &[("top_n", 1.0), ("target_vol", 0.8)],
+    );
+    let (_, wp) = watched_weights(&plain, &data);
+    let last_p = wp.iter().rev().find(|x| x.2 > 0.0).unwrap();
+    assert_eq!(last_p.1, "HB");
+    let resid = with_syms("residual_momentum", &syms, &[("top_n", 1.0)]);
+    let (_, wr) = watched_weights(&resid, &data);
+    let last_r = wr.iter().rev().find(|x| x.2 > 0.0).unwrap();
+    assert_eq!(last_r.1, "IDIO");
+    assert!(
+        (last_r.2 - 1.0).abs() < 1e-12,
+        "full weight with no vol target"
+    );
+    // Without SPY the equal-weight basket is the market: still runs, still never shorts.
+    let r = with_syms("residual_momentum", &["HB", "IDIO"], &[("top_n", 1.0)]);
+    let (res, _) = watched_weights(&r, &data);
+    assert!(res.equity.iter().all(|e| e.is_finite() && *e > 0.0));
+}
+
+#[test]
+fn risk_managed_momentum_scales_by_its_own_volatility() {
+    let n = 700;
+    let calm = walk(5, n, 100.0, 0.0015, 0.005);
+    // Up 4.4% and down 3.6% on alternate days: ~63% vol, rising steadily.
+    let mut x = 100.0;
+    let wild: Vec<f64> = (0..n)
+        .map(|k| {
+            x *= if k % 2 == 0 { 1.044 } else { 0.964 };
+            x
+        })
+        .collect();
+    let mkt = walk(7, n, 100.0, 0.0005, 0.01);
+    let run_one = |px: &Vec<f64>| {
+        let data = data_of(&[
+            ("SPY", mkt.clone()),
+            ("AAA", px.clone()),
+            ("ZZZ", trend_px(n, 50.0, -0.001)),
+        ]);
+        let r = with_syms(
+            "risk_managed_momentum",
+            &["SPY", "AAA", "ZZZ"],
+            &[("top_n", 1.0), ("target_vol", 0.2)],
+        );
+        let (_, ws) = watched_weights(&r, &data);
+        // Weights asked for AAA after the first year of its own history.
+        ws.into_iter()
+            .filter(|(i, s, w)| *i > 500 && s == "AAA" && *w > 0.0)
+            .map(|x| x.2)
+            .collect::<Vec<f64>>()
+    };
+    let (c, w) = (run_one(&calm), run_one(&wild));
+    assert!(!c.is_empty() && !w.is_empty(), "{c:?} {w:?}");
+    // Calm (8% vol): capped at full exposure. Wild (~63% vol): about 0.2 / 0.63.
+    assert!(c.iter().all(|x| (*x - 1.0).abs() < 1e-9), "{c:?}");
+    assert!(w.iter().all(|x| *x > 0.15 && *x < 0.5), "{w:?}");
+}
+
+#[test]
+fn dynamic_momentum_goes_to_cash_in_a_volatile_bear_market() {
+    // Market falls for two years and its vol doubles in the last six months; one stock rises.
+    let n = 800;
+    let mut rng = Lcg(11);
+    let mut x = 100.0;
+    let mkt: Vec<f64> = (0..n)
+        .map(|k| {
+            let v = if k + 150 >= n { 0.03 } else { 0.01 };
+            x *= 1.0 - 0.0015 + v * rng.gauss();
+            x
+        })
+        .collect();
+    let data = data_of(&[
+        ("SPY", mkt),
+        ("UP", walk(3, n, 50.0, 0.002, 0.004)),
+        ("DOWN", trend_px(n, 50.0, -0.001)),
+    ]);
+    let syms = ["SPY", "UP", "DOWN"];
+    let late = |panic: f64| {
+        let r = with_syms(
+            "dynamic_momentum",
+            &syms,
+            &[("top_n", 1.0), ("panic", panic), ("target_vol", 0.8)],
+        );
+        let (_, ws) = watched_weights(&r, &data);
+        ws.into_iter()
+            .filter(|(i, s, _)| *i + 40 >= n && s == "UP")
+            .map(|x| x.2)
+            .collect::<Vec<f64>>()
+    };
+    let calm = late(0.0);
+    assert!(
+        !calm.is_empty() && calm.iter().all(|w| *w > 0.9),
+        "{calm:?}"
+    );
+    let braked = late(2.0);
+    assert!(
+        !braked.is_empty() && braked.iter().all(|w| *w == 0.0),
+        "{braked:?}"
+    );
+}
+
+#[test]
+fn frog_momentum_prefers_the_smooth_winner() {
+    // Both double over the year. SMOOTH rises a little every day; JUMPY drifts down on most
+    // days and jumps up every tenth day.
+    let n = 400;
+    let smooth: Vec<f64> = (0..n).map(|k| 50.0 * 1.0018f64.powi(k as i32)).collect();
+    let mut x = 50.0;
+    let jumpy: Vec<f64> = (0..n)
+        .map(|k| {
+            x *= if k % 10 == 9 { 1.035 } else { 0.9982 };
+            x
+        })
+        .collect();
+    assert!((smooth[n - 1] / jumpy[n - 1] - 1.0).abs() < 0.25);
+    let data = data_of(&[
+        ("SPY", trend_px(n, 100.0, 0.0005)),
+        ("SMOOTH", smooth),
+        ("JUMPY", jumpy),
+    ]);
+    let r = with_syms(
+        "frog_momentum",
+        &["SPY", "SMOOTH", "JUMPY"],
+        &[("top_n", 1.0), ("pre_frac", 1.0)],
+    );
+    let (res, ws) = watched_weights(&r, &data);
+    assert!(res.metrics.trades > 0);
+    assert!(
+        ws.iter().filter(|x| x.2 > 0.0).all(|x| x.1 == "SMOOTH"),
+        "{ws:?}"
+    );
+}
+
+// --- round 28: ensemble ---
+
+const ROUND28_ENSEMBLE: [&str; 3] = ["turbo_ensemble", "kelly_ensemble", "turbo_dip_ensemble"];
+
+mod round28_ensemble {
+    use super::*;
+
+    const UNDER: [&str; 4] = ["SPY", "QQQ", "TLT", "GLD"];
+    const TWINS: [(&str, usize, f64); 4] = [
+        ("UPRO", 0, 3.0),
+        ("TQQQ", 1, 3.0),
+        ("TMF", 2, 3.0),
+        ("UGL", 3, 2.0),
+    ];
+
+    fn closes(rets: &[f64]) -> Vec<f64> {
+        let mut x = 100.0;
+        rets.iter()
+            .map(|r| {
+                x *= (1.0 + r).max(0.01);
+                x
+            })
+            .collect()
+    }
+
+    /// The four underlyings from daily returns (`mu`, `sd` per symbol; QQQ shares most of
+    /// SPY's shock), their exact k-times twins and a flat 2% bill rate.
+    fn ens_market(seed: u64, n: usize, spec: [(f64, f64); 4]) -> HashMap<String, Vec<Bar>> {
+        let mut rng = Lcg(seed);
+        let mut rets: Vec<Vec<f64>> = vec![Vec::new(); 4];
+        for k in 0..n {
+            let z = rng.gauss();
+            for (j, (mu, sd)) in spec.iter().enumerate() {
+                let shock = if j == 1 {
+                    0.8 * z + 0.6 * rng.gauss()
+                } else if j == 0 {
+                    z
+                } else {
+                    rng.gauss()
+                };
+                rets[j].push(if k == 0 { 0.0 } else { mu + sd * shock });
+            }
+        }
+        series_from(&rets)
+    }
+
+    fn series_from(rets: &[Vec<f64>]) -> HashMap<String, Vec<Bar>> {
+        let n = rets[0].len();
+        let mut m = HashMap::new();
+        for (j, s) in UNDER.iter().enumerate() {
+            m.insert(s.to_string(), path_bars(&closes(&rets[j]), 0.004));
+        }
+        for (s, j, k) in TWINS {
+            let r: Vec<f64> = rets[j].iter().map(|x| k * x).collect();
+            m.insert(s.to_string(), path_bars(&closes(&r), 0.004));
+        }
+        m.insert("^IRX".into(), level(n, 2.0));
+        m
+    }
+
+    fn calm() -> HashMap<String, Vec<Bar>> {
+        ens_market(
+            281,
+            1400,
+            [
+                (0.0006, 0.006),
+                (0.0007, 0.007),
+                (0.0002, 0.004),
+                (0.0002, 0.005),
+            ],
+        )
+    }
+
+    fn run_with(
+        id: &str,
+        data: &HashMap<String, Vec<Bar>>,
+        params: &[(&str, f64)],
+        syms: &[&str],
+    ) -> (BacktestResult, Vec<(usize, String, f64)>) {
+        let r = with_syms(id, syms, params);
+        watched_weights(&r, data)
+    }
+
+    const ALL: [&str; 8] = ["SPY", "QQQ", "TLT", "GLD", "UPRO", "TQQQ", "TMF", "UGL"];
+
+    #[test]
+    fn ensembles_are_cited_bounded_and_list_their_twins() {
+        let cat = catalog();
+        for id in ROUND28_ENSEMBLE {
+            let info = cat
+                .iter()
+                .find(|i| i.id == id)
+                .unwrap_or_else(|| panic!("{id}"));
+            assert_eq!(
+                info.required_symbols,
+                ALL.map(String::from).to_vec(),
+                "{id}"
+            );
+            assert_eq!((info.min_symbols, info.max_symbols), (4, 8), "{id}");
+            assert!(info.description.contains("Risk, plainly"), "{id}");
+            assert!(info.citation.contains("Grossman & Zhou"), "{id}");
+        }
+    }
+
+    #[test]
+    fn leverage_comes_only_from_twins_and_only_while_calm() {
+        let data = calm();
+        let hot = [("target_vol", 0.35), ("max_lev", 3.0)];
+        for id in ROUND28_ENSEMBLE {
+            let (_, ws) = run_with(id, &data, &hot, &ALL);
+            assert!(
+                per_bar(&ws).values().all(|t| *t <= 1.0 + 1e-9),
+                "{id}: over 100%"
+            );
+            let twin = ws
+                .iter()
+                .any(|(_, s, w)| TWINS.iter().any(|t| t.0 == s) && *w > 0.0);
+            assert!(
+                twin,
+                "{id}: a calm market at a 35% target should use the twins"
+            );
+            // Only the four plain funds: never above 1x, never a twin.
+            let (_, plain) = run_with(id, &data, &hot, &UNDER);
+            assert!(per_bar(&plain).values().all(|t| *t <= 1.0 + 1e-9), "{id}");
+            assert!(
+                plain.iter().all(|(_, s, _)| UNDER.contains(&s.as_str())),
+                "{id}"
+            );
+        }
+        // A wild index (about 48% vol): above `calm_vol`, so the twins are never bought.
+        let wild = ens_market(
+            282,
+            1400,
+            [
+                (0.0008, 0.03),
+                (0.0008, 0.03),
+                (0.0002, 0.004),
+                (0.0002, 0.005),
+            ],
+        );
+        for id in ROUND28_ENSEMBLE {
+            let (_, ws) = run_with(id, &wild, &hot, &ALL);
+            assert!(
+                ws.iter()
+                    .all(|(_, s, w)| !TWINS.iter().any(|t| t.0 == s) || *w == 0.0),
+                "{id}: levered while the index was wild"
+            );
+        }
+    }
+
+    #[test]
+    fn ensembles_ignore_future_bars() {
+        let data = calm();
+        let t = &data["SPY"];
+        let cut = (1000..t.len())
+            .find(|&k| {
+                crate::indicators::month_key(t[k].t) != crate::indicators::month_key(t[k - 1].t)
+            })
+            .unwrap();
+        let short = truncate(&data, cut);
+        for id in ROUND28_ENSEMBLE {
+            let r = with_syms(id, &ALL, &[("target_vol", 0.35), ("max_lev", 3.0)]);
+            let a = run(&r, &data).unwrap();
+            let b = run(&r, &short).unwrap();
+            for k in 0..cut {
+                assert_eq!(a.equity[k], b.equity[k], "{id}: bar {k}");
+            }
+        }
+    }
+
+    #[test]
+    fn kelly_drops_a_sleeve_that_loses_and_equal_risk_keeps_it() {
+        // SPY slides at low vol: its vol-target sleeve loses steadily; QQQ, TLT, GLD rise.
+        let data = ens_market(
+            283,
+            1400,
+            [
+                (-0.0004, 0.006),
+                (0.0008, 0.007),
+                (0.0003, 0.004),
+                (0.0003, 0.005),
+            ],
+        );
+        let spy_after = |ws: &[(usize, String, f64)]| {
+            ws.iter()
+                .filter(|(i, s, _)| *i > 700 && (s == "SPY" || s == "UPRO"))
+                .map(|x| x.2)
+                .fold(0.0f64, f64::max)
+        };
+        let (_, k) = run_with("kelly_ensemble", &data, &[], &ALL);
+        let (_, t) = run_with("turbo_ensemble", &data, &[], &ALL);
+        assert_eq!(spy_after(&k), 0.0, "kelly held the losing sleeve");
+        assert!(spy_after(&t) > 0.05, "equal risk keeps every sleeve");
+        assert!(
+            k.iter().any(|(i, s, w)| *i > 700 && s == "QQQ" && *w > 0.0)
+                || k.iter()
+                    .any(|(i, s, w)| *i > 700 && s == "TQQQ" && *w > 0.0)
+        );
+    }
+
+    #[test]
+    fn drawdown_brake_cuts_the_loss_in_a_crash() {
+        // A calm rise, then SPY and QQQ fall about 45% over 80 bars, then drift sideways.
+        let mut rng = Lcg(284);
+        let n = 1300;
+        let mut rets: Vec<Vec<f64>> = vec![Vec::new(); 4];
+        for k in 0..n {
+            let (mu, sd) = if (900..980).contains(&k) {
+                (-0.0075, 0.012)
+            } else if k < 900 {
+                (0.0006, 0.007)
+            } else {
+                (0.0, 0.01)
+            };
+            let z = rng.gauss();
+            rets[0].push(if k == 0 { 0.0 } else { mu + sd * z });
+            rets[1].push(if k == 0 {
+                0.0
+            } else {
+                mu * 1.2 + sd * (0.8 * z + 0.6 * rng.gauss())
+            });
+            rets[2].push(if k == 0 {
+                0.0
+            } else {
+                0.0001 + 0.004 * rng.gauss()
+            });
+            rets[3].push(if k == 0 {
+                0.0
+            } else {
+                0.0001 + 0.005 * rng.gauss()
+            });
+        }
+        let data = series_from(&rets);
+        let base = [("target_vol", 0.35), ("max_lev", 3.0)];
+        let dd = |extra: f64| {
+            let mut p = base.to_vec();
+            p.push(("dd_max", extra));
+            run_with("turbo_ensemble", &data, &p, &ALL)
+                .0
+                .metrics
+                .max_drawdown
+        };
+        let (braked, free) = (dd(0.25), dd(0.0));
+        assert!(braked < free - 0.01, "brake {braked} vs none {free}");
+    }
+
+    #[test]
+    fn dip_sleeve_adds_index_exposure_after_a_sharp_dip() {
+        // SPY rises quietly, then falls 1.5% three days running at bar 700.
+        let mut rng = Lcg(285);
+        let n = 760;
+        let mut rets: Vec<Vec<f64>> = vec![Vec::new(); 4];
+        for k in 0..n {
+            let z = rng.gauss();
+            let spy = if (700..703).contains(&k) {
+                -0.015
+            } else {
+                0.0008 + 0.004 * z
+            };
+            rets[0].push(if k == 0 { 0.0 } else { spy });
+            rets[1].push(if k == 0 {
+                0.0
+            } else {
+                0.0006 + 0.006 * rng.gauss()
+            });
+            rets[2].push(if k == 0 {
+                0.0
+            } else {
+                0.0002 + 0.004 * rng.gauss()
+            });
+            rets[3].push(if k == 0 {
+                0.0
+            } else {
+                0.0002 + 0.005 * rng.gauss()
+            });
+        }
+        let data = series_from(&rets);
+        // SPY-equivalent exposure queued at or before bar `i` (twin at 3x).
+        let exposure = |ws: &[(usize, String, f64)], i: usize| {
+            let mut cur: HashMap<&str, f64> = HashMap::new();
+            for (b, s, w) in ws.iter().filter(|x| x.0 <= i) {
+                let _ = b;
+                cur.insert(s.as_str(), *w);
+            }
+            cur.get("SPY").copied().unwrap_or(0.0) + 3.0 * cur.get("UPRO").copied().unwrap_or(0.0)
+        };
+        let ratio = |id: &str| {
+            let (_, ws) = run_with(id, &data, &[], &ALL);
+            let before = exposure(&ws, 699);
+            assert!(before > 0.0, "{id}: no SPY before the dip");
+            exposure(&ws, 702) / before
+        };
+        let (dip, plain) = (ratio("turbo_dip_ensemble"), ratio("turbo_ensemble"));
+        assert!(dip > 1.2 * plain, "dip sleeve {dip} vs plain {plain}");
+    }
+}
+
+// --- round 28: reversion ---
+
+const ROUND28_REVERSION: [&str; 5] = [
+    "residual_reversal",
+    "lev_ibs_dip",
+    "three_day_hl",
+    "connors_rsi",
+    "ibs_rotation",
+];
+
+#[test]
+fn round28_reversion_rules_are_cited_bounded_and_gridded() {
+    let cat = catalog();
+    for id in ROUND28_REVERSION {
+        let i = cat
+            .iter()
+            .find(|i| i.id == id)
+            .unwrap_or_else(|| panic!("{id} missing"));
+        assert!(
+            i.citation.contains("19") || i.citation.contains("20"),
+            "{id}"
+        );
+        assert_eq!(i.category, StrategyCategory::Equity, "{id}");
+        assert!(!i.synthetic_options, "{id}");
+        let ax = crate::grid::axes(
+            id,
+            crate::grid::GridCtx {
+                median_price: 100.0,
+                n_symbols: i.required_symbols.len(),
+            },
+        );
+        assert!(!ax.is_empty(), "{id} has no grid");
+    }
+    let lev = cat.iter().find(|i| i.id == "lev_ibs_dip").unwrap();
+    assert!(lev.optional_symbols.iter().any(|s| s == "^VIX"));
+    let rr = cat.iter().find(|i| i.id == "residual_reversal").unwrap();
+    assert_eq!(rr.required_symbols[0], "SPY", "market proxy first");
+}
+
+#[test]
+fn round28_reversion_rules_trade_the_synthetic_market_within_the_rules() {
+    let data = market(1500);
+    for id in ROUND28_REVERSION {
+        let (res, ws) = watched_weights(&req(id), &data);
+        assert!(res.metrics.trades > 0, "{id}: no trades");
+        for (bar, w) in per_bar(&ws) {
+            assert!(w <= 1.0 + 1e-9, "{id}: bar {bar} asks for {w}");
+        }
+    }
+}
+
+#[test]
+fn residual_score_strips_beta_and_scales_by_residual_vol() {
+    use crate::strategies::reversion::residual_score;
+    // Market with a deterministic wobble; a 2x-beta stock has no residual, a stock that
+    // drops 5% on its own in the formation window has a negative one.
+    let n = 400;
+    let mkt: Vec<f64> = wobble_px(n, 100.0, 0.0005, 0.01);
+    let mr: Vec<f64> = mkt.windows(2).map(|w| w[1] / w[0] - 1.0).collect();
+    let mut beta2 = vec![50.0];
+    let mut idio = vec![50.0];
+    for (k, r) in mr.iter().enumerate() {
+        beta2.push(beta2[k] * (1.0 + 2.0 * r));
+        // A small own wobble before the formation window, a 5% own drop inside it.
+        let own = if k == n - 15 {
+            -0.05
+        } else if k % 3 == 0 {
+            0.002
+        } else {
+            -0.001
+        };
+        idio.push(idio[k] * (1.0 + r + own));
+    }
+    let raw = residual_score(&beta2, &mkt, 21, 1, 252, false).unwrap();
+    assert!(raw.abs() < 1e-9, "pure beta leaves no residual: {raw}");
+    let r = residual_score(&idio, &mkt, 21, 1, 252, false).unwrap();
+    assert!((r + 0.05).abs() < 0.01, "residual {r}");
+    let z = residual_score(&idio, &mkt, 21, 1, 252, true).unwrap();
+    assert!(z < -3.0, "a 5% own drop is many residual sigmas: {z}");
+    // The drop sits inside the skipped bars when skip is large enough: no longer counted.
+    let skipped = residual_score(&idio, &mkt, 5, 15, 252, false).unwrap();
+    assert!(skipped > -0.01, "{skipped}");
+    assert!(residual_score(&idio[..200], &mkt[..200], 21, 1, 252, false).is_none());
+}
+
+#[test]
+fn residual_reversal_buys_the_residual_loser_not_the_high_beta_faller() {
+    let n = 400;
+    // The market falls 10% over the last month; HIB (beta 2) falls 20% with it, IDIO falls
+    // 8% on its own while the rest track the market.
+    let mut mkt = wobble_px(n - 22, 100.0, 0.0008, 0.01);
+    for _ in 0..22 {
+        let last = *mkt.last().unwrap();
+        mkt.push(last * (1.0 - 0.0048));
+    }
+    let mr: Vec<f64> = mkt.windows(2).map(|w| w[1] / w[0] - 1.0).collect();
+    let follow = |beta: f64, own_drop_at: Option<usize>, wobble: f64| -> Vec<f64> {
+        let mut v = vec![50.0];
+        for (k, r) in mr.iter().enumerate() {
+            let own = if Some(k) == own_drop_at {
+                -0.08
+            } else if k % 2 == 0 {
+                wobble
+            } else {
+                -wobble
+            };
+            v.push(v[k] * (1.0 + beta * r + own));
+        }
+        v
+    };
+    let data = data_of(&[
+        ("MKT", mkt.clone()),
+        ("HIB", follow(2.0, None, 0.003)),
+        ("IDIO", follow(1.0, Some(n - 12), 0.003)),
+        ("A", follow(1.0, None, 0.004)),
+        ("B", follow(0.8, None, 0.005)),
+        ("C", follow(1.2, None, 0.002)),
+    ]);
+    let mut r = with_syms(
+        "residual_reversal",
+        &["MKT", "HIB", "IDIO", "A", "B", "C"],
+        &[
+            ("top_frac", 0.2),
+            ("exit_frac", 0.2),
+            ("rebalance", 1.0),
+            ("scale", 0.0),
+        ],
+    );
+    r.end = Some(data["MKT"][n - 2].t);
+    let (_, ws) = watched_weights(&r, &data);
+    let last_buy = ws.iter().rev().find(|w| w.2 > 0.0).expect("no buy");
+    assert_eq!(last_buy.1, "IDIO", "{ws:?}");
+    assert!(
+        ws.iter().all(|w| w.1 != "MKT"),
+        "the market proxy is never held"
+    );
+}
+
+#[test]
+fn residual_reversal_rank_bands_cut_turnover() {
+    let data = market(1500);
+    let trades = |exit_frac: f64| {
+        let mut r = req("residual_reversal");
+        r.params = HashMap::from([
+            ("exit_frac".to_string(), exit_frac),
+            ("rebalance".to_string(), 1.0),
+        ]);
+        run(&r, &data).unwrap().metrics.trades
+    };
+    let (narrow, wide) = (trades(0.1), trades(0.5));
+    assert!(
+        wide * 2 < narrow,
+        "wide band {wide} trades vs narrow {narrow}"
+    );
+}
+
+/// Uptrend closes with a weak close (IBS 0 on a down day) at bar `k`.
+fn weak_close_at(n: usize, k: usize, g: f64) -> Vec<Bar> {
+    let px: Vec<f64> = (0..n)
+        .map(|j| {
+            let base = 100.0 * (1.0 + g).powi(j as i32);
+            if j == k {
+                base * 0.98
+            } else {
+                base
+            }
+        })
+        .collect();
+    let mut bars = path_bars(&px, 0.002);
+    bars[k].low = bars[k].close;
+    bars
+}
+
+#[test]
+fn lev_ibs_dip_buys_a_weak_close_in_an_uptrend_and_exits_on_strength() {
+    let n = 320;
+    let k = 280;
+    let idx = weak_close_at(n, k, 0.002);
+    let mut data = one_symbol("IDX", idx.clone());
+    data.insert("LEV".into(), bars_of(&smooth(n, 50.0, 0.006)));
+    let r = with_syms("lev_ibs_dip", &["IDX", "LEV"], &[]);
+    let res = watched(&r, &data);
+    assert!(!res.trades.is_empty(), "no trade after a weak close");
+    assert!(res.trades.iter().all(|t| t.symbol == "LEV"));
+    let entry = idx
+        .iter()
+        .position(|b| b.t == res.trades[0].entry_t)
+        .unwrap();
+    assert_eq!(entry, k + 1, "fills at the next open");
+    let exit = idx
+        .iter()
+        .position(|b| b.t == res.trades[0].exit_t)
+        .unwrap();
+    assert!(
+        exit <= k + 3,
+        "the bounce above the prior high exits quickly: {exit}"
+    );
+    // A VIX above the cap blocks the entry.
+    data.insert("^VIX".into(), level(n, 40.0));
+    let capped = with_syms("lev_ibs_dip", &["IDX", "LEV"], &[("vix_max", 30.0)]);
+    assert_eq!(watched(&capped, &data).metrics.trades, 0);
+    // In a downtrend (below the 200-day SMA) it never buys.
+    let down = weak_close_at(n, k, -0.002);
+    data.insert("IDX".into(), down);
+    data.remove("^VIX");
+    assert_eq!(watched(&r, &data).metrics.trades, 0);
+}
+
+#[test]
+fn three_day_hl_buys_three_lower_highs_and_lows_and_sells_above_the_sma() {
+    let n = 300;
+    let mut px = smooth(n, 100.0, 0.002);
+    // Three lower closes in a row inside an uptrend, then recovery.
+    let k = 260;
+    for (j, f) in [(k - 2, 0.99), (k - 1, 0.98), (k, 0.97)] {
+        px[j] = px[k - 3] * f;
+    }
+    let mut bars = path_bars(&px, 0.001);
+    // Each of the three sessions has a lower high and a lower low than the one before.
+    for j in k - 2..=k {
+        bars[j].high = bars[j - 1].high * 0.995;
+        bars[j].low = (bars[j - 1].low * 0.995).min(bars[j].close * 0.999);
+    }
+    let data = one_symbol("SPY", bars.clone());
+    let res = watched(&with_syms("three_day_hl", &["SPY"], &[]), &data);
+    assert_eq!(res.trades.len(), 1, "{:?}", res.trades);
+    let entry = bars
+        .iter()
+        .position(|b| b.t == res.trades[0].entry_t)
+        .unwrap();
+    assert_eq!(entry, k + 1);
+    assert!(res.trades[0].exit_t > res.trades[0].entry_t);
+    // Two-symbol form: the signal is read from the first symbol, the second is traded.
+    let mut two = data.clone();
+    two.insert("LEV".into(), bars_of(&smooth(n, 30.0, 0.006)));
+    let res = watched(&with_syms("three_day_hl", &["SPY", "LEV"], &[]), &two);
+    assert_eq!(res.trades.len(), 1);
+    assert_eq!(res.trades[0].symbol, "LEV");
+    // Requiring four sessions: three are not enough.
+    let res = watched(
+        &with_syms("three_day_hl", &["SPY"], &[("days", 4.0)]),
+        &data,
+    );
+    assert!(res.trades.is_empty());
+}
+
+#[test]
+fn connors_rsi_is_bounded_low_after_drops_and_high_after_rises() {
+    use crate::strategies::reversion::connors_rsi;
+    let mut px = wobble_px(200, 100.0, 0.001, 0.004);
+    assert!(connors_rsi(&px[..100]).is_none(), "needs 102 closes");
+    let mid = connors_rsi(&px).unwrap();
+    assert!((0.0..=100.0).contains(&mid));
+    for j in 0..3 {
+        let last = *px.last().unwrap();
+        px.push(last * (0.985 - 0.005 * j as f64));
+    }
+    let low = connors_rsi(&px).unwrap();
+    assert!(
+        low < 15.0,
+        "three falling closes, the last the worst: {low}"
+    );
+    for _ in 0..4 {
+        let last = *px.last().unwrap();
+        px.push(last * 1.02);
+    }
+    let high = connors_rsi(&px).unwrap();
+    assert!(high > 80.0, "{high}");
+}
+
+#[test]
+fn connors_rsi_rule_buys_dips_only_above_the_trend() {
+    let n = 500;
+    let data = one_symbol("IDX", bars_of(&dips(n, 0.003)));
+    let res = watched(&with_syms("connors_rsi", &["IDX"], &[]), &data);
+    assert!(res.metrics.trades >= 3, "{}", res.metrics.trades);
+    assert!(res.metrics.exposure < 0.5);
+    let down: Vec<f64> = dips(n, 0.003).iter().rev().copied().collect();
+    let data = one_symbol("IDX", bars_of(&down));
+    assert_eq!(
+        watched(&with_syms("connors_rsi", &["IDX"], &[]), &data)
+            .metrics
+            .trades,
+        0
+    );
+}
+
+#[test]
+fn ibs_rotation_fills_slots_with_the_weakest_closes() {
+    let n = 300;
+    let k = 260;
+    // Three ETFs in an uptrend; on bar k, A closes on its low, B near its low, C on its high.
+    let mut a = path_bars(&smooth(n, 100.0, 0.001), 0.003);
+    let mut b = path_bars(&smooth(n, 80.0, 0.001), 0.003);
+    let mut c = path_bars(&smooth(n, 60.0, 0.001), 0.003);
+    a[k].low = a[k].close;
+    b[k].low = b[k].close * 0.9995;
+    c[k].high = c[k].close;
+    let data = HashMap::from([
+        ("A".to_string(), a.clone()),
+        ("B".to_string(), b),
+        ("C".to_string(), c),
+    ]);
+    let r = with_syms("ibs_rotation", &["A", "B", "C"], &[("slots", 1.0)]);
+    let (res, ws) = watched_weights(&r, &data);
+    let at_k: Vec<&(usize, String, f64)> = ws.iter().filter(|w| w.0 == k && w.2 > 0.0).collect();
+    assert_eq!(at_k.len(), 1, "{ws:?}");
+    assert_eq!(at_k[0].1, "A", "the weakest close takes the one slot");
+    for (bar, w) in per_bar(&ws) {
+        assert!(w <= 1.0 + 1e-9, "bar {bar}: {w}");
+    }
+    assert!(ws.iter().all(|w| w.2 <= 1.0 + 1e-12));
+    assert!(res.metrics.trades >= 1);
+    let r = with_syms("ibs_rotation", &["A", "B", "C"], &[("slots", 2.0)]);
+    let (_, ws) = watched_weights(&r, &data);
+    let mut at_k: Vec<String> = ws
+        .iter()
+        .filter(|w| w.0 == k && w.2 > 0.0)
+        .map(|w| w.1.clone())
+        .collect();
+    at_k.sort();
+    assert_eq!(at_k, vec!["A".to_string(), "B".to_string()]);
+    assert!(ws
+        .iter()
+        .filter(|w| w.2 > 0.0)
+        .all(|w| (w.2 - 0.5).abs() < 1e-12));
+}
+
+// --- round 28: optaggr ---
+
+const ROUND28: [&str; 3] = ["levered_put_write", "vix_risk_reversal", "vix_collar"];
+
+mod round28 {
+    use super::*;
+    use crate::engine::Order;
+    use crate::strategies::optaggr::tranches;
+
+    #[test]
+    fn optaggr_entries_are_cited_bounded_synthetic_and_gridded() {
+        let cat = catalog();
+        for id in ROUND28 {
+            let i = cat.iter().find(|i| i.id == id).unwrap();
+            assert_eq!(i.category, StrategyCategory::Options, "{id}");
+            assert!(i.synthetic_options, "{id}");
+            assert!(
+                i.citation.contains("20") && i.description.len() > 150,
+                "{id}"
+            );
+            assert!(i.description.contains("Synthetic"), "{id}");
+            assert!(i.description.contains("RISK") || id == "vix_collar", "{id}");
+            assert!(crate::strategy_span(id).is_some(), "{id}: no source span");
+            assert_eq!(i.required_symbols, vec!["SPY".to_string()], "{id}");
+            assert!(i.optional_symbols.iter().any(|s| s == "^VIX"), "{id}");
+            for spec in &i.params {
+                assert!(spec.min <= spec.default && spec.default <= spec.max, "{id}");
+                for bad in [spec.min - 1.0, spec.max + 1.0, f64::NAN] {
+                    let o = HashMap::from([(spec.key.clone(), bad)]);
+                    assert!(strategy(id, &o).is_err(), "{id}.{}={bad}", spec.key);
+                }
+            }
+            let ax = crate::grid::axes(
+                id,
+                crate::grid::GridCtx {
+                    median_price: 100.0,
+                    n_symbols: 1,
+                },
+            );
+            let n = crate::grid::configs(id, &ax).len();
+            assert!((10..=120).contains(&n), "{id}: {n} grid configs");
+        }
+        let lpw = cat.iter().find(|i| i.id == "levered_put_write").unwrap();
+        assert!(lpw.optional_symbols.iter().any(|s| s == "^VIX3M"));
+    }
+
+    #[test]
+    fn tranches_split_evenly_and_never_exceed_the_cap() {
+        assert_eq!(tranches(10, 3), vec![3, 3, 2, 2]);
+        assert_eq!(tranches(6, 6), vec![6]);
+        assert_eq!(tranches(7, 100), vec![7]);
+        assert!(tranches(0, 5).is_empty() && tranches(5, 0).is_empty());
+        for units in 1..60u64 {
+            for cap in 1..15u64 {
+                let t = tranches(units, cap);
+                assert_eq!(t.iter().sum::<u64>(), units);
+                assert!(t.iter().all(|&u| u >= 1 && u <= cap));
+                assert_eq!(t.len() as u64, units.div_ceil(cap));
+                let (lo, hi) = (t.iter().min().unwrap(), t.iter().max().unwrap());
+                assert!(hi - lo <= 1, "{units}/{cap}: {t:?}");
+            }
+        }
+    }
+
+    /// Records, for each put-write opened, its strike notional over the equity it was
+    /// written against (strike x 100 x contracts / equity at the close it was queued on).
+    struct Notional {
+        inner: Box<dyn Strategy>,
+        seen: std::collections::BTreeSet<u64>,
+        pending: Option<(f64, f64)>,
+        out: std::rc::Rc<std::cell::RefCell<Vec<f64>>>,
+    }
+    impl Strategy for Notional {
+        fn info(&self) -> StrategyInfo {
+            self.inner.info()
+        }
+        fn on_bar(&mut self, ctx: &mut BarContext) {
+            let fresh: Vec<_> = ctx
+                .combos()
+                .into_iter()
+                .filter(|c| c.tag == "lpw" && !self.seen.contains(&c.id))
+                .collect();
+            if let Some((k, eq)) = self.pending.take() {
+                let units: f64 = fresh.iter().map(|c| c.units).sum();
+                if units > 0.0 {
+                    self.out.borrow_mut().push(units * 100.0 * k / eq);
+                }
+            }
+            self.seen.extend(fresh.iter().map(|c| c.id));
+            self.inner.on_bar(ctx);
+            let ks: Vec<f64> = ctx
+                .queued()
+                .iter()
+                .filter_map(|q| match q {
+                    Order::Open(c, _) if c.tag == "lpw" => Some(c.legs[0].strike),
+                    _ => None,
+                })
+                .collect();
+            if let Some(&k) = ks.first() {
+                assert!(ks.iter().all(|&x| x == k), "tranches share one strike");
+                self.pending = Some((k, ctx.equity()));
+            }
+        }
+    }
+
+    fn notionals(params: &[(&str, f64)], data: &HashMap<String, Vec<Bar>>) -> Vec<f64> {
+        let r = with_syms("levered_put_write", &["SPY"], params);
+        let (info, inner) = strategy(&r.strategy, &r.params).unwrap();
+        let out = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let mut p = Notional {
+            inner,
+            seen: Default::default(),
+            pending: None,
+            out: out.clone(),
+        };
+        run_strategy(&r, &mut p, &info.required_symbols, data).unwrap();
+        drop(p);
+        std::rc::Rc::try_unwrap(out).ok().unwrap().into_inner()
+    }
+
+    fn rising(n: usize, vix: f64) -> HashMap<String, Vec<Bar>> {
+        let mut d = data_of(&[("SPY", trend_px(n, 40.0, 0.0005))]);
+        d.insert("^VIX".into(), level(n, vix));
+        d.insert("^VIX3M".into(), level(n, vix + 1.0));
+        d
+    }
+
+    #[test]
+    fn put_write_notional_is_leverage_times_equity_across_tranches() {
+        // If the engine ever reserved collateral across combos, the later tranches would be
+        // sized to nothing and the notional would fall back to about 1x.
+        for lev in [1.0, 2.0, 3.0] {
+            let params = [("leverage", lev), ("trend", 0.0), ("vix_ref", 0.0)];
+            let got = notionals(&params, &market(800));
+            assert!(got.len() >= 10, "{lev}x: {} writes", got.len());
+            for x in &got {
+                assert!((x / lev - 1.0).abs() < 0.08, "{lev}x: notional {x}");
+            }
+        }
+    }
+
+    #[test]
+    fn put_write_scales_down_with_the_vix_and_sits_out_a_downtrend() {
+        // vix_ref 20 at a VIX of 40 halves the notional.
+        let params = [("leverage", 2.0), ("trend", 0.0), ("vix_ref", 20.0)];
+        let got = notionals(&params, &rising(500, 40.0));
+        assert!(
+            !got.is_empty() && got.iter().all(|x| (x - 1.0).abs() < 0.08),
+            "{got:?}"
+        );
+        // Below the SMA with bear_lev 0 it writes nothing.
+        let mut down = data_of(&[("SPY", trend_px(500, 60.0, -0.0005))]);
+        down.insert("^VIX".into(), level(500, 20.0));
+        let params = [("trend", 50.0), ("bear_lev", 0.0)];
+        assert!(notionals(&params, &down).is_empty());
+        // Backwardation blocks new writes when `contango` is on, and only then.
+        let mut back = rising(500, 25.0);
+        back.insert("^VIX3M".into(), level(500, 20.0));
+        let on = [("trend", 0.0), ("contango", 1.0)];
+        assert!(notionals(&on, &back).is_empty());
+        assert!(!notionals(&[("trend", 0.0)], &back).is_empty());
+    }
+
+    fn option_trades(id: &str, tag: &str, params: &[(&str, f64)], vix: f64) -> usize {
+        let r = with_syms(id, &["SPY"], params);
+        let res = run(&r, &rising(600, vix)).unwrap();
+        assert!(res.equity.iter().all(|e| e.is_finite() && *e > 0.0), "{id}");
+        res.trades.iter().filter(|t| t.label == tag).count()
+    }
+
+    #[test]
+    fn risk_reversal_respects_its_vix_band() {
+        let id = "vix_risk_reversal";
+        let base = [("trend", 0.0), ("vix_max", 35.0)];
+        assert!(option_trades(id, "vrr", &base, 20.0) > 0);
+        assert_eq!(option_trades(id, "vrr", &base, 40.0), 0);
+        let rich = [("trend", 0.0), ("vix_min", 25.0)];
+        assert_eq!(option_trades(id, "vrr", &rich, 20.0), 0);
+        assert!(option_trades(id, "vrr", &rich, 30.0) > 0);
+    }
+
+    #[test]
+    fn collar_is_bought_only_when_the_vix_is_cheap() {
+        let id = "vix_collar";
+        let p = [("vix_cheap", 16.0), ("vix_rich", 30.0)];
+        assert!(option_trades(id, "vcol", &p, 12.0) > 0);
+        assert_eq!(option_trades(id, "vcol", &p, 20.0), 0);
+        // Cheap but past the rich bar is impossible by construction; at 12 with rich at 10
+        // every collar is closed the bar after it opens.
+        let r = with_syms(id, &["SPY"], &[("vix_cheap", 12.0), ("vix_rich", 10.0)]);
+        let res = run(&r, &rising(300, 12.0)).unwrap();
+        assert!(res
+            .trades
+            .iter()
+            .filter(|t| t.label == "vcol")
+            .all(|t| t.exit_t - t.entry_t <= 7 * 86_400 || t.open));
     }
 }
