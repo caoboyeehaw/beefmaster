@@ -13,6 +13,7 @@ mod riskmanaged;
 mod rotation;
 mod spreads;
 mod timing;
+mod volcarry;
 
 use crate::engine::{Params, Strategy};
 use crate::types::{BacktestError, ParamSpec, Result, StrategyCategory, StrategyInfo};
@@ -34,6 +35,7 @@ pub(crate) fn defs() -> Vec<Def> {
     d.extend(diversifiers::defs());
     d.extend(crashaware::defs());
     d.extend(consensus::defs());
+    d.extend(volcarry::defs());
     d
 }
 
@@ -103,6 +105,12 @@ pub(crate) fn make_info(
         max_symbols,
         synthetic_options: options,
     }
+}
+
+/// The ceiling on a short-vol fund's share of equity in the round-28 rules.
+#[cfg(test)]
+pub(crate) fn volcarry_hard_cap() -> f64 {
+    volcarry::SHORT_VOL_HARD_CAP
 }
 
 pub fn catalog() -> Vec<StrategyInfo> {
