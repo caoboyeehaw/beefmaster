@@ -83,10 +83,13 @@ fn market(n: usize) -> HashMap<String, Vec<Bar>> {
     let mut m = HashMap::new();
     let mut seed = 1;
     // Symbols of the S69-S78 additions, then of the S89-S98 ones, then of the S99-S105 ones,
-    // get seeds after the rest, so the older symbols keep the exact paths the pinned baseline
+    // (then of round 28's momentum rules) get seeds after the rest, so the older symbols keep
+    // the exact paths the pinned baseline
     // was recorded on.
     let group = |id: &str| {
-        if ROUND16.contains(&id) || ROUND17.contains(&id) || ROUND21.contains(&id) {
+        if ROUND28_MOMENTUM.contains(&id) {
+            5
+        } else if ROUND16.contains(&id) || ROUND17.contains(&id) || ROUND21.contains(&id) {
             4
         } else if ROUND11.contains(&id) {
             3
@@ -109,7 +112,7 @@ fn market(n: usize) -> HashMap<String, Vec<Bar>> {
         v
     };
     let mut all = syms(0);
-    for g in [1, 2, 3, 4] {
+    for g in [1, 2, 3, 4, 5] {
         let extra: Vec<String> = syms(g).into_iter().filter(|s| !all.contains(s)).collect();
         all.extend(extra);
     }
@@ -2644,8 +2647,8 @@ fn round6_additions_are_cited_bounded_diversified_and_call_only() {
     let cat = catalog();
     assert_eq!(
         cat.len(),
-        100,
-        "77 strategies before round six, plus ten, plus seven in round eleven, plus three consensus rules in round sixteen, two in round seventeen and one in round twenty-one"
+        104,
+        "77 strategies before round six, plus ten, plus seven in round eleven, plus three consensus rules in round sixteen, two in round seventeen and one in round twenty-one, plus four momentum rules in round twenty-eight"
     );
     for id in ROUND6 {
         let i = cat
@@ -5190,4 +5193,205 @@ fn luck_tests_measure_cash_at_the_rate_the_engine_pays() {
             assert!(gap > 0.001 && mean.abs() < 0.1 * gap / 252.0);
         }
     }
+}
+
+// --- round 28: momentum ---
+
+const ROUND28_MOMENTUM: [&str; 4] = [
+    "residual_momentum",
+    "risk_managed_momentum",
+    "dynamic_momentum",
+    "frog_momentum",
+];
+
+/// A market path and two names: `HB` is 2x the market with tiny noise (no stock-specific
+/// return); `IDIO` is 0.5x the market whose own return turns from -0.1% to +0.2% a day for
+/// the last 300 bars. HB has the bigger 12-1 total return, IDIO the bigger residual return.
+fn beta_vs_idio(n: usize) -> HashMap<String, Vec<Bar>> {
+    let mut rng = Lcg(28);
+    let (mut m, mut hb, mut id) = (100.0, 100.0, 100.0);
+    let (mut pm, mut ph, mut pi) = (vec![], vec![], vec![]);
+    for k in 0..n {
+        let rm = 0.002 + 0.012 * rng.gauss();
+        let own = if k + 300 >= n { 0.002 } else { -0.001 };
+        m *= 1.0 + rm;
+        hb *= 1.0 + 2.0 * rm + 0.002 * rng.gauss();
+        id *= 1.0 + 0.5 * rm + own + 0.006 * rng.gauss();
+        pm.push(m);
+        ph.push(hb);
+        pi.push(id);
+    }
+    data_of(&[("SPY", pm), ("HB", ph), ("IDIO", pi)])
+}
+
+#[test]
+fn round28_momentum_entries_are_cited_bounded_and_never_buy_spy() {
+    let cat = catalog();
+    for id in ROUND28_MOMENTUM {
+        let i = cat
+            .iter()
+            .find(|i| i.id == id)
+            .unwrap_or_else(|| panic!("{id} missing"));
+        assert!(
+            i.citation.contains("20") || i.citation.contains("19"),
+            "{id}"
+        );
+        assert!(i.description.len() > 300, "{id}: describe it");
+        assert!(i.description.contains("SPY"), "{id}: say what SPY does");
+        assert_eq!(i.required_symbols[0], "SPY", "{id}");
+        assert_eq!(i.required_symbols.len(), 51, "{id}: SPY + bm-lab LARGECAP");
+        assert!(strategy(id, &HashMap::new()).is_ok(), "{id}");
+    }
+    let data = beta_vs_idio(900);
+    for id in ROUND28_MOMENTUM {
+        let r = with_syms(id, &["SPY", "HB", "IDIO"], &[("top_n", 1.0)]);
+        let (res, ws) = watched_weights(&r, &data);
+        assert!(res.metrics.trades > 0, "{id} never traded");
+        assert!(
+            ws.iter().all(|(_, s, w)| s != "SPY" || *w == 0.0),
+            "{id} bought the market factor"
+        );
+        assert!(ws.iter().all(|(_, _, w)| *w <= 1.0 + 1e-12), "{id}");
+    }
+}
+
+#[test]
+fn residual_momentum_prefers_stock_specific_return_over_beta() {
+    let data = beta_vs_idio(900);
+    let syms = ["SPY", "HB", "IDIO"];
+    // Plain 12-1 momentum (risk-managed, a high vol target = full exposure) holds the
+    // high-beta name; residual momentum holds the one with stock-specific return.
+    let plain = with_syms(
+        "risk_managed_momentum",
+        &syms,
+        &[("top_n", 1.0), ("target_vol", 0.8)],
+    );
+    let (_, wp) = watched_weights(&plain, &data);
+    let last_p = wp.iter().rev().find(|x| x.2 > 0.0).unwrap();
+    assert_eq!(last_p.1, "HB");
+    let resid = with_syms("residual_momentum", &syms, &[("top_n", 1.0)]);
+    let (_, wr) = watched_weights(&resid, &data);
+    let last_r = wr.iter().rev().find(|x| x.2 > 0.0).unwrap();
+    assert_eq!(last_r.1, "IDIO");
+    assert!(
+        (last_r.2 - 1.0).abs() < 1e-12,
+        "full weight with no vol target"
+    );
+    // Without SPY the equal-weight basket is the market: still runs, still never shorts.
+    let r = with_syms("residual_momentum", &["HB", "IDIO"], &[("top_n", 1.0)]);
+    let (res, _) = watched_weights(&r, &data);
+    assert!(res.equity.iter().all(|e| e.is_finite() && *e > 0.0));
+}
+
+#[test]
+fn risk_managed_momentum_scales_by_its_own_volatility() {
+    let n = 700;
+    let calm = walk(5, n, 100.0, 0.0015, 0.005);
+    // Up 4.4% and down 3.6% on alternate days: ~63% vol, rising steadily.
+    let mut x = 100.0;
+    let wild: Vec<f64> = (0..n)
+        .map(|k| {
+            x *= if k % 2 == 0 { 1.044 } else { 0.964 };
+            x
+        })
+        .collect();
+    let mkt = walk(7, n, 100.0, 0.0005, 0.01);
+    let run_one = |px: &Vec<f64>| {
+        let data = data_of(&[
+            ("SPY", mkt.clone()),
+            ("AAA", px.clone()),
+            ("ZZZ", trend_px(n, 50.0, -0.001)),
+        ]);
+        let r = with_syms(
+            "risk_managed_momentum",
+            &["SPY", "AAA", "ZZZ"],
+            &[("top_n", 1.0), ("target_vol", 0.2)],
+        );
+        let (_, ws) = watched_weights(&r, &data);
+        // Weights asked for AAA after the first year of its own history.
+        ws.into_iter()
+            .filter(|(i, s, w)| *i > 500 && s == "AAA" && *w > 0.0)
+            .map(|x| x.2)
+            .collect::<Vec<f64>>()
+    };
+    let (c, w) = (run_one(&calm), run_one(&wild));
+    assert!(!c.is_empty() && !w.is_empty(), "{c:?} {w:?}");
+    // Calm (8% vol): capped at full exposure. Wild (~63% vol): about 0.2 / 0.63.
+    assert!(c.iter().all(|x| (*x - 1.0).abs() < 1e-9), "{c:?}");
+    assert!(w.iter().all(|x| *x > 0.15 && *x < 0.5), "{w:?}");
+}
+
+#[test]
+fn dynamic_momentum_goes_to_cash_in_a_volatile_bear_market() {
+    // Market falls for two years and its vol doubles in the last six months; one stock rises.
+    let n = 800;
+    let mut rng = Lcg(11);
+    let mut x = 100.0;
+    let mkt: Vec<f64> = (0..n)
+        .map(|k| {
+            let v = if k + 150 >= n { 0.03 } else { 0.01 };
+            x *= 1.0 - 0.0015 + v * rng.gauss();
+            x
+        })
+        .collect();
+    let data = data_of(&[
+        ("SPY", mkt),
+        ("UP", walk(3, n, 50.0, 0.002, 0.004)),
+        ("DOWN", trend_px(n, 50.0, -0.001)),
+    ]);
+    let syms = ["SPY", "UP", "DOWN"];
+    let late = |panic: f64| {
+        let r = with_syms(
+            "dynamic_momentum",
+            &syms,
+            &[("top_n", 1.0), ("panic", panic), ("target_vol", 0.8)],
+        );
+        let (_, ws) = watched_weights(&r, &data);
+        ws.into_iter()
+            .filter(|(i, s, _)| *i + 40 >= n && s == "UP")
+            .map(|x| x.2)
+            .collect::<Vec<f64>>()
+    };
+    let calm = late(0.0);
+    assert!(
+        !calm.is_empty() && calm.iter().all(|w| *w > 0.9),
+        "{calm:?}"
+    );
+    let braked = late(2.0);
+    assert!(
+        !braked.is_empty() && braked.iter().all(|w| *w == 0.0),
+        "{braked:?}"
+    );
+}
+
+#[test]
+fn frog_momentum_prefers_the_smooth_winner() {
+    // Both double over the year. SMOOTH rises a little every day; JUMPY drifts down on most
+    // days and jumps up every tenth day.
+    let n = 400;
+    let smooth: Vec<f64> = (0..n).map(|k| 50.0 * 1.0018f64.powi(k as i32)).collect();
+    let mut x = 50.0;
+    let jumpy: Vec<f64> = (0..n)
+        .map(|k| {
+            x *= if k % 10 == 9 { 1.035 } else { 0.9982 };
+            x
+        })
+        .collect();
+    assert!((smooth[n - 1] / jumpy[n - 1] - 1.0).abs() < 0.25);
+    let data = data_of(&[
+        ("SPY", trend_px(n, 100.0, 0.0005)),
+        ("SMOOTH", smooth),
+        ("JUMPY", jumpy),
+    ]);
+    let r = with_syms(
+        "frog_momentum",
+        &["SPY", "SMOOTH", "JUMPY"],
+        &[("top_n", 1.0), ("pre_frac", 1.0)],
+    );
+    let (res, ws) = watched_weights(&r, &data);
+    assert!(res.metrics.trades > 0);
+    assert!(
+        ws.iter().filter(|x| x.2 > 0.0).all(|x| x.1 == "SMOOTH"),
+        "{ws:?}"
+    );
 }

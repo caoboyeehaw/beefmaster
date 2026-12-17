@@ -359,6 +359,31 @@ pub fn axes(id: &str, ctx: GridCtx) -> Axes {
             ("target_vol", vec![0.1, 0.15, 0.25]),
             ("vol_window", vec![21.0, 63.0, 126.0]),
         ],
+        // Round 28: stock momentum. Concentration (`top_n`) is searched; vol targets only
+        // de-risk (the engine never levers), so they are searched too.
+        "residual_momentum" => vec![
+            ("reg_days", vec![504.0, 756.0]),
+            ("lookback_months", vec![6.0, 12.0]),
+            ("top_n", vec![3.0, 5.0, 10.0]),
+            ("target_vol", vec![0.0, 0.3]),
+        ],
+        "risk_managed_momentum" => vec![
+            ("lookback_months", vec![6.0, 12.0]),
+            ("top_n", vec![3.0, 5.0, 10.0]),
+            ("target_vol", vec![0.2, 0.3, 0.45]),
+        ],
+        "dynamic_momentum" => vec![
+            ("lookback_months", vec![6.0, 12.0]),
+            ("top_n", vec![3.0, 5.0, 10.0]),
+            ("target_vol", vec![0.3, 0.45]),
+            ("panic", vec![0.0, 0.5, 1.0]),
+        ],
+        "frog_momentum" => vec![
+            ("lookback_months", vec![6.0, 12.0]),
+            ("pre_frac", vec![0.3, 0.5]),
+            ("top_n", vec![3.0, 5.0, 10.0]),
+            ("hold_months", vec![1.0, 3.0]),
+        ],
         "vol_scaled_momentum" => vec![
             ("lookback", vec![126.0, 252.0]),
             ("skip", vec![0.0, 21.0]),
