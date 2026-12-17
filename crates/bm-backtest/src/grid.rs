@@ -432,6 +432,22 @@ pub fn axes(id: &str, ctx: GridCtx) -> Axes {
             ("vol_window", vec![63.0, 126.0]),
             ("trend", vec![0.0, 200.0]),
         ],
+        "adaptive_asset_allocation" => vec![
+            ("lookback", vec![63.0, 126.0, 189.0]),
+            ("top_k", slots(&[2.0, 3.0, 5.0], ctx.n_symbols)),
+            ("cov_window", vec![60.0, 126.0]),
+            ("abs_filter", vec![0.0, 1.0]),
+        ],
+        "treasury_carry" => vec![
+            ("top_n", vec![1.0, 2.0]),
+            ("min_carry", vec![0.0, 0.1]),
+            ("mom", vec![0.0, 63.0, 126.0]),
+        ],
+        "lev_century_trend" => vec![
+            ("target_vol", vec![0.25, 0.3, 0.4]),
+            ("vol_window", vec![42.0, 126.0]),
+            ("max_w", vec![0.5, 1.0]),
+        ],
         "managed_futures_trend" => vec![
             ("fast", vec![4.0, 8.0, 16.0]),
             ("target_vol", vec![0.08, 0.12, 0.16]),

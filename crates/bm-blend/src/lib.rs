@@ -124,7 +124,8 @@ pub fn family(strategy: &str) -> &'static str {
         | "consensus_lev_braked"
         | "consensus_slow"
         | "consensus_itm_calls"
-        | "lrr_sma_leverage" => "trend",
+        | "lrr_sma_leverage"
+        | "lev_century_trend" => "trend",
         "xs_momentum"
         | "high52_momentum"
         | "sector_rotation"
@@ -167,7 +168,9 @@ pub fn family(strategy: &str) -> &'static str {
         | "buy_hold"
         | "vaa_breadth"
         | "lev_risk_parity"
-        | "lev_balanced_vol_target" => "allocation",
+        | "lev_balanced_vol_target"
+        | "adaptive_asset_allocation"
+        | "treasury_carry" => "allocation",
         "covered_call"
         | "pmcc"
         | "momentum_calls"
