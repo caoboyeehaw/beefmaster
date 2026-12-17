@@ -6,7 +6,11 @@ import { call } from "../lib/backend";
 import { saveRun } from "../lib/btHistory";
 import { dateStr, dayTs, num, pct, pnlClass, usd } from "../lib/fmt";
 import { backtestSeed, blends, catalog, catalogError, loadBlends, loadCatalog, openBlend, setBacktestSeed, viewCode } from "../lib/store";
+import type { BacktestSeed } from "../lib/store";
 import type { Blend } from "../lib/bindings/Blend";
+import type { GenFilter } from "../lib/bindings/GenFilter";
+import type { GenList } from "../lib/bindings/GenList";
+import type { GenRow } from "../lib/bindings/GenRow";
 import type { BacktestRequest, BacktestResult, Metrics, RiskControls, StrategyInfo } from "../lib/types";
 import { BacktestCompare } from "./BacktestCompare";
 import { Robustness } from "./BacktestRobust";
@@ -36,6 +40,22 @@ const blendInfo = (b: Blend): StrategyInfo => ({
   params: [], required_symbols: b.symbols, optional_symbols: [], min_symbols: 1, max_symbols: 20, synthetic_options: false,
 });
 
+/** A generated rule as a strategy: its own symbols, no parameters. */
+const genInfo = (g: GenRow): StrategyInfo => ({
+  id: g.id, name: `${g.id}: ${g.label}`, category: g.options ? "options" : "equity", citation: "Generated rule",
+  description: `Generated rule: ${g.label}. Fixed symbols, no parameters.`,
+  params: [], required_symbols: g.symbols, optional_symbols: [], min_symbols: g.symbols.length, max_symbols: g.symbols.length, synthetic_options: g.options,
+});
+/** Generated rules opened here this session (module-level: survives tab switches). */
+const [gens, setGens] = createSignal<GenRow[]>([]);
+const addGen = (g: GenRow) => { if (!gens().some((x) => x.id === g.id)) setGens([...gens(), g]); };
+/** One generated rule by its exact id, or null. */
+async function findGen(id: string): Promise<GenRow | null> {
+  const filter: Partial<GenFilter> = { text: id, limit: 20 };
+  const l = await call<GenList>("generated_list", { filter });
+  return l.rows.find((r) => r.id === id) ?? null;
+}
+
 const opt = (s: string) => (s.trim() === "" || !Number.isFinite(Number(s)) ? null : Number(s));
 const cap = (v: number | null | undefined, f: (x: number) => string) => (v == null ? "—" : f(v));
 
@@ -44,9 +64,10 @@ const RISK0: RiskForm = { sizing: "fixed", target: 15, window: 20, maxPos: 100, 
 
 export function Backtest() {
   onMount(() => { void loadCatalog(); void loadBlends(); });
-  /** Every strategy plus the saved blends. */
-  const strategies = () => [...catalog(), ...blends().map(blendInfo)];
+  /** Every strategy plus the saved blends and the generated rules opened here. */
+  const strategies = () => [...catalog(), ...blends().map(blendInfo), ...gens().map(genInfo)];
   const isBlend = () => sid().startsWith("blend:");
+  const isGen = () => gens().some((g) => g.id === sid());
   const [sid, setSid] = createSignal("");
   const [params, setParams] = createSignal<Record<string, number>>({});
   const [symbols, setSymbols] = createSignal("SPY");
@@ -70,13 +91,44 @@ export function Backtest() {
     if (s?.required_symbols.length) setSymbols(s.required_symbols.join(","));
     setResult(null);
   };
-  createEffect(on([catalog, blends, backtestSeed], () => {
+  /** Pick the seed's strategy, then its params, symbols and window where it has them. */
+  const applySeed = (seed: BacktestSeed) => {
+    pick(seed.strategy);
+    if (seed.params) setParams({ ...params(), ...seed.params });
+    if (seed.symbols?.length && !isBlend() && !isGen()) setSymbols(seed.symbols.join(","));
+    if (seed.start) setStart(seed.start);
+    if (seed.end) setEnd(seed.end);
+  };
+  const [genId, setGenId] = createSignal("");
+  /** Look a generated rule up by id and pick it. */
+  const openGen = async (raw: string) => {
+    const id = raw.trim().toLowerCase();
+    if (!id) return;
+    setError("");
+    try {
+      const g = await findGen(id);
+      if (!g) { setError(`no generated rule ${id}`); return; }
+      addGen(g); pick(g.id); setGenId("");
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  createEffect(on([catalog, blends, backtestSeed, gens], () => {
     const c = strategies();
-    if (!c.length) return;
+    if (!catalog().length) return;
     const seed = backtestSeed();
-    // "Backtest this" from Research: pick the strategy and run it right away.
-    if (seed && c.some((s) => s.id === seed)) { pick(seed); setBacktestSeed(null); queueMicrotask(() => void run()); }
-    else if (!sid()) pick(c[0].id);
+    if (seed) {
+      // A generated rule is listed from its row: add it, and this runs again.
+      if (seed.gen && !gens().some((g) => g.id === seed.gen!.id)) { addGen(seed.gen); return; }
+      // "Backtest this": pick the strategy with the sender's settings and run it right away.
+      if (c.some((s) => s.id === seed.strategy)) { setBacktestSeed(null); applySeed(seed); queueMicrotask(() => void run()); return; }
+      if (seed.strategy.startsWith("gen_")) {
+        setBacktestSeed(null);
+        void findGen(seed.strategy).then((g) => (g ? setBacktestSeed({ ...seed, gen: g }) : setError(`no generated rule ${seed.strategy}`))).catch((e) => setError(String(e)));
+        return;
+      }
+      // A blend not loaded yet waits; anything else is unknown.
+      if (!seed.strategy.startsWith("blend:")) { setBacktestSeed(null); setError(`unknown strategy ${seed.strategy}`); }
+    }
+    if (!sid()) pick(c[0].id);
   }));
 
   const riskControls = (): RiskControls => {
@@ -203,18 +255,26 @@ export function Backtest() {
                   <For each={blends()}>{(b) => <option value={`blend:${b.id}`} selected={`blend:${b.id}` === sid()} data-testid={`strategy-blend-${b.id}`}>Blend: {b.name}</option>}</For>
                 </optgroup>
               </Show>
+              <Show when={gens().length}>
+                <optgroup label="Generated rules">
+                  <For each={gens()}>{(g) => <option value={g.id} selected={g.id === sid()} data-testid={`strategy-gen-${g.id}`}>{g.id}: {g.label}</option>}</For>
+                </optgroup>
+              </Show>
             </select>
+          </label>
+          <label data-tip="A generated rule by id (they are listed in Blend > Zoo > Generated)">Generated rule
+            <input data-testid="bt-gen-id" placeholder="gen_0346, then Enter" value={genId()} onInput={(e) => setGenId(e.currentTarget.value)} onChange={(e) => void openGen(e.currentTarget.value)} />
           </label>
           <Show when={info()}><div class="dim small">{info()!.description}</div></Show>
           <Show when={info()}>
-            <Show when={isBlend()} fallback={<button class="btn" data-testid="bt-view-code" onClick={() => viewCode(sid())}>View code</button>}>
+            <Show when={isBlend()} fallback={<Show when={!isGen()}><button class="btn" data-testid="bt-view-code" onClick={() => viewCode(sid())}>View code</button></Show>}>
               <button class="btn" data-testid="bt-open-blend" onClick={() => openBlend(sid().slice(6))}>Open blend</button>
             </Show>
           </Show>
           <For each={info()?.params ?? []}>
             {(p) => <label>{p.label}<input type="number" step="any" min={p.min} max={p.max} data-testid={`param-${p.key}`} value={params()[p.key] ?? p.default} onInput={(e) => setParams({ ...params(), [p.key]: Number(e.currentTarget.value) })} /></label>}
           </For>
-          <label>Symbols<input data-testid="bt-symbols" value={symbols()} disabled={isBlend()} data-tip={isBlend() ? "A blend trades its own symbols: change them in the Blend tab" : undefined} onInput={(e) => setSymbols(e.currentTarget.value)} /></label>
+          <label>Symbols<input data-testid="bt-symbols" value={symbols()} disabled={isBlend() || isGen()} data-tip={isBlend() ? "A blend trades its own symbols: change them in the Blend tab" : isGen() ? "A generated rule trades its own symbols" : undefined} onInput={(e) => setSymbols(e.currentTarget.value)} /></label>
           <label>Start<input type="date" data-testid="bt-start" value={start()} onInput={(e) => setStart(e.currentTarget.value)} /></label>
           <label>End<input type="date" data-testid="bt-end" value={end()} onInput={(e) => setEnd(e.currentTarget.value)} /></label>
           <label>Starting cash<input type="number" value={cash()} onInput={(e) => setCash(Number(e.currentTarget.value) || 100000)} /></label>

@@ -1647,6 +1647,32 @@ fn walk_forward_stitches_only_out_of_sample_windows() {
 }
 
 #[test]
+fn walk_forward_runs_a_rule_with_no_parameters_as_it_is() {
+    use crate::{generated_spec, walk_forward_run, WalkForwardSpec};
+    let data = market(3000);
+    // A generated rule (the robustness example): nothing to refit, one configuration.
+    let id = "gen_0346";
+    let info = generated_spec(id).unwrap().info();
+    assert!(info.params.is_empty());
+    for s in &info.required_symbols {
+        assert!(data.contains_key(s), "test market lacks {s}");
+    }
+    let spec = WalkForwardSpec {
+        request: req(id),
+        is_years: 3.0,
+        oos_years: 1.0,
+        ..WalkForwardSpec::default()
+    };
+    let w = walk_forward_run(&spec, &data).unwrap();
+    assert_eq!(w.configs, 1);
+    assert!(w.folds.len() >= 4);
+    assert!(w.folds.iter().all(|f| f.chosen.is_empty()));
+    // The stitched curve is the rule's own: the same as its default.
+    assert_eq!(w.equity, w.default_equity);
+    assert!(w.notes.iter().any(|n| n.contains("nothing is refitted")));
+}
+
+#[test]
 fn old_requests_without_risk_fields_still_deserialize_to_defaults() {
     let r: BacktestRequest = serde_json::from_str(r#"{"strategy":"buy_hold"}"#).unwrap();
     assert!(r.risk.is_default());

@@ -1,9 +1,13 @@
-// Compare: overlay the last few runs and line their metrics up side by side.
+// Compare: overlay the last few runs and line their metrics up side by side. A best value is
+// bolded only when the ticked runs cover the same window.
 import { For, Show, createSignal } from "solid-js";
 import { LineChart } from "../components/SvgCharts";
 import { clearRuns, dropRun, runs } from "../lib/btHistory";
-import { num, pct } from "../lib/fmt";
-import type { Metrics } from "../lib/types";
+import { dateStr, num, pct } from "../lib/fmt";
+import type { BacktestResult, Metrics } from "../lib/types";
+
+/** First and last bar of a run, as dates. */
+const windowOf = (r: BacktestResult) => (r.t.length ? `${dateStr(r.t[0])} → ${dateStr(r.t[r.t.length - 1])}` : "—");
 
 const COLORS = ["var(--coral)", "var(--teal-hi)", "var(--gold)", "var(--green)", "var(--link)", "var(--red)"];
 
@@ -30,7 +34,10 @@ export function BacktestCompare() {
   const series = () => shown().map((r) => ({
     name: r.label, color: colorOf(r.id), xs: r.result.t, ys: r.result.equity.map((e) => (e / r.result.equity[0]) * 100),
   }));
+  /** The ticked runs cover the same dates, so a "best" means something. */
+  const sameWindow = () => new Set(shown().map((r) => windowOf(r.result))).size <= 1;
   const best = (k: keyof Metrics, higher: boolean) => {
+    if (!sameWindow()) return null;
     const vals = shown().map((r) => r.result.metrics[k] as number | null);
     const ok = vals.filter((v): v is number => v != null);
     if (ok.length < 2) return null;
@@ -66,6 +73,10 @@ export function BacktestCompare() {
               </tr>
             </thead>
             <tbody>
+              <tr data-tip="First and last bar of each run" data-testid="compare-window">
+                <td>Window</td>
+                <For each={runs()}>{(r) => <td class="r small" classList={{ dim: off().has(r.id) }}>{windowOf(r.result)}</td>}</For>
+              </tr>
               <For each={ROWS}>
                 {([k, label, f, higher, tip]) => {
                   const b = () => best(k, higher);
@@ -85,7 +96,9 @@ export function BacktestCompare() {
             </tbody>
           </table>
         </div>
-        <div class="dim small">Bold = best of the ticked runs.</div>
+        <Show when={sameWindow()} fallback={<div class="note" data-testid="compare-windows-differ">The ticked runs cover different windows, so no best is marked. Tick runs over the same dates to compare them.</div>}>
+          <div class="dim small">Bold = best of the ticked runs (same window).</div>
+        </Show>
       </Show>
     </div>
   );

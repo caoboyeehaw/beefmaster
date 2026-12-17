@@ -5,7 +5,7 @@ import { call } from "../lib/backend";
 import type { SourceFile } from "../lib/bindings/SourceFile";
 import type { StrategySpan } from "../lib/bindings/StrategySpan";
 import { toLines, tokenize } from "../lib/rustHighlight";
-import { catalog, codeTarget, loadCatalog, setBacktestSeed, setCodeTarget, setTab } from "../lib/store";
+import { backtestThis, catalog, codeTarget, loadCatalog, setCodeTarget } from "../lib/store";
 import { MicButton } from "../components/MicButton";
 
 export function Code() {
@@ -72,7 +72,7 @@ export function Code() {
           </select>
         </label>
         <Show when={strategy()}>
-          <button class="btn" data-testid="code-backtest" onClick={() => { setBacktestSeed(strategy()); setTab("Backtest"); }}>Backtest this</button>
+          <button class="btn" data-testid="code-backtest" onClick={() => backtestThis({ strategy: strategy() })}>Backtest this</button>
         </Show>
         <label class="inl find">Find
           <input data-testid="code-find" value={query()} placeholder="text in this file" onInput={(e) => setQuery(e.currentTarget.value)}

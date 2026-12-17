@@ -57,13 +57,18 @@ own watchlist.
 
 ### Backtesting
 
-Every catalog strategy, and every saved blend (pick it under **Blends** in the strategy list),
-backtests against buy-and-hold with commission and slippage, and optionally volume-aware fills
+Every catalog strategy, every saved blend (pick it under **Blends** in the strategy list) and
+every generated rule (type its id, such as `gen_0346`, or press **Open in Backtest** on it in
+Blend > Zoo > Generated) backtests against buy-and-hold with commission and slippage, and optionally volume-aware fills
 (**Market impact**: each stock fill also pays the square-root impact of its size against the
 stock's average daily dollar volume, so big orders in thin names cost what they would). Risk controls: stop-loss, take-profit, trailing stop, fixed-fraction or vol-target
 sizing, rebalance frequency. Analytics: drawdown table, alpha/beta, capture ratios, VaR/CVaR, trade
 stats, monthly-returns heat grid and rolling Sharpe. Robustness: a parameter sweep heat map,
-walk-forward folds and Monte Carlo bands; Compare overlays several runs. Hover any chart for a dot
+walk-forward folds and Monte Carlo bands (a rule with no parameters is walked forward as it is,
+fold by fold); Compare overlays several runs, shows each run's window and marks a best value only
+when the ticked runs cover the same dates. **Backtest this** in Research and Code, and
+**Backtest these settings** on a Library sheet, open the tab on that strategy, the sheet's own
+parameters, symbols and period included, and run it. Hover any chart for a dot
 on every line; hover a trade to trace it on the equity curve from entry to exit.
 
 | Hover: a dot on every line | Trades traced on the curve | Sweep, walk-forward, Monte Carlo | A blend in the Backtest tab |
@@ -89,6 +94,13 @@ cross conditions; **Prompt** nodes tell the agent what to weigh with its own jud
 nodes buy, sell or hold with a weight. The first action reached wins. Each node shows today's
 live check, and the whole blend backtests (a prompt branch follows its written path). Assign a
 blend to an agent and it gets the evaluated tree in every prompt.
+
+Saving an edit to a blend's symbols or tree ends its forward paper track (a rename keeps it), so
+Save first says how many closes the track holds and offers **Save as a copy**, which keeps the
+track and saves the edit as a new blend. In **History**, an unsaved blend search candidate, crew
+candidate, draft or deleted blend has **Open** (into the editor, unsaved) and **Save**, both from
+the tree its newest run kept. Its "Top Sharpe of all runs" column is the best of every run, so it
+flatters; the **Leaderboard** shows each row's backtest window (years and end date).
 
 Pools can be **mixed**: give blends and catalog strategies a percentage of a pool, the agents
 trade the rest, and Rebalance moves each sleeve to its target through the same risk checks.
@@ -264,7 +276,9 @@ what didn't, the numbers behind it, and which PR holds the code, in the shape of
 synthetic crash tests and paper results don't guarantee live returns, and every report says which
 kind of evidence it rests on. `bm-lab report` drafts the report (`docs/lab/REPORT.md`) from the
 latest zoo, study and stress CSVs, every number taken from a named file. Rounds 1 to 26 were first
-posted as GitHub issues and were moved into the dump whole.
+posted as GitHub issues and were moved into the dump whole; those issues are closed, and the list's
+"From" column calls each one the original issue. An https link in a report opens in your browser
+(the app opens only links a compiled-in report makes).
 
 Every report must include charts as proof of work. `bm-lab report` draws them as SVGs in
 `docs/lab/report/` (equity curves on real walk-forward folds, holdout CAGR and Sharpe vs SPY,
@@ -306,7 +320,9 @@ memory, not verified). The numbers come from the
 backtest result, never from the agent's prose. Sheets are stored as JSON plus a generated **PDF**
 (hand-written PDF writer, no dependency) under `<home>/research/docs/`; the **Library** view lists,
 filters (agent, strategy), sorts (newest, Sharpe, CAGR) and renders them in the app, with **Open PDF**
-(your OS viewer) and **Save PDF**. The split reuses the same parameters on both halves: it is not a
+(your OS viewer) and **Save PDF**. **Backtest these settings** opens the sheet's exact setup in the
+Backtest tab (for the sweep, walk-forward, Monte Carlo and Compare), and **Open in Blend** opens it
+as an unsaved allocating blend holding that one strategy. The split reuses the same parameters on both halves: it is not a
 refit walk-forward (that is what `bm-lab` does).
 
 ![](docs/screenshots/lab-crew.png)
