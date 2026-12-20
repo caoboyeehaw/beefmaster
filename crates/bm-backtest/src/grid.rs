@@ -130,6 +130,23 @@ pub fn axes(id: &str, ctx: GridCtx) -> Axes {
             ("smooth", vec![1.0, 5.0]),
             ("w_low", vec![0.0, 0.5]),
         ],
+        // Round 28 (volcarry): the breaker and the cap stay at their defaults.
+        "short_vol_carry" => vec![
+            ("enter_below", vec![0.9, 0.95]),
+            ("exit_above", vec![1.0, 1.05]),
+            ("smooth", vec![1.0, 5.0]),
+            ("target_vol", vec![0.0, 0.5]),
+        ],
+        "vol_curve_switch" => vec![
+            ("enter_below", vec![0.9, 0.95]),
+            ("long_above", vec![1.05, 1.1]),
+            ("max_days", vec![5.0, 10.0]),
+        ],
+        "vrp_etp_switch" => vec![
+            ("hv_window", vec![10.0, 20.0]),
+            ("smooth", vec![1.0, 5.0]),
+            ("threshold", vec![0.0, 2.0]),
+        ],
         "xs_momentum" => vec![
             ("lookback_months", vec![6.0, 9.0, 12.0]),
             ("skip_months", vec![0.0, 1.0]),
@@ -359,6 +376,31 @@ pub fn axes(id: &str, ctx: GridCtx) -> Axes {
             ("target_vol", vec![0.1, 0.15, 0.25]),
             ("vol_window", vec![21.0, 63.0, 126.0]),
         ],
+        // Round 28: stock momentum. Concentration (`top_n`) is searched; vol targets only
+        // de-risk (the engine never levers), so they are searched too.
+        "residual_momentum" => vec![
+            ("reg_days", vec![504.0, 756.0]),
+            ("lookback_months", vec![6.0, 12.0]),
+            ("top_n", vec![3.0, 5.0, 10.0]),
+            ("target_vol", vec![0.0, 0.3]),
+        ],
+        "risk_managed_momentum" => vec![
+            ("lookback_months", vec![6.0, 12.0]),
+            ("top_n", vec![3.0, 5.0, 10.0]),
+            ("target_vol", vec![0.2, 0.3, 0.45]),
+        ],
+        "dynamic_momentum" => vec![
+            ("lookback_months", vec![6.0, 12.0]),
+            ("top_n", vec![3.0, 5.0, 10.0]),
+            ("target_vol", vec![0.3, 0.45]),
+            ("panic", vec![0.0, 0.5, 1.0]),
+        ],
+        "frog_momentum" => vec![
+            ("lookback_months", vec![6.0, 12.0]),
+            ("pre_frac", vec![0.3, 0.5]),
+            ("top_n", vec![3.0, 5.0, 10.0]),
+            ("hold_months", vec![1.0, 3.0]),
+        ],
         "vol_scaled_momentum" => vec![
             ("lookback", vec![126.0, 252.0]),
             ("skip", vec![0.0, 21.0]),
@@ -431,6 +473,22 @@ pub fn axes(id: &str, ctx: GridCtx) -> Axes {
             ("target_vol", vec![0.0, 0.12, 0.18]),
             ("vol_window", vec![63.0, 126.0]),
             ("trend", vec![0.0, 200.0]),
+        ],
+        "adaptive_asset_allocation" => vec![
+            ("lookback", vec![63.0, 126.0, 189.0]),
+            ("top_k", slots(&[2.0, 3.0, 5.0], ctx.n_symbols)),
+            ("cov_window", vec![60.0, 126.0]),
+            ("abs_filter", vec![0.0, 1.0]),
+        ],
+        "treasury_carry" => vec![
+            ("top_n", vec![1.0, 2.0]),
+            ("min_carry", vec![0.0, 0.1]),
+            ("mom", vec![0.0, 63.0, 126.0]),
+        ],
+        "lev_century_trend" => vec![
+            ("target_vol", vec![0.25, 0.3, 0.4]),
+            ("vol_window", vec![42.0, 126.0]),
+            ("max_w", vec![0.5, 1.0]),
         ],
         "managed_futures_trend" => vec![
             ("fast", vec![4.0, 8.0, 16.0]),
@@ -525,11 +583,46 @@ pub fn axes(id: &str, ctx: GridCtx) -> Axes {
             ("mom", vec![63.0, 126.0]),
             ("target_vol", vec![0.4, 0.8]),
         ],
+        // Round 28 (ensemble).
+        "turbo_ensemble" => vec![
+            ("target_vol", vec![0.15, 0.25, 0.35]),
+            ("max_lev", vec![1.0, 2.0, 3.0]),
+            ("dd_max", vec![0.0, 0.25]),
+        ],
+        "turbo_dip_ensemble" => vec![
+            ("target_vol", vec![0.15, 0.25, 0.35]),
+            ("max_lev", vec![1.0, 2.0, 3.0]),
+            ("dd_max", vec![0.0, 0.25]),
+        ],
+        "kelly_ensemble" => vec![
+            ("target_vol", vec![0.15, 0.25, 0.35]),
+            ("kelly", vec![0.25, 0.5, 1.0]),
+            ("dd_max", vec![0.0, 0.25]),
+        ],
         "lev_risk_parity" => vec![
             ("target_vol", vec![0.15, 0.25, 0.35]),
             ("vol_window", vec![63.0, 126.0]),
             ("trend", vec![0.0, 200.0]),
             ("max_corr", vec![0.0, 0.3, 1.0]),
+        ],
+        // Round 28 (leverage). The leverage level itself (`lev`, `max_lev`, `target_vol`) is
+        // searched only where it is the rule's own question.
+        "lrr_sma_leverage" => vec![
+            ("sma", vec![100.0, 150.0, 200.0]),
+            ("lev", vec![1.5, 2.0, 3.0]),
+            ("band", vec![0.0, 0.01]),
+        ],
+        "kelly_vol_leverage" => vec![
+            ("kelly_frac", vec![0.25, 0.5, 0.75]),
+            ("short_vol", vec![21.0, 63.0]),
+            ("trend", vec![0.0, 200.0]),
+            ("dd_brake", vec![0.0, 0.2]),
+        ],
+        "lev_balanced_vol_target" => vec![
+            ("eq_share", vec![0.4, 0.55, 0.7]),
+            ("target_vol", vec![0.15, 0.2, 0.3]),
+            ("bond_trend", vec![0.0, 200.0]),
+            ("eq_trend", vec![0.0, 200.0]),
         ],
         "beta_momentum_brake" => vec![
             ("lookback", vec![63.0, 126.0, 252.0]),
@@ -580,8 +673,59 @@ pub fn axes(id: &str, ctx: GridCtx) -> Axes {
             ("exposure", vec![1.0, 1.5, 2.0]),
             ("dte", vec![60.0, 90.0, 120.0]),
         ],
+        // Round 28: short-term reversion.
+        "residual_reversal" => vec![
+            ("lookback", vec![5.0, 21.0]),
+            ("top_frac", vec![0.1, 0.2]),
+            ("exit_frac", vec![0.1, 0.3, 0.5]),
+            ("rebalance", vec![1.0, 5.0, 21.0]),
+        ],
+        "lev_ibs_dip" => vec![
+            ("down", vec![0.0, 1.0, 2.0]),
+            ("ibs_entry", vec![0.15, 0.25, 0.4]),
+            ("max_hold", vec![3.0, 5.0, 10.0]),
+            ("vix_max", vec![0.0, 30.0]),
+        ],
+        "three_day_hl" => vec![
+            ("trend", vec![100.0, 200.0]),
+            ("exit_sma", vec![3.0, 5.0, 10.0]),
+            ("days", vec![2.0, 3.0]),
+        ],
+        "connors_rsi" => vec![
+            ("entry", vec![5.0, 10.0, 15.0, 25.0]),
+            ("exit", vec![50.0, 70.0]),
+            ("trend", vec![0.0, 200.0]),
+        ],
+        "ibs_rotation" => vec![
+            ("ibs_entry", vec![0.1, 0.2, 0.3]),
+            ("ibs_exit", vec![0.5, 0.7]),
+            ("slots", vec![1.0, 2.0, 4.0]),
+            ("trend", vec![0.0, 200.0]),
+        ],
         // Round 8: the aggressive rules without a grid of their own search the crash guard
         // only (their position-size and signal knobs stay at the defaults).
+        // Round 28 (optaggr). Leverage is searched on purpose: it is the strategy's point,
+        // and the walk-forward reports what choosing it in-sample did out of sample.
+        "levered_put_write" => vec![
+            ("delta", vec![0.15, 0.3, 0.5]),
+            ("dte", vec![7.0, 30.0]),
+            ("leverage", vec![1.0, 2.0, 3.0]),
+            ("bear_lev", vec![0.0, 1.0]),
+            ("vix_ref", vec![0.0, 20.0]),
+        ],
+        "vix_risk_reversal" => vec![
+            ("put_delta", vec![0.2, 0.35]),
+            ("call_delta", vec![0.3, 0.5]),
+            ("leverage", vec![1.0, 2.0]),
+            ("trend", vec![0.0, 200.0]),
+            ("vix_min", vec![0.0, 18.0]),
+        ],
+        "vix_collar" => vec![
+            ("put_pct", vec![0.9, 0.95]),
+            ("call_delta", vec![0.1, 0.25]),
+            ("vix_cheap", vec![14.0, 18.0, 22.0]),
+            ("vix_rich", vec![25.0, 35.0]),
+        ],
         "daily_momentum" | "daily_reversal" | "breakout_runner" | "gap_go" | "momentum_calls" => {
             guarded(Vec::new())
         }
@@ -605,6 +749,7 @@ fn valid(id: &str, c: &Config) -> bool {
         "golden_cross" | "macd" => g("fast") < g("slow"),
         "donchian" => g("exit") < g("entry"),
         "vix_term_structure" => g("enter_below") <= g("exit_above"),
+        "short_vol_carry" => g("enter_below") <= g("exit_above"),
         "xs_momentum" => g("skip_months") < g("lookback_months"),
         "trend_ensemble" => g("l1") < g("l2") && g("l2") < g("l3"),
         "vol_regime_spreads" => g("lo_rank") < g("hi_rank"),

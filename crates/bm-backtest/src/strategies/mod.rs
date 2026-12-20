@@ -1,18 +1,26 @@
 //! The strategy catalog. Each entry is a `Def`: a `StrategyInfo` plus a builder.
 
 mod aggressive;
+pub(crate) mod allocation;
 pub(crate) mod consensus;
 mod crashaware;
 mod diversifiers;
+mod ensemble;
 mod equity;
 /// Generated rules (`gen_0001`...): built by `resolve`, not listed in `catalog()`.
 pub(crate) mod generated;
 pub(crate) mod guard;
+pub(crate) mod leverage;
+/// Round 28: residual, risk-managed, dynamic and frog-in-the-pan stock momentum.
+mod momentum;
+pub(crate) mod optaggr;
 mod options;
+pub(crate) mod reversion;
 mod riskmanaged;
 mod rotation;
 mod spreads;
 mod timing;
+mod volcarry;
 
 use crate::engine::{Params, Strategy};
 use crate::types::{BacktestError, ParamSpec, Result, StrategyCategory, StrategyInfo};
@@ -34,6 +42,13 @@ pub(crate) fn defs() -> Vec<Def> {
     d.extend(diversifiers::defs());
     d.extend(crashaware::defs());
     d.extend(consensus::defs());
+    d.extend(leverage::defs());
+    d.extend(allocation::defs());
+    d.extend(volcarry::defs());
+    d.extend(momentum::defs());
+    d.extend(ensemble::defs());
+    d.extend(reversion::defs());
+    d.extend(optaggr::defs());
     d
 }
 
@@ -103,6 +118,12 @@ pub(crate) fn make_info(
         max_symbols,
         synthetic_options: options,
     }
+}
+
+/// The ceiling on a short-vol fund's share of equity in the round-28 rules.
+#[cfg(test)]
+pub(crate) fn volcarry_hard_cap() -> f64 {
+    volcarry::SHORT_VOL_HARD_CAP
 }
 
 pub fn catalog() -> Vec<StrategyInfo> {
